@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.20</title>
+  <title>Liquid Snake — Prototype 0.0.21</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -130,7 +130,7 @@
 
     .search-button {
       position: absolute;
-      z-index: 3;
+      z-index: 5;
       top: calc(var(--safe-top) + 4px);
       right: calc(var(--safe-side) + 1%);
       width: var(--top-button-size);
@@ -160,10 +160,11 @@
       transition: transform 280ms ease-in-out, visibility 0s;
     }
 
+    /* The top toolbar is stationary above the sliding page. */
     .notifications-back,
-    .notifications-search,
     .notifications-heading {
       position: absolute;
+      z-index: 5;
       top: calc(var(--safe-top) + 4px);
       height: var(--top-button-size);
       background: #f1f1f3;
@@ -171,15 +172,25 @@
       color: #34343a;
     }
 
-    .notifications-back,
-    .notifications-search {
+    .notifications-back {
+      left: calc(var(--safe-side) + 1%);
       width: var(--top-button-size);
     }
 
-    .notifications-back { left: calc(var(--safe-side) + 1%); }
-    .notifications-search { right: calc(var(--safe-side) + 1%); }
-    .notifications-back svg,
-    .notifications-search svg { height: 50%; }
+    .notifications-back svg { height: 50%; }
+
+    .notifications-back[hidden],
+    .notifications-heading[hidden] { display: none; }
+
+    .screen.is-notifying:not(.is-searching) .category-picker,
+    .screen.is-notifying:not(.is-searching) .notifications-button {
+      display: none;
+    }
+
+    .screen.is-notifying:not(.is-searching) .search-button {
+      background: #f1f1f3;
+      box-shadow: none;
+    }
 
     .notifications-heading {
       left: 50%;
@@ -276,7 +287,7 @@
     /* Expandable home-feed categories, separate from bottom navigation. */
     .category-picker {
       position: absolute;
-      z-index: 3;
+      z-index: 5;
       top: calc(var(--safe-top) + 4px);
       left: calc(var(--safe-side) + 1%);
       width: max-content;
@@ -356,7 +367,7 @@
 
     .notifications-button {
       position: absolute;
-      z-index: 2;
+      z-index: 5;
       top: calc(var(--safe-top) + 4px);
       right: calc(var(--safe-side) + 1% + var(--top-button-size) + var(--top-button-gap));
       width: var(--top-button-size);
@@ -490,17 +501,13 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.2 15.2 5 5"/></svg>
       <input type="text" inputmode="search" enterkeyhint="search" aria-label="Поисковый запрос" placeholder="Поиск" autocomplete="off">
     </div>
-    <section class="notifications-layer" id="notifications-layer" aria-labelledby="notifications-heading" inert aria-hidden="true">
-      <button class="tab-button notifications-back" type="button" aria-label="Назад">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 5-7 7 7 7M5 12h14"/></svg>
-      </button>
-      <div class="notifications-heading">
-        <h1 id="notifications-heading">Уведомления</h1>
-      </div>
-      <button class="tab-button notifications-search" type="button" aria-label="Поиск" aria-expanded="false" aria-controls="search-layer search-panel">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.2 15.2 5 5"/></svg>
-      </button>
-    </section>
+    <section class="notifications-layer" id="notifications-layer" aria-labelledby="notifications-heading" inert aria-hidden="true"></section>
+    <button class="tab-button notifications-back" type="button" aria-label="Назад" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 5-7 7 7 7M5 12h14"/></svg>
+    </button>
+    <div class="notifications-heading" hidden>
+      <h1 id="notifications-heading">Уведомления</h1>
+    </div>
     <div class="bottom-navigation">
       <nav class="tab-bar" aria-label="Основная навигация">
         <button class="tab-button" type="button" data-tab="home" aria-controls="home-feed" aria-current="page">
@@ -546,7 +553,7 @@
     const notificationButton = document.querySelector('.notifications-button');
     const notificationsLayer = document.querySelector('.notifications-layer');
     const notificationsBack = document.querySelector('.notifications-back');
-    const notificationsSearch = document.querySelector('.notifications-search');
+    const notificationsHeading = document.querySelector('.notifications-heading');
     const bottomNavigation = document.querySelector('.bottom-navigation');
     const searchPanel = document.querySelector('.search-panel');
     const searchInput = searchPanel.querySelector('input');
@@ -616,17 +623,20 @@
       screen.classList.toggle('is-notifying', notificationsOpen);
       searchLayer.hidden = !searching;
       searchPanel.hidden = !searching;
-      [feed, sectionPanel, bottomNavigation, picker, searchButton].forEach((element) => {
+      [feed, sectionPanel, bottomNavigation, picker].forEach((element) => {
         element.inert = covered;
       });
+      // The toolbar is not part of the sliding surface.
+      notificationsBack.hidden = !notificationsOpen || searching;
+      notificationsHeading.hidden = !notificationsOpen || searching;
+      searchButton.inert = searching || closingNotifications;
       notificationsLayer.inert = !notificationsOpen || searching;
       notificationsLayer.setAttribute('aria-hidden', String(!notificationsOpen || searching));
       notificationButton.inert = (notificationsOpen || closingNotifications) && !searching;
       notificationButton.setAttribute('aria-expanded', String(notificationsOpen));
       notificationButton.setAttribute('aria-label', searching ? 'Отменить поиск' : 'Уведомления');
       notificationButton.setAttribute('aria-controls', searching ? 'search-layer search-panel' : 'notifications-layer notifications-heading');
-      searchButton.setAttribute('aria-expanded', String(searching && !notificationsOpen));
-      notificationsSearch.setAttribute('aria-expanded', String(searching && notificationsOpen));
+      searchButton.setAttribute('aria-expanded', String(searching));
     }
 
     function setSearching(active) {
@@ -639,7 +649,7 @@
         searchInput.focus({ preventScroll: true });
       } else {
         searchInput.value = '';
-        (notificationsOpen ? notificationsSearch : searchButton).focus({ preventScroll: true });
+        searchButton.focus({ preventScroll: true });
       }
     }
 
@@ -667,7 +677,6 @@
     }
 
     searchButton.addEventListener('click', () => setSearching(true));
-    notificationsSearch.addEventListener('click', () => setSearching(true));
     notificationButton.addEventListener('click', () => {
       if (searching) setSearching(false);
       else setNotifications(true);
