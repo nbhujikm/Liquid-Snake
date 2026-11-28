@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.36</title>
+  <title>Liquid Snake — Prototype 0.0.37</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -63,15 +63,112 @@
     }
 
     .video-card {
-      flex: 0 0 calc((100% - var(--safe-top)) / 3);
+      flex: 0 0 calc((100% - var(--safe-top)) / 3 - 2cqw);
+      margin: 0 calc(var(--safe-side) + 1%) 2cqw;
       min-width: 0;
       min-height: 0;
       overflow: hidden;
-      box-shadow: inset 0 0 0 1px #9bc3e5;
+      display: flex;
+      flex-direction: column;
+      border-radius: 16px;
+      background: #ffffff;
+      color: #34343a;
+      font: 400 clamp(10px, 3.2cqw, 14px)/1.3 Arial, sans-serif;
+    }
+
+    /* Local thumbnail placeholders: no external assets or video requests. */
+    .home-thumbnail {
+      position: relative;
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      isolation: isolate;
+      background: linear-gradient(135deg, var(--preview-bg), var(--preview-end));
+      color: var(--preview-ink);
+    }
+
+    .home-thumbnail::before,
+    .home-thumbnail::after {
+      content: "";
+      position: absolute;
+      z-index: -1;
+      width: 46%;
+      aspect-ratio: 1;
+      border: 1px solid currentColor;
+      border-radius: 25%;
+      opacity: .13;
+      transform: rotate(-18deg);
+    }
+    .home-thumbnail::before { top: -35%; right: -4%; }
+    .home-thumbnail::after { bottom: -43%; left: -8%; transform: rotate(22deg); }
+
+    .home-thumbnail-label {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 1.4cqw;
+      max-width: 82%;
+      text-align: center;
+      font: 700 clamp(12px, 5.2cqw, 22px)/1.15 Arial, sans-serif;
+    }
+
+    .home-thumbnail-label svg {
+      width: 7cqw;
+      height: 7cqw;
+      opacity: .8;
+    }
+
+    .home-duration {
+      position: absolute;
+      right: 8px;
+      bottom: 8px;
+      padding: 3px 5px;
+      border-radius: 5px;
+      background: rgba(0,0,0,.75);
+      color: #ffffff;
+      font: 500 clamp(8px, 2.8cqw, 12px)/1.1 Arial, sans-serif;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .home-video-info {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: flex-start;
+      gap: 2.5cqw;
+      padding: 2cqw 3cqw;
+      min-width: 0;
+    }
+
+    .home-avatar {
+      flex: 0 0 9cqw;
+      aspect-ratio: 1;
+      border-radius: 50%;
+      background: var(--preview-bg);
+      color: var(--preview-ink);
       display: grid;
       place-items: center;
-      color: #527a9b;
-      font: 14px Arial, sans-serif;
+      font: 600 clamp(9px, 3cqw, 13px)/1 Arial, sans-serif;
+    }
+
+    .home-video-copy { flex: 1; min-width: 0; }
+    .home-video-copy h2 {
+      margin: 0 0 3px;
+      font: 600 clamp(11px, 3.55cqw, 15px)/1.2 Arial, sans-serif;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .home-video-copy p {
+      margin: 0;
+      color: #727279;
+      font: 400 clamp(9px, 2.8cqw, 12px)/1.3 Arial, sans-serif;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
 
     /* Floating navigation stays above the feed and outside touch shields. */
@@ -919,9 +1016,6 @@
 <body>
   <main class="screen" aria-label="Liquid Snake">
     <div class="content-area" id="home-feed" role="region" aria-label="Лента роликов" tabindex="0">
-      <article class="video-card">Ролик 1</article>
-      <article class="video-card">Ролик 2</article>
-      <article class="video-card">Ролик 3</article>
     </div>
     <section class="section-panel" id="section-panel" aria-labelledby="section-title" hidden>
       <h1 id="section-title"></h1>
@@ -1159,7 +1253,7 @@
 
   <script>
     const feed = document.querySelector('.content-area');
-    let nextVideoNumber = feed.children.length + 1;
+    let nextVideoNumber = 1;
 
     const tabButtons = document.querySelectorAll('.tab-button[data-tab]');
     const sectionPanel = document.querySelector('.section-panel');
@@ -1979,19 +2073,53 @@
       shield.addEventListener('wheel', (event) => event.preventDefault(), { passive: false });
     });
 
+    // Fictional video metadata for the four local feed categories.
+    const homeVideoSamples = [
+      { label: 'iOS', title: 'Обзор iOS: что нового в интерфейсе', channel: 'Tech Review', initials: 'TR', views: '124 тыс.', age: '2 дня назад', duration: '12:48', category: 0, palette: 0 },
+      { label: 'Liquid Glass', title: 'Как устроен Liquid Glass', channel: 'Design Notes', initials: 'DN', views: '86 тыс.', age: '4 дня назад', duration: '18:24', category: 0, palette: 1 },
+      { label: 'Музыкальная сессия', title: 'Музыка для спокойного вечера', channel: 'Music Lab', initials: 'ML', views: '53 тыс.', age: '1 день назад', duration: '48:36', category: 1, palette: 2 },
+      { label: 'Игровой обзор', title: 'Что интересного в мире игр', channel: 'Game Space', initials: 'GS', views: '42 тыс.', age: '5 часов назад', duration: '22:15', category: 2, palette: 3 },
+      { label: 'Новости технологий', title: 'Главные события недели в мире технологий', channel: 'Tech Review', initials: 'TR', views: '98 тыс.', age: '3 часа назад', duration: '10:32', category: 3, palette: 0 },
+      { label: 'SwiftUI', title: 'Создаём интерфейс приложения для iPhone', channel: 'Code Lab', initials: 'CL', views: '17 тыс.', age: 'неделю назад', duration: '24:16', category: 0, palette: 1 },
+      { label: 'Live Session', title: 'Новая студийная запись', channel: 'Music Lab', initials: 'ML', views: '28 тыс.', age: '2 дня назад', duration: '36:08', category: 1, palette: 3 },
+      { label: 'Геймплей', title: 'Первое знакомство с новой игрой', channel: 'Game Space', initials: 'GS', views: '63 тыс.', age: 'вчера', duration: '32:10', category: 2, palette: 2 },
+      { label: 'Дайджест', title: 'Самое важное за сегодня', channel: 'News Desk', initials: 'ND', views: '75 тыс.', age: '1 час назад', duration: '08:42', category: 3, palette: 1 }
+    ];
+
+    const homePalettes = [
+      ['#dceeff', '#a9cee9', '#254f75'],
+      ['#e8e2f7', '#c9c4ec', '#51426e'],
+      ['#dceee5', '#a9cfbd', '#285e4a'],
+      ['#f3e6d7', '#e2c4a5', '#704e35']
+    ];
+
     function appendVideos(count = 3) {
+      const samples = categoryIndex === 0 ? homeVideoSamples
+        : homeVideoSamples.filter(video => video.category === categoryIndex);
+      const batch = document.createDocumentFragment();
       for (let i = 0; i < count; i++) {
+        const video = samples[(nextVideoNumber - 1) % samples.length];
         const card = document.createElement('article');
         card.className = 'video-card';
-        const category = categoryIndex === 0 ? '' : categoryButtons[categoryIndex].textContent + ' · ';
-        card.textContent = `${category}Ролик ${nextVideoNumber}`;
+        const colors = homePalettes[video.palette];
+        card.style.setProperty('--preview-bg', colors[0]);
+        card.style.setProperty('--preview-end', colors[1]);
+        card.style.setProperty('--preview-ink', colors[2]);
+        card.innerHTML = '<div class="home-thumbnail" aria-hidden="true"><div class="home-thumbnail-label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="4"/><path d="m10 8 6 4-6 4z"/></svg><span></span></div><span class="home-duration"></span></div><div class="home-video-info"><div class="home-avatar" aria-hidden="true"></div><div class="home-video-copy"><h2></h2><p></p></div></div>';
+        card.querySelector('.home-thumbnail-label span').textContent = video.label;
+        card.querySelector('.home-duration').textContent = video.duration;
+        card.querySelector('.home-avatar').textContent = video.initials;
+        card.querySelector('h2').textContent = video.title;
+        card.querySelector('p').textContent = video.channel + ' · ' + video.views + ' просмотров · ' + video.age;
+        card.querySelector('h2').setAttribute('aria-label', video.title + ', ' + video.duration);
         nextVideoNumber++;
-        feed.appendChild(card);
+        batch.appendChild(card);
       }
+      feed.appendChild(batch);
     }
 
-    // Provide a second screen of cards before the first scroll.
-    appendVideos();
+    // Use the same card builder for initial content and subsequent batches.
+    appendVideos(6);
 
     feed.addEventListener('scroll', () => {
       if (feed.hidden) return;
