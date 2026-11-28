@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.11</title>
+  <title>Liquid Snake — Prototype 0.0.12</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -141,6 +141,21 @@
       height: 42%;
     }
 
+    .notifications-button {
+      position: absolute;
+      z-index: 2;
+      top: calc(var(--safe-top) + 4px);
+      right: calc(var(--safe-side) + 1%);
+      width: 11.43%;
+      aspect-ratio: 1;
+      background: #ffffff;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+    }
+
+    .notifications-button svg {
+      height: 50%;
+    }
+
     .tab-button:focus-visible {
       outline: 2px solid #007aff;
       outline-offset: -2px;
@@ -238,6 +253,9 @@
       <h1 id="section-title"></h1>
       <p>Раздел пока в разработке</p>
     </section>
+    <button class="tab-button notifications-button" type="button" data-tab="notifications" aria-label="Уведомления" aria-controls="section-panel">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg>
+    </button>
     <div class="bottom-navigation">
       <nav class="tab-bar" aria-label="Основная навигация">
         <button class="tab-button" type="button" data-tab="home" aria-controls="home-feed" aria-current="page">
