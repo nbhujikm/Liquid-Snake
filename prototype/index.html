@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.47</title>
+  <title>Liquid Snake — Prototype 0.0.48</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -2652,18 +2652,18 @@
       if (videoOpen && !videoClosing) animateVideoProgress(1);
     }
 
-    function closeVideo() {
+    function closeVideo(dockX = 1) {
       if (!videoOpen || videoClosing) return;
       if (videoOpening || (videoMotionRunning && !videoPipMotion)) {
         videoCloseRequested = true;
         return;
       }
-      // Every minimization docks in the lower-right corner. Preserve the
-      // current rectangle so changing the destination cannot cause a jump.
+      // The downward gesture selects the left or right bottom dock.
+      // Preserve the current rectangle when changing the destination.
       const rect = screen.getBoundingClientRect();
       const current = videoModal.getBoundingClientRect();
       videoPip.classList.remove('is-snapping');
-      pipPosition = { x: 1, y: 1 };
+      pipPosition = { x: dockX === 0 ? 0 : 1, y: 1 };
       const target = pipRect();
       videoDragOffset = {
         x: current.left - rect.left - target.x * (1 - videoProgress),
@@ -2724,7 +2724,11 @@
     videoPlayer.addEventListener('pointerup', event => {
       if (!videoDrag || videoDrag.id !== event.pointerId) return;
       if (videoDrag.dragging && event.clientY - videoDrag.y >= screen.clientHeight * .2) {
-        closeVideo();
+        const dx = event.clientX - videoDrag.x;
+        const tolerance = screen.clientWidth * .03;
+        // Ignore minor horizontal jitter during a straight downward swipe.
+        const dockX = dx < -tolerance ? 0 : 1;
+        closeVideo(dockX);
       } else clearVideoDrag();
     });
     videoPlayer.addEventListener('pointercancel', clearVideoDrag);
