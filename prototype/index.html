@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.34</title>
+  <title>Liquid Snake — Prototype 0.0.35</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -1040,7 +1040,7 @@
         </article>
       </div>
     </div>
-    <button class="tab-button search-back" type="button" aria-label="Назад к подсказкам" aria-controls="search-layer" inert>
+    <button class="tab-button search-back" type="button" aria-label="Назад к предыдущему разделу" aria-controls="search-layer" inert>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 5-7 7 7 7M5 12h14"/></svg>
     </button>
     <div class="search-filter-panel" id="search-filter-panel" hidden>
@@ -1320,7 +1320,8 @@
         back: captureCapsule(notificationsBack),
         heading: captureCapsule(notificationsHeading),
         search: captureCapsule(searchButton),
-        field: captureCapsule(searchPanel)
+        field: captureCapsule(searchPanel),
+        resultsBack: searching && resultsShown ? captureCapsule(searchBack) : null
       };
     }
 
@@ -1401,8 +1402,8 @@
         const rightElement = notificationsOpen ? notificationsHeading : notificationButton;
         const leftVisible = captureCapsule(leftElement);
         const [left, right] = fieldHalves(before.field);
-        if (leftVisible) animateCapsule(leftElement, left);
-        animateCapsule(rightElement, leftVisible ? right : before.field);
+        if (leftVisible) animateCapsule(leftElement, before.resultsBack || left);
+        animateCapsule(rightElement, before.resultsBack ? before.field : (leftVisible ? right : before.field));
       }
     }
 
@@ -1639,8 +1640,7 @@
     });
     searchBack.addEventListener('click', () => {
       if (!searching || !resultsShown) return;
-      showSuggestions();
-      searchInput.focus({ preventScroll: true });
+      setSearching(false);
     });
     document.addEventListener('pointerdown', event => {
       if (!searchFilterPanel.hidden && !searchFilterPanel.contains(event.target) &&
@@ -1744,9 +1744,6 @@
           searchFilterPanel.hidden = true;
           syncSortButton();
           searchButton.focus({ preventScroll: true });
-        } else if (searching && resultsShown) {
-          showSuggestions();
-          searchInput.focus({ preventScroll: true });
         } else if (searching) setSearching(false);
         else setNotifications(false);
         return;
