@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.49</title>
+  <title>Liquid Snake — Prototype 0.0.50</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -575,59 +575,25 @@
       inset: 0;
       display: flex;
       flex-direction: column;
-      gap: 12px;
       overflow-y: auto;
       overflow-x: hidden;
       overscroll-behavior: contain;
       scrollbar-width: none;
-      padding: calc(14.04761905cqw + 4px + var(--top-button-size) + 12px)
-               calc(var(--safe-side) + 1%) calc(12px + 4.76190476cqw);
+      background: #ffffff;
+    }
+
+    /* Reserve the search toolbar initially, then scroll under it like the home feed. */
+    .search-results::before {
+      content: "";
+      flex: 0 0 calc(14.04761905cqw + 4px + var(--top-button-size) + 12px);
+    }
+
+    .search-results::after {
+      content: "";
+      flex: 0 0 calc(12px + 4.76190476cqw);
     }
 
     .search-results::-webkit-scrollbar { display: none; }
-
-    .search-result {
-      flex: 0 0 auto;
-      display: flex;
-      align-items: flex-start;
-      gap: 3cqw;
-      min-width: 0;
-      color: #34343a;
-      font: 400 clamp(10px, 3.1cqw, 13px)/1.35 Arial, sans-serif;
-    }
-
-    .result-thumbnail {
-      position: relative;
-      flex: 0 0 43%;
-      aspect-ratio: 16 / 9;
-      display: grid;
-      place-items: center;
-      overflow: hidden;
-      border-radius: 10px;
-      background: #f1f8ff;
-      box-shadow: inset 0 0 0 1px #9bc3e5;
-      color: #527a9b;
-      font-size: clamp(9px, 2.8cqw, 12px);
-    }
-
-    .result-duration {
-      position: absolute;
-      right: 5px;
-      bottom: 5px;
-      padding: 2px 4px;
-      border-radius: 4px;
-      background: rgba(0, 0, 0, .72);
-      color: white;
-      font-size: clamp(8px, 2.5cqw, 11px);
-      font-variant-numeric: tabular-nums;
-    }
-
-    .result-copy { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-    .result-copy h2 {
-      margin: 0 0 5px;
-      font: 600 clamp(11px, 3.6cqw, 15px)/1.25 Arial, sans-serif;
-    }
-    .result-copy p { margin: 0 0 3px; color: #727279; }
 
     .screen.is-searching .category-picker,
     .screen.is-searching .notifications-button { display: none; }
@@ -1198,8 +1164,8 @@
     .video-modal-meta { margin: 0 0 12px; color: #727279; }
     .video-modal-channel { display: flex; align-items: center; gap: 2.5cqw; padding: 12px 0; border-block: 1px solid rgba(60,60,67,.18); }
     .video-modal-avatar { flex: 0 0 9cqw; aspect-ratio: 1; border-radius: 50%; display: grid; place-items: center; background: #f1f1f3; font-weight: 600; }
-    .video-card[role="button"], .search-result[role="button"] { cursor: pointer; }
-    .video-player:focus-visible, .video-card:focus-visible, .search-result:focus-visible { outline: 2px solid #85858a; outline-offset: -2px; }
+    .video-card[role="button"] { cursor: pointer; }
+    .video-player:focus-visible, .video-card:focus-visible { outline: 2px solid #85858a; outline-offset: -2px; }
 
     @media (prefers-reduced-motion: reduce) {
       .video-modal, .screen.is-video-open .video-modal { transition: none; }
@@ -1241,96 +1207,7 @@
       <div class="search-suggestions" role="group" aria-label="Поисковые подсказки"></div>
     </div>
     <section class="search-results-page" id="search-results-page" aria-label="Результаты поиска" aria-hidden="true" inert>
-      <div class="search-results" role="region" aria-label="Примеры результатов поиска" tabindex="0">
-        <article class="search-result">
-          <div class="result-thumbnail" aria-hidden="true">
-            <span>Ролик 1</span>
-            <span class="result-duration">12:48</span>
-          </div>
-          <div class="result-copy">
-            <h2>Обзор iOS: что нового в интерфейсе</h2>
-            <p>Tech Review</p>
-            <p>124 тыс. просмотров · 2 дня назад</p>
-          </div>
-        </article>
-        <article class="search-result">
-          <div class="result-thumbnail" aria-hidden="true">
-            <span>Ролик 2</span>
-            <span class="result-duration">18:24</span>
-          </div>
-          <div class="result-copy">
-            <h2>Как устроен Liquid Glass</h2>
-            <p>Design Notes</p>
-            <p>86 тыс. просмотров · 4 дня назад</p>
-          </div>
-        </article>
-        <article class="search-result">
-          <div class="result-thumbnail" aria-hidden="true">
-            <span>Ролик 3</span>
-            <span class="result-duration">24:16</span>
-          </div>
-          <div class="result-copy">
-            <h2>Создаём приложение для iPhone</h2>
-            <p>Liquid Studio</p>
-            <p>42 тыс. просмотров · неделю назад</p>
-          </div>
-        </article>
-        <article class="search-result">
-          <div class="result-thumbnail" aria-hidden="true">
-            <span>Ролик 4</span>
-            <span class="result-duration">16:32</span>
-          </div>
-          <div class="result-copy">
-            <h2>SwiftUI: основы интерфейса</h2>
-            <p>Code Lab</p>
-            <p>17 тыс. просмотров · 2 недели назад</p>
-          </div>
-        </article>
-        <article class="search-result">
-          <div class="result-thumbnail" aria-hidden="true">
-            <span>Ролик 5</span>
-            <span class="result-duration">09:45</span>
-          </div>
-          <div class="result-copy">
-            <h2>Настройка рабочего пространства</h2>
-            <p>Tech Review</p>
-            <p>63 тыс. просмотров · месяц назад</p>
-          </div>
-        </article>
-        <article class="search-result">
-          <div class="result-thumbnail" aria-hidden="true">
-            <span>Ролик 6</span>
-            <span class="result-duration">21:08</span>
-          </div>
-          <div class="result-copy">
-            <h2>Дизайн мобильных приложений</h2>
-            <p>Design Notes</p>
-            <p>28 тыс. просмотров · месяц назад</p>
-          </div>
-        </article>
-        <article class="search-result">
-          <div class="result-thumbnail" aria-hidden="true">
-            <span>Ролик 7</span>
-            <span class="result-duration">14:52</span>
-          </div>
-          <div class="result-copy">
-            <h2>Анимации интерфейса на практике</h2>
-            <p>Code Lab</p>
-            <p>12 тыс. просмотров · месяц назад</p>
-          </div>
-        </article>
-        <article class="search-result">
-          <div class="result-thumbnail" aria-hidden="true">
-            <span>Ролик 8</span>
-            <span class="result-duration">26:30</span>
-          </div>
-          <div class="result-copy">
-            <h2>Первые шаги в iOS-разработке</h2>
-            <p>Liquid Studio</p>
-            <p>39 тыс. просмотров · 2 месяца назад</p>
-          </div>
-        </article>
-      </div>
+      <div class="search-results" role="region" aria-label="Примеры результатов поиска" tabindex="0"></div>
     </section>
     <button class="tab-button search-back" type="button" aria-label="Назад к предыдущему разделу" aria-controls="search-results-page" inert>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 5-7 7 7 7M5 12h14"/></svg>
@@ -1500,7 +1377,6 @@
     const searchSuggestions = searchLayer.querySelector('.search-suggestions');
     const searchResultsPage = document.querySelector('.search-results-page');
     const searchResults = searchResultsPage.querySelector('.search-results');
-    const resultTitles = Array.from(searchResults.querySelectorAll('h2'));
     let resultsShown = false;
     const sampleQueries = ['iOS обзор', 'Liquid Glass', 'SwiftUI уроки', 'разработка приложений для iPhone',
       'дизайн мобильных приложений', 'анимации интерфейса', 'настройка iPhone', 'новые функции iOS'];
@@ -1544,10 +1420,7 @@
       searchInput.value = query;
       searchInput.blur();
       // Mock titles are derived from the chosen query; no network request is made.
-      const titles = ['Обзор', 'Что нужно знать', 'Подробный разбор', 'Основы', 'Советы', 'На практике', 'Частые вопросы', 'Руководство'];
-      resultTitles.forEach((heading, index) => {
-        heading.textContent = query + ' — ' + titles[index];
-      });
+      renderSearchVideos(query);
       resultsShown = true;
       screen.classList.add('has-search-results');
       syncSearchSurfaces();
@@ -2566,7 +2439,7 @@
     function prepareVideoMotion() {
       const thumbnail = videoOrigin?.querySelector('.home-thumbnail');
       const caption = videoOrigin?.querySelector('.home-video-info');
-      videoOpening = !!(thumbnail && caption && !searching && !notificationsOpen);
+      videoOpening = !!(thumbnail && caption && !notificationsOpen);
       screen.classList.add('is-video-motion');
       screen.classList.toggle('is-video-opening', videoOpening);
       if (!videoOpening) {
@@ -2839,20 +2712,6 @@
       });
     }
 
-    searchResults.querySelectorAll('.search-result').forEach(card => {
-      bindVideoCard(card, () => {
-        const details = card.querySelectorAll('.result-copy p');
-        const channel = details[0].textContent;
-        return {
-          title: card.querySelector('h2').textContent,
-          channel,
-          initials: channel.split(/\s+/).map(word => word[0]).slice(0,2).join(''),
-          meta: details[1].textContent,
-          duration: card.querySelector('.result-duration').textContent
-        };
-      });
-    });
-
     // Fictional video metadata for the four local feed categories.
     const homeVideoSamples = [
       { label: 'iOS', title: 'Обзор iOS: что нового в интерфейсе', channel: 'Tech Review', initials: 'TR', views: '124 тыс.', age: '2 дня назад', duration: '12:48', category: 0, palette: 0 },
@@ -2873,32 +2732,62 @@
       ['#f3e6d7', '#e2c4a5', '#704e35']
     ];
 
+    // Shared renderer keeps recommendation and search cards visually identical.
+    function createVideoCard(video) {
+      const card = document.createElement('article');
+      card.className = 'video-card';
+      const colors = homePalettes[video.palette];
+      card.style.setProperty('--preview-bg', colors[0]);
+      card.style.setProperty('--preview-end', colors[1]);
+      card.style.setProperty('--preview-ink', colors[2]);
+      card.innerHTML = '<div class="home-thumbnail" aria-hidden="true"><div class="home-thumbnail-label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="4"/><path d="m10 8 6 4-6 4z"/></svg><span></span></div><span class="home-duration"></span></div><div class="home-video-info"><div class="home-avatar" aria-hidden="true"></div><div class="home-video-copy"><h2></h2><p></p></div></div>';
+      card.querySelector('.home-thumbnail-label span').textContent = video.label;
+      card.querySelector('.home-duration').textContent = video.duration;
+      card.querySelector('.home-avatar').textContent = video.initials;
+      card.querySelector('h2').textContent = video.title;
+      card.querySelector('p').textContent = video.channel + ' · ' + video.views + ' просмотров · ' + video.age;
+      card.setAttribute('aria-label', video.title + ', ' + video.duration);
+      bindVideoCard(card, () => ({
+        title: video.title, channel: video.channel, initials: video.initials,
+        meta: video.views + ' просмотров · ' + video.age,
+        duration: video.duration, colors
+      }));
+      return card;
+    }
+
+    const searchVideoSamples = [
+      { channel: 'Tech Review', initials: 'TR', views: '124 тыс.', age: '2 дня назад', duration: '12:48', palette: 0 },
+      { channel: 'Design Notes', initials: 'DN', views: '86 тыс.', age: '4 дня назад', duration: '18:24', palette: 1 },
+      { channel: 'Liquid Studio', initials: 'LS', views: '42 тыс.', age: 'неделю назад', duration: '24:16', palette: 2 },
+      { channel: 'Code Lab', initials: 'CL', views: '17 тыс.', age: '2 недели назад', duration: '16:32', palette: 3 },
+      { channel: 'Tech Review', initials: 'TR', views: '63 тыс.', age: 'месяц назад', duration: '09:45', palette: 0 },
+      { channel: 'Design Notes', initials: 'DN', views: '28 тыс.', age: 'месяц назад', duration: '21:08', palette: 1 },
+      { channel: 'Code Lab', initials: 'CL', views: '12 тыс.', age: 'месяц назад', duration: '14:52', palette: 2 },
+      { channel: 'Liquid Studio', initials: 'LS', views: '39 тыс.', age: '2 месяца назад', duration: '26:30', palette: 3 }
+    ];
+
+    function renderSearchVideos(query) {
+      const titles = ['Обзор', 'Что нужно знать', 'Подробный разбор', 'Основы', 'Советы', 'На практике', 'Частые вопросы', 'Руководство'];
+      const batch = document.createDocumentFragment();
+      searchVideoSamples.forEach((sample, index) => {
+        const card = createVideoCard({
+          ...sample,
+          title: query + ' — ' + titles[index],
+          label: titles[index]
+        });
+        batch.appendChild(card);
+      });
+      searchResults.replaceChildren(batch);
+    }
+
     function appendVideos(count = 3) {
       const samples = categoryIndex === 0 ? homeVideoSamples
         : homeVideoSamples.filter(video => video.category === categoryIndex);
       const batch = document.createDocumentFragment();
       for (let i = 0; i < count; i++) {
         const video = samples[(nextVideoNumber - 1) % samples.length];
-        const card = document.createElement('article');
-        card.className = 'video-card';
-        const colors = homePalettes[video.palette];
-        card.style.setProperty('--preview-bg', colors[0]);
-        card.style.setProperty('--preview-end', colors[1]);
-        card.style.setProperty('--preview-ink', colors[2]);
-        card.innerHTML = '<div class="home-thumbnail" aria-hidden="true"><div class="home-thumbnail-label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="4"/><path d="m10 8 6 4-6 4z"/></svg><span></span></div><span class="home-duration"></span></div><div class="home-video-info"><div class="home-avatar" aria-hidden="true"></div><div class="home-video-copy"><h2></h2><p></p></div></div>';
-        card.querySelector('.home-thumbnail-label span').textContent = video.label;
-        card.querySelector('.home-duration').textContent = video.duration;
-        card.querySelector('.home-avatar').textContent = video.initials;
-        card.querySelector('h2').textContent = video.title;
-        card.querySelector('p').textContent = video.channel + ' · ' + video.views + ' просмотров · ' + video.age;
-        card.setAttribute('aria-label', video.title + ', ' + video.duration);
-        bindVideoCard(card, () => ({
-          title: video.title, channel: video.channel, initials: video.initials,
-          meta: video.views + ' просмотров · ' + video.age,
-          duration: video.duration, colors
-        }));
+        batch.appendChild(createVideoCard(video));
         nextVideoNumber++;
-        batch.appendChild(card);
       }
       feed.appendChild(batch);
     }
