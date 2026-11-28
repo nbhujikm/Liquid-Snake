@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.3</title>
+  <title>Liquid Snake — Prototype 0.0.4</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -36,33 +36,71 @@
       grid-column: 2;
       grid-row: 2;
       position: relative;
-      display: grid;
-      grid-template-rows: repeat(3, minmax(0, 1fr));
+      display: flex;
+      flex-direction: column;
       min-width: 0;
       min-height: 0;
-      overflow: hidden;
+      overflow-x: hidden;
+      overflow-y: auto;
+      overscroll-behavior-y: contain;
+      scrollbar-width: none;
       background: #f1f8ff;
       outline: 1px dashed #9bc3e5;
       outline-offset: -1px;
     }
 
+    .content-area::-webkit-scrollbar {
+      display: none;
+    }
+
     .video-card {
+      flex: 0 0 calc(100% / 3);
       min-width: 0;
       min-height: 0;
       overflow: hidden;
       box-shadow: inset 0 0 0 1px #9bc3e5;
+      display: grid;
+      place-items: center;
+      color: #527a9b;
+      font: 14px Arial, sans-serif;
     }
   </style>
 </head>
 <body>
   <main class="screen" aria-label="Liquid Snake">
     <!-- All application UI belongs inside this container. -->
-    <div class="content-area">
-      <!-- Empty video cards: thumbnail and title will be added later. -->
-      <article class="video-card" aria-label="Ролик 1"></article>
-      <article class="video-card" aria-label="Ролик 2"></article>
-      <article class="video-card" aria-label="Ролик 3"></article>
+    <div class="content-area" role="region" aria-label="Лента роликов" tabindex="0">
+      <article class="video-card">Ролик 1</article>
+      <article class="video-card">Ролик 2</article>
+      <article class="video-card">Ролик 3</article>
     </div>
   </main>
+
+  <script>
+    const feed = document.querySelector('.content-area');
+    let nextVideoNumber = feed.children.length + 1;
+
+    function appendVideos(count = 3) {
+      for (let i = 0; i < count; i++) {
+        const card = document.createElement('article');
+        card.className = 'video-card';
+        card.textContent = `Ролик ${nextVideoNumber}`;
+        nextVideoNumber++;
+        feed.appendChild(card);
+      }
+    }
+
+    // Provide a second screen of cards before the first scroll.
+    appendVideos();
+
+    feed.addEventListener('scroll', () => {
+      const remaining = feed.scrollHeight - feed.scrollTop - feed.clientHeight;
+
+      // Add another batch before the user reaches the end.
+      if (remaining <= feed.clientHeight / 3) {
+        appendVideos();
+      }
+    }, { passive: true });
+  </script>
 </body>
 </html>
