@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.16</title>
+  <title>Liquid Snake — Prototype 0.0.17</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -21,7 +21,8 @@
       --safe-top: 6.48351648%;    /* 59 / 910 */
       --safe-bottom: calc(20 * 100% / 910); /* Change 20 to adjust the reference height. */
       --tab-bar-gap: 4px;       /* Gap above the bottom safe area. */
-      --navigation-gap: 2%;    /* Space between the tab bar and search. */
+      --top-button-size: 11.43cqw;
+      --top-button-gap: 2cqw;
       --safe-side: 3.80952381%;   /* 16 / 420 */
 
       position: relative;
@@ -80,7 +81,6 @@
       bottom: calc(var(--safe-bottom) + var(--tab-bar-gap));
       height: 7%;
       display: flex;
-      gap: var(--navigation-gap);
       pointer-events: none;
     }
 
@@ -129,16 +129,69 @@
     }
 
     .search-button {
-      flex: none;
-      height: 100%;
+      position: absolute;
+      z-index: 3;
+      top: calc(var(--safe-top) + 4px);
+      right: calc(var(--safe-side) + 1% + var(--top-button-size) + var(--top-button-gap));
+      width: var(--top-button-size);
       aspect-ratio: 1;
       background: #ffffff;
       box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
-      pointer-events: auto;
     }
 
-    .search-button svg {
-      height: 42%;
+    .search-button svg { height: 50%; }
+    .search-button .cancel-icon { display: none; }
+
+    .screen.is-searching .search-button {
+      right: calc(var(--safe-side) + 1%);
+    }
+
+    .screen.is-searching .search-button .search-icon,
+    .screen.is-searching .category-picker,
+    .screen.is-searching .notifications-button {
+      display: none;
+    }
+
+    .screen.is-searching .search-button .cancel-icon {
+      display: block;
+    }
+
+    .search-panel {
+      position: absolute;
+      z-index: 3;
+      top: calc(var(--safe-top) + 4px);
+      left: calc(var(--safe-side) + 1%);
+      right: calc(var(--safe-side) + 1% + var(--top-button-size) + var(--top-button-gap));
+      height: var(--top-button-size);
+      display: flex;
+      align-items: center;
+      gap: 2cqw;
+      padding-inline: 3cqw;
+      background: #ffffff;
+      border-radius: 999px;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+      color: #34343a;
+    }
+
+    .search-panel[hidden] { display: none; }
+
+    .search-panel svg {
+      width: 5cqw;
+      flex: none;
+    }
+
+    .search-panel input {
+      flex: 1;
+      min-width: 0;
+      border: 0;
+      outline: none;
+      background: transparent;
+      color: inherit;
+      font: 400 clamp(10px, 3.8cqw, 16px)/1.2 Arial, sans-serif;
+    }
+
+    .search-panel:focus-within {
+      outline: 1px solid #c7c7cc;
     }
 
     /* Expandable home-feed categories, separate from bottom navigation. */
@@ -148,8 +201,8 @@
       top: calc(var(--safe-top) + 4px);
       left: calc(var(--safe-side) + 1%);
       width: max-content;
-      max-width: calc(100% - 2 * (var(--safe-side) + 1%) - 11.43cqw - 2cqw);
-      height: 11.43cqw;
+      max-width: calc(100% - 2 * (var(--safe-side) + 1%) - 2 * (var(--top-button-size) + var(--top-button-gap)));
+      height: var(--top-button-size);
       display: flex;
       align-items: stretch;
       padding: 3px;
@@ -227,7 +280,7 @@
       z-index: 2;
       top: calc(var(--safe-top) + 4px);
       right: calc(var(--safe-side) + 1%);
-      width: 11.43%;
+      width: var(--top-button-size);
       aspect-ratio: 1;
       background: #ffffff;
       box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
@@ -349,6 +402,14 @@
     <button class="tab-button notifications-button" type="button" data-tab="notifications" aria-label="Уведомления" aria-controls="section-panel">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg>
     </button>
+    <button class="tab-button search-button" type="button" aria-label="Поиск" aria-expanded="false" aria-controls="search-panel">
+      <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.2 15.2 5 5"/></svg>
+      <svg class="cancel-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+    </button>
+    <div class="search-panel" id="search-panel" role="search" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.2 15.2 5 5"/></svg>
+      <input type="text" inputmode="search" enterkeyhint="search" aria-label="Поисковый запрос" placeholder="Поиск" autocomplete="off">
+    </div>
     <div class="bottom-navigation">
       <nav class="tab-bar" aria-label="Основная навигация">
         <button class="tab-button" type="button" data-tab="home" aria-controls="home-feed" aria-current="page">
@@ -368,9 +429,6 @@
           <span>Профиль</span>
         </button>
       </nav>
-      <button class="tab-button search-button" type="button" data-tab="search" aria-label="Поиск" aria-controls="section-panel">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.2 15.2 5 5"/></svg>
-      </button>
     </div>
     <div class="system-home-indicator" aria-hidden="true"></div>
     <div class="touch-shield touch-shield--top" aria-hidden="true"></div>
@@ -391,6 +449,10 @@
     const trigger = picker.querySelector('.category-trigger');
     const options = picker.querySelector('.category-options');
     const categoryButtons = Array.from(options.querySelectorAll('.category-option'));
+    const screen = document.querySelector('.screen');
+    const searchButton = document.querySelector('.search-button');
+    const searchPanel = document.querySelector('.search-panel');
+    const searchInput = searchPanel.querySelector('input');
     const HOLD_MS = 500;
     const HOLD_TOLERANCE = 10;
     const SWIPE_DISTANCE = 35;
@@ -445,6 +507,27 @@
       highlightCategory(-1);
       if (trigger.hasPointerCapture(id)) trigger.releasePointerCapture(id);
     }
+
+    function setSearching(active, restoreFocus = false) {
+      cancelGesture();
+      setExpanded(false);
+      screen.classList.toggle('is-searching', active);
+      searchPanel.hidden = !active;
+      searchButton.setAttribute('aria-expanded', String(active));
+      searchButton.setAttribute('aria-label', active ? 'Отменить поиск' : 'Поиск');
+
+      if (active) {
+        searchInput.focus({ preventScroll: true });
+      } else {
+        searchInput.value = '';
+        if (restoreFocus) searchButton.focus({ preventScroll: true });
+      }
+    }
+
+    searchButton.addEventListener('click', () => {
+      const active = screen.classList.contains('is-searching');
+      setSearching(!active, active);
+    });
 
     trigger.addEventListener('pointerdown', (event) => {
       if (!event.isPrimary || event.button !== 0 || gesture) return;
@@ -528,6 +611,11 @@
       }
     });
     document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && screen.classList.contains('is-searching')) {
+        event.preventDefault();
+        setSearching(false, true);
+        return;
+      }
       if (event.key === 'Escape' && !options.hidden) {
         cancelGesture();
         setExpanded(false);
@@ -538,6 +626,7 @@
     tabButtons.forEach((button) => {
       button.addEventListener('click', () => {
         const isHome = button.dataset.tab === 'home';
+        if (screen.classList.contains('is-searching')) setSearching(false);
 
         tabButtons.forEach((tab) => tab.removeAttribute('aria-current'));
         button.setAttribute('aria-current', 'page');
