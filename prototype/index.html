@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.32</title>
+  <title>Liquid Snake — Prototype 0.0.33</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -24,6 +24,7 @@
       --top-button-size: 11.43cqw;
       --top-button-gap: 2cqw;
       --toolbar-duration: 280ms;
+      --search-sheet-offset: calc(14.04761905cqw + 4px + var(--top-button-size) + 20px);
       --safe-side: 3.80952381%;   /* 16 / 420 */
 
       position: relative;
@@ -362,8 +363,8 @@
     /* Search sheet slides above the bottom bar and below the stationary toolbar. */
     .search-layer {
       position: absolute;
-      /* Leave 20px between the bottom of the fixed toolbar and the sheet. */
-      inset: calc(var(--safe-top) + 4px + var(--top-button-size) + 20px) 0 0;
+      /* The sheet always has full-screen dimensions. Move it without resizing. */
+      inset: 0;
       z-index: 4;
       background: #ffffff;
       border-radius: 7cqw 7cqw 0 0;
@@ -373,29 +374,27 @@
       visibility: hidden;
       pointer-events: none;
       transition: transform var(--toolbar-duration) ease-in-out,
-                  top var(--toolbar-duration) ease-in-out,
                   border-radius var(--toolbar-duration) ease-in-out,
                   visibility 0s linear var(--toolbar-duration);
     }
 
     .screen.is-searching .search-layer {
-      transform: translateY(0);
+      transform: translateY(var(--search-sheet-offset));
       visibility: visible;
       pointer-events: auto;
       transition: transform var(--toolbar-duration) ease-in-out,
-                  top var(--toolbar-duration) ease-in-out,
                   border-radius var(--toolbar-duration) ease-in-out, visibility 0s;
     }
 
     /* On submission the same sheet expands to cover the previous page. */
-    .screen.has-search-results .search-layer {
-      top: 0;
+    .screen.is-searching.has-search-results .search-layer {
+      transform: translateY(0);
       border-radius: 0;
     }
 
     .search-suggestions {
       position: absolute;
-      inset: 0;
+      inset: 0 0 var(--search-sheet-offset);
       display: flex;
       flex-direction: column;
       overflow-y: auto;
@@ -432,12 +431,24 @@
     }
     .search-suggestion span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 
-    .search-suggestions[hidden],
-    .search-results[hidden] { display: none; }
+    .search-suggestions {
+      opacity: 1;
+      visibility: visible;
+      transition: opacity 90ms ease-out, visibility 0s;
+    }
+
+    .screen.has-search-results .search-suggestions {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transition: opacity 90ms ease-out, visibility 0s linear 90ms;
+    }
 
     .screen.has-search-results .search-results {
-      /* The content begins below the fixed search controls. */
-      padding-top: calc(14.04761905cqw + 4px + var(--top-button-size) + 12px);
+      opacity: 1;
+      visibility: visible;
+      pointer-events: auto;
+      transition: opacity 130ms ease-out 150ms, visibility 0s;
     }
 
     /* Static sample search results for evaluating the sheet layout. */
@@ -451,7 +462,11 @@
       overflow-x: hidden;
       overscroll-behavior: contain;
       scrollbar-width: none;
-      padding: 16px calc(var(--safe-side) + 1%) calc(12px + 4.76190476cqw);
+      padding: calc(14.04761905cqw + 4px + var(--top-button-size) + 12px)
+               calc(var(--safe-side) + 1%) calc(12px + 4.76190476cqw);
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
     }
 
     .search-results::-webkit-scrollbar { display: none; }
@@ -586,6 +601,10 @@
       .screen.is-notifying .notifications-layer,
       .search-layer,
       .screen.is-searching .search-layer,
+      .screen.is-searching.has-search-results .search-layer,
+      .search-suggestions,
+      .screen.has-search-results .search-suggestions,
+      .screen.has-search-results .search-results,
       .search-button,
       .search-button svg,
       .category-option { transition: none; }
@@ -861,7 +880,7 @@
     </button>
     <div class="search-layer" id="search-layer" aria-hidden="true" inert>
       <div class="search-suggestions" role="group" aria-label="Поисковые подсказки"></div>
-      <div class="search-results" role="region" aria-label="Примеры результатов поиска" tabindex="0" hidden>
+      <div class="search-results" role="region" aria-label="Примеры результатов поиска" tabindex="0" inert>
         <article class="search-result">
           <div class="result-thumbnail" aria-hidden="true">
             <span>Ролик 1</span>
@@ -1113,8 +1132,8 @@
     function showSuggestions() {
       resultsShown = false;
       screen.classList.remove('has-search-results');
-      searchSuggestions.hidden = false;
-      searchResults.hidden = true;
+      searchSuggestions.inert = false;
+      searchResults.inert = true;
       renderSuggestions();
     }
 
@@ -1129,8 +1148,8 @@
         heading.textContent = query + ' — ' + titles[index];
       });
       resultsShown = true;
-      searchSuggestions.hidden = true;
-      searchResults.hidden = false;
+      searchSuggestions.inert = true;
+      searchResults.inert = false;
       screen.classList.add('has-search-results');
       searchResults.scrollTop = 0;
     }
