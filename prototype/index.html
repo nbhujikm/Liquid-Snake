@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.26</title>
+  <title>Liquid Snake — Prototype 0.0.27</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -227,6 +227,85 @@
       visibility: visible;
       pointer-events: auto;
       transition: transform 280ms ease-in-out, visibility 0s;
+    }
+
+    /* Scrollable notification content stays inside the sliding page. */
+    .notifications-list {
+      position: absolute;
+      inset: calc(var(--safe-top) + 4px + var(--top-button-size) + 12px)
+             calc(var(--safe-side) + 1%) var(--safe-bottom);
+      overflow-y: auto;
+      overflow-x: hidden;
+      overscroll-behavior: contain;
+      scrollbar-width: none;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding-bottom: 8px;
+    }
+
+    .notifications-list::-webkit-scrollbar { display: none; }
+
+    .notification-card {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: flex-start;
+      gap: 3cqw;
+      min-height: 25cqw;
+      padding: 3cqw;
+      background: #f1f1f3;
+      border-radius: 16px;
+      color: #34343a;
+      font: 400 clamp(10px, 3.4cqw, 14px)/1.4 Arial, sans-serif;
+    }
+
+    .notification-avatar {
+      flex: 0 0 10cqw;
+      aspect-ratio: 1;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      background: #dedee3;
+      font-weight: 600;
+      font-size: clamp(10px, 3.3cqw, 14px);
+    }
+
+    .notification-copy { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+    .notification-copy h2 {
+      margin: 0 0 3px;
+      font-size: inherit;
+      font-weight: 600;
+    }
+    .notification-copy p { margin: 0 0 6px; }
+    .notification-copy time {
+      color: #727279;
+      font-size: clamp(9px, 2.8cqw, 12px);
+    }
+
+    .search-button .sort-icon {
+      opacity: 0;
+      transform: translate(-50%, -50%) scale(.7);
+    }
+
+    .screen.is-notifying:not(.is-searching) .search-button .search-icon {
+      opacity: 0;
+      transform: translate(-50%, -50%) scale(.7);
+    }
+
+    .screen.is-notifying:not(.is-searching) .search-button .sort-icon {
+      opacity: 1;
+      transform: translate(-50%, -50%);
+    }
+
+    .sort-icon .sort-arrow {
+      transform-origin: 18px 12px;
+      transition: transform 180ms ease;
+    }
+
+    .screen.sort-oldest .sort-icon .sort-arrow { transform: rotate(180deg); }
+
+    @media (prefers-reduced-motion: reduce) {
+      .sort-icon .sort-arrow { transition: none; }
     }
 
     /* The top toolbar is stationary above the sliding page. */
@@ -630,13 +709,81 @@
     <button class="tab-button search-button" type="button" aria-label="Поиск" aria-expanded="false" aria-controls="search-layer search-panel">
       <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.2 15.2 5 5"/></svg>
       <svg class="cancel-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      <svg class="sort-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h10M3 12h7M3 18h4"/><path class="sort-arrow" d="M18 5v14m-4-4 4 4 4-4"/></svg>
     </button>
     <div class="search-layer" id="search-layer" aria-hidden="true" hidden></div>
     <div class="search-panel" id="search-panel" role="search" hidden>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.2 15.2 5 5"/></svg>
       <input type="text" inputmode="search" enterkeyhint="search" aria-label="Поисковый запрос" placeholder="Поиск" autocomplete="off">
     </div>
-    <section class="notifications-layer" id="notifications-layer" aria-labelledby="notifications-heading" inert aria-hidden="true"></section>
+    <section class="notifications-layer" id="notifications-layer" aria-labelledby="notifications-heading" inert aria-hidden="true">
+      <div class="notifications-list" id="notifications-list" role="region" aria-label="Список уведомлений" tabindex="0">
+        <article class="notification-card" data-order="8">
+          <div class="notification-avatar" aria-hidden="true">LS</div>
+          <div class="notification-copy">
+            <h2>Liquid Studio</h2>
+            <p>Опубликовано новое видео: Знакомство с новым проектом</p>
+            <time>5 минут назад</time>
+          </div>
+        </article>
+        <article class="notification-card" data-order="7">
+          <div class="notification-avatar" aria-hidden="true">T</div>
+          <div class="notification-copy">
+            <h2>Tech Review</h2>
+            <p>Новое видео: Что изменилось в iOS</p>
+            <time>25 минут назад</time>
+          </div>
+        </article>
+        <article class="notification-card" data-order="6">
+          <div class="notification-avatar" aria-hidden="true">G</div>
+          <div class="notification-copy">
+            <h2>Game Space</h2>
+            <p>Началась прямая трансляция</p>
+            <time>1 час назад</time>
+          </div>
+        </article>
+        <article class="notification-card" data-order="5">
+          <div class="notification-avatar" aria-hidden="true">M</div>
+          <div class="notification-copy">
+            <h2>Music Lab</h2>
+            <p>Опубликован новый музыкальный выпуск</p>
+            <time>2 часа назад</time>
+          </div>
+        </article>
+        <article class="notification-card" data-order="4">
+          <div class="notification-avatar" aria-hidden="true">D</div>
+          <div class="notification-copy">
+            <h2>Design Notes</h2>
+            <p>Новое видео: Дизайн мобильных приложений</p>
+            <time>4 часа назад</time>
+          </div>
+        </article>
+        <article class="notification-card" data-order="3">
+          <div class="notification-avatar" aria-hidden="true">LS</div>
+          <div class="notification-copy">
+            <h2>Liquid Studio</h2>
+            <p>Ответ на ваш комментарий</p>
+            <time>6 часов назад</time>
+          </div>
+        </article>
+        <article class="notification-card" data-order="2">
+          <div class="notification-avatar" aria-hidden="true">T</div>
+          <div class="notification-copy">
+            <h2>Tech Review</h2>
+            <p>Новый выпуск уже доступен</p>
+            <time>Вчера</time>
+          </div>
+        </article>
+        <article class="notification-card" data-order="1">
+          <div class="notification-avatar" aria-hidden="true">G</div>
+          <div class="notification-copy">
+            <h2>Game Space</h2>
+            <p>Опубликовано новое видео</p>
+            <time>2 дня назад</time>
+          </div>
+        </article>
+      </div>
+    </section>
     <button class="tab-button notifications-back" type="button" aria-label="Назад" hidden>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 5-7 7 7 7M5 12h14"/></svg>
     </button>
@@ -689,6 +836,8 @@
     const searchLayer = document.querySelector('.search-layer');
     const notificationButton = document.querySelector('.notifications-button');
     const notificationsLayer = document.querySelector('.notifications-layer');
+    const notificationsList = notificationsLayer.querySelector('.notifications-list');
+    let newestFirst = true;
     const notificationsBack = document.querySelector('.notifications-back');
     const notificationsHeading = document.querySelector('.notifications-heading');
     const bottomNavigation = document.querySelector('.bottom-navigation');
@@ -989,7 +1138,7 @@
       notificationButton.inert = covered;
       notificationButton.setAttribute('aria-expanded', String(notificationsOpen));
       searchButton.setAttribute('aria-expanded', String(searching));
-      searchButton.setAttribute('aria-label', searching ? 'Отменить поиск' : 'Поиск');
+      syncSortButton();
     }
 
     function setSearching(active) {
@@ -1035,7 +1184,38 @@
       }
     }
 
-    searchButton.addEventListener('click', () => setSearching(!searching));
+    function syncSortButton() {
+      const sorting = notificationsOpen && !searching;
+      screen.classList.toggle('sort-oldest', !newestFirst);
+      searchButton.setAttribute('aria-label', sorting
+        ? (newestFirst ? 'Сортировка: сначала новые. Показать старые первыми' : 'Сортировка: сначала старые. Показать новые первыми')
+        : (searching ? 'Отменить поиск' : 'Поиск'));
+      searchButton.setAttribute('aria-controls', sorting ? 'notifications-list' : 'search-layer search-panel');
+      if (sorting) {
+        searchButton.removeAttribute('aria-expanded');
+        searchButton.title = newestFirst ? 'Сначала новые' : 'Сначала старые';
+      } else {
+        searchButton.setAttribute('aria-expanded', String(searching));
+        searchButton.removeAttribute('title');
+      }
+    }
+
+    function toggleNotificationSort() {
+      if (!notificationsOpen || searching || closingNotifications) return;
+      newestFirst = !newestFirst;
+      const cards = Array.from(notificationsList.children);
+      cards.sort((a, b) => newestFirst
+        ? Number(b.dataset.order) - Number(a.dataset.order)
+        : Number(a.dataset.order) - Number(b.dataset.order));
+      notificationsList.append(...cards);
+      notificationsList.scrollTop = 0;
+      syncSortButton();
+    }
+
+    searchButton.addEventListener('click', () => {
+      if (notificationsOpen && !searching) toggleNotificationSort();
+      else setSearching(!searching);
+    });
     notificationButton.addEventListener('click', () => setNotifications(true));
     notificationsBack.addEventListener('click', () => setNotifications(false));
 
