@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.10</title>
+  <title>Liquid Snake — Prototype 0.0.11</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -88,7 +88,7 @@
       flex: 1;
       min-width: 0;
       display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-template-columns: repeat(4, minmax(0, 1fr));
       pointer-events: auto;
       gap: 2px;
       padding: 4px;
@@ -247,6 +247,10 @@
         <button class="tab-button" type="button" data-tab="shorts" aria-controls="section-panel">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="4"/><path d="m10 8 5 4-5 4z"/></svg>
           <span>Shorts</span>
+        </button>
+        <button class="tab-button" type="button" data-tab="subscriptions" aria-controls="section-panel">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12M4 6h16"/><rect x="2.5" y="9" width="19" height="12" rx="3"/><path d="m10 12 5 3-5 3z"/></svg>
+          <span>Подписки</span>
         </button>
         <button class="tab-button" type="button" data-tab="profile" aria-controls="section-panel">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 21v-2a7.5 7.5 0 0 1 15 0v2"/></svg>
