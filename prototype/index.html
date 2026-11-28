@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.23</title>
+  <title>Liquid Snake — Prototype 0.0.24</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -127,6 +127,30 @@
     .tab-button[aria-current="page"] {
       background: #eeeeef;
       color: #17171a;
+    }
+
+    /* The bottom bar supports a continuous hold-and-drag selection. */
+    .tab-bar {
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    .tab-bar .tab-button {
+      transition: background-color 100ms ease, color 100ms ease;
+    }
+
+    .tab-bar.is-selecting .tab-button[aria-current="page"] {
+      background: transparent;
+    }
+
+    .tab-bar.is-selecting .tab-button.is-target {
+      background: #d9d9de;
+      color: #17171a;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .tab-bar .tab-button { transition: none; }
     }
 
     .search-button {
@@ -837,6 +861,7 @@
 
     function syncPages() {
       const covered = notificationsOpen || searching || closingNotifications;
+      if (covered) cancelTabGesture();
       screen.classList.toggle('has-overlay', covered);
       screen.classList.toggle('is-searching', searching);
       screen.classList.toggle('is-notifying', notificationsOpen);
@@ -999,22 +1024,116 @@
       }
     });
 
-    tabButtons.forEach((button) => {
-      button.addEventListener('click', () => {
-        if (notificationsOpen || searching || closingNotifications) return;
-        const isHome = button.dataset.tab === 'home';
+    function activateTab(button) {
+      if (!button || notificationsOpen || searching || closingNotifications) return;
+      const isHome = button.dataset.tab === 'home';
 
-        tabButtons.forEach((tab) => tab.removeAttribute('aria-current'));
-        button.setAttribute('aria-current', 'page');
+      tabButtons.forEach((tab) => tab.removeAttribute('aria-current'));
+      button.setAttribute('aria-current', 'page');
 
-        cancelGesture();
-        setExpanded(false);
-        picker.hidden = !isHome;
-        feed.hidden = !isHome;
-        sectionPanel.hidden = isHome;
-        if (!isHome) {
-          sectionTitle.textContent = button.getAttribute('aria-label') || button.textContent.trim();
-        }
+      cancelGesture();
+      setExpanded(false);
+      picker.hidden = !isHome;
+      feed.hidden = !isHome;
+      sectionPanel.hidden = isHome;
+      if (!isHome) {
+        sectionTitle.textContent = button.getAttribute('aria-label') || button.textContent.trim();
+      }
+    }
+
+    const tabBar = bottomNavigation.querySelector('.tab-bar');
+    let tabGesture = null;
+
+    function tabAt(x, y) {
+      const hit = document.elementFromPoint(x, y);
+      if (!hit || !tabBar.contains(hit)) return null;
+      const button = hit.closest('.tab-button[data-tab]');
+      if (button) return button;
+      // Make the narrow gaps between buttons part of the selection area.
+      return Array.from(tabButtons).reduce((nearest, tab) => {
+        const rect = tab.getBoundingClientRect();
+        const distance = Math.abs(x - (rect.left + rect.width / 2));
+        return !nearest || distance < nearest.distance ? { tab, distance } : nearest;
+      }, null)?.tab || null;
+    }
+
+    function highlightTab(target) {
+      tabBar.classList.toggle('is-selecting', !!target);
+      tabButtons.forEach(button => button.classList.toggle('is-target', button === target));
+    }
+
+    function cancelTabGesture() {
+      if (!tabGesture) return;
+      const id = tabGesture.id;
+      clearTimeout(tabGesture.timer);
+      tabGesture = null;
+      highlightTab(null);
+      if (tabBar.hasPointerCapture(id)) tabBar.releasePointerCapture(id);
+    }
+
+    tabBar.addEventListener('pointerdown', (event) => {
+      if (!event.isPrimary || event.button !== 0 || tabGesture ||
+          notificationsOpen || searching || closingNotifications) return;
+      const target = tabAt(event.clientX, event.clientY);
+      if (!target) return;
+      const state = {
+        id: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+        currentX: event.clientX,
+        currentY: event.clientY,
+        initial: target,
+        holding: false,
+        moved: false,
+        timer: null
+      };
+      tabGesture = state;
+      tabBar.setPointerCapture(event.pointerId);
+      state.timer = setTimeout(() => {
+        if (tabGesture !== state || state.moved) return;
+        state.holding = true;
+        highlightTab(tabAt(state.currentX, state.currentY));
+      }, HOLD_MS);
+    });
+
+    tabBar.addEventListener('pointermove', (event) => {
+      if (!tabGesture || tabGesture.id !== event.pointerId) return;
+      const state = tabGesture;
+      state.currentX = event.clientX;
+      state.currentY = event.clientY;
+      if (state.holding) {
+        highlightTab(tabAt(state.currentX, state.currentY));
+      } else if (Math.hypot(event.clientX - state.x, event.clientY - state.y) > HOLD_TOLERANCE) {
+        state.moved = true;
+        clearTimeout(state.timer);
+      }
+    });
+
+    tabBar.addEventListener('pointerup', (event) => {
+      if (!tabGesture || tabGesture.id !== event.pointerId) return;
+      const state = tabGesture;
+      const target = tabAt(event.clientX, event.clientY);
+      const isTap = !state.moved && target === state.initial &&
+        Math.hypot(event.clientX - state.x, event.clientY - state.y) <= HOLD_TOLERANCE;
+      cancelTabGesture();
+      if (target && (state.holding || isTap)) {
+        activateTab(target);
+        target.focus({ preventScroll: true });
+      }
+    });
+
+    tabBar.addEventListener('pointercancel', cancelTabGesture);
+    tabBar.addEventListener('lostpointercapture', cancelTabGesture);
+    tabBar.addEventListener('contextmenu', (event) => event.preventDefault());
+    window.addEventListener('blur', cancelTabGesture);
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') cancelTabGesture();
+    });
+
+    // Pointer clicks are handled by pointerup; retain keyboard and assistive activation.
+    tabButtons.forEach(button => {
+      button.addEventListener('click', (event) => {
+        if (event.detail === 0 && !event.pointerType) activateTab(button);
       });
     });
 
