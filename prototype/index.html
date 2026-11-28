@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.38</title>
+  <title>Liquid Snake — Prototype 0.0.39</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -65,8 +65,8 @@
     /* Plain list rows on a shared surface, with inset iOS-style separators. */
     .video-card {
       flex: 0 0 calc((100% - var(--safe-top)) / 3);
-      margin: 0 calc(var(--safe-side) + 1%);
-      padding-block: 2cqw 0;
+      margin: 0;
+      padding: 0;
       min-width: 0;
       min-height: 0;
       overflow: hidden;
@@ -81,7 +81,7 @@
     /* Local thumbnail placeholders: no external assets or video requests. */
     .home-thumbnail {
       position: relative;
-      border-radius: 10px;
+      border-radius: 0;
       flex: 1 1 auto;
       min-height: 0;
       overflow: hidden;
@@ -141,7 +141,7 @@
       display: flex;
       align-items: flex-start;
       gap: 2.5cqw;
-      padding: 2cqw 0 2.5cqw;
+      padding: 2cqw calc(var(--safe-side) + 1%) 2.5cqw;
       min-width: 0;
     }
 
