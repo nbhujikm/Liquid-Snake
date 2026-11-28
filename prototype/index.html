@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.21</title>
+  <title>Liquid Snake — Prototype 0.0.22</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -23,6 +23,7 @@
       --tab-bar-gap: 4px;       /* Gap above the bottom safe area. */
       --top-button-size: 11.43cqw;
       --top-button-gap: 2cqw;
+      --toolbar-duration: 280ms;
       --safe-side: 3.80952381%;   /* 16 / 420 */
 
       position: relative;
@@ -140,6 +141,22 @@
     }
 
     .search-button svg { height: 50%; }
+    .search-button {
+      transition: background-color var(--toolbar-duration) ease-in-out,
+                  box-shadow var(--toolbar-duration) ease-in-out;
+    }
+
+    /* Keep text and icons clipped inside their changing capsule. */
+    .notifications-back,
+    .notifications-heading,
+    .notifications-button,
+    .search-panel {
+      overflow: hidden;
+    }
+
+    .category-option {
+      transition: background-color 100ms ease, color 100ms ease;
+    }
     /* Notifications is a pushed page, search is a separate overlay. */
     .notifications-layer {
       position: absolute;
@@ -262,7 +279,9 @@
 
     @media (prefers-reduced-motion: reduce) {
       .notifications-layer,
-      .screen.is-notifying .notifications-layer { transition: none; }
+      .screen.is-notifying .notifications-layer,
+      .search-button,
+      .category-option { transition: none; }
     }
 
     .search-panel svg {
@@ -566,6 +585,86 @@
     let searching = false;
     let closingNotifications = false;
     let closeTimer = null;
+    const TOOLBAR_MS = 280;
+    const toolbarAnimations = new Map();
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+    // Capture the current visible geometry before changing page state.
+    // Animate real capsules (not the page), keeping hit testing in their actual bounds.
+    function captureCapsule(element) {
+      if (!element || !element.getClientRects().length) return null;
+      const rect = element.getBoundingClientRect();
+      if (!rect.width || !rect.height) return null;
+      const style = getComputedStyle(element);
+      return { left: rect.left, width: rect.width, backgroundColor: style.backgroundColor, boxShadow: style.boxShadow };
+    }
+
+    function stopCapsule(element) {
+      const running = toolbarAnimations.get(element);
+      if (!running) return;
+      running.forEach(animation => animation.cancel());
+      toolbarAnimations.delete(element);
+    }
+
+    function animateCapsule(element, from, duration = TOOLBAR_MS, fadeContent = true) {
+      stopCapsule(element);
+      const to = captureCapsule(element);
+      if (!to || reduceMotion.matches || !element.animate) return;
+      const origin = screen.getBoundingClientRect().left;
+      // Absolute geometry avoids scaling the label or dragging the entire toolbar.
+      const start = from || { ...to, left: to.left + to.width / 2 - to.width * .4, width: to.width * .8 };
+      const keyframe = (state) => ({
+        left: (state.left - origin) + 'px',
+        right: 'auto',
+        width: state.width + 'px',
+        transform: 'none',
+        backgroundColor: state.backgroundColor,
+        boxShadow: state.boxShadow
+      });
+      const timing = { duration, easing: 'cubic-bezier(.4, 0, .2, 1)' };
+      const shell = element.animate([keyframe(start), keyframe(to)], timing);
+      const animations = [shell];
+      if (fadeContent) {
+        Array.from(element.children).forEach(child => {
+          if (!child.getClientRects().length) return;
+          animations.push(child.animate([
+            { opacity: 0, offset: 0 },
+            { opacity: .25, offset: .28 },
+            { opacity: 1, offset: 1 }
+          ], timing));
+        });
+      }
+      toolbarAnimations.set(element, animations);
+      shell.onfinish = () => {
+        if (toolbarAnimations.get(element) === animations) toolbarAnimations.delete(element);
+      };
+    }
+
+    function captureToolbar() {
+      return {
+        category: captureCapsule(picker),
+        bell: captureCapsule(notificationButton),
+        back: captureCapsule(notificationsBack),
+        heading: captureCapsule(notificationsHeading),
+        search: captureCapsule(searchButton),
+        field: captureCapsule(searchPanel)
+      };
+    }
+
+    function animateToolbar(before) {
+      if (searching) {
+        animateCapsule(searchPanel, before.category || before.heading || before.field);
+        animateCapsule(notificationButton, before.bell || before.search);
+      } else if (notificationsOpen) {
+        animateCapsule(notificationsBack, before.category || before.back);
+        animateCapsule(notificationsHeading, before.bell || before.field || before.heading);
+        if (before.field) animateCapsule(searchButton, before.search || before.bell);
+      } else {
+        if (!picker.hidden) animateCapsule(picker, before.back || before.field || before.category);
+        animateCapsule(notificationButton, before.heading || before.bell);
+        if (before.field) animateCapsule(searchButton, before.search || before.bell);
+      }
+    }
 
     // Pointer capture keeps the gesture on the trigger; hit-test actual coordinates.
     function categoryAt(x, y) {
@@ -578,15 +677,19 @@
       categoryButtons.forEach((button, i) => button.classList.toggle('is-target', i === index));
     }
 
-    function setExpanded(expanded) {
+    function setExpanded(expanded, animate = true) {
+      const changed = expanded === options.hidden;
+      const before = changed && animate ? captureCapsule(picker) : null;
       highlightCategory(-1);
       picker.classList.toggle('is-expanded', expanded);
       trigger.setAttribute('aria-expanded', String(expanded));
       trigger.setAttribute('aria-label', expanded ? 'Свернуть разделы' : 'Разделы: ' + categoryButtons[categoryIndex].textContent);
       options.hidden = !expanded;
+      if (before) animateCapsule(picker, before, 180, false);
     }
 
     function selectCategory(index) {
+      const before = captureCapsule(picker);
       const next = Math.max(0, Math.min(categoryButtons.length - 1, index));
       if (next !== categoryIndex) {
         categoryIndex = next;
@@ -597,7 +700,8 @@
         appendVideos(6);
         feed.scrollTop = 0;
       }
-      setExpanded(false);
+      setExpanded(false, false);
+      if (before) animateCapsule(picker, before, 180, false);
     }
 
     categoryButtons.forEach((button, index) => {
@@ -641,10 +745,12 @@
 
     function setSearching(active) {
       if (closingNotifications) return;
+      const before = captureToolbar();
       cancelGesture();
-      setExpanded(false);
+      setExpanded(false, false);
       searching = active;
       syncPages();
+      animateToolbar(before);
       if (active) {
         searchInput.focus({ preventScroll: true });
       } else {
@@ -655,12 +761,14 @@
 
     function setNotifications(open) {
       if (searching || closingNotifications || notificationsOpen === open) return;
+      const before = captureToolbar();
       cancelGesture();
-      setExpanded(false);
+      setExpanded(false, false);
       notificationsOpen = open;
       if (!open) {
         closingNotifications = true;
         syncPages();
+        animateToolbar(before);
         const finish = () => {
           if (!closingNotifications) return;
           clearTimeout(closeTimer);
@@ -672,6 +780,7 @@
         if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) finish();
       } else {
         syncPages();
+        animateToolbar(before);
         notificationsBack.focus({ preventScroll: true });
       }
     }
