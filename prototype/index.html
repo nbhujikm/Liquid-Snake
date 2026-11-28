@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.18</title>
+  <title>Liquid Snake — Prototype 0.0.19</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -140,8 +140,9 @@
     }
 
     .search-button svg { height: 50%; }
-    /* Search is an independent, opaque surface above the current page. */
-    .search-layer {
+    /* Independent opaque surfaces above the current page. */
+    .search-layer,
+    .notifications-layer {
       position: absolute;
       inset: 0;
       z-index: 4;
@@ -149,33 +150,44 @@
       overscroll-behavior: contain;
     }
 
-    .search-layer[hidden] { display: none; }
+    .search-layer[hidden],
+    .notifications-layer[hidden] { display: none; }
 
     .screen.is-searching .search-button,
-    .screen.is-searching .category-picker {
+    .screen.is-notifying .notifications-button,
+    .screen.has-overlay .category-picker {
       display: none;
     }
 
-    .notifications-button .cancel-icon { display: none; }
+    .notifications-button .cancel-icon,
+    .search-button .cancel-icon { display: none; }
 
-    .screen.is-searching .notifications-button {
+    .screen.is-searching .notifications-button,
+    .screen.is-notifying .search-button {
       z-index: 5;
       background: #f1f1f3;
       box-shadow: none;
       color: #34343a;
     }
 
-    .screen.is-searching .notifications-button .bell-icon { display: none; }
-    .screen.is-searching .notifications-button .cancel-icon { display: block; }
+    .screen.is-searching .notifications-button .bell-icon,
+    .screen.is-notifying .search-button .search-icon { display: none; }
+    .screen.is-searching .notifications-button .cancel-icon,
+    .screen.is-notifying .search-button .cancel-icon { display: block; }
 
-    .screen.is-searching .touch-shield { z-index: 6; }
-    .screen.is-searching .system-home-indicator { z-index: 7; }
+    .screen.is-notifying .search-button {
+      right: calc(var(--safe-side) + 1%);
+    }
 
-    .screen.is-searching .touch-shield--top::before {
+    .screen.has-overlay .touch-shield { z-index: 6; }
+    .screen.has-overlay .system-home-indicator { z-index: 7; }
+
+    .screen.has-overlay .touch-shield--top::before {
       background: rgba(255, 255, 255, 0.24);
     }
 
-    .search-panel {
+    .search-panel,
+    .notifications-heading {
       position: absolute;
       z-index: 5;
       top: calc(var(--safe-top) + 4px);
@@ -191,7 +203,13 @@
       color: #34343a;
     }
 
-    .search-panel[hidden] { display: none; }
+    .search-panel[hidden],
+    .notifications-heading[hidden] { display: none; }
+
+    .notifications-heading h1 {
+      margin: 0;
+      font: 600 clamp(10px, 3.8cqw, 16px)/1.2 Arial, sans-serif;
+    }
 
     .search-panel svg {
       width: 5cqw;
@@ -417,17 +435,22 @@
         <button class="tab-button category-option" type="button" aria-pressed="false">Новости</button>
       </div>
     </div>
-    <button class="tab-button notifications-button" type="button" data-tab="notifications" aria-label="Уведомления" aria-controls="section-panel">
+    <button class="tab-button notifications-button" type="button" aria-label="Уведомления" aria-expanded="false" aria-controls="notifications-layer notifications-heading">
       <svg class="bell-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg>
       <svg class="cancel-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
     </button>
     <button class="tab-button search-button" type="button" aria-label="Поиск" aria-expanded="false" aria-controls="search-layer search-panel">
       <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.2 15.2 5 5"/></svg>
+      <svg class="cancel-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
     </button>
     <div class="search-layer" id="search-layer" aria-hidden="true" hidden></div>
     <div class="search-panel" id="search-panel" role="search" hidden>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.2 15.2 5 5"/></svg>
       <input type="text" inputmode="search" enterkeyhint="search" aria-label="Поисковый запрос" placeholder="Поиск" autocomplete="off">
+    </div>
+    <div class="notifications-layer" id="notifications-layer" aria-hidden="true" hidden></div>
+    <div class="notifications-heading" id="notifications-heading" hidden>
+      <h1>Уведомления</h1>
     </div>
     <div class="bottom-navigation">
       <nav class="tab-bar" aria-label="Основная навигация">
@@ -472,6 +495,8 @@
     const searchButton = document.querySelector('.search-button');
     const searchLayer = document.querySelector('.search-layer');
     const notificationButton = document.querySelector('.notifications-button');
+    const notificationsLayer = document.querySelector('.notifications-layer');
+    const notificationsHeading = document.querySelector('.notifications-heading');
     const bottomNavigation = document.querySelector('.bottom-navigation');
     const searchPanel = document.querySelector('.search-panel');
     const searchInput = searchPanel.querySelector('input');
@@ -480,6 +505,7 @@
     const SWIPE_DISTANCE = 35;
     let categoryIndex = 0;
     let gesture = null;
+    let overlayMode = null;
 
     // Pointer capture keeps the gesture on the trigger; hit-test actual coordinates.
     function categoryAt(x, y) {
@@ -530,31 +556,54 @@
       if (trigger.hasPointerCapture(id)) trigger.releasePointerCapture(id);
     }
 
-    function setSearching(active, restoreFocus = false) {
+    function setOverlay(mode, restoreFocus = false) {
+      const previous = overlayMode;
       cancelGesture();
       setExpanded(false);
-      screen.classList.toggle('is-searching', active);
-      searchLayer.hidden = !active;
-      searchPanel.hidden = !active;
-      searchButton.setAttribute('aria-expanded', String(active));
-      notificationButton.setAttribute('aria-label', active ? 'Отменить поиск' : 'Уведомления');
-      notificationButton.setAttribute('aria-controls', active ? 'search-layer search-panel' : 'section-panel');
+      overlayMode = mode;
+      const searching = mode === 'search';
+      const notifying = mode === 'notifications';
+      const active = mode !== null;
 
-      // Keep the underlying page and its scroll position intact, but disable input.
+      screen.classList.toggle('has-overlay', active);
+      screen.classList.toggle('is-searching', searching);
+      screen.classList.toggle('is-notifying', notifying);
+      searchLayer.hidden = !searching;
+      searchPanel.hidden = !searching;
+      notificationsLayer.hidden = !notifying;
+      notificationsHeading.hidden = !notifying;
+
+      searchButton.setAttribute('aria-expanded', String(searching));
+      searchButton.setAttribute('aria-label', notifying ? 'Закрыть уведомления' : 'Поиск');
+      searchButton.setAttribute('aria-controls', notifying ? 'notifications-layer notifications-heading' : 'search-layer search-panel');
+      notificationButton.setAttribute('aria-expanded', String(notifying));
+      notificationButton.setAttribute('aria-label', searching ? 'Отменить поиск' : 'Уведомления');
+      notificationButton.setAttribute('aria-controls', searching ? 'search-layer search-panel' : 'notifications-layer notifications-heading');
+
+      // Preserve the current page, category and scroll position beneath either overlay.
       [feed, sectionPanel, bottomNavigation, picker].forEach((element) => {
         element.inert = active;
       });
 
-      if (active) {
+      if (!searching) searchInput.value = '';
+
+      if (searching) {
         searchInput.focus({ preventScroll: true });
-      } else {
-        searchInput.value = '';
-        if (restoreFocus) searchButton.focus({ preventScroll: true });
+      } else if (notifying) {
+        searchButton.focus({ preventScroll: true });
+      } else if (restoreFocus) {
+        (previous === 'notifications' ? notificationButton : searchButton).focus({ preventScroll: true });
       }
     }
 
     searchButton.addEventListener('click', () => {
-      setSearching(true);
+      if (overlayMode === 'notifications') setOverlay(null, true);
+      else if (overlayMode === null) setOverlay('search');
+    });
+
+    notificationButton.addEventListener('click', () => {
+      if (overlayMode === 'search') setOverlay(null, true);
+      else if (overlayMode === null) setOverlay('notifications');
     });
 
     trigger.addEventListener('pointerdown', (event) => {
@@ -639,9 +688,9 @@
       }
     });
     document.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && screen.classList.contains('is-searching')) {
+      if (event.key === 'Escape' && overlayMode !== null) {
         event.preventDefault();
-        setSearching(false, true);
+        setOverlay(null, true);
         return;
       }
       if (event.key === 'Escape' && !options.hidden) {
@@ -653,10 +702,7 @@
 
     tabButtons.forEach((button) => {
       button.addEventListener('click', () => {
-        if (screen.classList.contains('is-searching')) {
-          if (button === notificationButton) setSearching(false, true);
-          return;
-        }
+        if (overlayMode !== null) return;
         const isHome = button.dataset.tab === 'home';
 
         tabButtons.forEach((tab) => tab.removeAttribute('aria-current'));
