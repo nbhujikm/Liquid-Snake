@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.39</title>
+  <title>Liquid Snake — Prototype 0.0.40</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -1026,6 +1026,94 @@
       -webkit-mask-image: linear-gradient(to top, #000 0%, #000 20%, transparent 100%);
       mask-image: linear-gradient(to top, #000 0%, #000 20%, transparent 100%);
     }
+    /* Playback is a modal surface above both navigation bars and search. */
+    .video-modal {
+      position: absolute;
+      inset: 0;
+      z-index: 12;
+      display: flex;
+      flex-direction: column;
+      background: #ffffff;
+      color: #1c1c1e;
+      overflow: hidden;
+      border-radius: 0;
+      transform: translateY(100%);
+      visibility: hidden;
+      pointer-events: none;
+      transition: transform var(--toolbar-duration) ease-in-out,
+                  visibility 0s linear var(--toolbar-duration);
+      font: 400 clamp(11px, 3.5cqw, 15px)/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+    }
+
+    .screen.is-video-open .video-modal {
+      transform: translateY(0);
+      visibility: visible;
+      pointer-events: auto;
+      transition: transform var(--toolbar-duration) ease-in-out, visibility 0s;
+    }
+
+    .screen.is-video-open.is-video-dragging .video-modal {
+      transform: translateY(var(--video-drag-y, 0px));
+      transition: none;
+    }
+
+    .screen.is-video-open .system-home-indicator,
+    .screen.is-video-closing .system-home-indicator { z-index: 13; }
+
+    .video-player {
+      position: relative;
+      flex: 0 0 auto;
+      padding-top: 14.04761905cqw;
+      background: #151518;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+      cursor: grab;
+    }
+
+    .screen.is-video-dragging .video-player { cursor: grabbing; }
+
+    .video-player-preview {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      display: grid;
+      place-items: center;
+      background: linear-gradient(135deg, var(--preview-bg, #dceeff), var(--preview-end, #a9cee9));
+      color: var(--preview-ink, #254f75);
+      overflow: hidden;
+    }
+
+    .video-player-preview svg { width: 13cqw; height: 13cqw; }
+    .video-player-duration {
+      position: absolute;
+      bottom: 8px;
+      right: 8px;
+      background: rgba(0,0,0,.75);
+      color: white;
+      border-radius: 5px;
+      padding: 3px 6px;
+      font-size: clamp(9px, 2.8cqw, 12px);
+    }
+
+    .video-modal-content {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      padding: 3cqw calc(var(--safe-side) + 1%) calc(12px + 4.76190476cqw);
+    }
+    .video-modal-title { margin: 0 0 6px; font-size: clamp(14px, 4.5cqw, 19px); line-height: 1.25; }
+    .video-modal-meta { margin: 0 0 12px; color: #727279; }
+    .video-modal-channel { display: flex; align-items: center; gap: 2.5cqw; padding: 12px 0; border-block: 1px solid rgba(60,60,67,.18); }
+    .video-modal-avatar { flex: 0 0 9cqw; aspect-ratio: 1; border-radius: 50%; display: grid; place-items: center; background: #f1f1f3; font-weight: 600; }
+    .video-card[role="button"], .search-result[role="button"] { cursor: pointer; }
+    .video-player:focus-visible, .video-card:focus-visible, .search-result:focus-visible { outline: 2px solid #85858a; outline-offset: -2px; }
+
+    @media (prefers-reduced-motion: reduce) {
+      .video-modal, .screen.is-video-open .video-modal { transition: none; }
+    }
+
   </style>
 </head>
 <body>
@@ -1259,6 +1347,22 @@
         </button>
       </nav>
     </div>
+    <section class="video-modal" id="video-modal" role="dialog" aria-modal="true" aria-labelledby="video-modal-title" aria-hidden="true" inert>
+      <div class="video-player" role="button" tabindex="0" aria-label="Область плеера. Проведите вниз или нажмите Escape для возврата">
+        <div class="video-player-preview">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m10 7 7 5-7 5z"/></svg>
+          <span class="video-player-duration"></span>
+        </div>
+      </div>
+      <div class="video-modal-content">
+        <h1 class="video-modal-title" id="video-modal-title"></h1>
+        <p class="video-modal-meta"></p>
+        <div class="video-modal-channel">
+          <div class="video-modal-avatar" aria-hidden="true"></div>
+          <strong class="video-modal-channel-name"></strong>
+        </div>
+      </div>
+    </section>
     <div class="system-home-indicator" aria-hidden="true"></div>
     <div class="touch-shield touch-shield--top" aria-hidden="true"></div>
     <div class="touch-shield touch-shield--left" aria-hidden="true"></div>
@@ -1859,6 +1963,11 @@
       }
     });
     document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && (videoOpen || videoClosing)) {
+        event.preventDefault();
+        if (videoOpen) closeVideo();
+        return;
+      }
       if (event.key === 'Escape' && (searching || notificationsOpen)) {
         event.preventDefault();
         if (searching && !searchFilterPanel.hidden) {
@@ -2088,6 +2197,152 @@
       shield.addEventListener('wheel', (event) => event.preventDefault(), { passive: false });
     });
 
+    // The playback modal preserves the existing page and its scroll position.
+    const videoModal = document.querySelector('.video-modal');
+    const videoPlayer = videoModal.querySelector('.video-player');
+    const videoPreview = videoModal.querySelector('.video-player-preview');
+    let videoOpen = false;
+    let videoClosing = false;
+    let videoOrigin = null;
+    let videoUnderlying = [];
+    let videoDrag = null;
+
+    function openVideo(video, origin) {
+      if (videoOpen || videoClosing || closingNotifications) return;
+      cancelGesture();
+      cancelTabGesture();
+      setExpanded(false, false);
+      if (searching) {
+        searchFilterPanel.hidden = true;
+        syncSortButton();
+      }
+      videoOrigin = origin;
+      videoModal.querySelector('.video-modal-title').textContent = video.title;
+      videoModal.querySelector('.video-modal-meta').textContent = video.meta;
+      videoModal.querySelector('.video-modal-channel-name').textContent = video.channel;
+      videoModal.querySelector('.video-modal-avatar').textContent = video.initials;
+      videoModal.querySelector('.video-player-duration').textContent = video.duration;
+      const colors = video.colors || homePalettes[0];
+      videoPreview.style.setProperty('--preview-bg', colors[0]);
+      videoPreview.style.setProperty('--preview-end', colors[1]);
+      videoPreview.style.setProperty('--preview-ink', colors[2]);
+      videoUnderlying = Array.from(screen.children)
+        .filter(element => element !== videoModal && !element.matches('.system-home-indicator'))
+        .map(element => [element, element.inert]);
+      videoUnderlying.forEach(([element]) => { element.inert = true; });
+      videoOpen = true;
+      videoModal.inert = false;
+      videoModal.setAttribute('aria-hidden', 'false');
+      screen.classList.add('is-video-open');
+      videoPlayer.focus({ preventScroll: true });
+    }
+
+    function clearVideoDrag() {
+      if (!videoDrag) return;
+      const id = videoDrag.id;
+      videoDrag = null;
+      screen.classList.remove('is-video-dragging');
+      screen.style.removeProperty('--video-drag-y');
+      if (videoPlayer.hasPointerCapture(id)) videoPlayer.releasePointerCapture(id);
+    }
+
+    function closeVideo() {
+      if (!videoOpen || videoClosing) return;
+      videoClosing = true;
+      videoOpen = false;
+      // Resume the CSS transition from the current drag position, not from the top.
+      const from = getComputedStyle(videoModal).transform;
+      videoModal.style.transform = from;
+      clearVideoDrag();
+      screen.classList.add('is-video-closing');
+      screen.classList.remove('is-video-open');
+      videoModal.inert = true;
+      videoModal.setAttribute('aria-hidden', 'true');
+      void videoModal.offsetWidth;
+      videoModal.style.transform = '';
+      const finish = () => {
+        if (!videoClosing) return;
+        clearTimeout(timer);
+        videoModal.removeEventListener('transitionend', onEnd);
+        videoClosing = false;
+        screen.classList.remove('is-video-closing');
+        videoUnderlying.forEach(([element, previous]) => { element.inert = previous; });
+        videoUnderlying = [];
+        if (videoOrigin?.isConnected) videoOrigin.focus({ preventScroll: true });
+        videoOrigin = null;
+      };
+      const onEnd = event => {
+        if (event.target === videoModal && event.propertyName === 'transform') finish();
+      };
+      const timer = setTimeout(finish, TOOLBAR_MS + 60);
+      videoModal.addEventListener('transitionend', onEnd);
+      if (reduceMotion.matches) finish();
+    }
+
+    videoPlayer.addEventListener('pointerdown', event => {
+      if (!videoOpen || videoClosing || videoDrag || !event.isPrimary || event.button !== 0) return;
+      if (videoModal.getAnimations().some(animation => animation.playState === 'running')) return;
+      videoDrag = { id: event.pointerId, x: event.clientX, y: event.clientY, distance: 0, dragging: false };
+      videoPlayer.setPointerCapture(event.pointerId);
+    });
+
+    videoPlayer.addEventListener('pointermove', event => {
+      const state = videoDrag;
+      if (!state || state.id !== event.pointerId) return;
+      const dx = event.clientX - state.x;
+      const dy = event.clientY - state.y;
+      if (!state.dragging) {
+        if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy)) { clearVideoDrag(); return; }
+        if (dy < 8 || dy < Math.abs(dx)) return;
+        state.dragging = true;
+        screen.classList.add('is-video-dragging');
+      }
+      state.distance = Math.max(0, Math.min(screen.clientHeight, dy));
+      screen.style.setProperty('--video-drag-y', state.distance + 'px');
+    });
+
+    videoPlayer.addEventListener('pointerup', event => {
+      if (!videoDrag || videoDrag.id !== event.pointerId) return;
+      if (videoDrag.dragging && event.clientY - videoDrag.y >= screen.clientHeight * .2) closeVideo();
+      else clearVideoDrag();
+    });
+    videoPlayer.addEventListener('pointercancel', clearVideoDrag);
+    videoPlayer.addEventListener('lostpointercapture', clearVideoDrag);
+    videoPlayer.addEventListener('contextmenu', event => event.preventDefault());
+    window.addEventListener('blur', clearVideoDrag);
+    videoPlayer.addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        closeVideo();
+      }
+    });
+
+    function bindVideoCard(card, getVideo) {
+      card.setAttribute('role', 'button');
+      card.tabIndex = 0;
+      card.addEventListener('click', () => openVideo(getVideo(), card));
+      card.addEventListener('keydown', event => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          openVideo(getVideo(), card);
+        }
+      });
+    }
+
+    searchResults.querySelectorAll('.search-result').forEach(card => {
+      bindVideoCard(card, () => {
+        const details = card.querySelectorAll('.result-copy p');
+        const channel = details[0].textContent;
+        return {
+          title: card.querySelector('h2').textContent,
+          channel,
+          initials: channel.split(/\s+/).map(word => word[0]).slice(0,2).join(''),
+          meta: details[1].textContent,
+          duration: card.querySelector('.result-duration').textContent
+        };
+      });
+    });
+
     // Fictional video metadata for the four local feed categories.
     const homeVideoSamples = [
       { label: 'iOS', title: 'Обзор iOS: что нового в интерфейсе', channel: 'Tech Review', initials: 'TR', views: '124 тыс.', age: '2 дня назад', duration: '12:48', category: 0, palette: 0 },
@@ -2126,7 +2381,12 @@
         card.querySelector('.home-avatar').textContent = video.initials;
         card.querySelector('h2').textContent = video.title;
         card.querySelector('p').textContent = video.channel + ' · ' + video.views + ' просмотров · ' + video.age;
-        card.querySelector('h2').setAttribute('aria-label', video.title + ', ' + video.duration);
+        card.setAttribute('aria-label', video.title + ', ' + video.duration);
+        bindVideoCard(card, () => ({
+          title: video.title, channel: video.channel, initials: video.initials,
+          meta: video.views + ' просмотров · ' + video.age,
+          duration: video.duration, colors
+        }));
         nextVideoNumber++;
         batch.appendChild(card);
       }
