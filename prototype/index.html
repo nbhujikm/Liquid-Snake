@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.22</title>
+  <title>Liquid Snake — Prototype 0.0.23</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -242,21 +242,62 @@
 
     .search-layer[hidden] { display: none; }
 
-    .screen.is-searching .search-button,
-    .screen.is-searching .category-picker { display: none; }
+    .screen.is-searching .category-picker,
+    .screen.is-searching .notifications-button { display: none; }
 
-    .notifications-button .cancel-icon { display: none; }
-
-    .screen.is-searching .notifications-button {
+    /* Search stays in its original right-hand slot and becomes Cancel. */
+    .screen.is-searching .search-button {
       z-index: 9;
-      right: calc(var(--safe-side) + 1%);
       background: #f1f1f3;
       box-shadow: none;
-      color: #34343a;
     }
 
-    .screen.is-searching .notifications-button .bell-icon { display: none; }
-    .screen.is-searching .notifications-button .cancel-icon { display: block; }
+    .search-button svg {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      height: 50%;
+      width: 50%;
+      transform: translate(-50%, -50%);
+      transition: opacity 180ms ease, transform 220ms ease;
+    }
+
+    .search-button .cancel-icon {
+      opacity: 0;
+      transform: translate(-50%, -50%) rotate(-35deg) scale(.7);
+    }
+
+    .screen.is-searching .search-button .search-icon {
+      opacity: 0;
+      transform: translate(-50%, -50%) rotate(35deg) scale(.7);
+    }
+
+    .screen.is-searching .search-button .cancel-icon {
+      opacity: 1;
+      transform: translate(-50%, -50%);
+    }
+
+    /* Decorative second half of the merge; never intercepts the pointer. */
+    .search-merge-ghost {
+      position: absolute;
+      z-index: 9;
+      top: calc(var(--safe-top) + 4px);
+      height: var(--top-button-size);
+      border-radius: 999px;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #34343a;
+      pointer-events: none;
+    }
+
+    .search-merge-ghost svg { height: 50%; width: auto; }
+    .search-merge-ghost h1 {
+      margin: 0;
+      white-space: nowrap;
+      font: 600 clamp(10px, 3.8cqw, 16px)/1.2 Arial, sans-serif;
+    }
 
     .screen.has-overlay .touch-shield { z-index: 10; }
     .screen.has-overlay .system-home-indicator { z-index: 11; }
@@ -287,6 +328,7 @@
       .notifications-layer,
       .screen.is-notifying .notifications-layer,
       .search-button,
+      .search-button svg,
       .category-option { transition: none; }
     }
 
@@ -516,10 +558,10 @@
     </div>
     <button class="tab-button notifications-button" type="button" aria-label="Уведомления" aria-expanded="false" aria-controls="notifications-layer notifications-heading">
       <svg class="bell-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg>
-      <svg class="cancel-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
     </button>
     <button class="tab-button search-button" type="button" aria-label="Поиск" aria-expanded="false" aria-controls="search-layer search-panel">
       <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.2 15.2 5 5"/></svg>
+      <svg class="cancel-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
     </button>
     <div class="search-layer" id="search-layer" aria-hidden="true" hidden></div>
     <div class="search-panel" id="search-panel" role="search" hidden>
@@ -658,17 +700,84 @@
     }
 
     function animateToolbar(before) {
-      if (searching) {
-        animateCapsule(searchPanel, before.category || before.heading || before.field);
-        animateCapsule(notificationButton, before.bell || before.search);
-      } else if (notificationsOpen) {
+      if (notificationsOpen) {
         animateCapsule(notificationsBack, before.category || before.back);
-        animateCapsule(notificationsHeading, before.bell || before.field || before.heading);
-        if (before.field) animateCapsule(searchButton, before.search || before.bell);
+        animateCapsule(notificationsHeading, before.bell || before.heading);
       } else {
-        if (!picker.hidden) animateCapsule(picker, before.back || before.field || before.category);
+        if (!picker.hidden) animateCapsule(picker, before.back || before.category);
         animateCapsule(notificationButton, before.heading || before.bell);
-        if (before.field) animateCapsule(searchButton, before.search || before.bell);
+      }
+    }
+
+    let mergeGhost = null;
+
+    function clearMergeGhost() {
+      if (!mergeGhost) return;
+      mergeGhost.getAnimations().forEach(animation => animation.cancel());
+      mergeGhost.remove();
+      mergeGhost = null;
+    }
+
+    // Divide a single field into overlapping halves with the same rounded shell.
+    // Their overlap preserves the shape of the full capsule at the split point.
+    function fieldHalves(field) {
+      const overlap = Math.min(field.width * .3, screen.clientWidth * .05715);
+      const half = (field.width + overlap) / 2;
+      return [
+        { ...field, width: half },
+        { ...field, left: field.left + field.width - half, width: half }
+      ];
+    }
+
+    function animateMergeGhost(source, from, field) {
+      if (!source || !from || !field || reduceMotion.matches || !searchPanel.animate) return;
+      const ghost = document.createElement('div');
+      ghost.className = 'search-merge-ghost';
+      ghost.setAttribute('aria-hidden', 'true');
+      if (source.firstElementChild) ghost.appendChild(source.firstElementChild.cloneNode(true));
+      screen.appendChild(ghost);
+      mergeGhost = ghost;
+      const origin = screen.getBoundingClientRect().left;
+      const target = fieldHalves(field)[1];
+      const frame = (state, opacity, offset) => ({
+        left: (state.left - origin) + 'px',
+        width: state.width + 'px',
+        backgroundColor: state.backgroundColor,
+        boxShadow: state.boxShadow,
+        opacity, offset
+      });
+      const timing = { duration: TOOLBAR_MS, easing: 'cubic-bezier(.4, 0, .2, 1)' };
+      const shell = ghost.animate([
+        frame(from, 1, 0),
+        frame(target, 1, .7),
+        frame(target, 0, 1)
+      ], timing);
+      if (ghost.firstElementChild) {
+        ghost.firstElementChild.animate([{ opacity: 1 }, { opacity: 0 }], { duration: TOOLBAR_MS * .55, fill: 'forwards' });
+      }
+      shell.onfinish = () => {
+        if (mergeGhost === ghost) mergeGhost = null;
+        ghost.remove();
+      };
+    }
+
+    function animateSearchTransition(before, opening) {
+      clearMergeGhost();
+      if (opening) {
+        const left = before.category || before.back;
+        const right = before.bell || before.heading;
+        const field = captureCapsule(searchPanel);
+        animateCapsule(searchPanel, left || right);
+        if (left && right) {
+          animateMergeGhost(notificationsOpen ? notificationsHeading : notificationButton, right, field);
+        }
+      } else if (before.field) {
+        const leftElement = notificationsOpen ? notificationsBack : picker;
+        const rightElement = notificationsOpen ? notificationsHeading : notificationButton;
+        const leftVisible = captureCapsule(leftElement);
+        const [left, right] = fieldHalves(before.field);
+        if (leftVisible) animateCapsule(leftElement, left);
+        animateCapsule(rightElement, leftVisible ? right : before.field);
       }
     }
 
@@ -739,24 +848,23 @@
       // The toolbar is not part of the sliding surface.
       notificationsBack.hidden = !notificationsOpen || searching;
       notificationsHeading.hidden = !notificationsOpen || searching;
-      searchButton.inert = searching || closingNotifications;
+      searchButton.inert = closingNotifications;
       notificationsLayer.inert = !notificationsOpen || searching;
       notificationsLayer.setAttribute('aria-hidden', String(!notificationsOpen || searching));
-      notificationButton.inert = (notificationsOpen || closingNotifications) && !searching;
+      notificationButton.inert = covered;
       notificationButton.setAttribute('aria-expanded', String(notificationsOpen));
-      notificationButton.setAttribute('aria-label', searching ? 'Отменить поиск' : 'Уведомления');
-      notificationButton.setAttribute('aria-controls', searching ? 'search-layer search-panel' : 'notifications-layer notifications-heading');
       searchButton.setAttribute('aria-expanded', String(searching));
+      searchButton.setAttribute('aria-label', searching ? 'Отменить поиск' : 'Поиск');
     }
 
     function setSearching(active) {
-      if (closingNotifications) return;
+      if (closingNotifications || searching === active) return;
       const before = captureToolbar();
       cancelGesture();
       setExpanded(false, false);
       searching = active;
       syncPages();
-      animateToolbar(before);
+      animateSearchTransition(before, active);
       if (active) {
         searchInput.focus({ preventScroll: true });
       } else {
@@ -767,6 +875,7 @@
 
     function setNotifications(open) {
       if (searching || closingNotifications || notificationsOpen === open) return;
+      clearMergeGhost();
       const before = captureToolbar();
       cancelGesture();
       setExpanded(false, false);
@@ -791,11 +900,8 @@
       }
     }
 
-    searchButton.addEventListener('click', () => setSearching(true));
-    notificationButton.addEventListener('click', () => {
-      if (searching) setSearching(false);
-      else setNotifications(true);
-    });
+    searchButton.addEventListener('click', () => setSearching(!searching));
+    notificationButton.addEventListener('click', () => setNotifications(true));
     notificationsBack.addEventListener('click', () => setNotifications(false));
 
     trigger.addEventListener('pointerdown', (event) => {
