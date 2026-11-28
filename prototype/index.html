@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.29</title>
+  <title>Liquid Snake — Prototype 0.0.30</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -362,7 +362,8 @@
     /* Search sheet slides above the bottom bar and below the stationary toolbar. */
     .search-layer {
       position: absolute;
-      inset: var(--safe-top) 0 0;
+      /* Leave 20px between the bottom of the fixed toolbar and the sheet. */
+      inset: calc(var(--safe-top) + 4px + var(--top-button-size) + 20px) 0 0;
       z-index: 4;
       background: #ffffff;
       border-radius: 7cqw 7cqw 0 0;
