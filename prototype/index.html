@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.4</title>
+  <title>Liquid Snake — Prototype 0.0.5</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -22,18 +22,17 @@
       --safe-bottom: 3.73626374%; /* 34 / 910 */
       --safe-side: 3.80952381%;   /* 16 / 420 */
 
+      position: relative;
       width: min(420px, calc(100vw - 32px), calc((100dvh - 32px) * 6 / 13));
       aspect-ratio: 9 / 19.5;
       display: grid;
-      grid-template-columns: var(--safe-side) minmax(0, 1fr) var(--safe-side);
-      grid-template-rows: var(--safe-top) minmax(0, 1fr) var(--safe-bottom);
-      background: #ffe8e8; /* Debug visualization of reserved areas. */
+      grid-template-rows: var(--safe-top) minmax(0, 1fr);
+      background: #ffe8e8; /* Reserved system area at the top. */
       outline: 1px solid #858585;
       overflow: hidden;
     }
 
     .content-area {
-      grid-column: 2;
       grid-row: 2;
       position: relative;
       display: flex;
@@ -45,8 +44,6 @@
       overscroll-behavior-y: contain;
       scrollbar-width: none;
       background: #f1f8ff;
-      outline: 1px dashed #9bc3e5;
-      outline-offset: -1px;
     }
 
     .content-area::-webkit-scrollbar {
@@ -64,21 +61,59 @@
       color: #527a9b;
       font: 14px Arial, sans-serif;
     }
+
+    /* Transparent input shields, separate from the scrolling feed. */
+    .touch-shield {
+      position: absolute;
+      z-index: 1;
+      background: transparent;
+      pointer-events: auto;
+      touch-action: none;
+      user-select: none;
+    }
+
+    .touch-shield--top {
+      inset: 0 0 auto;
+      height: var(--safe-top);
+    }
+
+    .touch-shield--left,
+    .touch-shield--right {
+      top: var(--safe-top);
+      bottom: var(--safe-bottom);
+      width: var(--safe-side);
+    }
+
+    .touch-shield--left { left: 0; }
+    .touch-shield--right { right: 0; }
+
+    .touch-shield--bottom {
+      inset: auto 0 0;
+      height: var(--safe-bottom);
+    }
   </style>
 </head>
 <body>
   <main class="screen" aria-label="Liquid Snake">
-    <!-- All application UI belongs inside this container. -->
     <div class="content-area" role="region" aria-label="Лента роликов" tabindex="0">
       <article class="video-card">Ролик 1</article>
       <article class="video-card">Ролик 2</article>
       <article class="video-card">Ролик 3</article>
     </div>
+    <div class="touch-shield touch-shield--top" aria-hidden="true"></div>
+    <div class="touch-shield touch-shield--left" aria-hidden="true"></div>
+    <div class="touch-shield touch-shield--right" aria-hidden="true"></div>
+    <div class="touch-shield touch-shield--bottom" aria-hidden="true"></div>
   </main>
 
   <script>
     const feed = document.querySelector('.content-area');
     let nextVideoNumber = feed.children.length + 1;
+
+    // Block mouse-wheel input in the same areas as touch input.
+    document.querySelectorAll('.touch-shield').forEach((shield) => {
+      shield.addEventListener('wheel', (event) => event.preventDefault(), { passive: false });
+    });
 
     function appendVideos(count = 3) {
       for (let i = 0; i < count; i++) {
