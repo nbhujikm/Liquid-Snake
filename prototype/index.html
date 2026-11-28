@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.9</title>
+  <title>Liquid Snake — Prototype 0.0.10</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -168,6 +168,20 @@
       display: none;
     }
 
+    /* Visual-only iOS home indicator, centered in the bottom safe area. */
+    .system-home-indicator {
+      position: absolute;
+      z-index: 3;
+      left: 50%;
+      bottom: calc(var(--safe-bottom) / 2);
+      transform: translate(-50%, 50%);
+      width: 32%;
+      height: min(1.19cqw, var(--safe-bottom));
+      border-radius: 999px;
+      background: rgba(0, 0, 0, 0.8);
+      pointer-events: none;
+    }
+
     /* Transparent input shields, separate from the scrolling feed. */
     .touch-shield {
       position: absolute;
@@ -243,6 +257,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.2 15.2 5 5"/></svg>
       </button>
     </div>
+    <div class="system-home-indicator" aria-hidden="true"></div>
     <div class="touch-shield touch-shield--top" aria-hidden="true"></div>
     <div class="touch-shield touch-shield--left" aria-hidden="true"></div>
     <div class="touch-shield touch-shield--right" aria-hidden="true"></div>
