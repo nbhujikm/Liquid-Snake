@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.45</title>
+  <title>Liquid Snake — Prototype 0.0.46</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -1037,24 +1037,17 @@
       color: #1c1c1e;
       overflow: hidden;
       border-radius: 0;
-      transform: translateY(100%);
+      transform: none;
       visibility: hidden;
       pointer-events: none;
-      transition: transform var(--toolbar-duration) ease-in-out,
-                  visibility 0s linear var(--toolbar-duration);
+      /* Playback geometry is driven solely by requestAnimationFrame. */
+      transition: none;
       font: 400 clamp(11px, 3.5cqw, 15px)/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
     }
 
     .screen.is-video-open .video-modal {
-      transform: translateY(0);
       visibility: visible;
       pointer-events: auto;
-      transition: transform var(--toolbar-duration) ease-in-out, visibility 0s;
-    }
-
-    .screen.is-video-open.is-video-dragging .video-modal {
-      transform: translateY(var(--video-drag-y, 0px));
-      transition: none;
     }
 
     .screen.is-video-open .system-home-indicator,
@@ -2653,17 +2646,18 @@
       videoModal.inert = true;
       videoModal.setAttribute('aria-hidden', 'true');
       animateVideoProgress(0, () => {
+        // Swap the matching rectangles in one frame, with no legacy exit transition.
         videoModal.style.visibility = 'hidden';
+        layoutVideoPip();
+        videoPip.hidden = false;
+        screen.classList.remove('is-video-closing', 'is-video-motion');
         videoModal.style.transform = '';
         resetVideoPipGeometry();
         setVideoPipMotion(false);
         videoClosing = false;
-        screen.classList.remove('is-video-closing', 'is-video-motion');
-        videoModal.style.visibility = '';
         videoUnderlying.forEach(([element, previous]) => { element.inert = previous; });
         videoUnderlying = [];
-        layoutVideoPip();
-        videoPip.hidden = false;
+        videoModal.style.visibility = '';
         videoPipExpand.focus({ preventScroll: true });
       });
     }
