@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.27</title>
+  <title>Liquid Snake — Prototype 0.0.28</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -233,7 +233,7 @@
     .notifications-list {
       position: absolute;
       inset: calc(var(--safe-top) + 4px + var(--top-button-size) + 12px)
-             calc(var(--safe-side) + 1%) var(--safe-bottom);
+             calc(var(--safe-side) + 1%) 0;
       overflow-y: auto;
       overflow-x: hidden;
       overscroll-behavior: contain;
@@ -241,7 +241,9 @@
       display: flex;
       flex-direction: column;
       gap: 8px;
-      padding-bottom: 8px;
+      /* Scroll to the screen edge, but allow the final card to clear the home indicator.
+         20 / 420 of the reference screen width equals its bottom safe-area height. */
+      padding-bottom: calc(8px + 4.76190476cqw);
     }
 
     .notifications-list::-webkit-scrollbar { display: none; }
@@ -676,6 +678,20 @@
     .touch-shield--bottom {
       inset: auto 0 0;
       height: var(--safe-bottom);
+    }
+
+    /* Mirror the top gradient at the bottom of the notification screen.
+       Keep the actual content visible through the safe area and the indicator above it. */
+    .screen.has-overlay .touch-shield--bottom::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background: rgba(255, 255, 255, 0.24);
+      -webkit-backdrop-filter: blur(12px);
+      backdrop-filter: blur(12px);
+      -webkit-mask-image: linear-gradient(to top, #000 0%, #000 20%, transparent 100%);
+      mask-image: linear-gradient(to top, #000 0%, #000 20%, transparent 100%);
     }
   </style>
 </head>
