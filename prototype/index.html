@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.15</title>
+  <title>Liquid Snake — Prototype 0.0.16</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -159,13 +159,8 @@
       overflow: hidden;
     }
 
-    .category-picker.is-expanded {
-      max-width: calc(100% - 2 * (var(--safe-side) + 1%));
-    }
-
     .category-picker[hidden],
-    .category-options[hidden],
-    .notifications-button[hidden] {
+    .category-options[hidden] {
       display: none;
     }
 
@@ -396,7 +391,6 @@
     const trigger = picker.querySelector('.category-trigger');
     const options = picker.querySelector('.category-options');
     const categoryButtons = Array.from(options.querySelectorAll('.category-option'));
-    const notificationButton = document.querySelector('.notifications-button');
     const HOLD_MS = 500;
     const HOLD_TOLERANCE = 10;
     const SWIPE_DISTANCE = 35;
@@ -420,7 +414,6 @@
       trigger.setAttribute('aria-expanded', String(expanded));
       trigger.setAttribute('aria-label', expanded ? 'Свернуть разделы' : 'Разделы: ' + categoryButtons[categoryIndex].textContent);
       options.hidden = !expanded;
-      notificationButton.hidden = expanded;
     }
 
     function selectCategory(index) {
