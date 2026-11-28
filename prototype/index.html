@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.12</title>
+  <title>Liquid Snake — Prototype 0.0.13</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -141,6 +141,72 @@
       height: 42%;
     }
 
+    /* Expandable home-feed categories, separate from bottom navigation. */
+    .category-picker {
+      position: absolute;
+      z-index: 3;
+      top: calc(var(--safe-top) + 4px);
+      left: calc(var(--safe-side) + 1%);
+      width: 28%;
+      height: 11.43cqw;
+      display: flex;
+      align-items: stretch;
+      padding: 3px;
+      background: #ffffff;
+      border-radius: 999px;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+      overflow: hidden;
+      transition: width 180ms ease;
+    }
+
+    .category-picker.is-expanded {
+      width: calc(100% - 2 * (var(--safe-side) + 1%));
+    }
+
+    .category-picker[hidden],
+    .category-options[hidden],
+    .notifications-button[hidden] {
+      display: none;
+    }
+
+    .category-trigger {
+      flex: 1;
+      flex-direction: row;
+      gap: 4px;
+      touch-action: none;
+      user-select: none;
+      font-size: clamp(8px, 3.1cqw, 13px);
+    }
+
+    .category-trigger svg {
+      height: 42%;
+    }
+
+    .category-picker.is-expanded .category-trigger {
+      flex: 0 0 12%;
+    }
+
+    .category-picker.is-expanded .category-trigger span {
+      display: none;
+    }
+
+    .category-options {
+      flex: 1;
+      min-width: 0;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 2px;
+    }
+
+    .category-option[aria-pressed="true"] {
+      background: #eeeeef;
+      color: #17171a;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .category-picker { transition: none; }
+    }
+
     .notifications-button {
       position: absolute;
       z-index: 2;
@@ -253,6 +319,18 @@
       <h1 id="section-title"></h1>
       <p>Раздел пока в разработке</p>
     </section>
+    <div class="category-picker">
+      <button class="tab-button category-trigger" type="button" aria-label="Разделы: Все" aria-expanded="false" aria-controls="category-options">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h12M4 18h8"/></svg>
+        <span>Все</span>
+      </button>
+      <div class="category-options" id="category-options" role="group" aria-label="Разделы ленты" hidden>
+        <button class="tab-button category-option" type="button" aria-pressed="true">Все</button>
+        <button class="tab-button category-option" type="button" aria-pressed="false">Музыка</button>
+        <button class="tab-button category-option" type="button" aria-pressed="false">Игры</button>
+        <button class="tab-button category-option" type="button" aria-pressed="false">Новости</button>
+      </div>
+    </div>
     <button class="tab-button notifications-button" type="button" data-tab="notifications" aria-label="Уведомления" aria-controls="section-panel">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg>
     </button>
@@ -290,9 +368,130 @@
     const feed = document.querySelector('.content-area');
     let nextVideoNumber = feed.children.length + 1;
 
-    const tabButtons = document.querySelectorAll('.tab-button');
+    const tabButtons = document.querySelectorAll('.tab-button[data-tab]');
     const sectionPanel = document.querySelector('.section-panel');
     const sectionTitle = document.querySelector('#section-title');
+
+    const picker = document.querySelector('.category-picker');
+    const trigger = picker.querySelector('.category-trigger');
+    const options = picker.querySelector('.category-options');
+    const categoryButtons = Array.from(options.querySelectorAll('.category-option'));
+    const notificationButton = document.querySelector('.notifications-button');
+    const HOLD_MS = 2000;
+    const HOLD_TOLERANCE = 10;
+    const SWIPE_DISTANCE = 35;
+    let categoryIndex = 0;
+    let gesture = null;
+
+    function setExpanded(expanded) {
+      picker.classList.toggle('is-expanded', expanded);
+      trigger.setAttribute('aria-expanded', String(expanded));
+      trigger.setAttribute('aria-label', expanded ? 'Свернуть разделы' : 'Разделы: ' + categoryButtons[categoryIndex].textContent);
+      options.hidden = !expanded;
+      notificationButton.hidden = expanded;
+    }
+
+    function selectCategory(index) {
+      const next = Math.max(0, Math.min(categoryButtons.length - 1, index));
+      if (next !== categoryIndex) {
+        categoryIndex = next;
+        categoryButtons.forEach((button, i) => button.setAttribute('aria-pressed', String(i === next)));
+        trigger.querySelector('span').textContent = categoryButtons[next].textContent;
+        feed.replaceChildren();
+        nextVideoNumber = 1;
+        appendVideos(6);
+        feed.scrollTop = 0;
+      }
+      setExpanded(false);
+    }
+
+    categoryButtons.forEach((button, index) => {
+      button.addEventListener('click', () => {
+        selectCategory(index);
+        trigger.focus({ preventScroll: true });
+      });
+    });
+
+    function cancelGesture() {
+      if (!gesture) return;
+      const id = gesture.id;
+      clearTimeout(gesture.timer);
+      gesture = null;
+      if (trigger.hasPointerCapture(id)) trigger.releasePointerCapture(id);
+    }
+
+    trigger.addEventListener('pointerdown', (event) => {
+      if (!event.isPrimary || event.button !== 0 || gesture) return;
+      const state = {
+        id: event.pointerId,
+        x: event.clientX,
+        y: event.clientY,
+        startedExpanded: !options.hidden,
+        opened: false,
+        moved: false,
+        timer: null
+      };
+      gesture = state;
+      trigger.setPointerCapture(event.pointerId);
+      if (!state.startedExpanded) {
+        state.timer = setTimeout(() => {
+          if (gesture === state && !state.moved) {
+            state.opened = true;
+            setExpanded(true);
+          }
+        }, HOLD_MS);
+      }
+    });
+
+    trigger.addEventListener('pointermove', (event) => {
+      if (!gesture || gesture.id !== event.pointerId) return;
+      const dx = event.clientX - gesture.x;
+      const dy = event.clientY - gesture.y;
+      if (Math.hypot(dx, dy) > HOLD_TOLERANCE) {
+        gesture.moved = true;
+        clearTimeout(gesture.timer);
+      }
+    });
+
+    trigger.addEventListener('pointerup', (event) => {
+      if (!gesture || gesture.id !== event.pointerId) return;
+      const state = gesture;
+      const dx = event.clientX - state.x;
+      const dy = event.clientY - state.y;
+      cancelGesture();
+      if (state.opened) return;
+      if (state.startedExpanded) {
+        if (!state.moved && Math.hypot(dx, dy) <= HOLD_TOLERANCE) setExpanded(false);
+        return;
+      }
+      if (Math.abs(dx) >= SWIPE_DISTANCE && Math.abs(dx) > Math.abs(dy) * 1.4) {
+        selectCategory(categoryIndex + (dx < 0 ? 1 : -1));
+      }
+    });
+
+    trigger.addEventListener('pointercancel', cancelGesture);
+    trigger.addEventListener('lostpointercapture', cancelGesture);
+    trigger.addEventListener('contextmenu', (event) => event.preventDefault());
+    trigger.addEventListener('click', (event) => {
+      // Keyboard / assistive technology activation; pointer gestures use pointerup.
+      if (event.detail === 0) setExpanded(options.hidden);
+    });
+    trigger.addEventListener('keydown', (event) => {
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        event.preventDefault();
+        selectCategory(categoryIndex + (event.key === 'ArrowLeft' ? -1 : 1));
+      }
+    });
+
+    document.addEventListener('pointerdown', (event) => {
+      if (!options.hidden && !picker.contains(event.target)) setExpanded(false);
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && !options.hidden) {
+        setExpanded(false);
+        trigger.focus({ preventScroll: true });
+      }
+    });
 
     tabButtons.forEach((button) => {
       button.addEventListener('click', () => {
@@ -301,6 +500,9 @@
         tabButtons.forEach((tab) => tab.removeAttribute('aria-current'));
         button.setAttribute('aria-current', 'page');
 
+        cancelGesture();
+        setExpanded(false);
+        picker.hidden = !isHome;
         feed.hidden = !isHome;
         sectionPanel.hidden = isHome;
         if (!isHome) {
@@ -318,7 +520,8 @@
       for (let i = 0; i < count; i++) {
         const card = document.createElement('article');
         card.className = 'video-card';
-        card.textContent = `Ролик ${nextVideoNumber}`;
+        const category = categoryIndex === 0 ? '' : categoryButtons[categoryIndex].textContent + ' · ';
+        card.textContent = `${category}Ролик ${nextVideoNumber}`;
         nextVideoNumber++;
         feed.appendChild(card);
       }
