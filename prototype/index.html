@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.37</title>
+  <title>Liquid Snake — Prototype 0.0.38</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -49,7 +49,7 @@
       overflow-y: auto;
       overscroll-behavior-y: contain;
       scrollbar-width: none;
-      background: #f1f8ff;
+      background: #ffffff;
     }
 
     /* Initial clearance scrolls away with the feed. */
@@ -62,23 +62,26 @@
       display: none;
     }
 
+    /* Plain list rows on a shared surface, with inset iOS-style separators. */
     .video-card {
-      flex: 0 0 calc((100% - var(--safe-top)) / 3 - 2cqw);
-      margin: 0 calc(var(--safe-side) + 1%) 2cqw;
+      flex: 0 0 calc((100% - var(--safe-top)) / 3);
+      margin: 0 calc(var(--safe-side) + 1%);
+      padding-block: 2cqw 0;
       min-width: 0;
       min-height: 0;
       overflow: hidden;
       display: flex;
       flex-direction: column;
-      border-radius: 16px;
-      background: #ffffff;
-      color: #34343a;
-      font: 400 clamp(10px, 3.2cqw, 14px)/1.3 Arial, sans-serif;
+      border-bottom: 1px solid rgba(60, 60, 67, .18);
+      background: transparent;
+      color: #1c1c1e;
+      font: 400 clamp(10px, 3.2cqw, 14px)/1.3 -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
     }
 
     /* Local thumbnail placeholders: no external assets or video requests. */
     .home-thumbnail {
       position: relative;
+      border-radius: 10px;
       flex: 1 1 auto;
       min-height: 0;
       overflow: hidden;
@@ -138,7 +141,7 @@
       display: flex;
       align-items: flex-start;
       gap: 2.5cqw;
-      padding: 2cqw 3cqw;
+      padding: 2cqw 0 2.5cqw;
       min-width: 0;
     }
 
@@ -156,7 +159,7 @@
     .home-video-copy { flex: 1; min-width: 0; }
     .home-video-copy h2 {
       margin: 0 0 3px;
-      font: 600 clamp(11px, 3.55cqw, 15px)/1.2 Arial, sans-serif;
+      font: 600 clamp(11px, 3.55cqw, 15px)/1.2 -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
       display: -webkit-box;
       -webkit-line-clamp: 2;
       -webkit-box-orient: vertical;
@@ -165,7 +168,7 @@
     .home-video-copy p {
       margin: 0;
       color: #727279;
-      font: 400 clamp(9px, 2.8cqw, 12px)/1.3 Arial, sans-serif;
+      font: 400 clamp(9px, 2.8cqw, 12px)/1.3 -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -338,7 +341,7 @@
       scrollbar-width: none;
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: 0;
       /* Scroll to the screen edge, but allow the final card to clear the home indicator.
          20 / 420 of the reference screen width equals its bottom safe-area height. */
       padding-bottom: calc(8px + 4.76190476cqw);
@@ -347,16 +350,28 @@
     .notifications-list::-webkit-scrollbar { display: none; }
 
     .notification-card {
+      position: relative;
       flex: 0 0 auto;
       display: flex;
-      align-items: flex-start;
+      align-items: center;
       gap: 3cqw;
-      min-height: 25cqw;
-      padding: 3cqw;
-      background: #f1f1f3;
-      border-radius: 16px;
-      color: #34343a;
-      font: 400 clamp(10px, 3.4cqw, 14px)/1.4 Arial, sans-serif;
+      min-height: 20cqw;
+      padding: 3cqw 0;
+      background: transparent;
+      color: #1c1c1e;
+      font: 400 clamp(10px, 3.4cqw, 14px)/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+    }
+
+    /* Start the separator at the text column, as in Messages. */
+    .notification-card:not(:last-child)::after {
+      content: "";
+      position: absolute;
+      left: 13cqw;
+      right: 0;
+      bottom: 0;
+      height: 1px;
+      background: rgba(60, 60, 67, .18);
+      pointer-events: none;
     }
 
     .notification-avatar {
@@ -976,7 +991,7 @@
       position: absolute;
       inset: 0;
       pointer-events: none;
-      background: rgba(241, 248, 255, 0.24);
+      background: rgba(255, 255, 255, 0.24);
       -webkit-backdrop-filter: blur(12px);
       backdrop-filter: blur(12px);
       -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 20%, transparent 100%);
