@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.25</title>
+  <title>Liquid Snake — Prototype 0.0.26</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -452,6 +452,7 @@
     }
 
     .category-options {
+      position: relative;
       flex: 0 1 auto;
       min-width: 0;
       display: flex;
@@ -462,20 +463,40 @@
 
     .category-options::-webkit-scrollbar { display: none; }
 
+    .category-selection {
+      position: absolute;
+      z-index: 0;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      width: 0;
+      border-radius: 999px;
+      background: #eeeeef;
+      pointer-events: none;
+      transition: transform 160ms ease-out, width 160ms ease-out,
+                  background-color 100ms ease;
+    }
+
+    .category-options.is-selecting .category-selection {
+      background: #d9d9de;
+      transition: none;
+    }
+
     .category-option {
+      position: relative;
+      z-index: 1;
       flex: 0 0 auto;
       padding-inline: 2.5cqw;
       white-space: nowrap;
     }
 
-    .category-option[aria-pressed="true"] {
-      background: #eeeeef;
+    .category-option[aria-pressed="true"],
+    .category-option.is-target {
       color: #17171a;
     }
 
-    .category-option.is-target {
-      background: #d9d9de;
-      color: #17171a;
+    @media (prefers-reduced-motion: reduce) {
+      .category-selection { transition: none; }
     }
 
     .notifications-button {
@@ -596,6 +617,7 @@
         <span>Все</span>
       </button>
       <div class="category-options" id="category-options" role="group" aria-label="Разделы ленты" hidden>
+        <div class="category-selection" aria-hidden="true"></div>
         <button class="tab-button category-option" type="button" aria-pressed="true">Все</button>
         <button class="tab-button category-option" type="button" aria-pressed="false">Музыка</button>
         <button class="tab-button category-option" type="button" aria-pressed="false">Игры</button>
@@ -661,6 +683,7 @@
     const trigger = picker.querySelector('.category-trigger');
     const options = picker.querySelector('.category-options');
     const categoryButtons = Array.from(options.querySelectorAll('.category-option'));
+    const categorySelection = options.querySelector('.category-selection');
     const screen = document.querySelector('.screen');
     const searchButton = document.querySelector('.search-button');
     const searchLayer = document.querySelector('.search-layer');
@@ -671,7 +694,7 @@
     const bottomNavigation = document.querySelector('.bottom-navigation');
     const searchPanel = document.querySelector('.search-panel');
     const searchInput = searchPanel.querySelector('input');
-    const HOLD_MS = 500;
+    const HOLD_MS = 100;
     const HOLD_TOLERANCE = 10;
     const SWIPE_DISTANCE = 35;
     let categoryIndex = 0;
@@ -831,12 +854,73 @@
     // Pointer capture keeps the gesture on the trigger; hit-test actual coordinates.
     function categoryAt(x, y) {
       if (options.hidden) return -1;
-      const target = document.elementFromPoint(x, y)?.closest('.category-option');
-      return categoryButtons.indexOf(target);
+      const hit = document.elementFromPoint(x, y);
+      if (!hit || !options.contains(hit)) return -1;
+      const target = hit.closest('.category-option');
+      if (target) return categoryButtons.indexOf(target);
+      // Small gaps between categories belong to the nearest label.
+      return categoryButtons.reduce((nearest, button, index) => {
+        const rect = button.getBoundingClientRect();
+        const distance = Math.abs(x - (rect.left + rect.width / 2));
+        return distance < nearest.distance ? { index, distance } : nearest;
+      }, { index: -1, distance: Infinity }).index;
     }
 
-    function highlightCategory(index) {
+    function positionCategoryIndicator(left, width) {
+      categorySelection.style.width = width + 'px';
+      categorySelection.style.transform = 'translateX(' + left + 'px)';
+    }
+
+    function syncCategoryIndicator() {
+      if (options.hidden) return;
+      const rect = categoryButtons[categoryIndex].getBoundingClientRect();
+      const origin = options.getBoundingClientRect().left - options.scrollLeft;
+      positionCategoryIndicator(rect.left - origin, rect.width);
+    }
+
+    function followCategoryPointer(x) {
+      if (options.hidden) return;
+      const origin = options.getBoundingClientRect().left - options.scrollLeft;
+      const rects = categoryButtons.map(button => button.getBoundingClientRect());
+      const centers = rects.map(rect => rect.left + rect.width / 2);
+      let width = rects[0].width;
+      // Interpolate the width between differently sized categories.
+      for (let i = 1; i < centers.length; i++) {
+        if (x >= centers[i]) {
+          width = rects[i].width;
+        } else {
+          const t = Math.max(0, Math.min(1, (x - centers[i - 1]) / (centers[i] - centers[i - 1])));
+          width = rects[i - 1].width + (rects[i].width - rects[i - 1].width) * t;
+          break;
+        }
+      }
+      const min = rects[0].left - origin;
+      const max = Math.max(min, rects[rects.length - 1].right - origin - width);
+      const left = Math.max(min, Math.min(max, x - origin - width / 2));
+      positionCategoryIndicator(left, width);
+    }
+
+    function highlightCategory(index, pointerX = null) {
+      options.classList.toggle('is-selecting', pointerX !== null);
       categoryButtons.forEach((button, i) => button.classList.toggle('is-target', i === index));
+      if (pointerX !== null) followCategoryPointer(pointerX);
+      else syncCategoryIndicator();
+    }
+
+    function refreshCategoryIndicator() {
+      if (options.hidden) return;
+      if (gesture?.opened && gesture.moved) {
+        highlightCategory(categoryAt(gesture.currentX, gesture.currentY), gesture.currentX);
+      } else {
+        syncCategoryIndicator();
+      }
+    }
+
+    options.addEventListener('scroll', refreshCategoryIndicator, { passive: true });
+    if (typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(refreshCategoryIndicator).observe(options);
+    } else {
+      window.addEventListener('resize', refreshCategoryIndicator);
     }
 
     function setExpanded(expanded, animate = true) {
@@ -847,6 +931,9 @@
       trigger.setAttribute('aria-expanded', String(expanded));
       trigger.setAttribute('aria-label', expanded ? 'Свернуть разделы' : 'Разделы: ' + categoryButtons[categoryIndex].textContent);
       options.hidden = !expanded;
+      if (expanded) {
+        syncCategoryIndicator();
+      }
       if (before) animateCapsule(picker, before, 180, false);
     }
 
@@ -958,6 +1045,8 @@
         id: event.pointerId,
         x: event.clientX,
         y: event.clientY,
+        currentX: event.clientX,
+        currentY: event.clientY,
         startedExpanded: !options.hidden,
         opened: false,
         moved: false,
@@ -979,9 +1068,11 @@
       if (!gesture || gesture.id !== event.pointerId) return;
       const dx = event.clientX - gesture.x;
       const dy = event.clientY - gesture.y;
+      gesture.currentX = event.clientX;
+      gesture.currentY = event.clientY;
       if (gesture.opened) {
         gesture.moved = true;
-        highlightCategory(categoryAt(event.clientX, event.clientY));
+        highlightCategory(categoryAt(event.clientX, event.clientY), event.clientX);
         return;
       }
       if (Math.hypot(dx, dy) > HOLD_TOLERANCE) {
