@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.6</title>
+  <title>Liquid Snake — Prototype 0.0.7</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -23,6 +23,7 @@
       --safe-side: 3.80952381%;   /* 16 / 420 */
 
       position: relative;
+      container-type: inline-size;
       width: min(420px, calc(100vw - 32px), calc((100dvh - 32px) * 6 / 13));
       aspect-ratio: 9 / 19.5;
       display: grid;
@@ -66,6 +67,81 @@
       place-items: center;
       color: #527a9b;
       font: 14px Arial, sans-serif;
+    }
+
+    /* Floating navigation stays above the feed and outside touch shields. */
+    .tab-bar {
+      position: absolute;
+      z-index: 2;
+      left: calc(var(--safe-side) + 1%);
+      right: calc(var(--safe-side) + 1%);
+      bottom: calc(var(--safe-bottom) + 1%);
+      height: 7%;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 2px;
+      padding: 4px;
+      background: #ffffff;
+      border-radius: 999px;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+    }
+
+    .tab-button {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      border-radius: 999px;
+      min-width: 0;
+      min-height: 0;
+      padding: 2px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      color: #34343a;
+      font: 500 clamp(8px, 2.65cqw, 11px)/1.1 Arial, sans-serif;
+      cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    .tab-button svg {
+      width: auto;
+      height: 48%;
+      max-width: 100%;
+      flex-shrink: 0;
+    }
+
+    .tab-button[aria-current="page"] {
+      background: #eeeeef;
+      color: #17171a;
+    }
+
+    .tab-button:focus-visible {
+      outline: 2px solid #007aff;
+      outline-offset: -2px;
+    }
+
+    .section-panel {
+      grid-row: 1;
+      display: grid;
+      place-content: center;
+      text-align: center;
+      color: #527a9b;
+      font: 14px Arial, sans-serif;
+      background: #f1f8ff;
+    }
+
+    .section-panel h1 {
+      font-size: 20px;
+      margin: 0 0 8px;
+    }
+
+    .section-panel p { margin: 0; }
+
+    .content-area[hidden],
+    .section-panel[hidden] {
+      display: none;
     }
 
     /* Transparent input shields, separate from the scrolling feed. */
@@ -115,11 +191,33 @@
 </head>
 <body>
   <main class="screen" aria-label="Liquid Snake">
-    <div class="content-area" role="region" aria-label="Лента роликов" tabindex="0">
+    <div class="content-area" id="home-feed" role="region" aria-label="Лента роликов" tabindex="0">
       <article class="video-card">Ролик 1</article>
       <article class="video-card">Ролик 2</article>
       <article class="video-card">Ролик 3</article>
     </div>
+    <section class="section-panel" id="section-panel" aria-labelledby="section-title" hidden>
+      <h1 id="section-title"></h1>
+      <p>Раздел пока в разработке</p>
+    </section>
+    <nav class="tab-bar" aria-label="Основная навигация">
+      <button class="tab-button" type="button" data-tab="home" aria-controls="home-feed" aria-current="page">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></svg>
+        <span>Главная</span>
+      </button>
+      <button class="tab-button" type="button" data-tab="shorts" aria-controls="section-panel">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="4"/><path d="m10 8 5 4-5 4z"/></svg>
+        <span>Shorts</span>
+      </button>
+      <button class="tab-button" type="button" data-tab="subscriptions" aria-controls="section-panel">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12M4 6h16"/><rect x="2.5" y="9" width="19" height="12" rx="3"/><path d="m10 12 5 3-5 3z"/></svg>
+        <span>Подписки</span>
+      </button>
+      <button class="tab-button" type="button" data-tab="profile" aria-controls="section-panel">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 21v-2a7.5 7.5 0 0 1 15 0v2"/></svg>
+        <span>Профиль</span>
+      </button>
+    </nav>
     <div class="touch-shield touch-shield--top" aria-hidden="true"></div>
     <div class="touch-shield touch-shield--left" aria-hidden="true"></div>
     <div class="touch-shield touch-shield--right" aria-hidden="true"></div>
@@ -129,6 +227,25 @@
   <script>
     const feed = document.querySelector('.content-area');
     let nextVideoNumber = feed.children.length + 1;
+
+    const tabButtons = document.querySelectorAll('.tab-button');
+    const sectionPanel = document.querySelector('.section-panel');
+    const sectionTitle = document.querySelector('#section-title');
+
+    tabButtons.forEach((button) => {
+      button.addEventListener('click', () => {
+        const isHome = button.dataset.tab === 'home';
+
+        tabButtons.forEach((tab) => tab.removeAttribute('aria-current'));
+        button.setAttribute('aria-current', 'page');
+
+        feed.hidden = !isHome;
+        sectionPanel.hidden = isHome;
+        if (!isHome) {
+          sectionTitle.textContent = button.textContent.trim();
+        }
+      });
+    });
 
     // Block mouse-wheel input in the same areas as touch input.
     document.querySelectorAll('.touch-shield').forEach((shield) => {
@@ -149,6 +266,7 @@
     appendVideos();
 
     feed.addEventListener('scroll', () => {
+      if (feed.hidden) return;
       const remaining = feed.scrollHeight - feed.scrollTop - feed.clientHeight;
 
       // Add another batch before the user reaches the end.
