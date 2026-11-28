@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.30</title>
+  <title>Liquid Snake — Prototype 0.0.31</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -383,6 +383,65 @@
       transition: transform var(--toolbar-duration) ease-in-out, visibility 0s;
     }
 
+    /* Static sample search results for evaluating the sheet layout. */
+    .search-results {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      overflow-y: auto;
+      overflow-x: hidden;
+      overscroll-behavior: contain;
+      scrollbar-width: none;
+      padding: 16px calc(var(--safe-side) + 1%) calc(12px + 4.76190476cqw);
+    }
+
+    .search-results::-webkit-scrollbar { display: none; }
+
+    .search-result {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: flex-start;
+      gap: 3cqw;
+      min-width: 0;
+      color: #34343a;
+      font: 400 clamp(10px, 3.1cqw, 13px)/1.35 Arial, sans-serif;
+    }
+
+    .result-thumbnail {
+      position: relative;
+      flex: 0 0 43%;
+      aspect-ratio: 16 / 9;
+      display: grid;
+      place-items: center;
+      overflow: hidden;
+      border-radius: 10px;
+      background: #f1f8ff;
+      box-shadow: inset 0 0 0 1px #9bc3e5;
+      color: #527a9b;
+      font-size: clamp(9px, 2.8cqw, 12px);
+    }
+
+    .result-duration {
+      position: absolute;
+      right: 5px;
+      bottom: 5px;
+      padding: 2px 4px;
+      border-radius: 4px;
+      background: rgba(0, 0, 0, .72);
+      color: white;
+      font-size: clamp(8px, 2.5cqw, 11px);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .result-copy { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+    .result-copy h2 {
+      margin: 0 0 5px;
+      font: 600 clamp(11px, 3.6cqw, 15px)/1.25 Arial, sans-serif;
+    }
+    .result-copy p { margin: 0 0 3px; color: #727279; }
+
     .screen.is-searching .category-picker,
     .screen.is-searching .notifications-button { display: none; }
 
@@ -743,7 +802,98 @@
       <svg class="cancel-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
       <svg class="sort-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h10M3 12h7M3 18h4"/><path class="sort-arrow" d="M18 5v14m-4-4 4 4 4-4"/></svg>
     </button>
-    <div class="search-layer" id="search-layer" aria-hidden="true"></div>
+    <div class="search-layer" id="search-layer" aria-hidden="true" inert>
+      <div class="search-results" role="region" aria-label="Примеры результатов поиска" tabindex="0">
+        <article class="search-result">
+          <div class="result-thumbnail" aria-hidden="true">
+            <span>Ролик 1</span>
+            <span class="result-duration">12:48</span>
+          </div>
+          <div class="result-copy">
+            <h2>Обзор iOS: что нового в интерфейсе</h2>
+            <p>Tech Review</p>
+            <p>124 тыс. просмотров · 2 дня назад</p>
+          </div>
+        </article>
+        <article class="search-result">
+          <div class="result-thumbnail" aria-hidden="true">
+            <span>Ролик 2</span>
+            <span class="result-duration">18:24</span>
+          </div>
+          <div class="result-copy">
+            <h2>Как устроен Liquid Glass</h2>
+            <p>Design Notes</p>
+            <p>86 тыс. просмотров · 4 дня назад</p>
+          </div>
+        </article>
+        <article class="search-result">
+          <div class="result-thumbnail" aria-hidden="true">
+            <span>Ролик 3</span>
+            <span class="result-duration">24:16</span>
+          </div>
+          <div class="result-copy">
+            <h2>Создаём приложение для iPhone</h2>
+            <p>Liquid Studio</p>
+            <p>42 тыс. просмотров · неделю назад</p>
+          </div>
+        </article>
+        <article class="search-result">
+          <div class="result-thumbnail" aria-hidden="true">
+            <span>Ролик 4</span>
+            <span class="result-duration">16:32</span>
+          </div>
+          <div class="result-copy">
+            <h2>SwiftUI: основы интерфейса</h2>
+            <p>Code Lab</p>
+            <p>17 тыс. просмотров · 2 недели назад</p>
+          </div>
+        </article>
+        <article class="search-result">
+          <div class="result-thumbnail" aria-hidden="true">
+            <span>Ролик 5</span>
+            <span class="result-duration">09:45</span>
+          </div>
+          <div class="result-copy">
+            <h2>Настройка рабочего пространства</h2>
+            <p>Tech Review</p>
+            <p>63 тыс. просмотров · месяц назад</p>
+          </div>
+        </article>
+        <article class="search-result">
+          <div class="result-thumbnail" aria-hidden="true">
+            <span>Ролик 6</span>
+            <span class="result-duration">21:08</span>
+          </div>
+          <div class="result-copy">
+            <h2>Дизайн мобильных приложений</h2>
+            <p>Design Notes</p>
+            <p>28 тыс. просмотров · месяц назад</p>
+          </div>
+        </article>
+        <article class="search-result">
+          <div class="result-thumbnail" aria-hidden="true">
+            <span>Ролик 7</span>
+            <span class="result-duration">14:52</span>
+          </div>
+          <div class="result-copy">
+            <h2>Анимации интерфейса на практике</h2>
+            <p>Code Lab</p>
+            <p>12 тыс. просмотров · месяц назад</p>
+          </div>
+        </article>
+        <article class="search-result">
+          <div class="result-thumbnail" aria-hidden="true">
+            <span>Ролик 8</span>
+            <span class="result-duration">26:30</span>
+          </div>
+          <div class="result-copy">
+            <h2>Первые шаги в iOS-разработке</h2>
+            <p>Liquid Studio</p>
+            <p>39 тыс. просмотров · 2 месяца назад</p>
+          </div>
+        </article>
+      </div>
+    </div>
     <div class="search-panel" id="search-panel" role="search" hidden>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.2 15.2 5 5"/></svg>
       <input type="text" inputmode="search" enterkeyhint="search" aria-label="Поисковый запрос" placeholder="Поиск" autocomplete="off">
@@ -865,6 +1015,7 @@
     const categorySelection = options.querySelector('.category-selection');
     const screen = document.querySelector('.screen');
     const searchButton = document.querySelector('.search-button');
+    const searchLayer = document.querySelector('.search-layer');
     const notificationButton = document.querySelector('.notifications-button');
     const notificationsLayer = document.querySelector('.notifications-layer');
     const notificationsList = notificationsLayer.querySelector('.notifications-list');
@@ -1156,6 +1307,8 @@
       screen.classList.toggle('is-searching', searching);
       screen.classList.toggle('is-notifying', notificationsOpen);
       searchPanel.hidden = !searching;
+      searchLayer.inert = !searching;
+      searchLayer.setAttribute('aria-hidden', String(!searching));
       [feed, sectionPanel, bottomNavigation, picker].forEach((element) => {
         element.inert = covered;
       });
