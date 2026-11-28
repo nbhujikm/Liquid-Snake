@@ -140,6 +140,12 @@
       box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
     }
 
+    /* Width can animate independently without changing the toolbar height. */
+    .search-button,
+    .notifications-button {
+      height: var(--top-button-size);
+    }
+
     .search-button svg { height: 50%; }
     .search-button {
       transition: background-color var(--toolbar-duration) ease-in-out,
