@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.14</title>
+  <title>Liquid Snake — Prototype 0.0.15</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -147,7 +147,8 @@
       z-index: 3;
       top: calc(var(--safe-top) + 4px);
       left: calc(var(--safe-side) + 1%);
-      width: 28%;
+      width: max-content;
+      max-width: calc(100% - 2 * (var(--safe-side) + 1%) - 11.43cqw - 2cqw);
       height: 11.43cqw;
       display: flex;
       align-items: stretch;
@@ -156,11 +157,10 @@
       border-radius: 999px;
       box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
       overflow: hidden;
-      transition: width 180ms ease;
     }
 
     .category-picker.is-expanded {
-      width: calc(100% - 2 * (var(--safe-side) + 1%));
+      max-width: calc(100% - 2 * (var(--safe-side) + 1%));
     }
 
     .category-picker[hidden],
@@ -170,7 +170,9 @@
     }
 
     .category-trigger {
-      flex: 1;
+      flex: 0 1 auto;
+      padding-inline: 3cqw;
+      white-space: nowrap;
       flex-direction: row;
       gap: 4px;
       touch-action: none;
@@ -179,11 +181,19 @@
     }
 
     .category-trigger svg {
-      height: 42%;
+      width: 4.2cqw;
+      height: auto;
+    }
+
+    .category-trigger span {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
 
     .category-picker.is-expanded .category-trigger {
-      flex: 0 0 12%;
+      flex: 0 0 auto;
+      padding-inline: 2cqw;
     }
 
     .category-picker.is-expanded .category-trigger span {
@@ -191,11 +201,20 @@
     }
 
     .category-options {
-      flex: 1;
+      flex: 0 1 auto;
       min-width: 0;
-      display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
+      display: flex;
       gap: 2px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+
+    .category-options::-webkit-scrollbar { display: none; }
+
+    .category-option {
+      flex: 0 0 auto;
+      padding-inline: 2.5cqw;
+      white-space: nowrap;
     }
 
     .category-option[aria-pressed="true"] {
@@ -203,8 +222,9 @@
       color: #17171a;
     }
 
-    @media (prefers-reduced-motion: reduce) {
-      .category-picker { transition: none; }
+    .category-option.is-target {
+      background: #d9d9de;
+      color: #17171a;
     }
 
     .notifications-button {
@@ -383,7 +403,19 @@
     let categoryIndex = 0;
     let gesture = null;
 
+    // Pointer capture keeps the gesture on the trigger; hit-test actual coordinates.
+    function categoryAt(x, y) {
+      if (options.hidden) return -1;
+      const target = document.elementFromPoint(x, y)?.closest('.category-option');
+      return categoryButtons.indexOf(target);
+    }
+
+    function highlightCategory(index) {
+      categoryButtons.forEach((button, i) => button.classList.toggle('is-target', i === index));
+    }
+
     function setExpanded(expanded) {
+      highlightCategory(-1);
       picker.classList.toggle('is-expanded', expanded);
       trigger.setAttribute('aria-expanded', String(expanded));
       trigger.setAttribute('aria-label', expanded ? 'Свернуть разделы' : 'Разделы: ' + categoryButtons[categoryIndex].textContent);
@@ -417,6 +449,7 @@
       const id = gesture.id;
       clearTimeout(gesture.timer);
       gesture = null;
+      highlightCategory(-1);
       if (trigger.hasPointerCapture(id)) trigger.releasePointerCapture(id);
     }
 
@@ -447,6 +480,11 @@
       if (!gesture || gesture.id !== event.pointerId) return;
       const dx = event.clientX - gesture.x;
       const dy = event.clientY - gesture.y;
+      if (gesture.opened) {
+        gesture.moved = true;
+        highlightCategory(categoryAt(event.clientX, event.clientY));
+        return;
+      }
       if (Math.hypot(dx, dy) > HOLD_TOLERANCE) {
         gesture.moved = true;
         clearTimeout(gesture.timer);
@@ -459,7 +497,14 @@
       const dx = event.clientX - state.x;
       const dy = event.clientY - state.y;
       cancelGesture();
-      if (state.opened) return;
+      if (state.opened) {
+        // Releasing without dragging leaves the menu open for ordinary taps.
+        if (state.moved || Math.hypot(dx, dy) > HOLD_TOLERANCE) {
+          const index = categoryAt(event.clientX, event.clientY);
+          if (index !== -1) selectCategory(index);
+        }
+        return;
+      }
       if (state.startedExpanded) {
         if (!state.moved && Math.hypot(dx, dy) <= HOLD_TOLERANCE) setExpanded(false);
         return;
@@ -484,10 +529,14 @@
     });
 
     document.addEventListener('pointerdown', (event) => {
-      if (!options.hidden && !picker.contains(event.target)) setExpanded(false);
+      if (!options.hidden && !picker.contains(event.target)) {
+        cancelGesture();
+        setExpanded(false);
+      }
     });
     document.addEventListener('keydown', (event) => {
       if (event.key === 'Escape' && !options.hidden) {
+        cancelGesture();
         setExpanded(false);
         trigger.focus({ preventScroll: true });
       }
