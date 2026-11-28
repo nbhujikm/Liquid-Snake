@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.44</title>
+  <title>Liquid Snake — Prototype 0.0.45</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -1066,11 +1066,9 @@
       visibility: visible;
       pointer-events: none;
     }
-    .screen.is-video-pip-motion .video-modal { background: transparent; }
-    .screen.is-video-pip-motion .video-player {
-      transform-origin: top left;
-      z-index: 2;
-    }
+    /* The entire modal contracts as one clipped surface into the floating player. */
+    .screen.is-video-pip-motion .video-modal-content { overflow: hidden; }
+    .screen.is-video-pip-motion .video-modal { overflow: hidden; }
     .video-pip {
       position: absolute;
       z-index: 12;
@@ -1094,8 +1092,12 @@
       color: inherit;
       display: grid;
       place-items: center;
-      cursor: pointer;
+      cursor: grab;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
     }
+    .video-pip-expand:active { cursor: grabbing; }
     .video-pip-expand svg { width: 5.2cqw; height: 5.2cqw; }
     .video-pip-close {
       position: absolute;
@@ -2327,6 +2329,45 @@
     const videoPip = document.querySelector('.video-pip');
     const videoPipExpand = videoPip.querySelector('.video-pip-expand');
     let videoPipMotion = false;
+    let pipPosition = null;
+    let pipDrag = null;
+    let suppressPipClick = false;
+    let videoDragOffset = { x: 0, y: 0 };
+
+    function pipBounds() {
+      const w = screen.clientWidth;
+      const h = screen.clientHeight;
+      const width = w * .4;
+      const height = width * 9 / 16;
+      const margin = Math.min(8, w * .025);
+      return { width, height, minX: margin, maxX: Math.max(margin, w - width - margin),
+        minY: h * 59 / 910, maxY: Math.max(h * 59 / 910, h - height - h * 20 / 910 - margin) };
+    }
+
+    function pipRect() {
+      const b = pipBounds();
+      const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+      return {
+        x: pipPosition ? b.minX + pipPosition.x * (b.maxX - b.minX) : clamp(screen.clientWidth * .5519, b.minX, b.maxX),
+        y: pipPosition ? b.minY + pipPosition.y * (b.maxY - b.minY) : clamp(screen.clientHeight * (1 - 20 / 910 - .07) - 12 - b.height, b.minY, b.maxY),
+        width: b.width, height: b.height
+      };
+    }
+
+    function positionVideoPip(x, y) {
+      const b = pipBounds();
+      const clamp = value => Math.max(0, Math.min(1, value));
+      pipPosition = {
+        x: clamp((x - b.minX) / Math.max(1, b.maxX - b.minX)),
+        y: clamp((y - b.minY) / Math.max(1, b.maxY - b.minY))
+      };
+      layoutVideoPip();
+    }
+
+    function layoutVideoPip() {
+      const r = pipRect();
+      Object.assign(videoPip.style, { left: r.x + 'px', top: r.y + 'px', right: 'auto', bottom: 'auto' });
+    }
 
     function setVideoPipMotion(active) {
       videoPipMotion = active;
@@ -2334,11 +2375,15 @@
     }
 
     function resetVideoPipGeometry() {
-      videoPlayer.style.transform = '';
-      videoPlayer.style.clipPath = '';
-      videoPlayer.style.borderRadius = '';
-      videoDetails.style.transform = '';
+      ['left', 'top', 'right', 'bottom', 'width', 'height', 'border-radius', 'box-shadow'].forEach(property => videoModal.style.removeProperty(property));
+      videoPlayer.style.paddingTop = '';
+      videoPreview.style.height = '';
+      videoPreview.querySelector('svg').style.width = '';
+      videoPreview.querySelector('svg').style.height = '';
+      videoPreview.querySelector('.video-player-duration').style.cssText = '';
       videoDetails.style.opacity = '';
+      videoDetails.style.padding = '';
+      videoDragOffset = { x: 0, y: 0 };
     }
 
     function measureVideoOpening() {
@@ -2425,7 +2470,7 @@
       videoFrame = requestAnimationFrame(step);
     }
 
-    function paintVideoProgress(progress) {
+    function paintVideoProgress(progress, dragPoint = null) {
       videoProgress = Math.max(0, Math.min(1, progress));
       const p = videoProgress;
       const remaining = 1 - p;
@@ -2435,31 +2480,52 @@
         videoModal.style.transform = 'translateY(' + (h * remaining) + 'px)';
         return;
       }
-      // The player shrinks to the same 16:9 rectangle as the persistent mini-player.
-      const scale = .4 + .6 * p;
-      const safe = videoPlayer.offsetHeight - videoPreview.offsetHeight;
-      const pipWidth = w * .4;
-      const pipHeight = pipWidth * 9 / 16;
-      const pipLeft = w - w * (16 / 420 + .01) - pipWidth;
-      const pipTop = h - h * (20 / 910 + .07) - 4 - 8 - pipHeight;
-      const x = pipLeft * remaining;
-      const y = (pipTop - safe * .4) * remaining;
-      const playerBottom = y + videoPlayer.offsetHeight * scale;
-      videoModal.style.transform = 'translateY(0px)';
-      videoPlayer.style.transform = 'translate(' + x + 'px, ' + y + 'px) scale(' + scale + ')';
-      videoPlayer.style.clipPath = 'inset(' + (safe * remaining) + 'px 0 0 0 round ' +
-        (12 * remaining / scale) + 'px)';
-      // The full-width detail area leaves below the screen as the player moves.
-      const detailTop = Math.max(playerBottom, videoPlayer.offsetHeight + h * remaining);
-      videoDetails.style.transform = 'translateY(' + (detailTop - videoPlayer.offsetHeight) + 'px)';
-      videoDetails.style.opacity = String(Math.max(0, 1 - remaining * 1.5));
+      const r = pipRect();
+      const width = w * p + r.width * remaining;
+      const height = h * p + r.height * remaining;
+      const safe = w * 59 / 420 * p;
+      const previewHeight = width * 9 / 16;
+      const baseX = r.x * remaining;
+      const baseY = r.y * remaining;
+      let x = baseX + videoDragOffset.x;
+      let y = baseY + videoDragOffset.y;
+      if (dragPoint) {
+        // Preserve the point held on the player as the whole window contracts.
+        x = dragPoint.x - dragPoint.grabX * width;
+        y = dragPoint.y - safe - dragPoint.grabY * previewHeight;
+        x = Math.max(0, Math.min(w - width, x));
+        y = Math.max(0, Math.min(h - height, y));
+        videoDragOffset = { x: x - baseX, y: y - baseY };
+      }
+      Object.assign(videoModal.style, {
+        left: x + 'px', top: y + 'px', right: 'auto', bottom: 'auto',
+        width: width + 'px', height: height + 'px',
+        borderRadius: 12 * remaining + 'px', transform: 'none',
+        boxShadow: '0 4px 16px rgba(0,0,0,' + (.16 * remaining) + ')'
+      });
+      videoPlayer.style.paddingTop = safe + 'px';
+      videoPreview.style.height = previewHeight + 'px';
+      const icon = videoPreview.querySelector('svg');
+      icon.style.width = icon.style.height = width * .13 + 'px';
+      const duration = videoPreview.querySelector('.video-player-duration');
+      Object.assign(duration.style, {
+        right: (4 + 4 * p) + 'px', bottom: (4 + 4 * p) + 'px',
+        borderRadius: (3 + 2 * p) + 'px',
+        padding: (2 + p) + 'px ' + (3 + 3 * p) + 'px',
+        fontSize: (Math.max(7, Math.min(9, w * .019)) * remaining + Math.max(9, Math.min(12, w * .028)) * p) + 'px'
+      });
+      // Details remain inside the shrinking modal; they never leave as another layer.
+      videoDetails.style.padding = (w * .03 * p) + 'px ' + (w * (16 / 420 + .01) * p) + 'px ' + ((12 + w * 20 / 420) * p) + 'px';
+      videoDetails.style.opacity = String(Math.min(1, p * 2));
     }
 
     function animateVideoProgress(target, finish) {
       cancelAnimationFrame(videoFrame);
       videoMotionRunning = true;
       const from = videoProgress;
-      if (reduceMotion.matches || Math.abs(target - from) < .001) {
+      const offset = { ...videoDragOffset };
+      if (reduceMotion.matches || (Math.abs(target - from) < .001 && Math.hypot(offset.x, offset.y) < .5)) {
+        videoDragOffset = { x: 0, y: 0 };
         paintVideoProgress(target);
         videoMotionRunning = false;
         if (finish) finish();
@@ -2470,7 +2536,9 @@
       function step(now) {
         if (start === null) start = now;
         const t = Math.min(1, (now - start) / duration);
-        paintVideoProgress(from + (target - from) * t * t * (3 - 2 * t));
+        const eased = t * t * (3 - 2 * t);
+        videoDragOffset = { x: offset.x * (1 - eased), y: offset.y * (1 - eased) };
+        paintVideoProgress(from + (target - from) * eased);
         if (t < 1) videoFrame = requestAnimationFrame(step);
         else {
           videoFrame = 0;
@@ -2594,6 +2662,7 @@
         videoModal.style.visibility = '';
         videoUnderlying.forEach(([element, previous]) => { element.inert = previous; });
         videoUnderlying = [];
+        layoutVideoPip();
         videoPip.hidden = false;
         videoPipExpand.focus({ preventScroll: true });
       });
@@ -2602,7 +2671,10 @@
     videoPlayer.addEventListener('pointerdown', event => {
       if (!videoOpen || videoClosing || videoDrag || videoMotionRunning ||
           !event.isPrimary || event.button !== 0) return;
-      videoDrag = { id: event.pointerId, x: event.clientX, y: event.clientY, distance: 0, dragging: false };
+      const preview = videoPreview.getBoundingClientRect();
+      videoDrag = { id: event.pointerId, x: event.clientX, y: event.clientY, distance: 0, dragging: false,
+        grabX: (event.clientX - preview.left) / Math.max(1, preview.width),
+        grabY: (event.clientY - preview.top) / Math.max(1, preview.height) };
       videoPlayer.setPointerCapture(event.pointerId);
     });
 
@@ -2618,19 +2690,33 @@
         screen.classList.add('is-video-dragging');
       }
       state.distance = Math.max(0, Math.min(screen.clientHeight, dy));
-      paintVideoProgress(1 - state.distance / Math.max(1, screen.clientHeight));
+      const rect = screen.getBoundingClientRect();
+      const point = { x: event.clientX - rect.left, y: event.clientY - rect.top, grabX: state.grabX, grabY: state.grabY };
+      paintVideoProgress(1 - state.distance / Math.max(1, screen.clientHeight * .65), point);
     });
 
     videoPlayer.addEventListener('pointerup', event => {
       if (!videoDrag || videoDrag.id !== event.pointerId) return;
-      if (videoDrag.dragging && event.clientY - videoDrag.y >= screen.clientHeight * .2) closeVideo();
-      else clearVideoDrag();
+      if (videoDrag.dragging && event.clientY - videoDrag.y >= screen.clientHeight * .2) {
+        const rect = screen.getBoundingClientRect();
+        const current = videoModal.getBoundingClientRect();
+        const r = pipRect();
+        positionVideoPip(event.clientX - rect.left - videoDrag.grabX * r.width,
+          event.clientY - rect.top - videoDrag.grabY * r.height);
+        const target = pipRect();
+        videoDragOffset = {
+          x: current.left - rect.left - target.x * (1 - videoProgress),
+          y: current.top - rect.top - target.y * (1 - videoProgress)
+        };
+        closeVideo();
+      } else clearVideoDrag();
     });
     videoPlayer.addEventListener('pointercancel', clearVideoDrag);
     videoPlayer.addEventListener('lostpointercapture', clearVideoDrag);
     videoPlayer.addEventListener('contextmenu', event => event.preventDefault());
     window.addEventListener('blur', clearVideoDrag);
     window.addEventListener('resize', () => {
+      layoutVideoPip();
       if (!videoOpen && !videoClosing) return;
       if (videoOpening) {
         measureVideoOpening();
@@ -2667,7 +2753,41 @@
       animateVideoProgress(1, () => videoPlayer.focus({ preventScroll: true }));
     }
 
-    videoPipExpand.addEventListener('click', expandVideoPip);
+    videoPipExpand.addEventListener('pointerdown', event => {
+      if (videoPip.hidden || pipDrag || !event.isPrimary || event.button !== 0) return;
+      const r = pipRect();
+      suppressPipClick = false;
+      pipDrag = { id: event.pointerId, x: event.clientX, y: event.clientY, left: r.x, top: r.y, moved: false };
+      videoPipExpand.setPointerCapture(event.pointerId);
+    });
+    videoPipExpand.addEventListener('pointermove', event => {
+      if (!pipDrag || pipDrag.id !== event.pointerId) return;
+      const dx = event.clientX - pipDrag.x;
+      const dy = event.clientY - pipDrag.y;
+      if (!pipDrag.moved && Math.hypot(dx, dy) < 5) return;
+      pipDrag.moved = true;
+      positionVideoPip(pipDrag.left + dx, pipDrag.top + dy);
+    });
+    function finishPipDrag(event) {
+      if (!pipDrag || (event && event.pointerId !== pipDrag.id)) return;
+      const state = pipDrag;
+      pipDrag = null;
+      suppressPipClick = state.moved;
+      if (videoPipExpand.hasPointerCapture(state.id)) videoPipExpand.releasePointerCapture(state.id);
+    }
+    videoPipExpand.addEventListener('pointerup', finishPipDrag);
+    videoPipExpand.addEventListener('pointercancel', finishPipDrag);
+    videoPipExpand.addEventListener('lostpointercapture', finishPipDrag);
+    videoPipExpand.addEventListener('contextmenu', event => event.preventDefault());
+    window.addEventListener('blur', () => finishPipDrag());
+    videoPipExpand.addEventListener('click', event => {
+      if (suppressPipClick && event.detail !== 0) {
+        suppressPipClick = false;
+        return;
+      }
+      suppressPipClick = false;
+      expandVideoPip();
+    });
     videoPip.querySelector('.video-pip-close').addEventListener('click', () => {
       videoPip.hidden = true;
       const origin = videoOrigin;
