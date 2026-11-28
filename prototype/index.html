@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.42</title>
+  <title>Liquid Snake — Prototype 0.0.43</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -1060,29 +1060,16 @@
     .screen.is-video-open .system-home-indicator,
     .screen.is-video-closing .system-home-indicator { z-index: 13; }
 
-    /* Keep the moving surface transparent outside its two joined pieces. */
-    .screen.is-video-motion .video-modal {
-      background: transparent;
-      transition: none;
-    }
+    /* A single expanding card covers the stationary navigation and feed. */
+    .screen.is-video-motion .video-modal { transition: none; }
     .screen.is-video-closing.is-video-motion .video-modal {
       visibility: visible;
       pointer-events: none;
     }
-    .screen.is-video-morphing .bottom-navigation { visibility: hidden; }
-    .video-modal-content { background: #ffffff; }
-    .video-modal-content > * { opacity: var(--video-detail-opacity, 1); }
-    .video-nav-echo {
-      position: absolute;
-      z-index: 2;
-      pointer-events: none;
-      user-select: none;
-    }
-
-    /* Preview and details move on independent tracks during the opening morph. */
-    .screen.is-video-opening .video-player {
-      z-index: 3;
-      transform-origin: top left;
+    .video-modal-content { position: relative; background: #ffffff; }
+    .screen.is-video-opening .video-modal-content { overflow: hidden; }
+    .video-modal-content > :not(.video-caption-echo) {
+      opacity: var(--video-detail-opacity, 1);
     }
     .video-player-preview > .video-source-echo {
       position: absolute;
@@ -1091,6 +1078,16 @@
       height: 100%;
       z-index: 1;
       pointer-events: none;
+    }
+    .video-modal-content > .video-caption-echo {
+      position: absolute;
+      inset: 0 0 auto;
+      pointer-events: none;
+      color: #1c1c1e;
+    }
+    .video-player-preview > svg,
+    .video-player-preview > .video-player-duration {
+      opacity: var(--video-player-opacity, 1);
     }
 
     .video-player {
@@ -1117,7 +1114,7 @@
       overflow: hidden;
     }
 
-    .video-player-preview svg { width: 13cqw; height: 13cqw; }
+    .video-player-preview > svg { width: 13cqw; height: 13cqw; }
     .video-player-duration {
       position: absolute;
       bottom: 8px;
@@ -2241,110 +2238,76 @@
     let videoDrag = null;
 
     const videoDetails = videoModal.querySelector('.video-modal-content');
+    const VIDEO_OPEN_MS = 360;
     let videoProgress = 0;
-    let videoMorph = false;
-    let videoGeometry = null;
-    let videoNavEcho = null;
     let videoFrame = 0;
     let videoMotionRunning = false;
     let videoOpening = false;
     let videoOpeningProgress = 0;
     let videoCloseRequested = false;
-    let videoSource = null;
-    let videoSourceVisibility = '';
-    let videoSourceEcho = null;
     let videoOpeningGeometry = null;
-    const VIDEO_OPEN_MS = 420;
-    const VIDEO_PLAYER_OPEN_MS = 260;
-    const VIDEO_BAR_DELAY_MS = 45;
+    let videoSourceEcho = null;
+    let videoCaptionEcho = null;
+    let videoOriginVisibility = '';
 
-    function measureVideoMotion() {
+    function measureVideoOpening() {
       const rect = screen.getBoundingClientRect();
-      const bar = bottomNavigation.querySelector('.tab-bar').getBoundingClientRect();
-      const playerHeight = videoPlayer.offsetHeight;
-      videoGeometry = {
-        travel: videoMorph ? Math.max(1, bar.top - rect.top - playerHeight) : screen.clientHeight,
-        left: Math.max(0, bar.left - rect.left),
-        right: Math.max(0, rect.right - bar.right),
-        bottom: Math.max(0, videoDetails.offsetHeight - bar.height),
-        radius: bar.height / 2,
-        playerHeight,
-        barWidth: bar.width,
-        barHeight: bar.height
+      const card = videoOrigin.getBoundingClientRect();
+      const thumbnail = videoOrigin.querySelector('.home-thumbnail').getBoundingClientRect();
+      videoOpeningGeometry = {
+        x: card.left - rect.left,
+        y: card.top - rect.top,
+        width: card.width,
+        height: card.height,
+        previewHeight: thumbnail.height,
+        screenWidth: screen.clientWidth,
+        screenHeight: screen.clientHeight,
+        safeHeight: screen.clientWidth * 59 / 420
       };
-      if (videoNavEcho) Object.assign(videoNavEcho.style, {
-        left: videoGeometry.left + 'px', top: playerHeight + 'px',
-        width: bar.width + 'px', height: bar.height + 'px'
-      });
-      if (videoOpening && videoSource) {
-        const source = videoSource.getBoundingClientRect();
-        const barTop = bar.top - rect.top;
-        const previewHeight = videoPreview.offsetHeight;
-        const safeHeight = Math.max(0, playerHeight - previewHeight);
-        // Use the visible part of a thumbnail if it is partly behind an edge or the bar.
-        const top = Math.max(0, Math.min(barTop - 1, source.top - rect.top));
-        const bottom = Math.max(top + 1, Math.min(barTop, source.bottom - rect.top));
-        videoOpeningGeometry = {
-          startX: source.left - rect.left,
-          startY: top - safeHeight * (bottom - top) / Math.max(1, previewHeight),
-          startScaleX: source.width / Math.max(1, videoPlayer.offsetWidth),
-          startScaleY: (bottom - top) / Math.max(1, previewHeight),
-          safeHeight, barTop, barBottom: bar.bottom - rect.top,
-          screenHeight: screen.clientHeight,
-          detailsHeight: videoDetails.offsetHeight
-        };
-      }
     }
 
     function paintVideoOpening(progress) {
       videoOpeningProgress = Math.max(0, Math.min(1, progress));
-      const g = videoGeometry;
-      const o = videoOpeningGeometry;
-      const elapsed = videoOpeningProgress * VIDEO_OPEN_MS;
+      const p = videoOpeningProgress;
+      const g = videoOpeningGeometry;
+      const lerp = (a, b) => a + (b - a) * p;
       const clamp = value => Math.max(0, Math.min(1, value));
-      const lerp = (a, b, t) => a + (b - a) * t;
-      const ease = t => t * t * (3 - 2 * t);
-      // Player starts first and completes its flight before the slower bar.
-      const playerT = ease(clamp(elapsed / VIDEO_PLAYER_OPEN_MS));
-      const barT = ease(clamp((elapsed - VIDEO_BAR_DELAY_MS) / (VIDEO_OPEN_MS - VIDEO_BAR_DELAY_MS)));
-      const x = lerp(o.startX, 0, playerT);
-      const y = lerp(o.startY, 0, playerT);
-      const sx = lerp(o.startScaleX, 1, playerT);
-      const sy = lerp(o.startScaleY, 1, playerT);
-      const playerBottom = y + g.playerHeight * sy;
-      videoModal.style.transform = 'translateY(0px)';
-      videoPlayer.style.transform = 'translate(' + x + 'px, ' + y + 'px) scale(' + sx + ', ' + sy + ')';
-      videoPlayer.style.clipPath = 'inset(' + (o.safeHeight * (1 - playerT)) + 'px 0 0 0)';
-      if (videoSourceEcho) videoSourceEcho.style.opacity = String(1 - clamp((playerT - .12) / .65));
-
-      // The expanding bar can never pass above the moving player's lower edge.
-      const desiredTop = lerp(o.barTop, g.playerHeight, barT);
-      const top = Math.max(desiredTop, playerBottom);
-      const bottom = Math.max(top, lerp(o.barBottom, o.screenHeight, barT));
-      const height = Math.min(o.detailsHeight, Math.max(0, bottom - top));
-      const remain = 1 - barT;
-      videoDetails.style.transform = 'translateY(' + (top - g.playerHeight) + 'px)';
-      videoDetails.style.clipPath = 'inset(0 ' + (g.right * remain) + 'px ' +
-        Math.max(0, o.detailsHeight - height) + 'px ' + (g.left * remain) + 'px round ' +
-        (g.radius * remain) + 'px)';
-      videoDetails.style.setProperty('--video-detail-opacity', String(clamp((barT - .24) / .55)));
-      if (videoNavEcho) {
-        videoNavEcho.style.top = top + 'px';
-        videoNavEcho.style.opacity = String(1 - clamp(barT / .36));
-      }
+      // All four edges of the same card expand together. The internal boundary
+      // between thumbnail and caption moves with it, not with a separate bar.
+      Object.assign(videoModal.style, {
+        left: lerp(g.x, 0) + 'px',
+        top: lerp(g.y, 0) + 'px',
+        right: 'auto',
+        bottom: 'auto',
+        width: lerp(g.width, g.screenWidth) + 'px',
+        height: lerp(g.height, g.screenHeight) + 'px',
+        transform: 'none'
+      });
+      videoPlayer.style.paddingTop = lerp(0, g.safeHeight) + 'px';
+      videoPreview.style.height = lerp(g.previewHeight, g.screenWidth * 9 / 16) + 'px';
+      const replace = clamp((p - .12) / .66);
+      videoPreview.style.setProperty('--video-player-opacity', String(replace));
+      videoDetails.style.setProperty('--video-detail-opacity', String(replace));
+      videoSourceEcho.style.opacity = String(1 - replace);
+      videoCaptionEcho.style.opacity = String(1 - replace);
     }
 
     function finishVideoOpening() {
       videoOpening = false;
       videoMotionRunning = false;
       screen.classList.remove('is-video-opening');
-      videoPlayer.style.transform = '';
-      videoDetails.style.transform = '';
-      if (videoSourceEcho) videoSourceEcho.remove();
+      ['left', 'top', 'right', 'bottom', 'width', 'height'].forEach(property => videoModal.style.removeProperty(property));
+      videoPlayer.style.paddingTop = '';
+      videoPreview.style.height = '';
+      videoPreview.style.removeProperty('--video-player-opacity');
+      videoDetails.style.removeProperty('--video-detail-opacity');
+      videoSourceEcho?.remove();
+      videoCaptionEcho?.remove();
       videoSourceEcho = null;
-      if (videoSource) videoSource.style.visibility = videoSourceVisibility;
-      videoSource = null;
+      videoCaptionEcho = null;
+      if (videoOrigin) videoOrigin.style.visibility = videoOriginVisibility;
       paintVideoProgress(1);
+      videoPlayer.focus({ preventScroll: true });
       if (videoCloseRequested) {
         videoCloseRequested = false;
         closeVideo();
@@ -2362,31 +2325,17 @@
       let start = null;
       function step(now) {
         if (start === null) start = now;
-        const progress = Math.min(1, (now - start) / VIDEO_OPEN_MS);
-        paintVideoOpening(progress);
-        if (progress < 1) videoFrame = requestAnimationFrame(step);
-        else {
-          videoFrame = 0;
-          finishVideoOpening();
-        }
+        const t = Math.min(1, (now - start) / VIDEO_OPEN_MS);
+        paintVideoOpening(t * t * (3 - 2 * t));
+        if (t < 1) videoFrame = requestAnimationFrame(step);
+        else { videoFrame = 0; finishVideoOpening(); }
       }
       videoFrame = requestAnimationFrame(step);
     }
 
     function paintVideoProgress(progress) {
       videoProgress = Math.max(0, Math.min(1, progress));
-      const remaining = 1 - videoProgress;
-      const g = videoGeometry;
-      videoModal.style.transform = 'translateY(' + (g.travel * remaining) + 'px)';
-      if (!videoMorph) return;
-      // The lower edge of the player always meets the growing navigation surface.
-      videoPlayer.style.clipPath = 'inset(' + (remaining * 100) + '% 0 0 0)';
-      videoDetails.style.clipPath = 'inset(0 ' + (g.right * remaining) + 'px ' +
-        (g.bottom * remaining) + 'px ' + (g.left * remaining) + 'px round ' +
-        (g.radius * remaining) + 'px)';
-      const detailsOpacity = Math.max(0, Math.min(1, (videoProgress - .24) / .5));
-      videoDetails.style.setProperty('--video-detail-opacity', String(detailsOpacity));
-      if (videoNavEcho) videoNavEcho.style.opacity = String(Math.max(0, 1 - videoProgress / .36));
+      videoModal.style.transform = 'translateY(' + (screen.clientHeight * (1 - videoProgress)) + 'px)';
     }
 
     function animateVideoProgress(target, finish) {
@@ -2399,13 +2348,12 @@
         if (finish) finish();
         return;
       }
-      const duration = Math.max(100, (videoMorph ? 420 : TOOLBAR_MS) * Math.abs(target - from));
+      const duration = Math.max(100, TOOLBAR_MS * Math.abs(target - from));
       let start = null;
       function step(now) {
         if (start === null) start = now;
         const t = Math.min(1, (now - start) / duration);
-        const eased = t * t * (3 - 2 * t);
-        paintVideoProgress(from + (target - from) * eased);
+        paintVideoProgress(from + (target - from) * t * t * (3 - 2 * t));
         if (t < 1) videoFrame = requestAnimationFrame(step);
         else {
           videoFrame = 0;
@@ -2417,32 +2365,32 @@
     }
 
     function prepareVideoMotion() {
-      // On the search results page the bottom bar is already covered: use the regular modal.
-      videoSource = videoOrigin?.querySelector('.home-thumbnail') || null;
-      videoMorph = !searching && !notificationsOpen && !!videoSource;
-      videoOpening = videoMorph;
-      if (videoMorph) {
-        videoNavEcho = bottomNavigation.querySelector('.tab-bar').cloneNode(true);
-        videoNavEcho.classList.add('video-nav-echo');
-        videoNavEcho.setAttribute('aria-hidden', 'true');
-        videoNavEcho.inert = true;
-        videoModal.appendChild(videoNavEcho);
-        videoSourceEcho = videoSource.cloneNode(true);
-        videoSourceEcho.classList.add('video-source-echo');
-        videoSourceEcho.setAttribute('aria-hidden', 'true');
-        ['--preview-bg', '--preview-end', '--preview-ink'].forEach(property => {
-          videoSourceEcho.style.setProperty(property, getComputedStyle(videoSource).getPropertyValue(property));
-        });
-        videoPreview.appendChild(videoSourceEcho);
-        videoSourceVisibility = videoSource.style.visibility;
-        videoSource.style.visibility = 'hidden';
-      }
+      const thumbnail = videoOrigin?.querySelector('.home-thumbnail');
+      const caption = videoOrigin?.querySelector('.home-video-info');
+      videoOpening = !!(thumbnail && caption && !searching && !notificationsOpen);
       screen.classList.add('is-video-motion');
-      screen.classList.toggle('is-video-morphing', videoMorph);
       screen.classList.toggle('is-video-opening', videoOpening);
-      measureVideoMotion();
-      if (videoOpening) paintVideoOpening(0);
-      else paintVideoProgress(0);
+      if (!videoOpening) {
+        paintVideoProgress(0);
+        return;
+      }
+      measureVideoOpening();
+      videoSourceEcho = thumbnail.cloneNode(true);
+      videoSourceEcho.classList.add('video-source-echo');
+      videoSourceEcho.setAttribute('aria-hidden', 'true');
+      videoCaptionEcho = caption.cloneNode(true);
+      videoCaptionEcho.classList.add('video-caption-echo');
+      videoCaptionEcho.setAttribute('aria-hidden', 'true');
+      ['--preview-bg', '--preview-end', '--preview-ink'].forEach(property => {
+        const value = getComputedStyle(videoOrigin).getPropertyValue(property);
+        videoSourceEcho.style.setProperty(property, value);
+        videoCaptionEcho.style.setProperty(property, value);
+      });
+      videoPreview.appendChild(videoSourceEcho);
+      videoDetails.appendChild(videoCaptionEcho);
+      videoOriginVisibility = videoOrigin.style.visibility;
+      videoOrigin.style.visibility = 'hidden';
+      paintVideoOpening(0);
     }
 
     function openVideo(video, origin) {
@@ -2474,9 +2422,11 @@
       videoModal.inert = false;
       videoModal.setAttribute('aria-hidden', 'false');
       screen.classList.add('is-video-open');
-      videoPlayer.focus({ preventScroll: true });
       if (videoOpening) animateVideoOpening();
-      else animateVideoProgress(1);
+      else {
+        videoPlayer.focus({ preventScroll: true });
+        animateVideoProgress(1);
+      }
     }
 
     function clearVideoDrag() {
@@ -2502,17 +2452,10 @@
       videoModal.inert = true;
       videoModal.setAttribute('aria-hidden', 'true');
       animateVideoProgress(0, () => {
-        // Hide the moving surface before returning its visual capsule to the real bar.
         videoModal.style.visibility = 'hidden';
         videoModal.style.transform = '';
-        videoPlayer.style.clipPath = '';
-        videoDetails.style.clipPath = '';
-        videoDetails.style.removeProperty('--video-detail-opacity');
-        if (videoNavEcho) videoNavEcho.remove();
-        videoNavEcho = null;
-        videoMorph = false;
         videoClosing = false;
-        screen.classList.remove('is-video-closing', 'is-video-motion', 'is-video-morphing');
+        screen.classList.remove('is-video-closing', 'is-video-motion');
         videoModal.style.visibility = '';
         videoUnderlying.forEach(([element, previous]) => { element.inert = previous; });
         videoUnderlying = [];
@@ -2539,8 +2482,8 @@
         state.dragging = true;
         screen.classList.add('is-video-dragging');
       }
-      state.distance = Math.max(0, Math.min(videoGeometry.travel, dy));
-      paintVideoProgress(1 - state.distance / Math.max(1, videoGeometry.travel));
+      state.distance = Math.max(0, Math.min(screen.clientHeight, dy));
+      paintVideoProgress(1 - state.distance / Math.max(1, screen.clientHeight));
     });
 
     videoPlayer.addEventListener('pointerup', event => {
@@ -2554,9 +2497,10 @@
     window.addEventListener('blur', clearVideoDrag);
     window.addEventListener('resize', () => {
       if (!videoOpen && !videoClosing) return;
-      measureVideoMotion();
-      if (videoOpening) paintVideoOpening(videoOpeningProgress);
-      else paintVideoProgress(videoProgress);
+      if (videoOpening) {
+        measureVideoOpening();
+        paintVideoOpening(videoOpeningProgress);
+      } else paintVideoProgress(videoProgress);
     });
     videoPlayer.addEventListener('keydown', event => {
       if (event.key === 'Enter' || event.key === ' ') {
