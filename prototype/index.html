@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.33</title>
+  <title>Liquid Snake — Prototype 0.0.34</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -596,6 +596,72 @@
 
     .search-panel[hidden] { display: none; }
 
+    /* Results have a separate back capsule and a fixed filter button. */
+    .search-back {
+      position: absolute;
+      z-index: 9;
+      top: calc(var(--safe-top) + 4px);
+      left: calc(var(--safe-side) + 1%);
+      width: var(--top-button-size);
+      height: var(--top-button-size);
+      background: #f1f1f3;
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transform: scale(.65);
+      transition: opacity 180ms ease, transform var(--toolbar-duration) ease-in-out,
+                  visibility 0s linear var(--toolbar-duration);
+    }
+
+    .search-back svg { height: 50%; }
+
+    .screen.is-searching.has-search-results .search-back {
+      opacity: 1;
+      visibility: visible;
+      pointer-events: auto;
+      transform: scale(1);
+      transition: opacity 180ms ease, transform var(--toolbar-duration) ease-in-out, visibility 0s;
+    }
+
+    .screen.is-searching.has-search-results .search-panel {
+      left: calc(var(--safe-side) + 1% + var(--top-button-size) + var(--top-button-gap));
+    }
+
+    .search-button .filter-icon {
+      opacity: 0;
+      transform: translate(-50%, -50%) scale(.7);
+    }
+
+    .screen.is-searching.has-search-results .search-button .cancel-icon {
+      opacity: 0;
+      transform: translate(-50%, -50%) scale(.7);
+    }
+
+    .screen.is-searching.has-search-results .search-button .filter-icon {
+      opacity: 1;
+      transform: translate(-50%, -50%);
+    }
+
+    .search-filter-panel {
+      position: absolute;
+      z-index: 9;
+      top: calc(var(--safe-top) + 4px + var(--top-button-size) + 8px);
+      right: calc(var(--safe-side) + 1%);
+      width: min(68%, 260px);
+      padding: 14px;
+      border-radius: 16px;
+      background: #f1f1f3;
+      color: #34343a;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, .12);
+      font: 400 clamp(10px, 3.3cqw, 14px)/1.4 Arial, sans-serif;
+    }
+
+    .search-filter-panel h2 { margin: 0 0 6px; font-size: 1.1em; }
+    .search-filter-panel p { margin: 0; color: #727279; }
+    .search-filter-panel[hidden] { display: none; }
+
+
+
     @media (prefers-reduced-motion: reduce) {
       .notifications-layer,
       .screen.is-notifying .notifications-layer,
@@ -607,6 +673,8 @@
       .screen.has-search-results .search-results,
       .search-button,
       .search-button svg,
+      .search-back,
+      .screen.is-searching.has-search-results .search-back,
       .category-option { transition: none; }
     }
 
@@ -877,6 +945,7 @@
       <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.2 15.2 5 5"/></svg>
       <svg class="cancel-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
       <svg class="sort-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h10M3 12h7M3 18h4"/><path class="sort-arrow" d="M18 5v14m-4-4 4 4 4-4"/></svg>
+      <svg class="filter-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2" fill="#f1f1f3"/><circle cx="15" cy="12" r="2" fill="#f1f1f3"/><circle cx="9" cy="18" r="2" fill="#f1f1f3"/></svg>
     </button>
     <div class="search-layer" id="search-layer" aria-hidden="true" inert>
       <div class="search-suggestions" role="group" aria-label="Поисковые подсказки"></div>
@@ -970,6 +1039,13 @@
           </div>
         </article>
       </div>
+    </div>
+    <button class="tab-button search-back" type="button" aria-label="Назад к подсказкам" aria-controls="search-layer" inert>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 5-7 7 7 7M5 12h14"/></svg>
+    </button>
+    <div class="search-filter-panel" id="search-filter-panel" hidden>
+      <h2>Фильтры</h2>
+      <p>Параметры фильтрации пока не настроены.</p>
     </div>
     <div class="search-panel" id="search-panel" role="search" hidden>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.2 15.2 5 5"/></svg>
@@ -1102,6 +1178,8 @@
     const bottomNavigation = document.querySelector('.bottom-navigation');
     const searchPanel = document.querySelector('.search-panel');
     const searchInput = searchPanel.querySelector('input');
+    const searchBack = document.querySelector('.search-back');
+    const searchFilterPanel = document.querySelector('.search-filter-panel');
     const searchSuggestions = searchLayer.querySelector('.search-suggestions');
     const searchResults = searchLayer.querySelector('.search-results');
     const resultTitles = Array.from(searchResults.querySelectorAll('h2'));
@@ -1130,8 +1208,13 @@
     }
 
     function showSuggestions() {
+      const before = resultsShown && searching ? captureCapsule(searchPanel) : null;
       resultsShown = false;
       screen.classList.remove('has-search-results');
+      searchBack.inert = true;
+      searchFilterPanel.hidden = true;
+      if (before) animateCapsule(searchPanel, before, TOOLBAR_MS, false);
+      syncSortButton();
       searchSuggestions.inert = false;
       searchResults.inert = true;
       renderSuggestions();
@@ -1140,6 +1223,7 @@
     function submitSearch(value) {
       const query = value.trim();
       if (!searching || !query) return;
+      const before = !resultsShown ? captureCapsule(searchPanel) : null;
       searchInput.value = query;
       searchInput.blur();
       // Mock titles are derived from the chosen query; no network request is made.
@@ -1151,6 +1235,10 @@
       searchSuggestions.inert = true;
       searchResults.inert = false;
       screen.classList.add('has-search-results');
+      searchBack.inert = false;
+      searchFilterPanel.hidden = true;
+      if (before) animateCapsule(searchPanel, before, TOOLBAR_MS, false);
+      syncSortButton();
       searchResults.scrollTop = 0;
     }
 
@@ -1443,6 +1531,8 @@
       screen.classList.toggle('is-searching', searching);
       screen.classList.toggle('is-notifying', notificationsOpen);
       searchPanel.hidden = !searching;
+      searchBack.inert = !searching || !resultsShown;
+      if (!searching) searchFilterPanel.hidden = true;
       searchLayer.inert = !searching;
       searchLayer.setAttribute('aria-hidden', String(!searching));
       [feed, sectionPanel, bottomNavigation, picker].forEach((element) => {
@@ -1506,7 +1596,15 @@
 
     function syncSortButton() {
       const sorting = notificationsOpen && !searching;
+      const filtering = searching && resultsShown;
       screen.classList.toggle('sort-oldest', !newestFirst);
+      if (filtering) {
+        searchButton.setAttribute('aria-label', 'Фильтры');
+        searchButton.setAttribute('aria-controls', 'search-filter-panel');
+        searchButton.setAttribute('aria-expanded', String(!searchFilterPanel.hidden));
+        searchButton.removeAttribute('title');
+        return;
+      }
       searchButton.setAttribute('aria-label', sorting
         ? (newestFirst ? 'Сортировка: сначала новые. Показать старые первыми' : 'Сортировка: сначала старые. Показать новые первыми')
         : (searching ? 'Отменить поиск' : 'Поиск'));
@@ -1534,7 +1632,22 @@
 
     searchButton.addEventListener('click', () => {
       if (notificationsOpen && !searching) toggleNotificationSort();
-      else setSearching(!searching);
+      else if (searching && resultsShown) {
+        searchFilterPanel.hidden = !searchFilterPanel.hidden;
+        syncSortButton();
+      } else setSearching(!searching);
+    });
+    searchBack.addEventListener('click', () => {
+      if (!searching || !resultsShown) return;
+      showSuggestions();
+      searchInput.focus({ preventScroll: true });
+    });
+    document.addEventListener('pointerdown', event => {
+      if (!searchFilterPanel.hidden && !searchFilterPanel.contains(event.target) &&
+          !searchButton.contains(event.target)) {
+        searchFilterPanel.hidden = true;
+        syncSortButton();
+      }
     });
     notificationButton.addEventListener('click', () => setNotifications(true));
     notificationsBack.addEventListener('click', () => setNotifications(false));
@@ -1627,7 +1740,14 @@
     document.addEventListener('keydown', (event) => {
       if (event.key === 'Escape' && (searching || notificationsOpen)) {
         event.preventDefault();
-        if (searching) setSearching(false);
+        if (searching && !searchFilterPanel.hidden) {
+          searchFilterPanel.hidden = true;
+          syncSortButton();
+          searchButton.focus({ preventScroll: true });
+        } else if (searching && resultsShown) {
+          showSuggestions();
+          searchInput.focus({ preventScroll: true });
+        } else if (searching) setSearching(false);
         else setNotifications(false);
         return;
       }
