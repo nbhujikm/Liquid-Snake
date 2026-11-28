@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.46</title>
+  <title>Liquid Snake — Prototype 0.0.47</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -1076,6 +1076,13 @@
       overflow: hidden;
     }
     .video-pip[hidden] { display: none; }
+    .video-pip.is-snapping {
+      transition: left 200ms cubic-bezier(.2,.75,.25,1),
+                  top 200ms cubic-bezier(.2,.75,.25,1);
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .video-pip.is-snapping { transition: none; }
+    }
     .video-pip-expand {
       position: absolute;
       inset: 0;
@@ -2332,9 +2339,12 @@
       const h = screen.clientHeight;
       const width = w * .4;
       const height = width * 9 / 16;
-      const margin = Math.min(8, w * .025);
+      const margin = w * (16 / 420 + .01);
+      // Corner docks leave both floating navigation bars accessible.
+      const minY = h * 59 / 910 + 4 + w * .1143 + 8;
+      const maxY = Math.max(minY, h * (1 - 20 / 910 - .07) - 12 - height);
       return { width, height, minX: margin, maxX: Math.max(margin, w - width - margin),
-        minY: h * 59 / 910, maxY: Math.max(h * 59 / 910, h - height - h * 20 / 910 - margin) };
+        minY, maxY };
     }
 
     function pipRect() {
@@ -2353,6 +2363,17 @@
       pipPosition = {
         x: clamp((x - b.minX) / Math.max(1, b.maxX - b.minX)),
         y: clamp((y - b.minY) / Math.max(1, b.maxY - b.minY))
+      };
+      layoutVideoPip();
+    }
+
+    function snapVideoPipToCorner() {
+      const r = pipRect();
+      const b = pipBounds();
+      videoPip.classList.add('is-snapping');
+      pipPosition = {
+        x: r.x >= (b.minX + b.maxX) / 2 ? 1 : 0,
+        y: r.y >= (b.minY + b.maxY) / 2 ? 1 : 0
       };
       layoutVideoPip();
     }
@@ -2637,6 +2658,17 @@
         videoCloseRequested = true;
         return;
       }
+      // Every minimization docks in the lower-right corner. Preserve the
+      // current rectangle so changing the destination cannot cause a jump.
+      const rect = screen.getBoundingClientRect();
+      const current = videoModal.getBoundingClientRect();
+      videoPip.classList.remove('is-snapping');
+      pipPosition = { x: 1, y: 1 };
+      const target = pipRect();
+      videoDragOffset = {
+        x: current.left - rect.left - target.x * (1 - videoProgress),
+        y: current.top - rect.top - target.y * (1 - videoProgress)
+      };
       setVideoPipMotion(true);
       videoClosing = true;
       videoOpen = false;
@@ -2692,16 +2724,6 @@
     videoPlayer.addEventListener('pointerup', event => {
       if (!videoDrag || videoDrag.id !== event.pointerId) return;
       if (videoDrag.dragging && event.clientY - videoDrag.y >= screen.clientHeight * .2) {
-        const rect = screen.getBoundingClientRect();
-        const current = videoModal.getBoundingClientRect();
-        const r = pipRect();
-        positionVideoPip(event.clientX - rect.left - videoDrag.grabX * r.width,
-          event.clientY - rect.top - videoDrag.grabY * r.height);
-        const target = pipRect();
-        videoDragOffset = {
-          x: current.left - rect.left - target.x * (1 - videoProgress),
-          y: current.top - rect.top - target.y * (1 - videoProgress)
-        };
         closeVideo();
       } else clearVideoDrag();
     });
@@ -2733,6 +2755,10 @@
         searchFilterPanel.hidden = true;
         syncSortButton();
       }
+      const rect = screen.getBoundingClientRect();
+      const current = videoPip.getBoundingClientRect();
+      videoPip.classList.remove('is-snapping');
+      positionVideoPip(current.left - rect.left, current.top - rect.top);
       videoPip.hidden = true;
       videoUnderlying = Array.from(screen.children)
         .filter(element => element !== videoModal && !element.matches('.system-home-indicator'))
@@ -2749,6 +2775,11 @@
 
     videoPipExpand.addEventListener('pointerdown', event => {
       if (videoPip.hidden || pipDrag || !event.isPrimary || event.button !== 0) return;
+      // A new drag may interrupt a running magnetic snap without jumping.
+      const rect = screen.getBoundingClientRect();
+      const current = videoPip.getBoundingClientRect();
+      videoPip.classList.remove('is-snapping');
+      positionVideoPip(current.left - rect.left, current.top - rect.top);
       const r = pipRect();
       suppressPipClick = false;
       pipDrag = { id: event.pointerId, x: event.clientX, y: event.clientY, left: r.x, top: r.y, moved: false };
@@ -2767,6 +2798,7 @@
       const state = pipDrag;
       pipDrag = null;
       suppressPipClick = state.moved;
+      if (state.moved || event?.type === 'pointercancel' || !event) snapVideoPipToCorner();
       if (videoPipExpand.hasPointerCapture(state.id)) videoPipExpand.releasePointerCapture(state.id);
     }
     videoPipExpand.addEventListener('pointerup', finishPipDrag);
