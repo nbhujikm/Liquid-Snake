@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.31</title>
+  <title>Liquid Snake — Prototype 0.0.32</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -373,6 +373,8 @@
       visibility: hidden;
       pointer-events: none;
       transition: transform var(--toolbar-duration) ease-in-out,
+                  top var(--toolbar-duration) ease-in-out,
+                  border-radius var(--toolbar-duration) ease-in-out,
                   visibility 0s linear var(--toolbar-duration);
     }
 
@@ -380,7 +382,62 @@
       transform: translateY(0);
       visibility: visible;
       pointer-events: auto;
-      transition: transform var(--toolbar-duration) ease-in-out, visibility 0s;
+      transition: transform var(--toolbar-duration) ease-in-out,
+                  top var(--toolbar-duration) ease-in-out,
+                  border-radius var(--toolbar-duration) ease-in-out, visibility 0s;
+    }
+
+    /* On submission the same sheet expands to cover the previous page. */
+    .screen.has-search-results .search-layer {
+      top: 0;
+      border-radius: 0;
+    }
+
+    .search-suggestions {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      scrollbar-width: none;
+      padding: 12px calc(var(--safe-side) + 1%) calc(12px + 4.76190476cqw);
+    }
+
+    .search-suggestions::-webkit-scrollbar { display: none; }
+
+    .search-suggestion {
+      flex: 0 0 auto;
+      min-height: 12cqw;
+      display: flex;
+      align-items: center;
+      gap: 3cqw;
+      padding: 10px 6px;
+      border: 0;
+      border-bottom: 1px solid #eeeeef;
+      background: transparent;
+      color: #34343a;
+      text-align: left;
+      font: 400 clamp(11px, 3.6cqw, 15px)/1.35 Arial, sans-serif;
+      cursor: pointer;
+    }
+
+    .search-suggestion:last-child { border-bottom: 0; }
+    .search-suggestion:active { background: #f1f1f3; }
+    .search-suggestion svg {
+      width: 4.5cqw;
+      height: 4.5cqw;
+      flex: none;
+      color: #77777d;
+    }
+    .search-suggestion span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+
+    .search-suggestions[hidden],
+    .search-results[hidden] { display: none; }
+
+    .screen.has-search-results .search-results {
+      /* The content begins below the fixed search controls. */
+      padding-top: calc(14.04761905cqw + 4px + var(--top-button-size) + 12px);
     }
 
     /* Static sample search results for evaluating the sheet layout. */
@@ -803,7 +860,8 @@
       <svg class="sort-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h10M3 12h7M3 18h4"/><path class="sort-arrow" d="M18 5v14m-4-4 4 4 4-4"/></svg>
     </button>
     <div class="search-layer" id="search-layer" aria-hidden="true" inert>
-      <div class="search-results" role="region" aria-label="Примеры результатов поиска" tabindex="0">
+      <div class="search-suggestions" role="group" aria-label="Поисковые подсказки"></div>
+      <div class="search-results" role="region" aria-label="Примеры результатов поиска" tabindex="0" hidden>
         <article class="search-result">
           <div class="result-thumbnail" aria-hidden="true">
             <span>Ролик 1</span>
@@ -1025,6 +1083,65 @@
     const bottomNavigation = document.querySelector('.bottom-navigation');
     const searchPanel = document.querySelector('.search-panel');
     const searchInput = searchPanel.querySelector('input');
+    const searchSuggestions = searchLayer.querySelector('.search-suggestions');
+    const searchResults = searchLayer.querySelector('.search-results');
+    const resultTitles = Array.from(searchResults.querySelectorAll('h2'));
+    let resultsShown = false;
+    const sampleQueries = ['iOS обзор', 'Liquid Glass', 'SwiftUI уроки', 'разработка приложений для iPhone',
+      'дизайн мобильных приложений', 'анимации интерфейса', 'настройка iPhone', 'новые функции iOS'];
+
+    function renderSuggestions() {
+      const query = searchInput.value.trim();
+      const matching = sampleQueries.filter(item => item.toLowerCase().includes(query.toLowerCase()));
+      const candidates = query
+        ? [query, ...matching, query + ' обзор', query + ' для начинающих', query + ' советы', query + ' на практике']
+        : sampleQueries;
+      const unique = [...new Map(candidates.map(item => [item.toLowerCase(), item])).values()].slice(0, 8);
+      searchSuggestions.replaceChildren();
+      unique.forEach(item => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'search-suggestion';
+        button.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.2 15.2 5 5"/></svg><span></span>';
+        button.querySelector('span').textContent = item;
+        button.addEventListener('click', () => submitSearch(item));
+        searchSuggestions.appendChild(button);
+      });
+      searchSuggestions.scrollTop = 0;
+    }
+
+    function showSuggestions() {
+      resultsShown = false;
+      screen.classList.remove('has-search-results');
+      searchSuggestions.hidden = false;
+      searchResults.hidden = true;
+      renderSuggestions();
+    }
+
+    function submitSearch(value) {
+      const query = value.trim();
+      if (!searching || !query) return;
+      searchInput.value = query;
+      searchInput.blur();
+      // Mock titles are derived from the chosen query; no network request is made.
+      const titles = ['Обзор', 'Что нужно знать', 'Подробный разбор', 'Основы', 'Советы', 'На практике', 'Частые вопросы', 'Руководство'];
+      resultTitles.forEach((heading, index) => {
+        heading.textContent = query + ' — ' + titles[index];
+      });
+      resultsShown = true;
+      searchSuggestions.hidden = true;
+      searchResults.hidden = false;
+      screen.classList.add('has-search-results');
+      searchResults.scrollTop = 0;
+    }
+
+    searchInput.addEventListener('input', showSuggestions);
+    searchInput.addEventListener('keydown', event => {
+      if (event.key === 'Enter' && !event.isComposing) {
+        event.preventDefault();
+        submitSearch(searchInput.value);
+      }
+    });
     const HOLD_MS = 100;
     const HOLD_TOLERANCE = 10;
     const SWIPE_DISTANCE = 35;
@@ -1330,6 +1447,7 @@
       cancelGesture();
       setExpanded(false, false);
       searching = active;
+      if (active) showSuggestions();
       syncPages();
       animateSearchTransition(before, active);
       if (active) {
