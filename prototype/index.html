@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.17</title>
+  <title>Liquid Snake — Prototype 0.0.18</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -140,25 +140,44 @@
     }
 
     .search-button svg { height: 50%; }
-    .search-button .cancel-icon { display: none; }
-
-    .screen.is-searching .search-button {
-      right: calc(var(--safe-side) + 1%);
+    /* Search is an independent, opaque surface above the current page. */
+    .search-layer {
+      position: absolute;
+      inset: 0;
+      z-index: 4;
+      background: #ffffff;
+      overscroll-behavior: contain;
     }
 
-    .screen.is-searching .search-button .search-icon,
-    .screen.is-searching .category-picker,
-    .screen.is-searching .notifications-button {
+    .search-layer[hidden] { display: none; }
+
+    .screen.is-searching .search-button,
+    .screen.is-searching .category-picker {
       display: none;
     }
 
-    .screen.is-searching .search-button .cancel-icon {
-      display: block;
+    .notifications-button .cancel-icon { display: none; }
+
+    .screen.is-searching .notifications-button {
+      z-index: 5;
+      background: #f1f1f3;
+      box-shadow: none;
+      color: #34343a;
+    }
+
+    .screen.is-searching .notifications-button .bell-icon { display: none; }
+    .screen.is-searching .notifications-button .cancel-icon { display: block; }
+
+    .screen.is-searching .touch-shield { z-index: 6; }
+    .screen.is-searching .system-home-indicator { z-index: 7; }
+
+    .screen.is-searching .touch-shield--top::before {
+      background: rgba(255, 255, 255, 0.24);
     }
 
     .search-panel {
       position: absolute;
-      z-index: 3;
+      z-index: 5;
       top: calc(var(--safe-top) + 4px);
       left: calc(var(--safe-side) + 1%);
       right: calc(var(--safe-side) + 1% + var(--top-button-size) + var(--top-button-gap));
@@ -167,9 +186,8 @@
       align-items: center;
       gap: 2cqw;
       padding-inline: 3cqw;
-      background: #ffffff;
+      background: #f1f1f3;
       border-radius: 999px;
-      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
       color: #34343a;
     }
 
@@ -400,12 +418,13 @@
       </div>
     </div>
     <button class="tab-button notifications-button" type="button" data-tab="notifications" aria-label="Уведомления" aria-controls="section-panel">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg>
-    </button>
-    <button class="tab-button search-button" type="button" aria-label="Поиск" aria-expanded="false" aria-controls="search-panel">
-      <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.2 15.2 5 5"/></svg>
+      <svg class="bell-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg>
       <svg class="cancel-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
     </button>
+    <button class="tab-button search-button" type="button" aria-label="Поиск" aria-expanded="false" aria-controls="search-layer search-panel">
+      <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.2 15.2 5 5"/></svg>
+    </button>
+    <div class="search-layer" id="search-layer" aria-hidden="true" hidden></div>
     <div class="search-panel" id="search-panel" role="search" hidden>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.2 15.2 5 5"/></svg>
       <input type="text" inputmode="search" enterkeyhint="search" aria-label="Поисковый запрос" placeholder="Поиск" autocomplete="off">
@@ -451,6 +470,9 @@
     const categoryButtons = Array.from(options.querySelectorAll('.category-option'));
     const screen = document.querySelector('.screen');
     const searchButton = document.querySelector('.search-button');
+    const searchLayer = document.querySelector('.search-layer');
+    const notificationButton = document.querySelector('.notifications-button');
+    const bottomNavigation = document.querySelector('.bottom-navigation');
     const searchPanel = document.querySelector('.search-panel');
     const searchInput = searchPanel.querySelector('input');
     const HOLD_MS = 500;
@@ -512,9 +534,16 @@
       cancelGesture();
       setExpanded(false);
       screen.classList.toggle('is-searching', active);
+      searchLayer.hidden = !active;
       searchPanel.hidden = !active;
       searchButton.setAttribute('aria-expanded', String(active));
-      searchButton.setAttribute('aria-label', active ? 'Отменить поиск' : 'Поиск');
+      notificationButton.setAttribute('aria-label', active ? 'Отменить поиск' : 'Уведомления');
+      notificationButton.setAttribute('aria-controls', active ? 'search-layer search-panel' : 'section-panel');
+
+      // Keep the underlying page and its scroll position intact, but disable input.
+      [feed, sectionPanel, bottomNavigation, picker].forEach((element) => {
+        element.inert = active;
+      });
 
       if (active) {
         searchInput.focus({ preventScroll: true });
@@ -525,8 +554,7 @@
     }
 
     searchButton.addEventListener('click', () => {
-      const active = screen.classList.contains('is-searching');
-      setSearching(!active, active);
+      setSearching(true);
     });
 
     trigger.addEventListener('pointerdown', (event) => {
@@ -625,8 +653,11 @@
 
     tabButtons.forEach((button) => {
       button.addEventListener('click', () => {
+        if (screen.classList.contains('is-searching')) {
+          if (button === notificationButton) setSearching(false, true);
+          return;
+        }
         const isHome = button.dataset.tab === 'home';
-        if (screen.classList.contains('is-searching')) setSearching(false);
 
         tabButtons.forEach((tab) => tab.removeAttribute('aria-current'));
         button.setAttribute('aria-current', 'page');
