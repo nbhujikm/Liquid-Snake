@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.24</title>
+  <title>Liquid Snake — Prototype 0.0.25</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -129,28 +129,50 @@
       color: #17171a;
     }
 
-    /* The bottom bar supports a continuous hold-and-drag selection. */
+    /* A single selection capsule moves independently beneath the tab labels. */
     .tab-bar {
+      position: relative;
       touch-action: none;
       user-select: none;
       -webkit-user-select: none;
     }
 
-    .tab-bar .tab-button {
-      transition: background-color 100ms ease, color 100ms ease;
+    .tab-selection {
+      position: absolute;
+      z-index: 0;
+      left: 0;
+      top: 4px;
+      bottom: 4px;
+      width: 0;
+      border-radius: 999px;
+      background: #eeeeef;
+      pointer-events: none;
+      transition: transform 160ms ease-out, width 160ms ease-out,
+                  background-color 100ms ease;
     }
 
-    .tab-bar.is-selecting .tab-button[aria-current="page"] {
+    .tab-bar .tab-button {
+      position: relative;
+      z-index: 1;
+      transition: color 100ms ease;
+    }
+
+    .tab-bar .tab-button[aria-current="page"] {
       background: transparent;
     }
 
-    .tab-bar.is-selecting .tab-button.is-target {
+    .tab-bar.is-selecting .tab-selection {
       background: #d9d9de;
+      transition: none;
+    }
+
+    .tab-bar.is-selecting .tab-button.is-target {
       color: #17171a;
     }
 
     @media (prefers-reduced-motion: reduce) {
-      .tab-bar .tab-button { transition: none; }
+      .tab-bar .tab-button,
+      .tab-selection { transition: none; }
     }
 
     .search-button {
@@ -601,6 +623,7 @@
     </div>
     <div class="bottom-navigation">
       <nav class="tab-bar" aria-label="Основная навигация">
+        <div class="tab-selection" aria-hidden="true"></div>
         <button class="tab-button" type="button" data-tab="home" aria-controls="home-feed" aria-current="page">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></svg>
           <span>Главная</span>
@@ -1039,10 +1062,37 @@
       if (!isHome) {
         sectionTitle.textContent = button.getAttribute('aria-label') || button.textContent.trim();
       }
+      syncTabIndicator();
     }
 
     const tabBar = bottomNavigation.querySelector('.tab-bar');
+    const tabSelection = tabBar.querySelector('.tab-selection');
+    const TAB_HOLD_MS = 100;
     let tabGesture = null;
+
+    function positionTabIndicator(left, width) {
+      tabSelection.style.width = width + 'px';
+      tabSelection.style.transform = 'translateX(' + left + 'px)';
+    }
+
+    function syncTabIndicator() {
+      const selected = tabBar.querySelector('[aria-current="page"]');
+      if (!selected) return;
+      const barRect = tabBar.getBoundingClientRect();
+      const rect = selected.getBoundingClientRect();
+      positionTabIndicator(rect.left - barRect.left, rect.width);
+    }
+
+    function followTabPointer(x) {
+      const barRect = tabBar.getBoundingClientRect();
+      const first = tabButtons[0].getBoundingClientRect();
+      const last = tabButtons[tabButtons.length - 1].getBoundingClientRect();
+      const width = first.width;
+      const min = first.left - barRect.left;
+      const max = Math.max(min, last.right - barRect.left - width);
+      const left = Math.max(min, Math.min(max, x - barRect.left - width / 2));
+      positionTabIndicator(left, width);
+    }
 
     function tabAt(x, y) {
       const hit = document.elementFromPoint(x, y);
@@ -1057,9 +1107,12 @@
       }, null)?.tab || null;
     }
 
-    function highlightTab(target) {
-      tabBar.classList.toggle('is-selecting', !!target);
+    function highlightTab(target, pointerX = null) {
+      const dragging = pointerX !== null;
+      tabBar.classList.toggle('is-selecting', dragging);
       tabButtons.forEach(button => button.classList.toggle('is-target', button === target));
+      if (dragging) followTabPointer(pointerX);
+      else syncTabIndicator();
     }
 
     function cancelTabGesture() {
@@ -1092,8 +1145,8 @@
       state.timer = setTimeout(() => {
         if (tabGesture !== state || state.moved) return;
         state.holding = true;
-        highlightTab(tabAt(state.currentX, state.currentY));
-      }, HOLD_MS);
+        highlightTab(tabAt(state.currentX, state.currentY), state.currentX);
+      }, TAB_HOLD_MS);
     });
 
     tabBar.addEventListener('pointermove', (event) => {
@@ -1102,7 +1155,7 @@
       state.currentX = event.clientX;
       state.currentY = event.clientY;
       if (state.holding) {
-        highlightTab(tabAt(state.currentX, state.currentY));
+        highlightTab(tabAt(state.currentX, state.currentY), state.currentX);
       } else if (Math.hypot(event.clientX - state.x, event.clientY - state.y) > HOLD_TOLERANCE) {
         state.moved = true;
         clearTimeout(state.timer);
@@ -1136,6 +1189,19 @@
         if (event.detail === 0 && !event.pointerType) activateTab(button);
       });
     });
+
+    // Recalculate the capsule when the responsive mock screen changes size.
+    syncTabIndicator();
+    function resizeTabIndicator() {
+      if (tabGesture?.holding) followTabPointer(tabGesture.currentX);
+      else syncTabIndicator();
+    }
+    if (typeof ResizeObserver !== 'undefined') {
+      const tabResizeObserver = new ResizeObserver(resizeTabIndicator);
+      tabResizeObserver.observe(tabBar);
+    } else {
+      window.addEventListener('resize', resizeTabIndicator);
+    }
 
     // Block mouse-wheel input in the same areas as touch input.
     document.querySelectorAll('.touch-shield').forEach((shield) => {
