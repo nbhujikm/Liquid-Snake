@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.7</title>
+  <title>Liquid Snake — Prototype 0.0.8</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -19,7 +19,8 @@
     .screen {
       /* Reference screen: 420 × 910 CSS px. */
       --safe-top: 6.48351648%;    /* 59 / 910 */
-      --safe-bottom: 3.73626374%; /* 34 / 910 */
+      --safe-bottom: calc(20 * 100% / 910); /* Change 20 to adjust the reference height. */
+      --tab-bar-gap: 4px;       /* Gap above the bottom safe area. */
       --safe-side: 3.80952381%;   /* 16 / 420 */
 
       position: relative;
@@ -75,7 +76,7 @@
       z-index: 2;
       left: calc(var(--safe-side) + 1%);
       right: calc(var(--safe-side) + 1%);
-      bottom: calc(var(--safe-bottom) + 1%);
+      bottom: calc(var(--safe-bottom) + var(--tab-bar-gap));
       height: 7%;
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
