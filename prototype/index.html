@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.35</title>
+  <title>Liquid Snake — Prototype 0.0.36</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -378,7 +378,7 @@
                   visibility 0s linear var(--toolbar-duration);
     }
 
-    .screen.is-searching .search-layer {
+    .screen.is-searching:not(.has-search-results) .search-layer {
       transform: translateY(var(--search-sheet-offset));
       visibility: visible;
       pointer-events: auto;
@@ -386,10 +386,30 @@
                   border-radius var(--toolbar-duration) ease-in-out, visibility 0s;
     }
 
-    /* On submission the same sheet expands to cover the previous page. */
-    .screen.is-searching.has-search-results .search-layer {
-      transform: translateY(0);
-      border-radius: 0;
+    /* Results are a separate hierarchical page, not an expanded modal sheet. */
+    .search-results-page {
+      position: absolute;
+      inset: 0;
+      z-index: 4;
+      background: #ffffff;
+      overflow: hidden;
+      transform: translateX(100%);
+      visibility: hidden;
+      pointer-events: none;
+      transition: transform var(--toolbar-duration) ease-in-out,
+                  visibility 0s linear var(--toolbar-duration);
+    }
+
+    .screen.is-searching.has-search-results .search-results-page {
+      transform: translateX(0);
+      visibility: visible;
+      pointer-events: auto;
+      transition: transform var(--toolbar-duration) ease-in-out, visibility 0s;
+    }
+
+    .screen.is-searching.has-search-results.is-search-back-dragging .search-results-page {
+      transform: translateX(var(--search-back-drag-x, 0px));
+      transition: none;
     }
 
     .search-suggestions {
@@ -437,20 +457,6 @@
       transition: opacity 90ms ease-out, visibility 0s;
     }
 
-    .screen.has-search-results .search-suggestions {
-      opacity: 0;
-      visibility: hidden;
-      pointer-events: none;
-      transition: opacity 90ms ease-out, visibility 0s linear 90ms;
-    }
-
-    .screen.has-search-results .search-results {
-      opacity: 1;
-      visibility: visible;
-      pointer-events: auto;
-      transition: opacity 130ms ease-out 150ms, visibility 0s;
-    }
-
     /* Static sample search results for evaluating the sheet layout. */
     .search-results {
       position: absolute;
@@ -464,9 +470,6 @@
       scrollbar-width: none;
       padding: calc(14.04761905cqw + 4px + var(--top-button-size) + 12px)
                calc(var(--safe-side) + 1%) calc(12px + 4.76190476cqw);
-      opacity: 0;
-      visibility: hidden;
-      pointer-events: none;
     }
 
     .search-results::-webkit-scrollbar { display: none; }
@@ -666,11 +669,10 @@
       .notifications-layer,
       .screen.is-notifying .notifications-layer,
       .search-layer,
-      .screen.is-searching .search-layer,
-      .screen.is-searching.has-search-results .search-layer,
+      .screen.is-searching:not(.has-search-results) .search-layer,
+      .search-results-page,
+      .screen.is-searching.has-search-results .search-results-page,
       .search-suggestions,
-      .screen.has-search-results .search-suggestions,
-      .screen.has-search-results .search-results,
       .search-button,
       .search-button svg,
       .search-back,
@@ -949,7 +951,9 @@
     </button>
     <div class="search-layer" id="search-layer" aria-hidden="true" inert>
       <div class="search-suggestions" role="group" aria-label="Поисковые подсказки"></div>
-      <div class="search-results" role="region" aria-label="Примеры результатов поиска" tabindex="0" inert>
+    </div>
+    <section class="search-results-page" id="search-results-page" aria-label="Результаты поиска" aria-hidden="true" inert>
+      <div class="search-results" role="region" aria-label="Примеры результатов поиска" tabindex="0">
         <article class="search-result">
           <div class="result-thumbnail" aria-hidden="true">
             <span>Ролик 1</span>
@@ -1039,8 +1043,8 @@
           </div>
         </article>
       </div>
-    </div>
-    <button class="tab-button search-back" type="button" aria-label="Назад к предыдущему разделу" aria-controls="search-layer" inert>
+    </section>
+    <button class="tab-button search-back" type="button" aria-label="Назад к предыдущему разделу" aria-controls="search-results-page" inert>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 5-7 7 7 7M5 12h14"/></svg>
     </button>
     <div class="search-filter-panel" id="search-filter-panel" hidden>
@@ -1181,7 +1185,8 @@
     const searchBack = document.querySelector('.search-back');
     const searchFilterPanel = document.querySelector('.search-filter-panel');
     const searchSuggestions = searchLayer.querySelector('.search-suggestions');
-    const searchResults = searchLayer.querySelector('.search-results');
+    const searchResultsPage = document.querySelector('.search-results-page');
+    const searchResults = searchResultsPage.querySelector('.search-results');
     const resultTitles = Array.from(searchResults.querySelectorAll('h2'));
     let resultsShown = false;
     const sampleQueries = ['iOS обзор', 'Liquid Glass', 'SwiftUI уроки', 'разработка приложений для iPhone',
@@ -1215,8 +1220,7 @@
       searchFilterPanel.hidden = true;
       if (before) animateCapsule(searchPanel, before, TOOLBAR_MS, false);
       syncSortButton();
-      searchSuggestions.inert = false;
-      searchResults.inert = true;
+      syncSearchSurfaces();
       renderSuggestions();
     }
 
@@ -1232,9 +1236,8 @@
         heading.textContent = query + ' — ' + titles[index];
       });
       resultsShown = true;
-      searchSuggestions.inert = true;
-      searchResults.inert = false;
       screen.classList.add('has-search-results');
+      syncSearchSurfaces();
       searchBack.inert = false;
       searchFilterPanel.hidden = true;
       if (before) animateCapsule(searchPanel, before, TOOLBAR_MS, false);
@@ -1525,6 +1528,15 @@
       if (trigger.hasPointerCapture(id)) trigger.releasePointerCapture(id);
     }
 
+    function syncSearchSurfaces() {
+      const modalOpen = searching && !resultsShown;
+      const pageOpen = searching && resultsShown;
+      searchLayer.inert = !modalOpen;
+      searchLayer.setAttribute('aria-hidden', String(!modalOpen));
+      searchResultsPage.inert = !pageOpen;
+      searchResultsPage.setAttribute('aria-hidden', String(!pageOpen));
+    }
+
     function syncPages() {
       const covered = notificationsOpen || searching || closingNotifications;
       if (covered) cancelTabGesture();
@@ -1534,8 +1546,7 @@
       searchPanel.hidden = !searching;
       searchBack.inert = !searching || !resultsShown;
       if (!searching) searchFilterPanel.hidden = true;
-      searchLayer.inert = !searching;
-      searchLayer.setAttribute('aria-hidden', String(!searching));
+      syncSearchSurfaces();
       [feed, sectionPanel, bottomNavigation, picker].forEach((element) => {
         element.inert = covered;
       });
@@ -1556,6 +1567,7 @@
       const before = captureToolbar();
       cancelGesture();
       setExpanded(false, false);
+      clearSearchBackGesture();
       searching = active;
       if (active) showSuggestions();
       syncPages();
@@ -1910,6 +1922,57 @@
     } else {
       window.addEventListener('resize', resizeTabIndicator);
     }
+
+    // Interactive back gesture in the left safe-area shield.
+    const searchBackEdge = screen.querySelector('.touch-shield--left');
+    let searchBackGesture = null;
+
+    function clearSearchBackGesture() {
+      if (!searchBackGesture) return;
+      const id = searchBackGesture.id;
+      searchBackGesture = null;
+      screen.classList.remove('is-search-back-dragging');
+      screen.style.removeProperty('--search-back-drag-x');
+      if (searchBackEdge.hasPointerCapture(id)) searchBackEdge.releasePointerCapture(id);
+    }
+
+    searchBackEdge.addEventListener('pointerdown', event => {
+      if (!searching || !resultsShown || !searchFilterPanel.hidden ||
+          searchBackGesture || !event.isPrimary || event.button !== 0) return;
+      // Start only after the horizontal push has completed.
+      if (searchResultsPage.getAnimations().some(animation => animation.playState === 'running')) return;
+      searchBackGesture = { id: event.pointerId, x: event.clientX, y: event.clientY, dragging: false };
+      searchBackEdge.setPointerCapture(event.pointerId);
+    });
+
+    searchBackEdge.addEventListener('pointermove', event => {
+      const state = searchBackGesture;
+      if (!state || state.id !== event.pointerId) return;
+      const dx = event.clientX - state.x;
+      const dy = event.clientY - state.y;
+      if (!state.dragging) {
+        if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) {
+          clearSearchBackGesture();
+          return;
+        }
+        if (dx < 8 || dx < Math.abs(dy)) return;
+        state.dragging = true;
+        screen.classList.add('is-search-back-dragging');
+      }
+      screen.style.setProperty('--search-back-drag-x', Math.max(0, Math.min(screen.clientWidth, dx)) + 'px');
+    });
+
+    searchBackEdge.addEventListener('pointerup', event => {
+      const state = searchBackGesture;
+      if (!state || state.id !== event.pointerId) return;
+      const complete = state.dragging && event.clientX - state.x >= screen.clientWidth * .35;
+      if (complete) setSearching(false);
+      else clearSearchBackGesture();
+    });
+
+    searchBackEdge.addEventListener('pointercancel', clearSearchBackGesture);
+    searchBackEdge.addEventListener('lostpointercapture', clearSearchBackGesture);
+    window.addEventListener('blur', clearSearchBackGesture);
 
     // Block mouse-wheel input in the same areas as touch input.
     document.querySelectorAll('.touch-shield').forEach((shield) => {
