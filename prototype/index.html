@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.5</title>
+  <title>Liquid Snake — Prototype 0.0.6</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -26,14 +26,14 @@
       width: min(420px, calc(100vw - 32px), calc((100dvh - 32px) * 6 / 13));
       aspect-ratio: 9 / 19.5;
       display: grid;
-      grid-template-rows: var(--safe-top) minmax(0, 1fr);
-      background: #ffe8e8; /* Reserved system area at the top. */
+      grid-template-rows: minmax(0, 1fr);
+      background: #f1f8ff;
       outline: 1px solid #858585;
       overflow: hidden;
     }
 
     .content-area {
-      grid-row: 2;
+      grid-row: 1;
       position: relative;
       display: flex;
       flex-direction: column;
@@ -46,12 +46,18 @@
       background: #f1f8ff;
     }
 
+    /* Initial clearance scrolls away with the feed. */
+    .content-area::before {
+      content: "";
+      flex: 0 0 var(--safe-top);
+    }
+
     .content-area::-webkit-scrollbar {
       display: none;
     }
 
     .video-card {
-      flex: 0 0 calc(100% / 3);
+      flex: 0 0 calc((100% - var(--safe-top)) / 3);
       min-width: 0;
       min-height: 0;
       overflow: hidden;
@@ -75,6 +81,20 @@
     .touch-shield--top {
       inset: 0 0 auto;
       height: var(--safe-top);
+    }
+
+    /* Fade the blurred backdrop into the sharp feed.
+       The parent still blocks input across the entire top zone. */
+    .touch-shield--top::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background: rgba(241, 248, 255, 0.24);
+      -webkit-backdrop-filter: blur(12px);
+      backdrop-filter: blur(12px);
+      -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 20%, transparent 100%);
+      mask-image: linear-gradient(to bottom, #000 0%, #000 20%, transparent 100%);
     }
 
     .touch-shield--left,
