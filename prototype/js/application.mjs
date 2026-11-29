@@ -18,7 +18,6 @@ const ACTION_NAMES=Object.freeze([
   "indicatorPickupOffset",
   "indicatorFromGesture",
   "beginIndicatorPickup",
-  "stopIndicatorPickup",
   "positionCategoryIndicator",
   "syncCategoryIndicator",
   "followCategoryPointer",
@@ -27,47 +26,10 @@ const ACTION_NAMES=Object.freeze([
   "positionTabIndicator",
   "syncTabIndicator",
   "resizeTabIndicator",
-  "captureToolbar",
-  "animateToolbar",
-  "animateSearchTransition",
   "paintSearchMorph",
   "finishSearchMorph",
   "releaseSearchMorphDrag",
   "animateSearchMorph",
-  "finishShortsToolbarTransition",
-  "captureShortsToolbarItem",
-  "captureShortsToolbar",
-  "startShortsToolbarTransition",
-  "captureShortsNavReveal",
-  "finishShortsNavReveal",
-  "startShortsNavReveal",
-  "captureShortsSplitSource",
-  "finishShortsSplit",
-  "captureShortsSplitTargets",
-  "buildShortsSplit",
-  "startShortsSplit",
-  "settleControlTransitions",
-  "measureVisibleWatchBar",
-  "measureWatchZoom",
-  "measurePipWatchZoom",
-  "measureWatchZoomSource",
-  "disposeWatchZoom",
-  "prepareWatchZoom",
-  "paintWatchZoom",
-  "startWatchZoom",
-  "measureWatchReturnPanel",
-  "prepareWatchReturnZoom",
-  "disposeWatchReturnZoom",
-  "paintWatchReturnZoom",
-  "resetWatchVisuals",
-  "paintWatchSheet",
-  "animateWatch",
-  "measureWatchPreview",
-  "preparePipFlight",
-  "paintWatchPreviewChrome",
-  "paintWatchPip",
-  "animateWatchPip",
-  "initVideoResize",
   "setExpanded",
   "selectCategory",
   "initCategoryIndicator",
@@ -82,16 +44,7 @@ const ACTION_NAMES=Object.freeze([
   "finishWatchClose",
   "closeVideo",
   "expandVideoPip",
-  "mountSharedShorts",
-  "unmountSharedShorts",
-  "shortsCardRect",
-  "paintShortsCardFlight",
-  "stopShortsCardFlight",
-  "playShortsCardFlight",
   "openShortsModal",
-  "captureShortsReturnVisual",
-  "clearShortsReturnControls",
-  "startShortsReturnControls",
   "closeShortsModal",
   "cancelGesture",
   "followTabPointer",
@@ -172,7 +125,6 @@ const ACTION_NAMES=Object.freeze([
   "resetShortsFeedGesture",
   "onShortsWheel",
   "initShortsSearch",
-  "initShortsSplitResize",
   "initShortsProgress",
   "initShortsSubscribe",
   "initShortsActions",
@@ -184,16 +136,6 @@ const ACTION_NAMES=Object.freeze([
   "initNotifications",
   "renderWatchRecommendations",
   "renderWatchContent",
-  "controlTiming",
-  "runControlFrames",
-  "controlRect",
-  "cloneControlVisual",
-  "captureCapsule",
-  "stopCapsule",
-  "animateCapsule",
-  "startControlMerge",
-  "createLayerZoom",
-  "buildControlGroupMesh",
   "initGlobalEscape",
   "currentBackAction",
   "performBackAction",
@@ -202,7 +144,6 @@ const ACTION_NAMES=Object.freeze([
   "restoreSearchOrigin",
   "setNotifications",
   "setSearching",
-  "isClosingNotifications",
   "reportLayerErrors"
 ]);
 function createActionPorts(){
@@ -234,49 +175,32 @@ export function createApplication({documentRef,windowRef,domReferences=null}){
   const mediaSession=core.createMediaSession(),playbackCoordinator=core.createPlaybackCoordinator(mediaSession);
   const states=createApplicationState(),{searchState,gestureState,shortsState}=states;
   const {actions,register,verify}=createActionPorts();
-  const {CONTROL_MOTION,GESTURE_TOKENS,PRESENTATION_MOTION}=engine;
-  const reduceMotion=windowRef.matchMedia('(prefers-reduced-motion: reduce)');
+  const {GESTURE_TOKENS}=engine;
   const platform={document:documentRef,window:windowRef,performance:windowRef.performance,
     requestAnimationFrame:windowRef.requestAnimationFrame.bind(windowRef),
     cancelAnimationFrame:windowRef.cancelAnimationFrame.bind(windowRef),
     setTimeout:windowRef.setTimeout.bind(windowRef),clearTimeout:windowRef.clearTimeout.bind(windowRef),
     getComputedStyle:windowRef.getComputedStyle.bind(windowRef),ResizeObserver:windowRef.ResizeObserver};
   const constants={HOLD_MS:GESTURE_TOKENS.hold,HOLD_TOLERANCE:GESTURE_TOKENS.tolerance,
-    SWIPE_DISTANCE:GESTURE_TOKENS.swipe,TOOLBAR_MS:CONTROL_MOTION.toolbar,
-    INDICATOR_PICKUP_MS:CONTROL_MOTION.indicator,SEARCH_MORPH_MS:CONTROL_MOTION.toolbar,
-    TAB_HOLD_MS:GESTURE_TOKENS.hold,TAB_TAP_MAX_MS:GESTURE_TOKENS.tapMax,
-    VIDEO_SHEET_MS:PRESENTATION_MOTION.videoSheet,VIDEO_PIP_MS:PRESENTATION_MOTION.videoPip,
-    CATEGORY_PAGE_MS:PRESENTATION_MOTION.categoryPage};
-  const animationEngine=engine.createAnimationEngine({
-    documentRef,screen:dom.screen,getControlLayer:()=>layerController.activeControls,
-    isReducedMotion:()=>reduceMotion.matches,requestFrame:platform.requestAnimationFrame,
-    setTimer:platform.setTimeout,supportsSpring:value=>!!windowRef.CSS&&windowRef.CSS.supports('animation-timing-function',value),
-    readStyle:platform.getComputedStyle
-  });
-  register(animationEngine);
+    SWIPE_DISTANCE:GESTURE_TOKENS.swipe,TAB_HOLD_MS:GESTURE_TOKENS.hold,TAB_TAP_MAX_MS:GESTURE_TOKENS.tapMax};
   const feedNavigation=core.createAdaptiveNavigation(()=>layoutState.feedCompact,compact=>actions.setLayoutState({feedCompact:compact}));
   const searchNavigation=core.createAdaptiveNavigation(()=>layoutState.searchCompact,compact=>actions.setLayoutState({searchCompact:compact}));
   const settingsFeature=features.createSettingsFeature({sectionTitle:dom.sectionTitle});
   const deps=Object.freeze({...dom,...core,...domModules,...engine,...data,...platform,...constants,...states,...actions,
-    navigation,layoutState,mediaSession,playbackCoordinator,layerController,reduceMotion,feedNavigation,searchNavigation,settingsFeature,
+    navigation,layoutState,mediaSession,playbackCoordinator,layerController,feedNavigation,searchNavigation,settingsFeature,
     shortsFormatOrder:Object.keys(data.shortsFormats),getCategoryIndex:()=>gestureState.categoryIndex,isTabGestureActive:()=>!!gestureState.tabGesture});
-  // Verify that every declared runtime dependency is present. Optional ResizeObserver
-  // is an explicit platform capability and may legitimately be undefined.
-  for(const name of ["CONTROL_MOTION","HOLD_MS","HOLD_TOLERANCE","INDICATOR_PICKUP_MS","ResizeObserver","SEARCH_MORPH_MS","SWIPE_DISTANCE","TAB_HOLD_MS","TAB_TAP_MAX_MS","TOOLBAR_MS","VIDEO_PIP_MS","VIDEO_SHEET_MS","activateTab","animateCapsule","animateWatch","animateWatchPip","appendVideos","beginIndicatorPickup","bottomNavigation","buildControlGroupMesh","buildShortsSplit","cancelAnimationFrame","cancelCategorySwipe","cancelGesture","cancelTabGesture","capsuleMergeEase","captureCapsule","captureShortsSplitSource","captureShortsSplitTargets","captureShortsToolbar","categoryButtons","categorySelection","changeShortsClip","clearTimeout","cloneControlVisual","controlEase","controlRect","controlTiming","createLayerZoom","currentBackAction","document","expandVideoPip","feed","finishSearchMorph","finishShortsToolbarTransition","finishWatchOpen","followCategoryPointer","followTabPointer","gestureMath","gestureState","getComputedStyle","highlightCategory","indicatorFromGesture","isClosingNotifications","layerController","layoutState","layoutVideoPip","lockBackgroundLayers","makeShortsTestFrame","measurePipWatchZoom","measureWatchZoom","mediaSession","minimizeVideoPip","navigation","notificationButton","notificationsBack","notificationsHeading","notificationsLayer","options","paintSearchMorph","paintShortsFeed","paintShortsProgress","paintWatchPip","paintWatchSheet","performBackAction","performance","picker","pipFlightGeometry","pipRect","playbackCoordinator","positionTabIndicator","preparePipFlight","reduceMotion","refreshCategoryIndicator","releaseSurfaceFocus","releaseVideoDrag","renderScreen","renderScreenState","renderWatchContent","requestAnimationFrame","resetFeedCardSequence","resetFeedNavigation","resetShortsFeedGesture","resetWatchVisuals","resizeTabIndicator","restoreBackgroundLayers","rootControlLayer","runControlFrames","screen","searchFilterMenu","searchInput","searchKeyboard","searchLayer","searchPanel","searchState","searchTab","sectionPanel","selectCategory","setExpanded","setSearchFiltersOpen","setShortsMode","setShortsNavigation","setSurfaceAccessible","setTimeout","settleControlTransitions","shortsContext","shortsControls","shortsFeedTrack","shortsFormatOrder","shortsModal","shortsModalControls","shortsPlayer","shortsSearch","shortsState","shortsTab","startControlMerge","startShortsSplit","startShortsToolbarTransition","startWatchZoom","stopIndicatorPickup","stopShortsSeek","syncCategoryIndicator","syncMediaPresentation","syncPages","syncSearchSurfaces","syncShortsSearchAccess","syncSortButton","syncTabIndicator","tabBar","tabButtons","tabSelection","trigger","videoDetails","videoModal","videoPip","videoPipExpand","videoPlayer","videoPreview","watchBarGeometry","watchBarTiming","watchFlightEase","watchReturnBarGeometry","watchState","window"])
-    if(!Object.hasOwn(deps,name))throw Error('Missing runtime dependency: '+name);
   register(runtime.createRendererController(deps));
   register(runtime.createIndicatorsController(deps));
   register(runtime.createTransitionsController(deps));
-  register(runtime.createWatchTransitionsController(deps));
+
   register(runtime.createComponentsController(deps));
   register(runtime.createWatchModalController(deps));
   register(runtime.createShortsModalController(deps));
   register(runtime.createGesturesController(deps));
   register(runtime.createInteractionController(deps));
   register(runtime.createMediaPresentationController(deps));
-  const routeController=createRouteController(deps);
-  register(routeController);
-  register({isClosingNotifications:()=>routeController.closingNotifications,reportLayerErrors:()=>layerController.validate()});
+  register(createRouteController(deps));
+  register({reportLayerErrors:()=>layerController.validate()});
   register(features.createVideoCardsFeature(deps));
   register(features.createFeedFeature(deps));
   register(features.createSearchFeature({...deps,state:searchState}));
@@ -305,7 +229,6 @@ export function createApplication({documentRef,windowRef,domReferences=null}){
     actions.initTouchShields();
     actions.initEdgeBackGesture();
     actions.initVideoDrag();
-    actions.initVideoResize();
     actions.initPipDrag();
     actions.initPipActions();
     actions.initFeedSwipe();
@@ -313,7 +236,6 @@ export function createApplication({documentRef,windowRef,domReferences=null}){
     feedNavigation.rebase(dom.feed.scrollTop);
     actions.initFeedScroll();
     actions.initShortsSearch();
-    actions.initShortsSplitResize();
     actions.initShortsProgress();
     actions.initShortsSubscribe();
     actions.initShortsActions();

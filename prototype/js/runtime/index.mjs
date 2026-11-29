@@ -1,7 +1,6 @@
 export {createRendererController} from './renderer.mjs';
 export {createIndicatorsController} from './indicators.mjs';
 export {createTransitionsController} from './transitions.mjs';
-export {createWatchTransitionsController} from './watchTransitions.mjs';
 export {createComponentsController} from './components.mjs';
 export {createWatchModalController} from './watchModal.mjs';
 export {createShortsModalController} from './shortsModal.mjs';

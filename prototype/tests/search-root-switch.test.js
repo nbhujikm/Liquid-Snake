@@ -49,7 +49,7 @@ function verify({createRouteController,createNavigation,createMediaSession,creat
     assert(f.snapshots.length>0&&f.snapshots.every(s=>s.searching||s.root===destination),'no intermediate restored origin');
     assert(f.snapshots.every(s=>s.searching||s.owner===(destination==='shorts'?'shorts':'watch')),'media owner follows destination directly');
     assert(!f.trace.some(x=>x.startsWith('capture-shorts:')||x==='shorts-toolbar'),'no animation from hidden toolbar');
-    assert(f.trace.includes('search-transition:false'),'visible search toolbar transitions once');
+    assert(!f.trace.includes('search-transition:false'),'route commits without an animation callback');
     assert(!f.feed.inert&&!f.picker.inert&&!f.sectionPanel.inert,'destination surfaces unlocked');
     assert(f.searchState.searchBrowseScroll===63&&f.searchInput.value==='saved','search state retained');
     assert(f.session.snapshot().position===42,'media position retained');

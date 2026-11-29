@@ -40,11 +40,11 @@ function verify({createGesturesController,createIndicatorsController,createCompo
   function hold(){clock=GESTURE_TOKENS.hold;timer()}
   function end(i,t,x=i*80+39){clock=t;hit=categoryButtons[i];options.handlers.pointerup(event(i,x))}
   begin(3);end(3,20);assert(selected.at(-1)===3,'tap before hold selects');
-  gestureState.categoryIndex=0;begin(3);hold();assert(pickup&&gestureState.gesture.indicatorIndex===0,'pickup begins at current category');
-  end(3,90);assert(selected.at(-1)===3,'tap after hold timer selects pressed category, not unfinished pickup');
-  gestureState.categoryIndex=0;begin(2);hold();pickup.paint(1);end(2,350);
+  gestureState.categoryIndex=0;begin(3);hold();assert(!pickup&&gestureState.gesture.indicatorIndex===3,'hold selects immediately without a frame');
+  end(3,90);assert(selected.at(-1)===3,'tap after hold timer selects pressed category, after the hold threshold');
+  gestureState.categoryIndex=0;begin(2);hold();end(2,350);
   assert(selected.at(-1)===2,'stationary long hold confirms magnetic category');
-  gestureState.categoryIndex=0;begin(1);hold();pickup.paint(1);options.handlers.pointermove(event(3));end(2,350);
+  gestureState.categoryIndex=0;begin(1);hold();options.handlers.pointermove(event(3));end(2,350);
   assert(selected.at(-1)===2,'latest release coordinate selects magnetic candidate');
   gestureState.categoryIndex=0;begin(2);options.handlers.pointermove(event(1));const n=selected.length;end(1,90);
   assert(selected.length===n&&options.scrollLeft>0&&!captured,'pre-hold horizontal scroll does not select');

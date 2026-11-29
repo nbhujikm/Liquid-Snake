@@ -18,25 +18,18 @@
 .screen.is-shorts.is-shorts-nav-open { --shorts-rise: calc(var(--nav-live-height) + var(--shorts-gap) + var(--shorts-context-height)); }
 .bottom-navigation {
   right: auto; width: var(--shorts-span);
-  transition: width var(--shorts-motion) var(--shorts-ease),
-    height var(--shorts-motion) var(--shorts-ease),
-    left var(--shorts-motion) var(--shorts-ease),
-    transform var(--shorts-motion) var(--shorts-ease), opacity 140ms ease;
 }
 .bottom-navigation > .tab-bar {
   grid-template-columns: minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr);
-  transition: grid-template-columns var(--shorts-motion) var(--shorts-ease), gap var(--shorts-motion) var(--shorts-ease);
 }
 .bottom-navigation > .tab-bar > .tab-button {
   overflow: hidden; white-space: nowrap;
-  transition: color 100ms ease, opacity 160ms ease;
 }
 /* Уменьшение ленты: те же 90%, центр и нижняя граница остаются на месте. */
 /* Общий размер компактного бара определяется data-bottom. */
 /* Круглая кнопка в Shorts использует тот же коэффициент, а при раскрытии
    общий бар возвращается к полной ширине и высоте. */
 .screen.is-shorts:not(.is-shorts-nav-open):not(.is-searching) .control-layer > .bottom-navigation { width: var(--nav-live-height); }
-.bottom-navigation.is-nav-resizing .tab-selection { transition: none; }
 .screen.is-shorts:not(.is-shorts-nav-open):not(.is-searching) .control-layer > .bottom-navigation > .tab-bar {
   grid-template-columns: minmax(0,0fr) minmax(0,1fr) minmax(0,0fr) minmax(0,0fr); gap: 0;
 }
@@ -58,7 +51,6 @@
 }
 .screen.is-shorts:not(.is-shorts-nav-open):not(.is-searching) .control-layer > .bottom-navigation [aria-current="page"] svg { height: 58%; }
 .screen.is-shorts:not(.is-shorts-nav-open):not(.is-searching) .control-layer > .bottom-navigation [aria-current="page"] span { display: none; }
-.screen.is-shorts:not(.is-shorts-nav-open):not(.is-searching) .control-layer > .bottom-navigation .tab-selection { transition: none; }
 .shorts-context {
   position: absolute; z-index: 2; left: var(--shorts-side); width: var(--shorts-span);
   bottom: calc(var(--shorts-bottom) + (var(--nav-live-height) - var(--shorts-context-height)) / 2);
@@ -68,15 +60,10 @@
   display: flex; flex-direction: column; justify-content: flex-start; gap: .35cqw;
   padding: var(--shorts-control-top) 3cqw .55cqw; color: #34343a;
   opacity: 0; visibility: hidden; pointer-events: none;
-  transition: left var(--shorts-motion) var(--shorts-ease), width var(--shorts-motion) var(--shorts-ease),
-    bottom var(--shorts-motion) var(--shorts-ease), height var(--shorts-motion) var(--shorts-ease),
-    opacity 100ms ease 260ms, visibility 0s linear var(--shorts-motion),
-    border-radius var(--shorts-motion) var(--shorts-ease), padding-top var(--shorts-motion) var(--shorts-ease),
-    transform var(--shorts-motion) var(--shorts-ease), background-color var(--shorts-motion) var(--shorts-ease);
 }
 .screen.is-shorts .shorts-context {
   opacity: 1; visibility: visible; pointer-events: auto;
-  transition-delay: 0s,0s,0s,0s,60ms,0s,0s,0s,0s,0s;
+
 }
 .screen.is-shorts:not(.is-shorts-nav-open):not(.is-searching) .shorts-context {
   left: calc(var(--shorts-side) + var(--nav-live-height) + var(--shorts-gap));
@@ -84,10 +71,6 @@
 }
 .screen.is-shorts.is-shorts-nav-open .shorts-context {
   bottom: calc(var(--shorts-bottom) + var(--nav-live-height) + var(--shorts-gap));
-}
-/* On departure, the accessory fades independently of the live tab slider. */
-.screen:not(.is-shorts) .shorts-context {
-  transition:opacity 140ms ease,visibility 0s linear 140ms;
 }
 /* Поиск отделяется справа от общего бара. При раскрытии общего
    бара эта кнопка уступает место его пятой вкладке. */
@@ -97,14 +80,11 @@
   background: #fff; border-radius: 50%; box-shadow: 0 4px 16px #00000020;
   opacity: 0; visibility: hidden; pointer-events: none;
   transform: scale(.78); touch-action: manipulation;
-  transition: opacity 160ms ease, transform var(--shorts-motion) var(--shorts-ease),
-    width var(--shorts-motion) var(--shorts-ease), height var(--shorts-motion) var(--shorts-ease),
-    visibility 0s linear 160ms;
 }
 .shorts-search svg { width: 48%; height: 48%; }
 .screen.is-shorts:not(.is-shorts-nav-open):not(.is-searching) .shorts-search {
   opacity: 1; visibility: visible; pointer-events: auto; transform: scale(1);
-  transition-delay: 60ms,0s,0s,0s,0s;
+
 }
 /* В компактном виде оставляем больше места названию канала. */
 .screen.is-shorts:not(.is-shorts-nav-open):not(.is-searching) .shorts-context {
@@ -121,32 +101,30 @@
 .shorts-channel-name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 600 3.35cqw/1.2 Arial,sans-serif; }
 .shorts-subscribe { flex: none; border: 1px solid #34343a24; border-radius: 999px; background: white; color: #17191e; height: 6.7cqw; padding: 0 2.2cqw; font: 600 2.9cqw/1 Arial,sans-serif; white-space: nowrap; cursor: pointer; }
 .shorts-progress { position: relative; height: 3.2cqw; flex: none; display: flex; align-items: center; }
-.shorts-progress-track { width: 100%; height: 3px; background: #34343a32; border-radius: 999px; overflow: hidden; transition: height 150ms ease; }
+.shorts-progress-track { width: 100%; height: 3px; background: #34343a32; border-radius: 999px; overflow: hidden;  }
 .shorts-progress-fill { width: 0; height: 100%; background: #34343a; border-radius: 999px; }
 .shorts-progress-hit { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; touch-action: none; cursor: pointer; }
 .screen.is-shorts-scrubbing .shorts-progress-track { height: 6px; }
 .shorts-progress:has(.shorts-progress-hit:focus-visible) { outline: 2px solid #007aff; border-radius: 999px; }
 
 /* Полноэкранный плеер и элементы черновика №22. Изображение не растягивается. */
-.shorts-player { position: absolute; inset: 0; z-index: 0; background: #111317; color: #fff; overflow: hidden; visibility: hidden; opacity: 0; pointer-events: none; transition: opacity 200ms ease, visibility 0s linear 200ms; font-family: Arial,sans-serif; }
-.screen.is-shorts .shorts-player { visibility: visible; opacity: 1; pointer-events: auto; transition-delay: 0s; }
+.shorts-player { position: absolute; inset: 0; z-index: 0; background: #111317; color: #fff; overflow: hidden; visibility: hidden; opacity: 0; pointer-events: none;  font-family: Arial,sans-serif; }
+.screen.is-shorts .shorts-player { visibility: visible; opacity: 1; pointer-events: auto;  }
 .shorts-player { touch-action: none; user-select: none; -webkit-user-select: none; }
 /* Прозрачный слой управления пропускает свайпы по свободной области к ленте. */
 .shorts-controls {
   position: absolute; inset: 0; color: #fff; font-family: Arial,sans-serif;
   visibility: hidden; pointer-events: none; opacity: 0;
-  transition: opacity 200ms ease, visibility 0s linear 200ms;
 }
 .screen.is-shorts:not(.is-searching) .shorts-controls {
-  visibility: visible; opacity: 1; transition-delay: 0s;
+  visibility: visible; opacity: 1;
 }
 .screen.is-shorts:not(.is-searching) .shorts-controls:not([inert]) :is(.shorts-tool,.shorts-filter,.shorts-action,.shorts-comment) {
   pointer-events: auto;
 }
 .shorts-controls:not([inert]) .shorts-heading { pointer-events: none; }
 .shorts-art { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
-.shorts-feed-track { position: absolute; inset: 0; display: flex; flex-direction: column; transition: transform 320ms cubic-bezier(.2,.75,.25,1); }
-.shorts-feed-track.is-dragging { transition: none; }
+.shorts-feed-track { position: absolute; inset: 0; display: flex; flex-direction: column;  }
 .shorts-feed-slide { flex: 0 0 100%; min-height: 0; width: 100%; background: #111317; }
 .shorts-feed-slide img { width: 100%; height: 100%; display: block; object-fit: contain; }
 .screen.is-shorts .category-picker, .screen.is-shorts:not(.is-searching) .notifications-button { display: none; }
@@ -155,7 +133,7 @@
   visibility: hidden; pointer-events: none;
 }
 .screen.is-shorts.is-searching .shorts-context {
-  opacity: 0; visibility: hidden; pointer-events: none; transition: none;
+  opacity: 0; visibility: hidden; pointer-events: none;
 }
 .screen.is-shorts.is-searching .system-home-indicator { background: rgba(0,0,0,.8); }
 .screen.is-shorts .system-home-indicator { background: #fff; }
@@ -175,7 +153,7 @@
 .shorts-filter { flex: 1; min-width: 0; height: 9cqw; border: 0; border-radius: 999px; display: flex; align-items: center; justify-content: center; gap: 1.3cqw; padding: 0 1.4cqw; background: #11182066; color: #fff; backdrop-filter: blur(12px); font: 600 3.05cqw/1 Arial,sans-serif; white-space: nowrap; cursor: pointer; }
 .shorts-filter svg { width: 4.5cqw; height: 4.5cqw; flex: none; }
 .shorts-filter[aria-pressed="true"] { background: #ffffffe0; color: #222; }
-.shorts-actions, .shorts-comment { position: absolute; bottom: calc(var(--shorts-bottom) + var(--shorts-rise) + 3cqw); transition: bottom var(--shorts-motion) var(--shorts-ease); }
+.shorts-actions, .shorts-comment { position: absolute; bottom: calc(var(--shorts-bottom) + var(--shorts-rise) + 3cqw);  }
 /* Один общий вертикальный сайдбар: пять независимых зон действий. */
 .shorts-actions {
   right:var(--shorts-side);width:15cqw;display:grid;gap:.65cqw;
@@ -189,7 +167,6 @@
   justify-items:center;gap:.65cqw;padding:.7cqw .15cqw;
   border:0;border-radius:999px;background:transparent;color:#fff;
   cursor:pointer;text-shadow:0 2px 8px #0008;
-  transition:background-color var(--control-category-duration) var(--control-ease),color var(--control-category-duration) var(--control-ease);
 }
 .shorts-action > span {width:7cqw;height:7cqw;display:grid;place-items:center;}
 .shorts-action svg {width:5.5cqw;height:5.5cqw;}
@@ -204,14 +181,10 @@
 
 @media (prefers-reduced-motion: reduce) {
   .screen { --shorts-motion: 0ms; }
-  .shorts-context, .shorts-player, .shorts-controls, .shorts-search, .shorts-feed-track, .bottom-navigation, .bottom-navigation > .tab-bar > .tab-button { transition: none; }
 }
 
 /* Полный бар поиска, без изменения сохранённого состояния Shorts.
    До измерения поискового морфинга фиксируем фактическую геометрию. */
-.screen.is-shorts.is-searching:not(.has-search-results) .control-layer > .bottom-navigation,
-.screen.is-shorts.is-searching:not(.has-search-results) .control-layer > .bottom-navigation > .tab-bar,
-.screen.is-shorts.is-searching:not(.has-search-results) .control-layer > .bottom-navigation .tab-selection { transition: none; }
 .screen.is-shorts.is-searching:not(.has-search-results) .control-layer > .bottom-navigation { width: var(--shorts-span); height: var(--nav-height); }
 
 /* Поиск использует общий бар. В выдаче действует то же уменьшение,
@@ -225,5 +198,15 @@
   height:calc(var(--nav-height) * var(--nav-compact-scale));
 }
 .bottom-navigation .tab-button span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.screen.is-searching:not(.has-search-results) .control-layer > .bottom-navigation .tab-selection { transition: none; }
 
+/* Карточки Shorts в основной ленте; горизонтальная прокрутка не запускает свайп категорий. */
+.feed-shorts-shelf {flex:none;padding:3cqw calc(var(--safe-side) + 1%) 4cqw;background:#fff;}
+.feed-shorts-shelf h2 {margin:0 0 2cqw;font:700 5cqw/1.2 Arial,sans-serif;color:#17171a;}
+.feed-shorts-row {display:flex;gap:2cqw;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scrollbar-width:none;touch-action:pan-x pan-y;scroll-snap-type:x proximity;padding-bottom:1cqw;}
+.feed-shorts-row::-webkit-scrollbar {display:none;}
+.feed-shorts-card {flex:0 0 42cqw;min-width:0;border:0;padding:0;background:transparent;color:#17171a;text-align:left;cursor:pointer;scroll-snap-align:start;font:600 3.2cqw/1.3 Arial,sans-serif;}
+.feed-shorts-card > span {display:block;margin-top:1.5cqw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.feed-shorts-preview {aspect-ratio:9/16;border-radius:12px;overflow:hidden;background:#111317;}
+.feed-shorts-preview img {width:100%;height:100%;display:block;object-fit:contain;}
+.shorts-modal {position:absolute;inset:0;isolation:isolate;overflow:hidden;background:#111317;}
+.shorts-modal[hidden] {display:none;}

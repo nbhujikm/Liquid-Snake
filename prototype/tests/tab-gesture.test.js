@@ -43,15 +43,15 @@ function verify({createGesturesController,createIndicatorsController,createRoute
   function begin(x=44){clock=0;expanded=false;selected=1;indicators.syncTabIndicator();handlers.pointerdown(event(x));clock=50;heldTimer()}
   function release(x,t=300){clock=t;handlers.pointerup(event(x))}
   gestures.initTabGestures();
-  begin();assert(expanded&&mergeStarts===1&&pickup,'hold uses shared merge and live pickup');
+  begin();assert(expanded&&mergeStarts===1&&!pickup,'hold expands and picks up without a frame');
   assert(gestureState.tabGesture.indicatorAbsolutePickup,'absolute pickup');
-  pickup.paint(1);assert(left()===4,'indicator approaches stationary finger');
+  assert(left()===4,'indicator approaches stationary finger');
   handlers.pointermove(event(139));
   assert(gestureState.tabGesture.indicatorIndex===1&&left()!==74,'live magnetic attraction');
   release(139);
   assert(activations.at(-1).tab==='shorts'&&activations.at(-1).toggle&&!expanded&&left()===4,'deliberate Shorts selection collapses to compact bar');
   assert(navigation.root==='shorts'&&!gestureState.tabGesture&&!classes.has('is-selecting')&&!captured,'same root and gesture cleanup');
-  begin();pickup.paint(1);release(44);
+  begin();release(44);
   assert(!activations.at(-1).toggle&&expanded&&selected===1&&left()===74,'stationary hold stays expanded');
   begin();release(139);
   assert(!expanded&&activations.at(-1).toggle,'pointerup alone can confirm Shorts');

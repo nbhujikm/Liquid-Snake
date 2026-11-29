@@ -1,5 +1,5 @@
 // Presentation scenario. Dependencies and mutable domain ports are explicit.
-export function createGesturesController({HOLD_MS, HOLD_TOLERANCE, SWIPE_DISTANCE, TAB_HOLD_MS, TAB_TAP_MAX_MS, activateTab, beginIndicatorPickup, categoryButtons, categorySelection, clearTimeout, currentBackAction, document, followCategoryPointer, gestureMath, gestureState, highlightCategory, indicatorFromGesture, isClosingNotifications, navigation, options, performBackAction, performance, picker, positionTabIndicator, screen, searchState, searchTab, selectCategory, setExpanded, setShortsNavigation, setTimeout, stopIndicatorPickup, syncTabIndicator, tabBar, tabButtons, tabSelection, trigger, window}){
+export function createGesturesController({HOLD_MS, HOLD_TOLERANCE, SWIPE_DISTANCE, TAB_HOLD_MS, TAB_TAP_MAX_MS, activateTab, beginIndicatorPickup, categoryButtons, categorySelection, clearTimeout, currentBackAction, document, followCategoryPointer, gestureMath, gestureState, highlightCategory, indicatorFromGesture, navigation, options, performBackAction, performance, picker, positionTabIndicator, screen, searchState, searchTab, selectCategory, setExpanded, setShortsNavigation, setTimeout, syncTabIndicator, tabBar, tabButtons, tabSelection, trigger, window}){
 // SCENARIO_BEGIN
 // Liquid Snake — Общие жесты верхней и нижней навигации и безопасных зон.
 
@@ -8,7 +8,6 @@ function cancelGesture() {
   if (!gestureState.gesture) return;
   const id = gestureState.gesture.id;
   clearTimeout(gestureState.gesture.timer);
-  stopIndicatorPickup(gestureState.gesture);
   const capture = gestureState.gesture.captureElement || trigger;
   gestureState.gesture = null;
   highlightCategory(-1);
@@ -33,7 +32,6 @@ function updateHeldTabPointer(state,x,y){
   state.currentX=x;state.currentY=y;
   if(Math.hypot(x-state.x,y-state.y)>HOLD_TOLERANCE)state.dragged=true;
   if(state.fromShortsCircle&&state.dragged&&state.indicatorPickupProgress<1){
-    stopIndicatorPickup(state);state.indicatorPickupProgress=1;
   }
   followTabPointer(state,x);
 }
@@ -57,7 +55,6 @@ function releaseTabGesture(restoreIndicator) {
   if (!gestureState.tabGesture) return;
   const id = gestureState.tabGesture.id;
   clearTimeout(gestureState.tabGesture.timer);
-  stopIndicatorPickup(gestureState.tabGesture);
   gestureState.tabGesture = null;
   tabBar.classList.remove('is-selecting');
   tabButtons.forEach(button => button.classList.remove('is-target'));
@@ -261,7 +258,7 @@ function initCategoryOptionGestures() {
 function initTabGestures() {
   tabBar.addEventListener('pointerdown', (event) => {
     if (!event.isPrimary || event.button !== 0 || gestureState.tabGesture ||
-        navigation.shortsModalTransitioning || navigation.videoOpen || navigation.videoClosing || navigation.notificationsOpen || isClosingNotifications() || (navigation.searching && !navigation.resultsShown && searchState.searchKeyboardOpen)) return;
+        navigation.shortsModalTransitioning || navigation.videoOpen || navigation.videoClosing || navigation.notificationsOpen || (navigation.searching && !navigation.resultsShown && searchState.searchKeyboardOpen)) return;
     const target = tabAt(event.clientX, event.clientY);
     if (!target) return;
     const state = {

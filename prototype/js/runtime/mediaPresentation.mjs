@@ -1,5 +1,5 @@
 // Presentation scenario. Dependencies and mutable domain ports are explicit.
-export function createMediaPresentationController({animateWatchPip, document, expandVideoPip, finishWatchOpen, isClosingNotifications, mediaSession, minimizeVideoPip, navigation, paintWatchPip, playbackCoordinator, renderScreenState, screen, searchState, setSurfaceAccessible, tabBar, videoPip, videoPipExpand, videoPlayer, videoPreview, watchState, window}){
+export function createMediaPresentationController({document, expandVideoPip, mediaSession, minimizeVideoPip, navigation, playbackCoordinator, screen, searchState, setSurfaceAccessible, tabBar, videoPip, videoPipExpand, videoModal, videoPlayer, watchState, window}){
 // SCENARIO_BEGIN
 // Liquid Snake — Страница видео, геометрия переходов, жесты и мини-плеер (PiP).
 
@@ -21,7 +21,7 @@ const pipActivation=createPipActivationGate();
 function syncMediaPresentation(route=navigation.snapshot()){
   const next=playbackCoordinator.resolve(route,{
     keyboardVisible:searchState.searchKeyboardOpen||searchState.searchKeyboardProgress>0,
-    covered:navigation.notificationsOpen||isClosingNotifications()
+    covered:navigation.notificationsOpen
   });
   screen.dataset.mediaOwner=next.owner;
   const focused=videoPip.contains(document.activeElement);
@@ -79,7 +79,6 @@ function positionVideoPip(x, y) {
 function snapVideoPipToCorner() {
   const r = pipRect();
   const b = pipBounds();
-  videoPip.classList.add('is-snapping');
   watchState.pipPosition = {
     x: r.x >= (b.minX + b.maxX) / 2 ? 1 : 0,
     y: r.y >= (b.minY + b.maxY) / 2 ? 1 : 0
@@ -102,18 +101,14 @@ function releaseVideoDrag() {
   const id = watchState.videoDrag.id;
   watchState.videoDrag = null;
   screen.classList.remove('is-video-dragging');
+  videoModal.style.removeProperty('transform');
   if (videoPlayer.hasPointerCapture(id)) videoPlayer.releasePointerCapture(id);
 }
 
 // Восстанавливает исходный экран при недостаточном или отменённом свайпе.
 function cancelVideoDrag() {
   if (!watchState.videoDrag) return;
-  const dragging = watchState.videoDrag.dragging;
   releaseVideoDrag();
-  if (dragging && navigation.videoOpen && !navigation.videoClosing) {
-    navigation.setModalPhase('opening');renderScreenState();
-    animateWatchPip(1, finishWatchOpen);
-  }
 }
 
 // Завершает перетаскивание и привязывает PiP к ближайшему углу.
@@ -130,12 +125,9 @@ function finishPipDrag(event) {
 // Подключается из app.js в исходном порядке инициализации.
 function initVideoDrag() {
   videoPlayer.addEventListener('pointerdown', event => {
-    if (!navigation.videoOpen || navigation.videoClosing || navigation.videoOpening || watchState.videoMotionRunning || watchState.videoDrag ||
+    if (!navigation.videoOpen || navigation.videoClosing || navigation.videoOpening || watchState.videoDrag ||
         !event.isPrimary || event.button !== 0) return;
-    const preview = videoPreview.getBoundingClientRect();
-    watchState.videoDrag = { id: event.pointerId, x: event.clientX, y: event.clientY, dragging: false,
-      grabX: (event.clientX - preview.left) / Math.max(1, preview.width),
-      grabY: (event.clientY - preview.top) / Math.max(1, preview.height) };
+    watchState.videoDrag = {id:event.pointerId,x:event.clientX,y:event.clientY,dragging:false};
     videoPlayer.setPointerCapture(event.pointerId);
   });
   videoPlayer.addEventListener('pointermove', event => {
@@ -146,15 +138,9 @@ function initVideoDrag() {
       if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy)) { releaseVideoDrag(); return; }
       if (dy < 8 || dy < Math.abs(dx)) return;
       state.dragging = true;
-      watchState.pipPosition = { x: 1, y: 1 };
-      watchState.pipFlightOffset = { x: 0, y: 0 };
-      screen.classList.add('is-video-dragging', 'is-video-motion');
+      screen.classList.add('is-video-dragging');
     }
-    const rect = screen.getBoundingClientRect();
-    paintWatchPip(1 - Math.max(0, dy) / Math.max(1, screen.clientHeight * .65), {
-      x: event.clientX - rect.left, y: event.clientY - rect.top,
-      grabX: state.grabX, grabY: state.grabY
-    });
+    videoModal.style.transform='translateY('+Math.max(0,dy)+'px)';
   });
   videoPlayer.addEventListener('pointerup', event => {
     const state = watchState.videoDrag;
@@ -172,13 +158,13 @@ function initVideoDrag() {
 
 // Подключается из app.js в исходном порядке инициализации.
 function initPipDrag() {
+  window.addEventListener('resize',layoutVideoPip);
   videoPipExpand.addEventListener('pointerdown', event => {
     if (videoPip.hidden || videoPip.inert || watchState.pipDrag || !event.isPrimary || event.button !== 0) return;
     // Новое перетаскивание прерывает закрепление без скачка координат.
     pipActivation.begin(event.pointerId);
     const rect = screen.getBoundingClientRect();
     const current = videoPip.getBoundingClientRect();
-    videoPip.classList.remove('is-snapping');
     positionVideoPip(current.left - rect.left, current.top - rect.top);
     const r = pipRect();
     watchState.suppressPipClick = false;

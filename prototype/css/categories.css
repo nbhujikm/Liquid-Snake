@@ -76,13 +76,10 @@
   border-radius: 999px;
   background: #eeeeef;
   pointer-events: none;
-  transition: transform var(--control-indicator-duration) var(--control-ease), width var(--control-indicator-duration) var(--control-ease),
-              background-color 100ms ease;
 }
 
 .category-options.is-selecting .category-selection {
   background: #d9d9de;
-  transition: none;
 }
 
 .category-option {
@@ -96,10 +93,6 @@
 .category-option[aria-pressed="true"],
 .category-option.is-target {
   color: #17171a;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .category-selection { transition: none; }
 }
 
 .notifications-button {

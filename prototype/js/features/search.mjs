@@ -1,7 +1,7 @@
 import {setSurfaceAccessible} from '../dom/layers.mjs';
 
 // Each instance owns its local state; other systems are supplied as ports.
-export function createSearchFeature({document,window,performance,screen,searchInput,searchSuggestions,searchResults,searchLayer,searchResultsPage,searchPanel,searchTab,searchKeyboard,keyboardRows,searchFilterMenu,bottomNavigation,notificationButton,navigation,layoutState,searchNavigation,isClosingNotifications,captureCapsule,animateCapsule,renderScreenState,syncSortButton,setLayoutState,animateSearchMorph,releaseSearchMorphDrag,cancelTabGesture,createVideoCard,createShortsShelf,sampleQueries,searchVideoSamples,TOOLBAR_MS,state:searchState}){
+export function createSearchFeature({document, window, performance, screen, searchInput, searchSuggestions, searchResults, searchLayer, searchResultsPage, searchTab, searchKeyboard, keyboardRows, searchFilterMenu, bottomNavigation, notificationButton, navigation, layoutState, searchNavigation,  renderScreenState, syncSortButton, setLayoutState, animateSearchMorph, releaseSearchMorphDrag, cancelTabGesture, createVideoCard, createShortsShelf, sampleQueries, searchVideoSamples, state:searchState}){
 let searchDurationFilter='all',keyboardLanguage='ru',keyboardSwipe=null,suppressKeyboardClick=false;
 // Liquid Snake — Поиск, подсказки, выдача и клавиатура.
 
@@ -31,7 +31,6 @@ function renderSuggestions() {
 // Возвращает поиск к списку подсказок и обновляет содержимое.
 function showSuggestions() {
   if (!navigation.searching) return;
-  const before = navigation.resultsShown ? captureCapsule(searchPanel) : null;
   if (navigation.resultsShown) {
     setSearchFiltersOpen(false);
     // Запоминаем именно отправленный запрос, а не уже изменённое поле.
@@ -41,7 +40,6 @@ function showSuggestions() {
   }
   navigation.setSearchStage('suggestions');
   renderScreenState();
-  if (before) animateCapsule(searchPanel, before, TOOLBAR_MS, false);
   syncSortButton();
   syncSearchSurfaces();
   renderSuggestions();
@@ -51,7 +49,6 @@ function showSuggestions() {
 function submitSearch(value) {
   const query = value.trim();
   if (!navigation.searching || !query) return;
-  const before = !navigation.resultsShown ? captureCapsule(searchPanel) : null;
   searchInput.value = query;
   searchState.submittedSearchQuery = query;
   searchState.searchEditOrigin = null;
@@ -63,7 +60,6 @@ function submitSearch(value) {
   navigation.setSearchStage('results');
   renderScreenState();
   syncSearchSurfaces();
-  if (before) animateCapsule(searchPanel, before, TOOLBAR_MS, false);
   syncSortButton();
   searchResults.scrollTop = 0;
   searchState.searchBrowseScroll = 0;
@@ -77,7 +73,6 @@ function submitSearch(value) {
 function cancelSearchEditing() {
   if (!navigation.searching) return;
   if (navigation.resultsShown) return;
-  const before = captureCapsule(searchPanel);
   const origin = searchState.searchEditOrigin || {query:searchState.submittedSearchQuery,scrollTop:searchState.searchBrowseScroll};
   searchState.searchEditOrigin = null;
   searchInput.value = origin.query;
@@ -92,7 +87,6 @@ function cancelSearchEditing() {
   searchResults.scrollTop = origin.scrollTop;
   searchState.searchBrowseScroll = origin.scrollTop;
   rebaseSearchNavigation();
-  if (before) animateCapsule(searchPanel, before, TOOLBAR_MS, false);
   notificationButton.focus({preventScroll:true});
 }
 
@@ -167,7 +161,7 @@ function syncSearchSurfaces() {
   setSurfaceAccessible(searchLayer,suggestionsOpen);
   setSurfaceAccessible(searchResultsPage,pageOpen);
   if (suggestionsOpen && searchState.searchKeyboardOpen) cancelTabGesture();
-  bottomNavigation.inert = navigation.notificationsOpen || isClosingNotifications() || (suggestionsOpen && searchState.searchKeyboardOpen);
+  bottomNavigation.inert = navigation.notificationsOpen || (suggestionsOpen && searchState.searchKeyboardOpen);
   animateSearchMorph(suggestionsOpen ? 1 : 0);
 }
 
@@ -279,12 +273,11 @@ function initSearchKeyboardAndSwipe() {
 
   // Свайп вниз с верхней позиции списка сворачивает поверхность; остальные жесты прокручивают список.
   searchLayer.addEventListener('pointerdown', event => {
-    if (!navigation.searching || navigation.resultsShown || searchState.searchMorphFrame || searchState.searchMorphDrag ||
+    if (!navigation.searching || navigation.resultsShown || searchState.searchMorphDrag ||
         !event.isPrimary || event.button !== 0) return;
     searchState.suppressSearchMorphClick = false;
     searchState.searchMorphDrag = { id: event.pointerId, x: event.clientX, y: event.clientY,
-      scroll: searchSuggestions.scrollTop, mode: '', start: performance.now(),
-      keyboardStart: searchState.searchKeyboardProgress };
+      scroll: searchSuggestions.scrollTop, mode: '', start: performance.now() };
   });
   searchLayer.addEventListener('pointermove', event => {
     const state = searchState.searchMorphDrag;
@@ -338,7 +331,7 @@ function initSearchSwipeCleanup() {
 }
 
 
-function updateSearchNavigation(){return updateSearchNavigationForList({navigation,searchResults,searchNavigation,closingNotifications:isClosingNotifications()});}
+function updateSearchNavigation(){return updateSearchNavigationForList({navigation,searchResults,searchNavigation});}
   return Object.freeze({renderSuggestions, showSuggestions, submitSearch, cancelSearchEditing, hideSearchKeyboard, reopenSearchKeyboard, renderSearchKeyboard, cancelSearchMorphDrag, syncSearchSurfaces, setSearchFiltersOpen, renderSearchVideos, selectSearchFilter, rebaseSearchNavigation, resetSearchNavigation, initSearchInput, initSearchKeyboardAndSwipe, initSearchSwipeCleanup, updateSearchNavigation});
 }
 

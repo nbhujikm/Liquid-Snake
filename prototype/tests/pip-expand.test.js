@@ -1,5 +1,28 @@
-// Run: node prototype/tests/pip-expand.test.js
-const fs=require('node:fs'),path=require('node:path');
-const {loadScenario}=require('./scenario-source.cjs');
-const src=loadScenario('navigation/modal.js');
-console.log(new Function(src.slice(src.indexOf('function expandVideoPip()'))+'\n'+"\nconst assert=(v,s)=>{if(!v)throw Error(s)};\nconst trace=[];\nconst navigation={snapshot:()=>({modal:null}),searching:false,resultsShown:false,notificationsOpen:false};\nfunction isClosingNotifications(){return false;}\nconst searchMorphFrame=0,searchMorphTarget=0,searchKeyboardOpen=false;\nlet watchBarProfile={old:true},pipRequested=true;\nconst mediaSession={snapshot:()=>({video:{title:'test'},position:42,revision:8,playing:true})};\nconst source={g:{bar:{width:380}}};\nconst videoPip={hidden:false,inert:false,classList:{remove(){trace.push('unsnap')}}};\nfunction measurePipWatchZoom(){assert(pipRequested,'measure before hiding');trace.push('measure');return source;}\nconst playbackCoordinator={requestPip(v){trace.push('request');pipRequested=v}};\nfunction resetWatchVisuals(){trace.push('reset')}\nfunction presentWatchSheet(s){assert(s===source,'same shared zoom source');trace.push('present')}\nfunction settleControlTransitions(){}function cancelCategorySwipe(){}function cancelGesture(){}function cancelTabGesture(){}\nexpandVideoPip();\nassert(trace.join(',')==='reset,measure,unsnap,request,present','atomic source capture before modal presentation');\nassert(watchBarProfile===null,'clear stale timing');\nassert(mediaSession.snapshot().position===42&&mediaSession.snapshot().revision===8,'media unchanged');\nvideoPip.hidden=true;expandVideoPip();assert(trace.length===5,'hidden PiP cannot open');\nreturn 'PiP expansion routes through shared zoom, same media session';\n")());
+const assert=require('node:assert/strict');
+
+(async()=>{
+  const {createWatchModalController}=await import('../js/runtime/watchModal.mjs');
+  const {createNavigation}=await import('../js/core/navigation.mjs');
+  const navigation=createNavigation();
+  const trace=[];
+  const noop=()=>{};
+  const videoPip={hidden:false,inert:false};
+  const videoModal={inert:true,setAttribute:noop,focus(){trace.push('focus')}};
+  const media={video:{title:'test'},position:42,revision:8,playing:true};
+  const controller=createWatchModalController({
+    navigation,videoPip,videoModal,watchState:{},searchState:{},
+    mediaSession:{snapshot:()=>media},
+    playbackCoordinator:{requestPip(value){trace.push(value);videoPip.hidden=!value}},
+    lockBackgroundLayers:()=>[],cancelCategorySwipe:noop,cancelGesture:noop,cancelTabGesture:noop,
+    renderScreenState(){trace.push(navigation.snapshot().modal.phase)}
+  });
+  controller.expandVideoPip();
+  assert.deepEqual(trace,[false,'open','focus']);
+  assert.equal(videoModal.inert,false);
+  assert.equal(media.position,42);
+  assert.equal(media.revision,8);
+  navigation.dismissModal();
+  controller.expandVideoPip();
+  assert.equal(navigation.snapshot().modal,null,'hidden PiP cannot expand');
+  console.log('PiP expands immediately with the same media session');
+})().catch(error=>{console.error(error);process.exitCode=1});

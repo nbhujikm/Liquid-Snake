@@ -1,6 +1,6 @@
 
 // Each instance owns its local state; other systems are supplied as ports.
-export function createNotificationsFeature({screen,notificationButton,notificationsList,notificationsBack,navigation,layoutState,isClosingNotifications,setSearchFiltersOpen,cancelSearchEditing,setNotifications}){
+export function createNotificationsFeature({screen,notificationButton,notificationsList,notificationsBack,navigation,layoutState,setSearchFiltersOpen,cancelSearchEditing,setNotifications}){
 let newestFirst=true;
 // Liquid Snake — Переходы уведомлений, сортировка и обработчики.
 
@@ -26,7 +26,7 @@ function syncSortButton(){
 
 // Меняет порядок локальных уведомлений и прокручивает список вверх.
 function toggleNotificationSort() {
-  if (!navigation.notificationsOpen || navigation.searching || isClosingNotifications()) return;
+  if (!navigation.notificationsOpen || navigation.searching) return;
   newestFirst = !newestFirst;
   const cards = Array.from(notificationsList.children);
   cards.sort((a, b) => newestFirst

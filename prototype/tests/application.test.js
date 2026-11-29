@@ -3,10 +3,10 @@ const assert=require('node:assert/strict');
  const {createApplication}=await import('../js/application.mjs');
  const {createApplicationState}=await import('../js/runtime/state.mjs');
  const a=createApplicationState(),b=createApplicationState();
- a.searchState.searchKeyboardOpen=true;a.gestureState.categoryIndex=3;a.watchState.pipFlightOffset.x=99;a.shortsState.shortsElapsed=12;
+ a.searchState.searchKeyboardOpen=true;a.gestureState.categoryIndex=3;a.watchState.pipPosition={x:1,y:1};a.shortsState.shortsElapsed=12;
  assert.equal(b.searchState.searchKeyboardOpen,false);
  assert.equal(b.gestureState.categoryIndex,0);
- assert.equal(b.watchState.pipFlightOffset.x,0);
+ assert.equal(b.watchState.pipPosition,null);
  assert.equal(b.shortsState.shortsElapsed,0);
  // Minimal DOM for composition and initialization. This does not simulate browser painting.
  function fixture(){
@@ -50,7 +50,7 @@ const assert=require('node:assert/strict');
  app.start();assert.equal(first.domReferences.feed.children.length,before,'start is idempotent');
  other.start();assert.equal(second.domReferences.feed.children.length,before);
  assert.equal(first.domReferences.screen.dataset.mediaOwner,'none');
- // Real controllers wired through composition; synthetic keyboard clicks, reduced motion.
+ // Real controllers wired through composition; synthetic keyboard clicks, animations disabled.
  const click=node=>node.handlers.click.forEach(fn=>fn({detail:0}));
  const [home,shorts,settings,search]=first.domReferences.tabButtons;
  click(settings);assert.equal(app.snapshot().route.root,'settings');assert.equal(other.snapshot().route.root,'home');

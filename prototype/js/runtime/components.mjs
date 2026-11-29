@@ -1,12 +1,10 @@
 // Presentation scenario. Dependencies and mutable domain ports are explicit.
-export function createComponentsController({CONTROL_MOTION, ResizeObserver, animateCapsule, appendVideos, bottomNavigation, cancelCategorySwipe, captureCapsule, categoryButtons, feed, gestureState, highlightCategory, options, picker, refreshCategoryIndicator, resetFeedCardSequence, resetFeedNavigation, resizeTabIndicator, syncCategoryIndicator, tabBar, trigger, window}){
+export function createComponentsController({ResizeObserver, appendVideos, cancelCategorySwipe, categoryButtons, feed, gestureState, highlightCategory, options, picker, refreshCategoryIndicator, resetFeedCardSequence, resetFeedNavigation, resizeTabIndicator, syncCategoryIndicator, tabBar, trigger, window}){
 // SCENARIO_BEGIN
 // Liquid Snake — Корневые вкладки, категории, синхронизация страниц и индикаторов.
 
 // Раскрывает и сворачивает меню категорий, обновляет доступность.
-function setExpanded(expanded, animate = true) {
-  const changed = expanded === options.hidden;
-  const before = changed && animate ? captureCapsule(picker) : null;
+function setExpanded(expanded) {
   highlightCategory(-1);
   picker.classList.toggle('is-expanded', expanded);
   trigger.setAttribute('aria-expanded', String(expanded));
@@ -15,13 +13,11 @@ function setExpanded(expanded, animate = true) {
   if (expanded) {
     syncCategoryIndicator();
   }
-  if (before) animateCapsule(picker, before, CONTROL_MOTION.category, false);
 }
 
 // Выбирает категорию и заново наполняет главную ленту.
 function selectCategory(index) {
   cancelCategorySwipe();
-  const before = captureCapsule(picker);
   const next = Math.max(0, Math.min(categoryButtons.length - 1, index));
   if (next !== gestureState.categoryIndex) {
     gestureState.categoryIndex = next;
@@ -34,7 +30,6 @@ function selectCategory(index) {
     resetFeedNavigation();
   }
   setExpanded(false, false);
-  if (before) animateCapsule(picker, before, CONTROL_MOTION.category, false);
 }
 
 
@@ -66,12 +61,6 @@ function initCategoryButtons() {
 
 // Подключается из app.js в исходном порядке инициализации.
 function initTabResize() {
-  bottomNavigation.addEventListener('transitionend', event => {
-    if (event.target === bottomNavigation && ['width','height','left'].includes(event.propertyName)) resizeTabIndicator();
-  });
-  bottomNavigation.addEventListener('transitioncancel', event => {
-    if (event.target === bottomNavigation && ['width','height','left'].includes(event.propertyName)) resizeTabIndicator();
-  });
   if (typeof ResizeObserver !== 'undefined') {
     const tabResizeObserver = new ResizeObserver(resizeTabIndicator);
     tabResizeObserver.observe(tabBar);

@@ -14,7 +14,6 @@ const names={
   "ui/renderer.js": "renderer",
   "ui/indicators.js": "indicators",
   "ui/transitions.js": "transitions",
-  "ui/watch-transitions.js": "watchTransitions",
   "ui/components.js": "components",
   "navigation/modal.js": "watchModal",
   "navigation/shorts-modal.js": "shortsModal",

@@ -1,22 +1,15 @@
 // Presentation scenario. Dependencies and mutable domain ports are explicit.
-export function createInteractionController({CONTROL_MOTION, controlTiming, document, getComputedStyle, reduceMotion, rootControlLayer, screen, searchLayer, shortsModalControls, window}){
+export function createInteractionController({document, rootControlLayer, screen, searchLayer, shortsModalControls, window}){
 // SCENARIO_BEGIN
 // Общий отклик кнопок и полей, без вмешательства в захват указателя.
 function initControlInteractions(){
-  const pointers=new Map(),keys=new Map(),effects=new WeakMap();
+  const pointers=new Map(),keys=new Map();
   function eligible(target){
     const el=target.closest?.('button,input,[role="button"]');
     return el&&(rootControlLayer.contains(el)||shortsModalControls.contains(el)||searchLayer.contains(el))&&!el.disabled&&!el.closest('[inert],[hidden]')?el:null;
   }
   function effect(el,pressed){
-    const previous=effects.get(el);
-    const from=previous?getComputedStyle(el).filter:(pressed?'brightness(1)':'brightness(.92)');
-    if(previous)previous.cancel();
     el.toggleAttribute('data-control-pressed',pressed);
-    if(reduceMotion.matches||!el.animate)return;
-    const a=el.animate([{filter:from==='none'?'brightness(1)':from},{filter:pressed?'brightness(.92)':'brightness(1)'}],
-      controlTiming(pressed?CONTROL_MOTION.press:CONTROL_MOTION.release));
-    effects.set(el,a);a.onfinish=()=>{if(effects.get(el)===a)effects.delete(el);};
   }
   function release(map,id){
     const el=map.get(id);if(!el)return;map.delete(id);

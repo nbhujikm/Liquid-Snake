@@ -12,8 +12,7 @@
   transform: none;
   visibility: hidden;
   pointer-events: none;
-  /* Геометрию переходов рассчитывает requestAnimationFrame. */
-  transition: none;
+
   font: 400 clamp(11px, 3.5cqw, 15px)/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
 }
 
@@ -23,8 +22,6 @@
   pointer-events: auto;
 }
 
-
-.screen.is-video-motion .video-modal { transition: none; }
 .screen[data-modal="video"].is-video-closing > .video-modal:not([hidden]) { visibility: visible; pointer-events: none; }
 /* ===== 11. МИНИ-ПЛЕЕР И МАГНИТНОЕ ЗАКРЕПЛЕНИЕ ===== */
 .video-pip {
@@ -41,13 +38,6 @@
   overflow: hidden;
 }
 .video-pip[hidden] { display: none; }
-.video-pip.is-snapping {
-  transition: left var(--control-snap-duration) var(--control-ease),
-              top var(--control-snap-duration) var(--control-ease);
-}
-@media (prefers-reduced-motion: reduce) {
-  .video-pip.is-snapping { transition: none; }
-}
 .video-pip-expand {
   position: absolute;
   inset: 0;
@@ -94,16 +84,6 @@
 }
 /* ===== 12. НЕЗАВИСИМОЕ МОДАЛЬНОЕ ОКНО И PIP ===== */
 .video-modal-content {position:relative;background:#fff;}
-.screen.is-watch-pip-flight .video-modal {background:transparent;}
-.screen.is-watch-pip-flight .video-player {background:transparent;}
-.screen.is-watch-pip-flight .video-player > .video-player-preview {visibility:hidden;}
-.screen.is-watch-pip-flight .video-modal > .video-modal-content {
-  transform:translateY(var(--watch-panel-y,0px));opacity:var(--watch-panel-opacity,1);pointer-events:none;
-}
-.video-modal > .watch-flight-preview {
-  position:absolute;z-index:2;aspect-ratio:auto;pointer-events:none;overflow:hidden;
-}
-
 .video-player {
   position: relative;
   flex: 0 0 auto;
@@ -166,9 +146,3 @@
 .watch-recommendations .home-video-info { min-height: 14cqw; }
 .video-card[role="button"] { cursor: pointer; }
 .video-player:focus-visible, .video-card:focus-visible { outline: 2px solid #85858a; outline-offset: -2px; }
-
-@media (prefers-reduced-motion: reduce) {
-  .video-modal, .screen.is-video-open .video-modal { transition: none; }
-}
-
-

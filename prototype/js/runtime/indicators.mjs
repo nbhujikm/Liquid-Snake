@@ -1,5 +1,5 @@
 // Presentation scenario. Dependencies and mutable domain ports are explicit.
-export function createIndicatorsController({INDICATOR_PICKUP_MS, bottomNavigation, cancelAnimationFrame, categoryButtons, categorySelection, followTabPointer, gestureMath, gestureState, options, reduceMotion, runControlFrames, tabBar, tabSelection}){
+export function createIndicatorsController({bottomNavigation, categoryButtons, categorySelection, followTabPointer, gestureMath, gestureState, options, tabBar, tabSelection}){
 // SCENARIO_BEGIN
 // Liquid Snake — индикаторы выбора.
 // Захват указателя удерживает жест на исходной кнопке.
@@ -25,18 +25,8 @@ function beginIndicatorPickup(buttons, container, indicator, state, index, paint
     (button.width ? (center - button.left) / button.width : .5);
   state.indicatorStartX = state.currentX;
   state.indicatorPickupOffset = approach === true ? indicatorPickupOffset(center, visible.width || button.width, state.currentX) : 0;
-  state.indicatorPickupProgress = (state.indicatorAbsolutePickup || state.indicatorPickupOffset) &&
-    !reduceMotion.matches ? 0 : 1;
-  state.indicatorPickupFrame = 0;
+  state.indicatorPickupProgress = 1;
   paint(state, state.currentX);
-  if (state.indicatorPickupProgress === 1) return;
-  runControlFrames({duration:INDICATOR_PICKUP_MS,paint:p=>{state.indicatorPickupProgress=p;paint(state,state.currentX);},onFrame:id=>{state.indicatorPickupFrame=id;}});
-}
-
-// При отпускании или отмене жеста останавливаем подвод на текущем кадре.
-function stopIndicatorPickup(state) {
-  cancelAnimationFrame(state.indicatorPickupFrame || 0);
-  state.indicatorPickupFrame = 0;
 }
 
 // Устанавливает положение и ширину капсулы выбора.
@@ -121,5 +111,5 @@ function resizeTabIndicator() {
   else syncTabIndicator();
 }
 // SCENARIO_END
-  return Object.freeze({indicatorButtonRects, indicatorDragGeometry, indicatorPickupOffset, indicatorFromGesture, beginIndicatorPickup, stopIndicatorPickup, positionCategoryIndicator, syncCategoryIndicator, followCategoryPointer, highlightCategory, refreshCategoryIndicator, positionTabIndicator, syncTabIndicator, resizeTabIndicator});
+  return Object.freeze({indicatorButtonRects, indicatorDragGeometry, indicatorPickupOffset, indicatorFromGesture, beginIndicatorPickup, positionCategoryIndicator, syncCategoryIndicator, followCategoryPointer, highlightCategory, refreshCategoryIndicator, positionTabIndicator, syncTabIndicator, resizeTabIndicator});
 }

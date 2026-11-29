@@ -1,7 +1,7 @@
 
 // Each instance owns its local state; other systems are supplied as ports.
-export function createFeedFeature({document,window,performance,screen,feed,options,categoryButtons,homeVideoSamples,shortsFormatOrder,makeShortsTestFrame,createVideoCard,openShortsModal,navigation,reduceMotion,feedNavigation,getCategoryIndex,isClosingNotifications,isTabGestureActive,selectCategory,CATEGORY_PAGE_MS}){
-let nextVideoNumber=1,categorySwipe=null,categorySwipeAnimations=[],suppressCategoryClick=false;
+export function createFeedFeature({document, window, performance, screen, feed, options, categoryButtons, homeVideoSamples, shortsFormatOrder, makeShortsTestFrame, createVideoCard, openShortsModal, navigation, feedNavigation, getCategoryIndex,  isTabGestureActive, selectCategory}){
+let nextVideoNumber=1,categorySwipe=null,suppressCategoryClick=false;
 function createShortsShelf(){
   const shelf=document.createElement('section');shelf.className='feed-shorts-shelf';
   shelf.setAttribute('aria-label','Shorts');
@@ -40,15 +40,13 @@ function appendVideos(count = 3) {
 // Проверяет, разрешён ли свайп по главной ленте.
 function categorySwipeAvailable() {
   return !feed.hidden && !feed.inert && !navigation.searching && !navigation.notificationsOpen &&
-    !isClosingNotifications() && !navigation.videoOpen && !navigation.videoClosing && !navigation.shortsModal && options.hidden;
+    !navigation.videoOpen && !navigation.videoClosing && !navigation.shortsModal && options.hidden;
 }
 
 // Удаляет временную соседнюю страницу и отменяет анимации перехода.
 function cancelCategorySwipe() {
   const state = categorySwipe;
   categorySwipe = null;
-  categorySwipeAnimations.forEach(animation => animation.cancel());
-  categorySwipeAnimations = [];
   state?.page?.remove();
   feed.style.transform = '';
   screen.classList.remove('is-category-swiping');
@@ -89,40 +87,14 @@ function paintCategorySwipe(state, dx) {
 // Завершает переход к соседней категории или возвращает исходную.
 function settleCategorySwipe(state, complete) {
   if (categorySwipe !== state) return;
-  state.settling = true;
-  const width = screen.clientWidth;
-  const from = state.offset || 0;
-  const to = complete ? -state.direction * width : 0;
-  const finish = () => {
-    if (categorySwipe !== state) return;
-    const index = state.index;
-    cancelCategorySwipe();
-    if (complete) selectCategory(index);
-  };
-  if (reduceMotion.matches || !feed.animate || Math.abs(to - from) < 1) {
-    finish();
-    return;
-  }
-  const timing = { duration: CATEGORY_PAGE_MS, easing: 'cubic-bezier(.2,.75,.25,1)', fill: 'forwards' };
-  const outgoing = feed.animate([
-    { transform: 'translateX(' + from + 'px)' },
-    { transform: 'translateX(' + to + 'px)' }
-  ], timing);
-  categorySwipeAnimations.push(outgoing);
-  if (state.page) {
-    categorySwipeAnimations.push(state.page.animate([
-      { transform: 'translateX(' + (state.direction * width + from) + 'px)' },
-      { transform: 'translateX(' + (state.direction * width + to) + 'px)' }
-    ], timing));
-  }
-  outgoing.onfinish = finish;
+  cancelCategorySwipe();
+  if (complete) selectCategory(state.index);
 }
-
 
 // Отменяет активный горизонтальный жест при потере указателя.
 function abortCategoryPointer(event) {
   const state = categorySwipe;
-  if (!state || state.settling || (event && state.id !== event.pointerId)) return;
+  if (!state || (event && state.id !== event.pointerId)) return;
   if (state.dragging) settleCategorySwipe(state, false);
   else cancelCategorySwipe();
 }
@@ -134,7 +106,7 @@ function abortCategoryPointer(event) {
 
 function resetFeedNavigation(){feedNavigation.reset(feed.scrollTop);}
 function updateFeedNavigation(){
-  const enabled=!feed.hidden&&!navigation.searching&&!navigation.notificationsOpen&&!isClosingNotifications()&&
+  const enabled=!feed.hidden&&!navigation.searching&&!navigation.notificationsOpen&&
     !navigation.snapshot().modal&&!isTabGestureActive()&&!categorySwipe?.dragging;
   feedNavigation.update(feed.scrollTop,enabled);
 }
@@ -147,16 +119,15 @@ function initFeedSwipe() {
     const hit = event.target;
     if(hit.closest('.feed-shorts-shelf'))return;
     if (!feed.contains(hit) && !hit.closest('.touch-shield--left, .touch-shield--right')) return;
-    if (categorySwipe?.settling) return;
     if (categorySwipe) return;
     suppressCategoryClick = false;
     categorySwipe = { id: event.pointerId, x: event.clientX, y: event.clientY,
-      start: performance.now(), dragging: false, settling: false, page: null, index: getCategoryIndex(), offset: 0 };
+      start: performance.now(), dragging: false, page: null, index: getCategoryIndex(), offset: 0 };
   });
 
   screen.addEventListener('pointermove', event => {
     const state = categorySwipe;
-    if (!state || state.id !== event.pointerId || state.settling) return;
+    if (!state || state.id !== event.pointerId) return;
     const dx = event.clientX - state.x;
     const dy = event.clientY - state.y;
     if (!state.dragging) {
@@ -176,7 +147,7 @@ function initFeedSwipe() {
 
   screen.addEventListener('pointerup', event => {
     const state = categorySwipe;
-    if (!state || state.id !== event.pointerId || state.settling) return;
+    if (!state || state.id !== event.pointerId) return;
     if (!state.dragging) { cancelCategorySwipe(); return; }
     const dx = event.clientX - state.x;
     const distance = Math.abs(dx);
@@ -194,7 +165,7 @@ function initFeedSwipeCleanupAndInitialCards() {
   screen.addEventListener('pointercancel', abortCategoryPointer);
   screen.addEventListener('lostpointercapture', abortCategoryPointer);
   screen.addEventListener('pointerleave', event => {
-    if (categorySwipe && !categorySwipe.dragging && !categorySwipe.settling) abortCategoryPointer(event);
+    if (categorySwipe && !categorySwipe.dragging) abortCategoryPointer(event);
   });
   window.addEventListener('blur', () => cancelCategorySwipe());
   window.addEventListener('resize', () => cancelCategorySwipe());

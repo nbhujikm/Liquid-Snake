@@ -174,7 +174,6 @@
 .screen.is-searching { background: #fff; }
 .screen.is-searching > :is(.content-area,.section-panel,.shorts-player) { visibility: hidden; pointer-events: none; }
 
-
 .screen.has-overlay .touch-shield--top::before {
   background: rgba(255, 255, 255, 0.24);
 }
@@ -197,11 +196,6 @@
 }
 
 .search-panel[hidden] { display: none; }
-
-@media (prefers-reduced-motion: reduce) {
-  .notifications-layer, .screen.is-notifying .notifications-layer,
-  .notifications-button svg, .category-option { transition: none; }
-}
 
 .search-panel svg {
   width: 5cqw;

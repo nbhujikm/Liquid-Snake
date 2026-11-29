@@ -1,7 +1,43 @@
-// Run: node prototype/tests/shorts-close-back.test.js
-const fs=require('node:fs'),path=require('node:path');
-const {loadScenario:load}=require('./scenario-source.cjs');
-const modal=load('navigation/shorts-modal.js'),gest=load('ui/gestures.js');
-const source=modal.slice(modal.indexOf('function closeShortsModal('))+'\n'+gest.slice(gest.indexOf('function edgeBackCompletes('),gest.indexOf('function initEdgeBackGesture('));
-const {runWithCore}=require('./core-loader.cjs');
-runWithCore('const gestureMath=LiquidSnakeCore.gestureMath;\n'+source+'\n'+"\nconst assert=(v,s)=>{if(!v)throw Error(s);};\nlet phase='open',calls=[],callback=null,shortsModalRun={preview:{style:{}},card:{isConnected:true,focus(){}},background:[],selection:{setAttribute(){}},rootClip:0,rootElapsed:0};\nconst navigation={shortsModal:true,get shortsModalTransitioning(){return phase!=='open'},snapshot(){return{modal:{phase}}},setModalPhase(p){phase=p;calls.push(p)},dismissModal(){phase='dismissed';calls.push('dismiss')}};\nconst reduceMotion={matches:false},layoutState={shortsExpanded:false},CONTROL_MOTION={layout:360,merge:440};\nconst screen={classList:{add(){},remove(k){calls.push('remove:'+k)}}},shortsModal={setAttribute(){}},shortsModalControls={},tabButtons=[],shortsContext={},tabBar={};\nlet shortsClipIndex=0,shortsElapsed=0;\nfunction releaseSurfaceFocus(){}function settleControlTransitions(){}function cancelTabGesture(){}function resetShortsFeedGesture(){}function stopShortsSeek(){}\nfunction captureShortsToolbar(){return{}}function captureShortsSplitTargets(){return{}}function captureShortsReturnVisual(){return{}}function unmountSharedShorts(){calls.push('unmount')}\nfunction setShortsMode(){}function renderScreenState(){calls.push('render')}function syncTabIndicator(){calls.push('sync-indicator')}\nfunction shortsCardRect(){return{width:100,height:160}}function startShortsReturnControls(r,s,d){calls.push('controls:'+d)}\nfunction playShortsCardFlight(r,o,finish,d){calls.push('card:'+d);callback=finish}\nfunction restoreBackgroundLayers(){}function clearShortsReturnControls(){calls.push('clear')}function stopShortsCardFlight(){}function changeShortsClip(){}function paintShortsProgress(){}function syncPages(){}\ncloseShortsModal();assert(calls.includes('controls:360')&&calls.includes('card:360')&&phase==='closing','both start before dismissal');\nassert(calls.indexOf('render')<calls.indexOf('controls:360')&&calls.indexOf('controls:360')<calls.indexOf('card:360'),'measure destination then start both');\ncallback();assert(calls.indexOf('remove:is-shorts-return-covered')<calls.indexOf('clear'),'reveal real bar before removing copies');assert(phase==='dismissed'&&calls.indexOf('clear')<calls.indexOf('dismiss'),'atomic finish');\nassert(edgeBackCompletes(110,15,400,420),'long edge swipe');\nassert(edgeBackCompletes(45,3,75,420),'quick edge swipe');\nassert(!edgeBackCompletes(20,1,80,420)&&!edgeBackCompletes(120,180,200,420)&&!edgeBackCompletes(-150,0,200,420),'short vertical and reverse reject');\nreturn 'parallel close lifecycle and edge threshold passed';").then(console.log).catch(error=>{console.error(error);process.exitCode=1;});
+const assert=require('node:assert/strict');
+
+(async()=>{
+  const {createShortsModalController}=await import('../js/runtime/shortsModal.mjs');
+  const {createNavigation}=await import('../js/core/navigation.mjs');
+  const {edgeBackCompletes}=await import('../js/engine/gestures.mjs');
+  const navigation=createNavigation(),shortsState={shortsClipIndex:0,shortsElapsed:9};
+  const searchState={},searchResults={scrollTop:41};
+  const trace=[],noop=()=>{};
+  const shortsModal={hidden:true,inert:true,setAttribute:noop};
+  const makeTab=tab=>({dataset:{tab},setAttribute:noop,removeAttribute:noop});
+  const tabButtons=['home','shorts','settings','search'].map(makeTab);
+  const controller=createShortsModalController({
+    navigation,shortsState,searchState,searchResults,shortsModal,tabButtons,
+    tabBar:{querySelector:()=>tabButtons[3]},shortsFormatOrder:[0,1],
+    shortsPlayer:{focus(){trace.push('player focus')}},
+    layerController:{mountShorts(){trace.push('mount')},restoreShorts(){trace.push('restore')}},
+    lockBackgroundLayers:()=>[],restoreBackgroundLayers(){trace.push('unlock')},
+    releaseSurfaceFocus(){trace.push('release focus')},
+    cancelCategorySwipe:noop,cancelGesture:noop,cancelTabGesture:noop,setExpanded:noop,setShortsMode:noop,
+    changeShortsClip(delta){shortsState.shortsClipIndex+=delta},
+    paintShortsFeed:noop,paintShortsProgress:noop,resetShortsFeedGesture:noop,stopShortsSeek:noop,
+    renderScreenState(){assert.equal(navigation.snapshot().modal.phase,'open')},
+    syncPages(){assert.equal(navigation.snapshot().modal,null);assert(navigation.resultsShown);trace.push('render')}
+  });
+  const card={querySelector:()=>({}),focus(){trace.push('card focus')}};
+  navigation.beginSearch();
+  controller.openShortsModal(1,card);
+  assert.equal(navigation.searching,false);
+  assert.equal(searchState.searchBrowseScroll,41);
+  assert.equal(shortsState.shortsClipIndex,1);
+  controller.closeShortsModal();
+  assert.deepEqual(trace,['mount','player focus','release focus','restore','unlock','render','card focus']);
+  assert.equal(shortsModal.hidden,true);
+  assert.equal(shortsModal.inert,true);
+  assert.deepEqual(shortsState,{shortsClipIndex:0,shortsElapsed:9});
+  assert(edgeBackCompletes(110,15,400,420));
+  assert(edgeBackCompletes(45,3,75,420));
+  assert(!edgeBackCompletes(20,1,80,420));
+  assert(!edgeBackCompletes(120,180,200,420));
+  assert(!edgeBackCompletes(-150,0,200,420));
+  console.log('Shorts Back restores search, focus and playback state synchronously');
+})().catch(error=>{console.error(error);process.exitCode=1});

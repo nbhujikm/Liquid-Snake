@@ -72,14 +72,11 @@
   border-radius: 999px;
   background: #eeeeef;
   pointer-events: none;
-  transition: transform var(--control-indicator-duration) var(--control-ease), width var(--control-indicator-duration) var(--control-ease),
-              background-color 100ms ease;
 }
 
 .tab-bar .tab-button {
   position: relative;
   z-index: 1;
-  transition: color 100ms ease;
 }
 
 .tab-bar .tab-button[aria-current="page"] {
@@ -88,16 +85,10 @@
 
 .tab-bar.is-selecting .tab-selection {
   background: #d9d9de;
-  transition: none;
 }
 
 .tab-bar.is-selecting .tab-button.is-target {
   color: #17171a;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .tab-bar .tab-button,
-  .tab-selection { transition: none; }
 }
 
 /* ===== 04. ОБЩИЕ ВЕРХНИЕ КНОПКИ ===== */
@@ -109,9 +100,6 @@
   overflow: hidden;
 }
 
-.category-option {
-  transition: background-color 100ms ease, color 100ms ease;
-}
 /* Уведомления открываются иерархическим переходом; поиск — отдельным состоянием. */
 /* ===== 05. УВЕДОМЛЕНИЯ, СОРТИРОВКА И ЗАГОЛОВОК ===== */
 .notifications-layer {
@@ -122,7 +110,7 @@
   transform: translateX(100%);
   visibility: hidden;
   pointer-events: none;
-  transition: transform 280ms ease-in-out, visibility 0s linear 280ms;
+
   overscroll-behavior: contain;
 }
 
@@ -130,7 +118,6 @@
   transform: translateX(0);
   visibility: visible;
   pointer-events: auto;
-  transition: transform 280ms ease-in-out, visibility 0s;
 }
 
 /* Прокрутка уведомлений ограничена страницей. */
@@ -203,7 +190,7 @@
 /* Один верхний элемент: колокольчик, крестик или сортировка уведомлений. */
 .notifications-button svg {
   position: absolute; top: 50%; left: 50%; width: auto; height: 50%;
-  transform: translate(-50%,-50%); transition: opacity var(--control-category-duration) var(--control-ease), transform 220ms var(--control-ease);
+  transform: translate(-50%,-50%);
 }
 .notifications-button :is(.cancel-icon,.sort-icon,.filter-icon) { opacity: 0; transform: translate(-50%,-50%) scale(.7); }
 .screen.is-searching .notifications-button .bell-icon,
@@ -213,14 +200,9 @@
 .screen.is-notifying:not(.is-searching) .notifications-button .sort-icon { opacity: 1; transform: translate(-50%,-50%); }
 .sort-icon .sort-arrow {
   transform-origin: 18px 12px;
-  transition: transform var(--control-category-duration) var(--control-ease);
 }
 
 .screen.sort-oldest .sort-icon .sort-arrow { transform: rotate(180deg); }
-
-@media (prefers-reduced-motion: reduce) {
-  .sort-icon .sort-arrow { transition: none; }
-}
 
 /* Верхние кнопки неподвижны над движущейся страницей. */
 .notifications-back,
@@ -266,4 +248,3 @@
   white-space: nowrap;
   font: 600 clamp(10px, 3.8cqw, 16px)/1.2 Arial, sans-serif;
 }
-

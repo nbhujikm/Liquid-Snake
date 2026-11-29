@@ -1,7 +1,7 @@
 import {setSurfaceAccessible} from '../dom/layers.mjs';
 
 // Each instance owns its local state; other systems are supplied as ports.
-export function createShortsFeature({document,window,performance,screen,shortsSearch,shortsTab,tabButtons,shortsPlayer,shortsControls,shortsContext,shortsProgress,shortsFill,shortsTrack,shortsFeedback,shortsFeedTrack,shortsSubscribe,shortsFilters,searchTab,navigation,isClosingNotifications,shortsFormatOrder,makeShortsTestFrame,requestAnimationFrame,cancelAnimationFrame,setTimeout,clearTimeout,state:playbackState,finishShortsSplit,finishShortsNavReveal,captureShortsNavReveal,setLayoutState,syncTabIndicator,startShortsNavReveal,renderScreenState,activateTab,finishShortsToolbarTransition,closeShortsModal}){
+export function createShortsFeature({document, window, performance, screen, shortsSearch, shortsTab, tabButtons, shortsPlayer, shortsControls, shortsContext, shortsProgress, shortsFill, shortsTrack, shortsFeedback, shortsFeedTrack, shortsSubscribe, shortsFilters, searchTab, navigation,  shortsFormatOrder, makeShortsTestFrame, requestAnimationFrame, cancelAnimationFrame, setTimeout, clearTimeout, state:playbackState, setLayoutState, syncTabIndicator, renderScreenState, activateTab, closeShortsModal}){
 let shortsFrame=0,shortsPreviousTime=0,shortsSeekPointer=null,shortsFeedbackTimer=null,shortsFeedGesture=null,shortsWheelTimer=null,shortsWheelTravel=0,shortsWheelLocked=false;
 const shortsClipStates=shortsFormatOrder.map(()=>({like:false,save:false}));
 // Liquid Snake — Вертикальная лента Shorts, управление и пропорциональное разделение бара.
@@ -18,7 +18,7 @@ function syncCompactLabel(active,expanded){
 
 // Правая кнопка доступна только в компактном состоянии, когда
 // настоящая пятая вкладка скрыта. В расширенном баре поиск остаётся обычной вкладкой.
-function syncShortsSearchButton(covered = navigation.searching || navigation.notificationsOpen || isClosingNotifications()) {
+function syncShortsSearchButton(covered = navigation.searching || navigation.notificationsOpen) {
   const visible = screen.classList.contains('is-shorts') &&
     !screen.classList.contains('is-shorts-nav-open') && !covered;
   if (!visible && shortsSearch === document.activeElement && !navigation.searching)
@@ -47,17 +47,11 @@ function syncShortsSearchAccess(covered) {
 function setShortsNavigation(open) {
   const active = screen.classList.contains('is-shorts');
   const expanded = active && open;
-  const wasExpanded = screen.classList.contains('is-shorts-nav-open');
-  if (expanded && !wasExpanded) finishShortsSplit();
-  if (!expanded) finishShortsNavReveal();
-  const source = expanded && !wasExpanded && !navigation.searching ? captureShortsNavReveal() : null;
-  if (source) screen.classList.add('is-shorts-nav-revealing');
   setLayoutState({shortsExpanded:expanded});
   syncShortsSearchButton();
   syncTabAccessibility(active&&!expanded);
   syncCompactLabel(active&&!navigation.searching,expanded);
   syncTabIndicator();
-  if (source) startShortsNavReveal(source);
 }
 
 // Прогресс не зависит от положения или ширины контекстной капсулы.
@@ -82,7 +76,6 @@ function stopShortsSeek() {
 }
 function setShortsMode(active, previous = screen.classList.contains('is-shorts')) {
   if (previous === active) return;
-  if (!active) { finishShortsSplit(); finishShortsNavReveal(); }
   // Смена класса возвращает контекст под навигацию; visibility скрывается только по окончании.
   resetShortsFeedGesture();
   renderScreenState();
@@ -197,9 +190,7 @@ function initShortsSearch() {
 }
 
 // Подключается из app.js в исходном порядке инициализации.
-function initShortsSplitResize() {
-  window.addEventListener('resize',()=>{ finishShortsToolbarTransition(); finishShortsSplit(); finishShortsNavReveal(); });
-}
+
 
 // Подключается из app.js в исходном порядке инициализации.
 function initShortsProgress() {
@@ -331,7 +322,7 @@ function initShortsWheelAndKeys() {
 }
 
 function syncTabAccessibility(compact){return syncShortsTabAccessibility({tabButtons,shortsTab:compactTab(),document},compact);}
-  return Object.freeze({syncShortsSearchButton, syncShortsSearchAccess, setShortsNavigation, paintShortsProgress, tickShorts, stopShortsSeek, setShortsMode, seekShorts, showShortsFeedback, clampShortsIndex, shortsSwipeStep, paintShortsFeed, renderShortsClipActions, collapseShortsNavigationForScroll, changeShortsClip, resetShortsFeedGesture, onShortsWheel, initShortsSearch, initShortsSplitResize, initShortsProgress, initShortsSubscribe, initShortsActions, initShortsFramesAndSwipe, initShortsWheelAndKeys, syncTabAccessibility});
+  return Object.freeze({syncShortsSearchButton, syncShortsSearchAccess, setShortsNavigation, paintShortsProgress, tickShorts, stopShortsSeek, setShortsMode, seekShorts, showShortsFeedback, clampShortsIndex, shortsSwipeStep, paintShortsFeed, renderShortsClipActions, collapseShortsNavigationForScroll, changeShortsClip, resetShortsFeedGesture, onShortsWheel, initShortsSearch,  initShortsProgress, initShortsSubscribe, initShortsActions, initShortsFramesAndSwipe, initShortsWheelAndKeys, syncTabAccessibility});
 }
 
 export function syncShortsTabAccessibility({tabButtons,shortsTab,document},compact){
