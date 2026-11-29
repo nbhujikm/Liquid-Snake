@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.56</title>
+  <title>Liquid Snake — Prototype 0.0.57</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -2213,7 +2213,8 @@
 
     const videoDetails = videoModal.querySelector('.video-modal-content');
     const VIDEO_OPEN_MS = 160;
-    const VIDEO_PRELIFT_MS = 120;
+    const VIDEO_PICKUP_MS = 120;
+    const VIDEO_TOTAL_OPEN_MS = VIDEO_PICKUP_MS + VIDEO_OPEN_MS;
     const VIDEO_PIP_MS = 240;
     let videoProgress = 0;
     let videoFrame = 0;
@@ -2317,13 +2318,9 @@
       }
       // Move only the detached player. Neither the feed nor its scroll position changes.
       const liftedBottom = sourceBottom - clearance;
-      const contact = Math.max(0, Math.min(h, liftedBottom));
-      const approachDistance = Math.max(0, h - contact);
-      const liftDistance = Math.max(1, Math.abs(contact - targetBottom));
       videoOpeningGeometry = {
         sourceTop, sourceBottom, sourceHeight: thumbnail.height, clearance,
-        liftedBottom, screenWidth: w, screenHeight: h, safeHeight, targetBottom, contact,
-        contactTime: Math.max(.12, Math.min(.58, approachDistance / (approachDistance + liftDistance) * .7))
+        liftedBottom, screenWidth: w, screenHeight: h, safeHeight, targetBottom
       };
     }
 
@@ -2349,45 +2346,33 @@
       const clamp = value => Math.max(0, Math.min(1, value));
       const lerp = (a, b, p) => a + (b - a) * p;
       const ease = p => p * p * (3 - 2 * p);
+      // All source positions share the same pickup time and final arrival time.
+      const pre = VIDEO_PICKUP_MS;
+      const post = VIDEO_OPEN_MS;
+      const elapsed = t * VIDEO_TOTAL_OPEN_MS;
+      const hasPrelift = g.clearance > .5;
+      const sheetStart = hasPrelift ? pre * .2 : 0;
+      const approachDuration = pre - sheetStart;
+      const travel = Math.max(0, g.liftedBottom - g.targetBottom);
+      const approachDistance = Math.max(0, g.screenHeight - g.liftedBottom);
+      const velocity = Math.min(2 * g.clearance / pre, 2 * travel / post,
+        2 * approachDistance / approachDuration);
       let sheetTop, previewBottom, lift, shape;
-      if (g.clearance > .5) {
-        const pre = VIDEO_PRELIFT_MS;
-        const post = VIDEO_OPEN_MS;
-        const elapsed = t * (pre + post);
-        // The sheet starts rising while the player is still clearing the tab bar.
-        const sheetStart = pre * .2;
-        const approachDuration = pre - sheetStart;
-        const travel = Math.max(0, g.liftedBottom - g.targetBottom);
-        const approachDistance = Math.max(0, g.screenHeight - g.liftedBottom);
-        // A bounded, shared upward velocity makes contact continuous for both surfaces.
-        const velocity = Math.min(2 * g.clearance / pre, 2 * travel / post,
-          2 * approachDistance / approachDuration);
-        if (elapsed < pre) {
-          previewBottom = videoMotionCurve(g.sourceBottom, g.liftedBottom,
-            0, -velocity * pre, elapsed / pre);
-          sheetTop = videoMotionCurve(g.screenHeight, g.liftedBottom,
-            0, -velocity * approachDuration, (elapsed - sheetStart) / approachDuration);
-          sheetTop = Math.max(sheetTop, previewBottom);
-          lift = 0;
-          shape = 0;
-        } else {
-          const u = clamp((elapsed - pre) / post);
-          previewBottom = videoMotionCurve(g.liftedBottom, g.targetBottom,
-            -velocity * post, 0, u);
-          sheetTop = previewBottom;
-          lift = u;
-          // Dimensions also join continuously, without an abrupt change of height.
-          shape = ease(u);
-        }
+      if (elapsed < pre) {
+        previewBottom = videoMotionCurve(g.sourceBottom, g.liftedBottom,
+          0, -velocity * pre, elapsed / pre);
+        sheetTop = videoMotionCurve(g.screenHeight, g.liftedBottom,
+          0, -velocity * approachDuration, (elapsed - sheetStart) / approachDuration);
+        sheetTop = Math.max(sheetTop, previewBottom);
+        lift = 0;
+        shape = 0;
       } else {
-        // Unobstructed previews retain the existing direct sheet pickup.
-        const approach = ease(clamp(t / g.contactTime));
-        lift = ease(clamp((t - g.contactTime) / (1 - g.contactTime)));
-        shape = lift;
-        const captured = t >= g.contactTime;
-        sheetTop = captured ? lerp(g.contact, g.targetBottom, lift)
-          : lerp(g.screenHeight, g.contact, approach);
-        previewBottom = captured ? lerp(g.liftedBottom, g.targetBottom, lift) : g.liftedBottom;
+        const u = clamp((elapsed - pre) / post);
+        previewBottom = videoMotionCurve(g.liftedBottom, g.targetBottom,
+          -velocity * post, 0, u);
+        sheetTop = previewBottom;
+        lift = u;
+        shape = ease(u);
       }
       const previewHeight = lerp(g.sourceHeight, g.screenWidth * 9 / 16, shape);
       const safe = g.safeHeight * shape;
@@ -2431,7 +2416,7 @@
         return;
       }
       // One clock and one RAF loop for the entire transition; no restart or idle frame.
-      const duration = VIDEO_OPEN_MS + (videoOpeningGeometry.clearance > .5 ? VIDEO_PRELIFT_MS : 0);
+      const duration = VIDEO_TOTAL_OPEN_MS;
       const start = performance.now();
       function step(now) {
         const t = Math.max(0, Math.min(1, (now - start) / duration));
