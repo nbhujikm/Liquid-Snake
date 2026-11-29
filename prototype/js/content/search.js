@@ -28,6 +28,7 @@ function showSuggestions() {
   if (!navigation.searching) return;
   const before = navigation.resultsShown ? captureCapsule(searchPanel) : null;
   if (navigation.resultsShown) {
+    setSearchFiltersOpen(false);
     // Запоминаем именно отправленный запрос, а не уже изменённое поле.
     searchEditOrigin = { query: submittedSearchQuery, scrollTop: searchResults.scrollTop };
     screen.classList.add('is-editing-search-results');
@@ -60,15 +61,16 @@ function submitSearch(value) {
   if (before) animateCapsule(searchPanel, before, TOOLBAR_MS, false);
   syncSortButton();
   searchResults.scrollTop = 0;
+  searchBrowseScroll = 0;
 }
 
 // Отмена редактирования возвращает прежнюю выдачу без повторного
 // формирования карточек и без сброса исходного раздела приложения.
 function cancelSearchEditing() {
   if (!navigation.searching) return;
-  if (!searchEditOrigin) { setSearching(false); return; }
+  if (navigation.resultsShown) return;
   const before = captureCapsule(searchPanel);
-  const origin = searchEditOrigin;
+  const origin = searchEditOrigin || {query:submittedSearchQuery,scrollTop:searchBrowseScroll};
   searchEditOrigin = null;
   searchInput.value = origin.query;
   submittedSearchQuery = origin.query;
@@ -80,6 +82,7 @@ function cancelSearchEditing() {
   syncSearchSurfaces();
   syncSortButton();
   searchResults.scrollTop = origin.scrollTop;
+  searchBrowseScroll = origin.scrollTop;
   if (before) animateCapsule(searchPanel, before, TOOLBAR_MS, false);
   notificationButton.focus({preventScroll:true});
 }
@@ -93,13 +96,19 @@ function hideSearchKeyboard() {
   animateSearchMorph(1, true);
 }
 
-// Нажатие поля ввода снова раскрывает клавиатуру и уменьшает панель.
+// Повторное нажатие вкладки или касание поля открывает редактирование.
 function reopenSearchKeyboard() {
-  if (!navigation.searching || searchKeyboardOpen) return;
-  searchKeyboardOpen = true;
-  if (navigation.resultsShown) showSuggestions();
-  else animateSearchMorph(1, true);
+  if (!navigation.searching) return;
+  if (navigation.resultsShown) {
+    searchKeyboardOpen=true;
+    showSuggestions();
+  } else if (!searchKeyboardOpen) {
+    searchKeyboardOpen=true;
+    animateSearchMorph(1,true);
+  }
+  if(document.activeElement!==searchInput)searchInput.focus({preventScroll:true});
 }
+
 
 // Клавиатура прототипа: русская и английская раскладки; физическая
 // клавиатура компьютера также работает через обычное поле input.
@@ -156,25 +165,47 @@ function syncSearchSurfaces() {
 }
 
 
-// Создаёт тестовые результаты, используя запрос в заголовках карточек.
+// Фильтр пока работает с локальными тестовыми роликами.
+function filterSearchSamples(samples,filter){
+  return samples.map((sample,index)=>({sample,index})).filter(({sample})=>{
+    const seconds=String(sample.duration).split(':').reduce((total,part)=>total*60+Number(part),0);
+    return filter==='all'||(filter==='short'?seconds<1200:seconds>=1200);
+  });
+}
+function setSearchFiltersOpen(open){
+  const next=!!open&&navigation.searching&&navigation.resultsShown;
+  setLayoutState({searchFiltersOpen:next});
+  syncSortButton();
+}
 function renderSearchVideos(query) {
-  const titles = ['Обзор', 'Что нужно знать', 'Подробный разбор', 'Основы', 'Советы', 'На практике', 'Частые вопросы', 'Руководство'];
-  const batch = document.createDocumentFragment();
-  searchVideoSamples.forEach((sample, index) => {
-    const card = createVideoCard({
-      ...sample,
-      title: query + ' — ' + titles[index],
-      label: titles[index]
-    });
-    batch.appendChild(card);
+  const titles=['Обзор','Что нужно знать','Подробный разбор','Основы','Советы','На практике','Частые вопросы','Руководство'];
+  const batch=document.createDocumentFragment();
+  if(query)filterSearchSamples(searchVideoSamples,searchDurationFilter).forEach(({sample,index})=>{
+    batch.appendChild(createVideoCard({...sample,title:query+' — '+titles[index],label:titles[index]}));
   });
   searchResults.replaceChildren(batch);
 }
+function selectSearchFilter(filter){
+  if(!navigation.searching||!navigation.resultsShown||!['all','short','long'].includes(filter))return;
+  if(searchDurationFilter!==filter){
+    searchDurationFilter=filter;
+    searchFilterMenu.querySelectorAll('[data-search-filter]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.searchFilter===filter)));
+    renderSearchVideos(submittedSearchQuery);
+    searchResults.scrollTop=0;searchBrowseScroll=0;
+  }
+  setSearchFiltersOpen(false);
+  notificationButton.focus({preventScroll:true});
+}
+
 
 // Добавляет следующую порцию роликов выбранной категории.
 
 // Подключается из app.js в исходном порядке инициализации.
 function initSearchInput() {
+  searchFilterMenu.addEventListener('click',event=>{const filter=event.target.closest('[data-search-filter]')?.dataset.searchFilter;if(filter)selectSearchFilter(filter);});
+  screen.addEventListener('pointerdown',event=>{
+    if(layoutState.searchFiltersOpen&&!searchFilterMenu.contains(event.target)&&!notificationButton.contains(event.target))setSearchFiltersOpen(false);
+  },true);
   searchInput.addEventListener('input', showSuggestions);
   // Повторное касание поля после скрытия клавиатуры возвращает компактный список.
   searchInput.addEventListener('focus', reopenSearchKeyboard);

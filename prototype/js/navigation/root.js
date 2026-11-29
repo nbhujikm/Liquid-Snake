@@ -5,7 +5,7 @@ function activateTab(button, toggleCurrent = true) {
   if (!button || navigation.notificationsOpen || closingNotifications || (navigation.searching && !navigation.resultsShown && searchKeyboardOpen)) return;
   if (button === searchTab) {
     if (!navigation.searching) setSearching(true);
-    else { searchInput.focus({preventScroll:true}); reopenSearchKeyboard(); }
+    else reopenSearchKeyboard();
     return;
   }
   // Явный выбор вкладки из выдачи может менять раздел; выбор исходной

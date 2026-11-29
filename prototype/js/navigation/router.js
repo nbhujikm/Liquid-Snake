@@ -15,7 +15,7 @@ function createNavigation(){
     selectRoot(id){if(!roots.includes(id))throw Error('Unknown root '+id);root=id;temporary=null;},
     push(id){if(stacks[root].at(-1)!==id)stacks[root].push(id);},
     pop(id){if(stacks[root].at(-1)===id)stacks[root].pop();},
-    beginSearch(){temporary={id:'search',stage:'suggestions'};},
+    beginSearch(){temporary={id:'search',stage:'results'};},
     setSearchStage(stage){if(temporary&&['suggestions','results'].includes(stage))temporary={id:'search',stage};},
     endSearch(){temporary=null;},
     presentModal(id){if(modal)throw Error('Modal already active');modal={id,phase:'opening'};},
@@ -41,7 +41,8 @@ function initGlobalEscape() {
     }
     if (event.key === 'Escape' && (navigation.searching || navigation.notificationsOpen)) {
       event.preventDefault();
-      if (navigation.searching && !navigation.resultsShown) cancelSearchEditing();
+      if (navigation.searching && layoutState.searchFiltersOpen) setSearchFiltersOpen(false);
+      else if (navigation.searching && !navigation.resultsShown) cancelSearchEditing();
       else if (navigation.searching) setSearching(false);
       else setNotifications(false);
       return;

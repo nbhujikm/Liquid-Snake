@@ -40,6 +40,9 @@ const searchResultsPage = document.querySelector('.search-results-page');
 const searchResults = searchResultsPage.querySelector('.search-results');
 // Повторное редактирование запроса — вложенное состояние поисковой выдачи.
 let submittedSearchQuery = '', searchEditOrigin = null;
+let searchBrowseScroll = 0;
+const searchFilterMenu = document.querySelector('.search-filter-menu');
+let searchDurationFilter = 'all';
 // Поиск — временный слой; корневая вкладка остаётся источником возврата.
 let searchOriginTab = null;
 let searchMorphProgress = 0, searchMorphTarget = 0, searchMorphFrame = 0;

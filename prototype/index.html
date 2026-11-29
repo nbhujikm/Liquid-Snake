@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.106</title>
+  <title>Liquid Snake — Prototype 0.0.107</title>
   <link rel="stylesheet" href="./styles.css">
   <link rel="stylesheet" href="./controls.css">
 </head>
@@ -133,6 +133,7 @@
       <!-- Колокольчик: в поиске крестик, в уведомлениях сортировка. -->
       <button class="tab-button notifications-button" type="button" aria-label="Уведомления" aria-expanded="false" aria-controls="notifications-layer notifications-heading">
         <svg class="bell-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg>
+        <svg class="filter-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2" fill="#f1f1f3"/><circle cx="16" cy="12" r="2" fill="#f1f1f3"/><circle cx="10" cy="18" r="2" fill="#f1f1f3"/></svg>
         <svg class="cancel-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
         <svg class="sort-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h10M3 12h7M3 18h4"/><path class="sort-arrow" d="M18 5v14m-4-4 4 4 4-4"/></svg>
       </button>
@@ -151,6 +152,12 @@
         <div class="keyboard-rows"></div>
       </div>
       <!-- Поле запроса заменяет верхний выбор категорий. -->
+      <div class="search-filter-menu" id="search-filter-menu" role="group" aria-label="Фильтры поиска" hidden inert>
+        <strong>Длительность</strong>
+        <button type="button" data-search-filter="all" aria-pressed="true">Любая</button>
+        <button type="button" data-search-filter="short" aria-pressed="false">До 20 минут</button>
+        <button type="button" data-search-filter="long" aria-pressed="false">От 20 минут</button>
+      </div>
       <div class="search-panel" id="search-panel" role="search" hidden>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.2 15.2 5 5"/></svg>
         <input type="text" inputmode="none" enterkeyhint="search" aria-label="Поисковый запрос" placeholder="Поиск" autocomplete="off">

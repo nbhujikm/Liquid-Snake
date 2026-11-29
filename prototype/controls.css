@@ -28,3 +28,19 @@
 @media (prefers-reduced-motion:reduce){
   .screen {--control-toolbar-duration:0ms;--control-layout-duration:0ms;--control-merge-duration:0ms;--control-indicator-duration:0ms;--control-category-duration:0ms;--control-snap-duration:0ms;}
 }
+
+/* Фильтры — компактная панель внутри общего control-layer. */
+.control-layer > .search-filter-menu {
+  position:absolute;z-index:5;top:calc(var(--safe-top) + 4px + var(--top-button-size) + 8px);
+  right:calc(var(--safe-side) + 1%);width:min(62%,240px);
+  display:flex;flex-direction:column;gap:3px;padding:8px;
+  border-radius:18px;background:#fff;color:#29292d;box-shadow:0 4px 18px #0003;
+  font:400 clamp(11px,3.5cqw,15px)/1.4 Arial,sans-serif;pointer-events:auto;
+}
+.search-filter-menu[hidden] {display:none;}
+.search-filter-menu strong {padding:6px 9px;font-weight:600;}
+.search-filter-menu button {
+  border:0;border-radius:12px;background:transparent;color:inherit;text-align:left;
+  font:inherit;padding:9px;min-height:36px;cursor:pointer;
+}
+.search-filter-menu button[aria-pressed="true"] {background:#eeeef0;font-weight:600;}

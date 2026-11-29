@@ -10,6 +10,10 @@ function renderScreenState(){
   screen.classList.toggle('is-feed-nav-compact',layoutState.feedCompact);
   screen.classList.toggle('is-searching',navigation.searching);
   screen.classList.toggle('has-search-results',navigation.resultsShown);
+  screen.classList.toggle('is-search-editing',navigation.searching&&!navigation.resultsShown);
+  const filtersOpen=navigation.searching&&navigation.resultsShown&&layoutState.searchFiltersOpen;
+  screen.classList.toggle('is-search-filters-open',filtersOpen);
+  searchFilterMenu.hidden=!filtersOpen;searchFilterMenu.inert=!filtersOpen;
   screen.classList.toggle('is-notifying',navigation.notificationsOpen);
   screen.classList.toggle('has-overlay',navigation.searching||navigation.notificationsOpen||closingNotifications);
   screen.classList.toggle('is-video-open',navigation.videoOpen);

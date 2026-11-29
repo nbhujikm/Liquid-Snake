@@ -9,13 +9,14 @@ const SCREEN_LAYOUTS=Object.freeze({
   notifications:{content:'notifications',top:'back-title-sort',bottom:'hidden',controls:['notifications-back','notifications-heading','notifications-button']},
   'search-suggestions':{content:'suggestions',top:'search-cancel',bottom:'keyboard',controls:['search-layer','search-panel','notifications-button','search-keyboard']},
   'search-suggestions-no-keyboard':{content:'suggestions',top:'search-cancel',bottom:'tabs',controls:['search-layer','search-panel','notifications-button','bottom-navigation']},
-  'search-results':{content:'results',top:'search-cancel',bottom:'tabs',controls:['search-panel','notifications-button','bottom-navigation']},
+  'search-results':{content:'results',top:'search-filters',bottom:'tabs',controls:['search-panel','notifications-button','bottom-navigation']},
+  'search-filters':{content:'results',top:'search-filters',bottom:'tabs',controls:['search-panel','notifications-button','search-filter-menu','bottom-navigation']},
   video:{content:'watch',top:'player',bottom:'none',controls:[]}
 });
-const layoutState={shortsExpanded:false,feedCompact:false};
+const layoutState={shortsExpanded:false,feedCompact:false,searchFiltersOpen:false};
 function resolveScreenLayout(route,ui){
   const base=route.root==='shorts'&&ui.shortsExpanded?'shorts-expanded':route.root==='home'&&ui.feedCompact?'home-compact':route.root;
-  const temporary=route.temporary?.id==='search'?(route.temporary.stage==='results'?'search-results':ui.keyboardOpen?'search-suggestions':'search-suggestions-no-keyboard'):null;
+  const temporary=route.temporary?.id==='search'?(route.temporary.stage==='results'?(ui.searchFiltersOpen?'search-filters':'search-results'):ui.keyboardOpen?'search-suggestions':'search-suggestions-no-keyboard'):null;
   const key=temporary||(route.hierarchy.at(-1)==='notifications'?'notifications':base);
   return {key,layout:SCREEN_LAYOUTS[key],base,modal:route.modal?SCREEN_LAYOUTS[route.modal.id]:null,route};
 }

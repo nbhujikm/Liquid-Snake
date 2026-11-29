@@ -406,10 +406,11 @@ body {
   position: absolute; top: 50%; left: 50%; width: auto; height: 50%;
   transform: translate(-50%,-50%); transition: opacity var(--control-category-duration) var(--control-ease), transform 220ms var(--control-ease);
 }
-.notifications-button :is(.cancel-icon,.sort-icon) { opacity: 0; transform: translate(-50%,-50%) scale(.7); }
+.notifications-button :is(.cancel-icon,.sort-icon,.filter-icon) { opacity: 0; transform: translate(-50%,-50%) scale(.7); }
 .screen.is-searching .notifications-button .bell-icon,
 .screen.is-notifying .notifications-button .bell-icon { opacity: 0; transform: translate(-50%,-50%) scale(.7); }
-.screen.is-searching .notifications-button .cancel-icon,
+.screen.is-searching:not(.is-search-editing) .notifications-button .filter-icon,
+.screen.is-search-editing .notifications-button .cancel-icon,
 .screen.is-notifying:not(.is-searching) .notifications-button .sort-icon { opacity: 1; transform: translate(-50%,-50%); }
 .sort-icon .sort-arrow {
   transform-origin: 18px 12px;
