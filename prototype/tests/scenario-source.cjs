@@ -26,7 +26,8 @@ function loadScenario(file){
   if(Object.hasOwn(aliases,file))return aliases[file];
   const name=names[file];
   if(!name)throw Error('Unknown test scenario '+file);
-  const source=fs.readFileSync(path.join(__dirname,'..','js','runtime',name+'.mjs'),'utf8');
+  // Normalize checkout line endings before matching scenario markers.
+  const source=fs.readFileSync(path.join(__dirname,'..','js','runtime',name+'.mjs'),'utf8').replace(/\r\n?/g,'\n');
   let body=source.split('// SCENARIO_BEGIN\n')[1]?.split('\n// SCENARIO_END')[0];
   if(body===undefined)throw Error('Missing scenario boundaries: '+file);
   body=body.replace(/\b(?:searchState|gestureState|watchState|shortsState)\./g,'')
