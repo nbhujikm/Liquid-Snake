@@ -57,5 +57,10 @@ function expandVideoPip(){
     searchMorphTarget=1;searchKeyboardTarget=0;paintSearchMorph(1,0);finishSearchMorph(1,0);
   }else if(searchMorphFrame&&searchMorphTarget===0){cancelAnimationFrame(searchMorphFrame);finishSearchMorph(0,0);}
   finishShortsToolbarTransition();finishShortsSplit();finishShortsNavReveal();cancelCategorySwipe();cancelGesture();cancelTabGesture();
-  videoPip.classList.remove('is-snapping');playbackCoordinator.requestPip(false);resetWatchVisuals();presentWatchSheet();
+  resetWatchVisuals();watchBarProfile=null;
+  // Геометрия PiP и нижнего бара должна быть снята до скрытия PiP
+  // и до смены модального маршрута. Медиасессия не загружается повторно.
+  const zoomSource=measurePipWatchZoom();
+  videoPip.classList.remove('is-snapping');
+  playbackCoordinator.requestPip(false);presentWatchSheet(zoomSource);
 }

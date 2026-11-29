@@ -7,8 +7,15 @@ function measureVisibleWatchBar(){
     barStyle.visibility!=='hidden'&&r.width&&r.height?r:null;
 }
 function measureWatchZoom(origin){
-  const thumb=origin?.querySelector('.home-thumbnail');
-  if(!thumb||!thumb.getClientRects().length)return null;
+  return measureWatchZoomSource(origin?.querySelector('.home-thumbnail'));
+}
+function measurePipWatchZoom(){
+  // Снимаем текущий видимый прямоугольник, а не расчётную позицию дока:
+  // даже если магнитное закрепление ещё не закончилось.
+  return measureWatchZoomSource(videoPip,true);
+}
+function measureWatchZoomSource(thumb,fromPip=false){
+  if(!thumb||thumb.hidden||!thumb.getClientRects().length)return null;
   const rect=screen.getBoundingClientRect(),box=thumb.getBoundingClientRect(),w=screen.clientWidth,h=screen.clientHeight;
   if(!box.width||!box.height)return null;
   const buttons=navigation.searching?[searchPanel,notificationButton]:[picker,notificationButton];
@@ -24,7 +31,7 @@ function measureWatchZoom(origin){
   const bar=measureVisibleWatchBar();
   const g={x:box.left-rect.left,y:box.top-rect.top,width:box.width,height:box.height,w,h,safe:w*59/420,escapeY,underToolbar,bar};
   g.timing=watchBarTiming(g);
-  return {g,thumb,sourceVisibility:thumb.style.visibility,barCopy:bar?cloneControlVisual(tabBar):null};
+  return {g,thumb,fromPip,sourceVisibility:thumb.style.visibility,barCopy:bar?cloneControlVisual(tabBar):null};
 }
 function disposeWatchZoom(){
   const run=watchZoom;watchZoom=null;
@@ -39,7 +46,11 @@ function prepareWatchZoom(source){
   videoModal.append(player);
   const zoom=createLayerZoom({source:bottomNavigation,destination:videoDetails,host:videoModal,sourceCopy:source.barCopy});
   // The proxy copies scroll content only, never the live navigation or player.
-  const run={...source,player,zoom};watchZoom=run;
+  const run={...source,player,zoom,scrollTop:videoDetails.scrollTop};watchZoom=run;
+  if(run.fromPip){
+    const close=videoPip.querySelector('.video-pip-close');
+    if(close){run.closeCopy=cloneControlVisual(close);player.querySelector('.video-player-preview').append(run.closeCopy);}
+  }
   run.thumb.style.visibility='hidden';
   screen.classList.add('is-watch-zoom');
   paintWatchZoom(0);
@@ -50,7 +61,16 @@ function paintWatchZoom(progress){
   watchMode='zoom';watchProgress=Math.max(0,Math.min(1,progress));
   const g=run.g,morph=watchBarGeometry(g,watchProgress*g.timing.total,g.timing),r=morph.player;
   Object.assign(run.player.style,{left:r.x+'px',top:(r.y-r.safe)+'px',width:r.width+'px',paddingTop:r.safe+'px'});
-  run.player.querySelector('.video-player-preview').style.height=r.height+'px';
+  const preview=run.player.querySelector('.video-player-preview');
+  preview.style.height=r.height+'px';
+  if(run.fromPip){
+    // Размер и скругление совпадают с PiP в начальном кадре и с
+    // полноразмерным плеером в конечном. Используем фактический ход полёта.
+    const flight=Math.max(0,Math.min(1,(r.width-g.width)/Math.max(1,g.w-g.width)));
+    run.player.style.borderRadius=(12*(1-flight))+'px';
+    paintWatchPreviewChrome(preview,flight);
+    if(run.closeCopy)run.closeCopy.style.opacity=String(1-Math.min(1,flight*3));
+  }
   // Пока превью перекрывает исходный бар, настоящий бар остаётся видимым.
   // В момент начала морфинга передаём его изображение независимой оболочке.
   run.zoom.shell.style.visibility=morph.active?'visible':'hidden';
@@ -59,6 +79,7 @@ function paintWatchZoom(progress){
     contentOpacity:Math.max(0,Math.min(1,(morph.p-.18)/.65)),
     shadow:'0 4px 16px rgba(0,0,0,'+(.12*(1-morph.p))+')'
   });
+  if(run.fromPip)run.zoom.content.scrollTop=run.scrollTop;
   const p=watchFlightEase(watchProgress,.56);
   videoModal.style.setProperty('--watch-dim',String(.42*p));
   videoModal.style.setProperty('--watch-blur',(18*p)+'px');
@@ -151,17 +172,21 @@ function preparePipFlight(){
   pipFlightVisual.classList.add('watch-flight-preview');
   videoModal.append(pipFlightVisual);screen.classList.add('is-watch-pip-flight');
 }
+// Общая геометрия значка и длительности для сворачивания и раскрытия PiP.
+function paintWatchPreviewChrome(preview,p){
+  const q=1-p,w=screen.clientWidth,icon=preview.querySelector('svg');
+  icon.style.width=icon.style.height=(w*.13*p+w*.052*q)+'px';
+  Object.assign(preview.querySelector('.video-player-duration').style,{right:(4+4*p)+'px',bottom:(4+4*p)+'px',
+    borderRadius:(3+2*p)+'px',padding:(2+p)+'px '+(3+3*p)+'px',
+    fontSize:(Math.max(7,Math.min(9,w*.019))*q+Math.max(9,Math.min(12,w*.028))*p)+'px',lineHeight:String(1+.4*p)});
+}
 function paintWatchPip(progress,point=null){
   preparePipFlight();watchMode='pip';watchProgress=Math.max(0,Math.min(1,progress));
   const r=pipFlightGeometry(pipFlightSource,pipRect(),watchProgress,pipFlightOffset,point,{width:screen.clientWidth,height:screen.clientHeight});
   pipFlightOffset=r.offset;pipCurrentRect=r;
   Object.assign(pipFlightVisual.style,{left:r.x+'px',top:r.y+'px',width:r.width+'px',height:r.height+'px',
     borderRadius:(12*r.q)+'px',boxShadow:'0 4px 16px rgba(0,0,0,'+(.16*r.q)+')'});
-  const icon=pipFlightVisual.querySelector('svg'),w=screen.clientWidth;
-  icon.style.width=icon.style.height=(w*.13*r.p+w*.052*r.q)+'px';
-  Object.assign(pipFlightVisual.querySelector('.video-player-duration').style,{right:(4+4*r.p)+'px',bottom:(4+4*r.p)+'px',
-    borderRadius:(3+2*r.p)+'px',padding:(2+r.p)+'px '+(3+3*r.p)+'px',
-    fontSize:(Math.max(7,Math.min(9,w*.019))*r.q+Math.max(9,Math.min(12,w*.028))*r.p)+'px',lineHeight:String(1+.4*r.p)});
+  paintWatchPreviewChrome(pipFlightVisual,r.p);
   // Без видимого бара сохраняется резервный вертикальный переход.
   if(!paintWatchReturnZoom(r,watchProgress)){
     videoModal.style.setProperty('--watch-panel-y',(r.q*screen.clientHeight)+'px');
