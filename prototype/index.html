@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.107</title>
+  <title>Liquid Snake — Prototype 0.0.108</title>
   <link rel="stylesheet" href="./styles.css">
   <link rel="stylesheet" href="./controls.css">
 </head>
@@ -133,11 +133,13 @@
       <!-- Колокольчик: в поиске крестик, в уведомлениях сортировка. -->
       <button class="tab-button notifications-button" type="button" aria-label="Уведомления" aria-expanded="false" aria-controls="notifications-layer notifications-heading">
         <svg class="bell-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg>
-        <svg class="filter-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2" fill="#f1f1f3"/><circle cx="16" cy="12" r="2" fill="#f1f1f3"/><circle cx="10" cy="18" r="2" fill="#f1f1f3"/></svg>
-        <svg class="cancel-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
         <svg class="sort-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h10M3 12h7M3 18h4"/><path class="sort-arrow" d="M18 5v14m-4-4 4 4 4-4"/></svg>
       </button>
       <!-- Поисковые подсказки: самостоятельная страница вместо исходной ленты. -->
+      <button class="tab-button top-search-button" type="button" aria-label="Поиск" aria-expanded="false" aria-controls="search-panel search-layer search-results-page">
+        <svg class="magnifier-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.2 15.2 5 5"/></svg>
+        <svg class="cancel-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
       <div class="search-layer" id="search-layer" aria-hidden="true" inert>
         <div class="search-suggestions" role="group" aria-label="Поисковые подсказки"></div>
       </div>
@@ -152,12 +154,6 @@
         <div class="keyboard-rows"></div>
       </div>
       <!-- Поле запроса заменяет верхний выбор категорий. -->
-      <div class="search-filter-menu" id="search-filter-menu" role="group" aria-label="Фильтры поиска" hidden inert>
-        <strong>Длительность</strong>
-        <button type="button" data-search-filter="all" aria-pressed="true">Любая</button>
-        <button type="button" data-search-filter="short" aria-pressed="false">До 20 минут</button>
-        <button type="button" data-search-filter="long" aria-pressed="false">От 20 минут</button>
-      </div>
       <div class="search-panel" id="search-panel" role="search" hidden>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.2 15.2 5 5"/></svg>
         <input type="text" inputmode="none" enterkeyhint="search" aria-label="Поисковый запрос" placeholder="Поиск" autocomplete="off">
@@ -184,7 +180,7 @@
         </div>
         <div class="shorts-progress"><div class="shorts-progress-track" aria-hidden="true"><div class="shorts-progress-fill"></div></div><input class="shorts-progress-hit" type="range" min="0" max="30" step="0.1" value="0" aria-label="Прогресс демонстрационного ролика" disabled></div>
       </section>
-      <!-- Общий плавающий бар: пять вкладок и движущийся индикатор. -->
+      <!-- Общий плавающий бар: четыре вкладки и движущийся индикатор. -->
       <div class="bottom-navigation">
         <nav class="tab-bar" aria-label="Основная навигация">
           <div class="tab-selection" aria-hidden="true"></div>
@@ -204,16 +200,14 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 21v-2a7.5 7.5 0 0 1 15 0v2"/></svg>
             <span>Профиль</span>
           </button>
-          <button class="tab-button" type="button" data-tab="search" aria-controls="search-panel search-results-page search-layer">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.2 15.2 5 5"/></svg>
-            <span>Поиск</span>
-          </button>
         </nav>
       </div>
-      <!-- Отдельная правая кнопка поиска в компактном состоянии Shorts. -->
-      <button class="tab-button shorts-search" type="button" aria-label="Поиск" aria-controls="search-panel search-layer search-results-page" aria-hidden="true" inert>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.2 15.2 5 5"/></svg>
+      <!-- Правая капсула Shorts: звуковая дорожка текущего ролика. -->
+      <button class="tab-button shorts-audio" type="button" aria-label="Звуковая дорожка" aria-hidden="true" inert>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13M9 9l12-2"/><ellipse cx="6" cy="18" rx="3" ry="2.5"/><ellipse cx="18" cy="16" rx="3" ry="2.5"/></svg>
+        <span>Звук</span>
       </button>
+
       <!-- Мини-плеер: раскрытие, перетаскивание между углами и закрытие. -->
       <div class="video-pip" id="video-pip" hidden>
         <button class="video-pip-expand" type="button" aria-label="Развернуть мини-плеер">

@@ -1,20 +1,19 @@
 // Liquid Snake — Вертикальная лента Shorts, управление и пропорциональное разделение бара.
 
 
-// Правая кнопка доступна только в компактном состоянии, когда
-// настоящая пятая вкладка скрыта. В расширенном баре поиск остаётся обычной вкладкой.
-function syncShortsSearchButton(covered = navigation.searching || navigation.notificationsOpen || closingNotifications) {
+// Правая капсула звука доступна в компактном состоянии Shorts.
+function syncShortsAudioButton(covered = navigation.searching || navigation.notificationsOpen || closingNotifications) {
   const visible = screen.classList.contains('is-shorts') &&
     !screen.classList.contains('is-shorts-nav-open') && !covered;
-  if (!visible && shortsSearch === document.activeElement && !navigation.searching)
+  if (!visible && shortsAudio === document.activeElement && !navigation.searching)
     shortsTab.focus({preventScroll:true});
-  shortsSearch.inert = !visible;
-  shortsSearch.setAttribute('aria-hidden', String(!visible));
+  shortsAudio.inert = !visible;
+  shortsAudio.setAttribute('aria-hidden', String(!visible));
 }
 
 // Поиск перекрывает Shorts, но не меняет текущий ролик и навигацию.
-// В поиске доступна общая навигация из пяти вкладок.
-function syncShortsSearchAccess(covered) {
+// В поиске доступна общая навигация из четырёх вкладок.
+function syncShortsOverlayAccess(covered) {
   const active = screen.classList.contains('is-shorts');
   const expanded = screen.classList.contains('is-shorts-nav-open');
   for (const element of [shortsPlayer, shortsControls, shortsContext]) {
@@ -22,7 +21,7 @@ function syncShortsSearchAccess(covered) {
     element.setAttribute('aria-hidden', String(!active || covered));
   }
   shortsProgress.disabled = !active || covered;
-  syncShortsSearchButton(covered);
+  syncShortsAudioButton(covered);
   tabButtons.forEach(tab => {
     const invisible = active && !expanded && !navigation.searching && tab !== shortsTab;
     tab.inert = invisible;
@@ -49,7 +48,7 @@ function setShortsNavigation(open) {
   const source = expanded && !wasExpanded && !navigation.searching ? captureShortsNavReveal() : null;
   if (source) screen.classList.add('is-shorts-nav-revealing');
   setLayoutState({shortsExpanded:expanded});
-  syncShortsSearchButton();
+  syncShortsAudioButton();
   tabButtons.forEach(tab => {
     const invisible = active && !expanded && tab !== shortsTab;
     if (invisible && tab.contains(document.activeElement)) shortsTab.focus({preventScroll:true});
@@ -163,6 +162,7 @@ function changeShortsClip(step) {
   stopShortsSeek();
   renderShortsClipActions(true,target);
   shortsClipIndex = target;
+  renderShortsAudio();
   for (const [i,slide] of Array.from(shortsFeedTrack.children).entries()) {
     slide.setAttribute('aria-hidden',String(i !== target));
   }
@@ -198,12 +198,18 @@ function onShortsWheel(event) {
 }
 
 // Подключается из app.js в исходном порядке инициализации.
-function initShortsSearch() {
-  shortsSearch.addEventListener('click', () => {
-    if (!shortsSearch.inert) activateTab(searchTab);
-  });
-
+function renderShortsAudio(){
+  // Метаданные-заглушка: в реальном клиенте придут из данных ролика.
+  const track=['Оригинальный звук','Ambient session','Soft rhythm','City sounds','Instrumental','Original mix'][shortsClipIndex]||'Оригинальный звук';
+  shortsAudio.dataset.track=track;
+  shortsAudio.title=track;
+  shortsAudio.setAttribute('aria-label','Звуковая дорожка: '+track);
 }
+function initShortsAudio(){
+  renderShortsAudio();
+  shortsAudio.addEventListener('click',()=>{if(!shortsAudio.inert)showShortsFeedback(shortsAudio.dataset.track);});
+}
+
 
 // Подключается из app.js в исходном порядке инициализации.
 function initShortsSplitResize() {

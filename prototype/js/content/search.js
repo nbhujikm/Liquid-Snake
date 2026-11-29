@@ -28,7 +28,6 @@ function showSuggestions() {
   if (!navigation.searching) return;
   const before = navigation.resultsShown ? captureCapsule(searchPanel) : null;
   if (navigation.resultsShown) {
-    setSearchFiltersOpen(false);
     // Запоминаем именно отправленный запрос, а не уже изменённое поле.
     searchEditOrigin = { query: submittedSearchQuery, scrollTop: searchResults.scrollTop };
     screen.classList.add('is-editing-search-results');
@@ -69,6 +68,7 @@ function submitSearch(value) {
 function cancelSearchEditing() {
   if (!navigation.searching) return;
   if (navigation.resultsShown) return;
+  if (!searchEditOrigin) {setSearching(false);return;}
   const before = captureCapsule(searchPanel);
   const origin = searchEditOrigin || {query:submittedSearchQuery,scrollTop:searchBrowseScroll};
   searchEditOrigin = null;
@@ -84,7 +84,7 @@ function cancelSearchEditing() {
   searchResults.scrollTop = origin.scrollTop;
   searchBrowseScroll = origin.scrollTop;
   if (before) animateCapsule(searchPanel, before, TOOLBAR_MS, false);
-  notificationButton.focus({preventScroll:true});
+  searchButton.focus({preventScroll:true});
 }
 
 
@@ -165,36 +165,14 @@ function syncSearchSurfaces() {
 }
 
 
-// Фильтр пока работает с локальными тестовыми роликами.
-function filterSearchSamples(samples,filter){
-  return samples.map((sample,index)=>({sample,index})).filter(({sample})=>{
-    const seconds=String(sample.duration).split(':').reduce((total,part)=>total*60+Number(part),0);
-    return filter==='all'||(filter==='short'?seconds<1200:seconds>=1200);
-  });
-}
-function setSearchFiltersOpen(open){
-  const next=!!open&&navigation.searching&&navigation.resultsShown;
-  setLayoutState({searchFiltersOpen:next});
-  syncSortButton();
-}
-function renderSearchVideos(query) {
+// Пока результаты формируются из локальных демонстрационных данных.
+function renderSearchVideos(query){
   const titles=['Обзор','Что нужно знать','Подробный разбор','Основы','Советы','На практике','Частые вопросы','Руководство'];
   const batch=document.createDocumentFragment();
-  if(query)filterSearchSamples(searchVideoSamples,searchDurationFilter).forEach(({sample,index})=>{
+  if(query)searchVideoSamples.forEach((sample,index)=>{
     batch.appendChild(createVideoCard({...sample,title:query+' — '+titles[index],label:titles[index]}));
   });
   searchResults.replaceChildren(batch);
-}
-function selectSearchFilter(filter){
-  if(!navigation.searching||!navigation.resultsShown||!['all','short','long'].includes(filter))return;
-  if(searchDurationFilter!==filter){
-    searchDurationFilter=filter;
-    searchFilterMenu.querySelectorAll('[data-search-filter]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.searchFilter===filter)));
-    renderSearchVideos(submittedSearchQuery);
-    searchResults.scrollTop=0;searchBrowseScroll=0;
-  }
-  setSearchFiltersOpen(false);
-  notificationButton.focus({preventScroll:true});
 }
 
 
@@ -202,10 +180,8 @@ function selectSearchFilter(filter){
 
 // Подключается из app.js в исходном порядке инициализации.
 function initSearchInput() {
-  searchFilterMenu.addEventListener('click',event=>{const filter=event.target.closest('[data-search-filter]')?.dataset.searchFilter;if(filter)selectSearchFilter(filter);});
-  screen.addEventListener('pointerdown',event=>{
-    if(layoutState.searchFiltersOpen&&!searchFilterMenu.contains(event.target)&&!notificationButton.contains(event.target))setSearchFiltersOpen(false);
-  },true);
+  searchButton.addEventListener('click',()=>setSearching(!navigation.searching));
+
   searchInput.addEventListener('input', showSuggestions);
   // Повторное касание поля после скрытия клавиатуры возвращает компактный список.
   searchInput.addEventListener('focus', reopenSearchKeyboard);

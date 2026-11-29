@@ -21,7 +21,7 @@ const categoryButtons = Array.from(options.querySelectorAll('.category-option'))
 const categorySelection = options.querySelector('.category-selection');
 const screen = document.querySelector('.screen');
 const controlLayer = screen.querySelector('.control-layer');
-const searchTab = Array.from(tabButtons).find(tab => tab.dataset.tab === 'search');
+const searchButton = document.querySelector('.top-search-button');
 const searchLayer = document.querySelector('.search-layer');
 const notificationButton = document.querySelector('.notifications-button');
 const notificationsLayer = document.querySelector('.notifications-layer');
@@ -41,10 +41,9 @@ const searchResults = searchResultsPage.querySelector('.search-results');
 // Повторное редактирование запроса — вложенное состояние поисковой выдачи.
 let submittedSearchQuery = '', searchEditOrigin = null;
 let searchBrowseScroll = 0;
-const searchFilterMenu = document.querySelector('.search-filter-menu');
-let searchDurationFilter = 'all';
+
 // Поиск — временный слой; корневая вкладка остаётся источником возврата.
-let searchOriginTab = null;
+
 let searchMorphProgress = 0, searchMorphTarget = 0, searchMorphFrame = 0;
 let searchMorphDrag = null, suppressSearchMorphClick = false;
 // Два независимых прогресса: раскрытие бара и появление клавиатуры.
@@ -113,7 +112,7 @@ let feedNavLastY = 0, feedNavTravel = 0;
 // ===== SHORTS: КОНТЕКСТ РОЛИКА И ОБЩИЙ КОНТРОЛЛЕР НАВИГАЦИИ =====
 const shortsPlayer = screen.querySelector('.shorts-player');
 const shortsControls = screen.querySelector('.shorts-controls');
-const shortsSearch = screen.querySelector('.shorts-search');
+const shortsAudio = screen.querySelector('.shorts-audio');
 const shortsContext = screen.querySelector('.shorts-context');
 const shortsProgress = shortsContext.querySelector('.shorts-progress-hit');
 const shortsTrack = shortsContext.querySelector('.shorts-progress-track');

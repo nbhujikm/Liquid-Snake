@@ -1,35 +1,20 @@
-// Поиск — временный маршрут. Первый вход всегда открывает сохранённую выдачу
-// (в том числе пустую), повторная активация переводит её в редактирование.
-function setSearching(active) {
-  if (closingNotifications || navigation.searching === active) return;
-  finishShortsSplit();finishShortsNavReveal();
-  const before=captureToolbar();
+// Временное редактирование поверх исходного раздела; отправка запроса
+// создаёт иерархический маршрут search-results. Крестик закрывает весь поиск.
+function setSearching(active){
+  if(closingNotifications||navigation.notificationsOpen||navigation.videoOpen||navigation.videoClosing||navigation.searching===active)return;
+  finishShortsSplit();finishShortsNavReveal();finishSearchToolbarMerge();
   cancelGesture();setExpanded(false,false);
-  setSearchFiltersOpen(false);
-  if (active) {
-    searchOriginTab=Array.from(tabButtons).find(tab=>tab.getAttribute('aria-current')==='page')||null;
-    if(screen.classList.contains('is-shorts')){resetShortsFeedGesture();stopShortsSeek();}
-    navigation.beginSearch();
-    searchKeyboardOpen=false;
-    searchEditOrigin=null;
-    searchInput.value=submittedSearchQuery;
-    searchInput.blur();
-    tabButtons.forEach(tab=>tab.removeAttribute('aria-current'));
-    searchTab.setAttribute('aria-current','page');
-    syncShortsSearchAccess(true);
-  } else {
-    // Не сохраняем черновик как отправленный запрос.
-    searchBrowseScroll=searchEditOrigin?searchEditOrigin.scrollTop:searchResults.scrollTop;
-    searchKeyboardOpen=false;
-    searchEditOrigin=null;
-    searchInput.blur();
-    searchInput.value=submittedSearchQuery;
-    navigation.endSearch();
-    restoreSearchOrigin();
-    screen.classList.remove('is-editing-search-results');
+  const before=captureToolbar(),pair=active?captureSearchToolbarPair():null;
+  const fieldBefore=!active?controlRect(searchPanel):null;
+  if(active){
+    if(navigation.root==='shorts'){resetShortsFeedGesture();stopShortsSeek();}
+    navigation.beginSearch();searchKeyboardOpen=true;searchEditOrigin=null;searchInput.value='';
+  }else{
+    searchKeyboardOpen=false;searchEditOrigin=null;searchInput.blur();navigation.endSearch();
+    searchInput.value='';screen.classList.remove('is-editing-search-results');
   }
   syncPages();
-  animateSearchTransition(before,active);
-  if(active){searchResults.scrollTop=searchBrowseScroll;searchTab.focus({preventScroll:true});}
-  else tabBar.querySelector('[aria-current="page"]')?.focus({preventScroll:true});
+  animateSearchTransition(before,active,pair,fieldBefore);
+  if(active){renderSuggestions();searchInput.focus({preventScroll:true});}
+  else searchButton.focus({preventScroll:true});
 }

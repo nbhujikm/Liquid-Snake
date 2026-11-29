@@ -17,8 +17,7 @@ function presentWatchSheet(){
 function openVideo(video,origin){
   if(navigation.videoOpen||navigation.videoClosing||closingNotifications)return;
   if(searchMorphFrame&&searchMorphTarget===0){cancelAnimationFrame(searchMorphFrame);finishSearchMorph(0);}
-  setSearchFiltersOpen(false);
-  finishShortsSplit();finishShortsNavReveal();cancelCategorySwipe();cancelGesture();cancelTabGesture();
+  finishSearchToolbarMerge();finishShortsSplit();finishShortsNavReveal();cancelCategorySwipe();cancelGesture();cancelTabGesture();
   videoPip.hidden=true;resetWatchVisuals();videoOrigin=origin;
   mediaSession.load(video);renderWatchContent(mediaSession.snapshot().video);presentWatchSheet();
 }

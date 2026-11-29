@@ -317,7 +317,7 @@ function initTabGestures() {
     if (target) {
       if (state.fromShortsCircle && kind === 'tap') setShortsNavigation(true);
       else activateTab(target, kind === 'tap' && !state.fromShortsCircle);
-      if (target !== searchTab) target.focus({ preventScroll: true });
+      target.focus({ preventScroll: true });
     }
   });
 
