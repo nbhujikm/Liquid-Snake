@@ -374,21 +374,34 @@ function indicatorFromGesture(buttons, container, state, pointerX) {
   const rects = indicatorButtonRects(buttons, container);
   const initial = rects[state.indicatorStartIndex];
   const startCenter = initial.left + initial.width * state.indicatorStartFraction;
+  if (state.indicatorAbsolutePickup) {
+    // При раскрытии кнопка меню меняет ширину, поэтому точка пальца
+    // пересчитывается в координаты списка на каждом кадре.
+    const origin = container.getBoundingClientRect().left - container.scrollLeft;
+    const targetCenter = pointerX - origin;
+    return indicatorDragGeometry(rects, startCenter +
+      (targetCenter - startCenter) * state.indicatorPickupProgress);
+  }
   return indicatorDragGeometry(rects, startCenter + pointerX - state.indicatorStartX +
     state.indicatorPickupOffset * state.indicatorPickupProgress);
 }
 
-// Начинает захват с видимого положения капсулы. Для кнопки раскрытия
-// категорий подвод не нужен: она находится вне списка разделов.
+// Начинает захват с видимого положения капсулы. Для раскрывающейся
+// кнопки категорий используем абсолютную точку пальца в растущем списке.
 function beginIndicatorPickup(buttons, container, indicator, state, index, paint, approach = true) {
   const button = buttons[index].getBoundingClientRect();
   const visible = indicator.getBoundingClientRect();
   const center = visible.width ? visible.left + visible.width / 2 : button.left + button.width / 2;
   state.indicatorStartIndex = index;
-  state.indicatorStartFraction = button.width ? (center - button.left) / button.width : .5;
+  state.indicatorAbsolutePickup = approach === 'absolute';
+  // Скрытый до раскрытия индикатор может ещё иметь старый CSS-переход.
+  // Его логическая начальная позиция — центр активного раздела.
+  state.indicatorStartFraction = state.indicatorAbsolutePickup ? .5 :
+    (button.width ? (center - button.left) / button.width : .5);
   state.indicatorStartX = state.currentX;
-  state.indicatorPickupOffset = approach ? indicatorPickupOffset(center, visible.width || button.width, state.currentX) : 0;
-  state.indicatorPickupProgress = state.indicatorPickupOffset && !reduceMotion.matches ? 0 : 1;
+  state.indicatorPickupOffset = approach === true ? indicatorPickupOffset(center, visible.width || button.width, state.currentX) : 0;
+  state.indicatorPickupProgress = (state.indicatorAbsolutePickup || state.indicatorPickupOffset) &&
+    !reduceMotion.matches ? 0 : 1;
   state.indicatorPickupFrame = 0;
   paint(state, state.currentX);
   if (state.indicatorPickupProgress === 1) return;
@@ -432,6 +445,9 @@ function followCategoryPointer(state, x) {
   state.indicatorIndex = slider.index;
   categoryButtons.forEach((button, i) => button.classList.toggle('is-target', i === slider.index));
 
+  // Не прокручиваем список к старой крайней категории во время подвода:
+  // это сместило бы точку назначения под неподвижным пальцем.
+  if (state.indicatorAbsolutePickup && state.indicatorPickupProgress < 1) return;
   // Если длинное меню не помещается, прокручиваем его вслед за индикатором.
   const visibleLeft = options.scrollLeft;
   const visibleRight = visibleLeft + options.clientWidth;
@@ -1000,9 +1016,11 @@ trigger.addEventListener('pointerdown', (event) => {
       if (gesture === state && !state.moved) {
         state.opened = true;
         setExpanded(true);
-        // После раскрытия захватываем текущую категорию без подвода к кнопке меню.
+        // Начинаем со старой категории и плавно подводим капсулу к пальцу.
+        // Список открывается от левого края, независимо от прошлой прокрутки.
+        options.scrollLeft = 0;
         beginIndicatorPickup(categoryButtons, options, categorySelection, state,
-          categoryIndex, followCategoryPointer, false);
+          categoryIndex, followCategoryPointer, 'absolute');
       }
     }, HOLD_MS);
   }
