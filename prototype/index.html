@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.87</title>
+  <title>Liquid Snake — Prototype 0.0.88</title>
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
@@ -47,6 +47,16 @@
     <div class="search-layer" id="search-layer" aria-hidden="true" inert>
       <div class="search-suggestions" role="group" aria-label="Поисковые подсказки"></div>
     </div>
+    <!-- Рабочая имитация системной клавиатуры для прототипа на Windows.
+         Кнопка со стрелкой скрывает клавиатуру, оставляя весь список подсказок. -->
+    <div class="search-keyboard" aria-label="Экранная клавиатура" aria-hidden="true" inert>
+      <div class="keyboard-toolbar">
+        <button type="button" class="keyboard-hide" aria-label="Скрыть клавиатуру и раскрыть подсказки">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 9 5 5 5-5"/></svg>
+        </button>
+      </div>
+      <div class="keyboard-rows"></div>
+    </div>
     <!-- Отдельная иерархическая страница результатов с общей навигацией. -->
     <section class="search-results-page" id="search-results-page" aria-label="Результаты поиска" aria-hidden="true" inert>
       <div class="search-results" role="region" aria-label="Примеры результатов поиска" tabindex="0"></div>
@@ -63,7 +73,7 @@
     <!-- Поле запроса: образуется при объединении верхних капсул. -->
     <div class="search-panel" id="search-panel" role="search" hidden>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.2 15.2 5 5"/></svg>
-      <input type="text" inputmode="search" enterkeyhint="search" aria-label="Поисковый запрос" placeholder="Поиск" autocomplete="off">
+      <input type="text" inputmode="none" enterkeyhint="search" aria-label="Поисковый запрос" placeholder="Поиск" autocomplete="off">
     </div>
     <!-- Локальные примеры уведомлений; data-order определяет порядок сортировки. -->
     <section class="notifications-layer" id="notifications-layer" aria-labelledby="notifications-heading" inert aria-hidden="true">
