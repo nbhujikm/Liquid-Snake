@@ -1,0 +1,2074 @@
+// Liquid Snake — логика прототипа.
+// HTML и CSS остаются независимыми; сборщик и сетевые зависимости не нужны.
+// CSS-классы is-* переключают визуальные состояния; прогресс анимаций лежит в диапазоне 0..1.
+// Порядок инициализации сохранён: обработчики вызываются после загрузки DOM.
+
+// ===== 01. ССЫЛКИ НА DOM, СОСТОЯНИЕ И ТЕСТОВЫЕ ЗАПРОСЫ =====
+
+const feed = document.querySelector('.content-area');
+let nextVideoNumber = 1;
+
+const tabButtons = document.querySelectorAll('.tab-button[data-tab]');
+const sectionPanel = document.querySelector('.section-panel');
+const sectionTitle = document.querySelector('#section-title');
+
+const picker = document.querySelector('.category-picker');
+const trigger = picker.querySelector('.category-trigger');
+const options = picker.querySelector('.category-options');
+const categoryButtons = Array.from(options.querySelectorAll('.category-option'));
+const categorySelection = options.querySelector('.category-selection');
+const screen = document.querySelector('.screen');
+const searchButton = document.querySelector('.search-button');
+const searchLayer = document.querySelector('.search-layer');
+const notificationButton = document.querySelector('.notifications-button');
+const notificationsLayer = document.querySelector('.notifications-layer');
+const notificationsList = notificationsLayer.querySelector('.notifications-list');
+let newestFirst = true;
+const notificationsBack = document.querySelector('.notifications-back');
+const notificationsHeading = document.querySelector('.notifications-heading');
+const bottomNavigation = document.querySelector('.bottom-navigation');
+const searchPanel = document.querySelector('.search-panel');
+const searchInput = searchPanel.querySelector('input');
+const searchBack = document.querySelector('.search-back');
+const searchFilterPanel = document.querySelector('.search-filter-panel');
+const searchSuggestions = searchLayer.querySelector('.search-suggestions');
+const searchResultsPage = document.querySelector('.search-results-page');
+const searchResults = searchResultsPage.querySelector('.search-results');
+let resultsShown = false;
+let searchMorphProgress = 0, searchMorphTarget = 0, searchMorphFrame = 0;
+let searchMorphTabs = null, searchMorphDrag = null, suppressSearchMorphClick = false;
+let searchMorphBarRect = null;
+const sampleQueries = ['iOS обзор', 'Liquid Glass', 'SwiftUI уроки', 'разработка приложений для iPhone',
+  'дизайн мобильных приложений', 'анимации интерфейса', 'настройка iPhone', 'новые функции iOS'];
+
+// ===== 02. ПОИСКОВЫЕ ПОДСКАЗКИ И ВЫДАЧА =====
+
+// Фильтрует локальные запросы и формирует кнопки подсказок; API пока нет.
+function renderSuggestions() {
+  const query = searchInput.value.trim();
+  const matching = sampleQueries.filter(item => item.toLowerCase().includes(query.toLowerCase()));
+  const candidates = query
+    ? [query, ...matching, query + ' обзор', query + ' для начинающих', query + ' советы', query + ' на практике']
+    : sampleQueries;
+  const unique = [...new Map(candidates.map(item => [item.toLowerCase(), item])).values()].slice(0, 8);
+  searchSuggestions.replaceChildren();
+  unique.forEach(item => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'search-suggestion';
+    button.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.2 15.2 5 5"/></svg><span></span>';
+    button.querySelector('span').textContent = item;
+    button.addEventListener('click', () => submitSearch(item));
+    searchSuggestions.appendChild(button);
+  });
+  searchSuggestions.scrollTop = 0;
+}
+
+// Возвращает поиск к списку подсказок и обновляет содержимое.
+function showSuggestions() {
+  const before = resultsShown && searching ? captureCapsule(searchPanel) : null;
+  resultsShown = false;
+  screen.classList.remove('has-search-results');
+  searchBack.inert = true;
+  searchFilterPanel.hidden = true;
+  if (before) animateCapsule(searchPanel, before, TOOLBAR_MS, false);
+  syncSortButton();
+  syncSearchSurfaces();
+  renderSuggestions();
+}
+
+// Формирует тестовые результаты, сворачивает подсказки и открывает страницу выдачи.
+function submitSearch(value) {
+  const query = value.trim();
+  if (!searching || !query) return;
+  const before = !resultsShown ? captureCapsule(searchPanel) : null;
+  searchInput.value = query;
+  searchInput.blur();
+  // Тестовые заголовки основаны на запросе; сетевых запросов нет.
+  renderSearchVideos(query);
+  resultsShown = true;
+  screen.classList.add('has-search-results');
+  syncSearchSurfaces();
+  searchBack.inert = false;
+  searchFilterPanel.hidden = true;
+  if (before) animateCapsule(searchPanel, before, TOOLBAR_MS, false);
+  syncSortButton();
+  searchResults.scrollTop = 0;
+}
+
+searchInput.addEventListener('input', showSuggestions);
+searchInput.addEventListener('keydown', event => {
+  if (event.key === 'Enter' && !event.isComposing) {
+    event.preventDefault();
+    submitSearch(searchInput.value);
+  }
+});
+// ===== 03. СОСТОЯНИЕ НАВИГАЦИИ И ОБЩИЕ НАСТРОЙКИ ЖЕСТОВ =====
+
+const HOLD_MS = 100;
+const HOLD_TOLERANCE = 10;
+const SWIPE_DISTANCE = 35;
+let categoryIndex = 0;
+let gesture = null;
+let notificationsOpen = false;
+let searching = false;
+let closingNotifications = false;
+let closeTimer = null;
+const TOOLBAR_MS = 280;
+const toolbarAnimations = new Map();
+const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+// Перед сменой состояния снимаем фактическую геометрию видимых капсул.
+// ===== 04. ПРЕОБРАЗОВАНИЯ ВЕРХНИХ КАПСУЛ =====
+
+// Снимает текущие координаты, ширину, цвет и тень видимой капсулы перед переходом.
+function captureCapsule(element) {
+  if (!element || !element.getClientRects().length) return null;
+  const rect = element.getBoundingClientRect();
+  if (!rect.width || !rect.height) return null;
+  const style = getComputedStyle(element);
+  return { left: rect.left, width: rect.width, backgroundColor: style.backgroundColor, boxShadow: style.boxShadow };
+}
+
+// Останавливает предыдущие анимации капсулы перед новым переходом.
+function stopCapsule(element) {
+  const running = toolbarAnimations.get(element);
+  if (!running) return;
+  running.forEach(animation => animation.cancel());
+  toolbarAnimations.delete(element);
+}
+
+// Анимирует реальные размеры и положение капсулы через Web Animations API.
+function animateCapsule(element, from, duration = TOOLBAR_MS, fadeContent = true) {
+  stopCapsule(element);
+  const to = captureCapsule(element);
+  if (!to || reduceMotion.matches || !element.animate) return;
+  const origin = screen.getBoundingClientRect().left;
+  // Абсолютные координаты не растягивают текст и не сдвигают весь тулбар.
+  const start = from || { ...to, left: to.left + to.width / 2 - to.width * .4, width: to.width * .8 };
+  const keyframe = (state) => ({
+    left: (state.left - origin) + 'px',
+    right: 'auto',
+    width: state.width + 'px',
+    transform: 'none',
+    backgroundColor: state.backgroundColor,
+    boxShadow: state.boxShadow
+  });
+  const timing = { duration, easing: 'cubic-bezier(.4, 0, .2, 1)' };
+  const shell = element.animate([keyframe(start), keyframe(to)], timing);
+  const animations = [shell];
+  if (fadeContent) {
+    Array.from(element.children).forEach(child => {
+      if (!child.getClientRects().length) return;
+      animations.push(child.animate([
+        { opacity: 0, offset: 0 },
+        { opacity: .25, offset: .28 },
+        { opacity: 1, offset: 1 }
+      ], timing));
+    });
+  }
+  toolbarAnimations.set(element, animations);
+  shell.onfinish = () => {
+    if (toolbarAnimations.get(element) === animations) toolbarAnimations.delete(element);
+  };
+}
+
+// Запоминает видимую геометрию всех верхних элементов.
+function captureToolbar() {
+  return {
+    category: captureCapsule(picker),
+    bell: captureCapsule(notificationButton),
+    back: captureCapsule(notificationsBack),
+    heading: captureCapsule(notificationsHeading),
+    search: captureCapsule(searchButton),
+    field: captureCapsule(searchPanel),
+    resultsBack: searching && resultsShown ? captureCapsule(searchBack) : null
+  };
+}
+
+// Меняет верхние капсулы при открытии или закрытии уведомлений.
+function animateToolbar(before) {
+  if (notificationsOpen) {
+    animateCapsule(notificationsBack, before.category || before.back);
+    animateCapsule(notificationsHeading, before.bell || before.heading);
+  } else {
+    if (!picker.hidden) animateCapsule(picker, before.back || before.category);
+    animateCapsule(notificationButton, before.heading || before.bell);
+  }
+}
+
+let mergeGhost = null;
+
+// Удаляет временную декоративную копию капсулы и её анимации.
+function clearMergeGhost() {
+  if (!mergeGhost) return;
+  mergeGhost.getAnimations().forEach(animation => animation.cancel());
+  mergeGhost.remove();
+  mergeGhost = null;
+}
+
+// Перекрытие двух половин сохраняет общую форму поля при разделении.
+// Делит прямоугольник поля на две перекрывающиеся капсулы.
+function fieldHalves(field) {
+  const overlap = Math.min(field.width * .3, screen.clientWidth * .05715);
+  const half = (field.width + overlap) / 2;
+  return [
+    { ...field, width: half },
+    { ...field, left: field.left + field.width - half, width: half }
+  ];
+}
+
+// Рисует временную вторую половину при объединении двух верхних кнопок.
+function animateMergeGhost(source, from, field) {
+  if (!source || !from || !field || reduceMotion.matches || !searchPanel.animate) return;
+  const ghost = document.createElement('div');
+  ghost.className = 'search-merge-ghost';
+  ghost.setAttribute('aria-hidden', 'true');
+  if (source.firstElementChild) ghost.appendChild(source.firstElementChild.cloneNode(true));
+  screen.appendChild(ghost);
+  mergeGhost = ghost;
+  const origin = screen.getBoundingClientRect().left;
+  const target = fieldHalves(field)[1];
+  const frame = (state, opacity, offset) => ({
+    left: (state.left - origin) + 'px',
+    width: state.width + 'px',
+    backgroundColor: state.backgroundColor,
+    boxShadow: state.boxShadow,
+    opacity, offset
+  });
+  const timing = { duration: TOOLBAR_MS, easing: 'cubic-bezier(.4, 0, .2, 1)' };
+  const shell = ghost.animate([
+    frame(from, 1, 0),
+    frame(target, 1, .7),
+    frame(target, 0, 1)
+  ], timing);
+  if (ghost.firstElementChild) {
+    ghost.firstElementChild.animate([{ opacity: 1 }, { opacity: 0 }], { duration: TOOLBAR_MS * .55, fill: 'forwards' });
+  }
+  shell.onfinish = () => {
+    if (mergeGhost === ghost) mergeGhost = null;
+    ghost.remove();
+  };
+}
+
+// Объединяет верхние кнопки в поле поиска или разделяет поле обратно.
+function animateSearchTransition(before, opening) {
+  clearMergeGhost();
+  if (opening) {
+    const left = before.category || before.back;
+    const right = before.bell || before.heading;
+    const field = captureCapsule(searchPanel);
+    animateCapsule(searchPanel, left || right);
+    if (left && right) {
+      animateMergeGhost(notificationsOpen ? notificationsHeading : notificationButton, right, field);
+    }
+  } else if (before.field) {
+    const leftElement = notificationsOpen ? notificationsBack : picker;
+    const rightElement = notificationsOpen ? notificationsHeading : notificationButton;
+    const leftVisible = captureCapsule(leftElement);
+    const [left, right] = fieldHalves(before.field);
+    if (leftVisible) animateCapsule(leftElement, before.resultsBack || left);
+    animateCapsule(rightElement, before.resultsBack ? before.field : (leftVisible ? right : before.field));
+  }
+}
+
+// Захват указателя удерживает жест на исходной кнопке.
+// ===== 05. ГЕОМЕТРИЯ И ВЫБОР КАТЕГОРИЙ =====
+
+// Определяет категорию под указателем, включая зазоры.
+function categoryAt(x, y) {
+  if (options.hidden) return -1;
+  const hit = document.elementFromPoint(x, y);
+  if (!hit || !options.contains(hit)) return -1;
+  const target = hit.closest('.category-option');
+  if (target) return categoryButtons.indexOf(target);
+  // Зазор относится к ближайшей категории.
+  return categoryButtons.reduce((nearest, button, index) => {
+    const rect = button.getBoundingClientRect();
+    const distance = Math.abs(x - (rect.left + rect.width / 2));
+    return distance < nearest.distance ? { index, distance } : nearest;
+  }, { index: -1, distance: Infinity }).index;
+}
+
+// Устанавливает положение и ширину капсулы выбора.
+function positionCategoryIndicator(left, width) {
+  categorySelection.style.width = width + 'px';
+  categorySelection.style.transform = 'translateX(' + left + 'px)';
+}
+
+// Выравнивает индикатор по активной категории.
+function syncCategoryIndicator() {
+  if (options.hidden) return;
+  const rect = categoryButtons[categoryIndex].getBoundingClientRect();
+  const origin = options.getBoundingClientRect().left - options.scrollLeft;
+  positionCategoryIndicator(rect.left - origin, rect.width);
+}
+
+// Плавно интерполирует ширину индикатора и его координату при перетаскивании.
+function followCategoryPointer(x) {
+  if (options.hidden) return;
+  const origin = options.getBoundingClientRect().left - options.scrollLeft;
+  const rects = categoryButtons.map(button => button.getBoundingClientRect());
+  const centers = rects.map(rect => rect.left + rect.width / 2);
+  let width = rects[0].width;
+  // Интерполируем ширину между категориями разной длины.
+  for (let i = 1; i < centers.length; i++) {
+    if (x >= centers[i]) {
+      width = rects[i].width;
+    } else {
+      const t = Math.max(0, Math.min(1, (x - centers[i - 1]) / (centers[i] - centers[i - 1])));
+      width = rects[i - 1].width + (rects[i].width - rects[i - 1].width) * t;
+      break;
+    }
+  }
+  const min = rects[0].left - origin;
+  const max = Math.max(min, rects[rects.length - 1].right - origin - width);
+  const left = Math.max(min, Math.min(max, x - origin - width / 2));
+  positionCategoryIndicator(left, width);
+}
+
+// Обновляет выделение при удержании либо завершённом выборе.
+function highlightCategory(index, pointerX = null) {
+  options.classList.toggle('is-selecting', pointerX !== null);
+  categoryButtons.forEach((button, i) => button.classList.toggle('is-target', i === index));
+  if (pointerX !== null) followCategoryPointer(pointerX);
+  else syncCategoryIndicator();
+}
+
+// Пересчитывает индикатор при изменении размера или прокрутке меню.
+function refreshCategoryIndicator() {
+  if (options.hidden) return;
+  if (gesture?.opened && gesture.moved) {
+    highlightCategory(categoryAt(gesture.currentX, gesture.currentY), gesture.currentX);
+  } else {
+    syncCategoryIndicator();
+  }
+}
+
+options.addEventListener('scroll', refreshCategoryIndicator, { passive: true });
+if (typeof ResizeObserver !== 'undefined') {
+  new ResizeObserver(refreshCategoryIndicator).observe(options);
+} else {
+  window.addEventListener('resize', refreshCategoryIndicator);
+}
+
+// Раскрывает и сворачивает меню категорий, обновляет доступность.
+function setExpanded(expanded, animate = true) {
+  const changed = expanded === options.hidden;
+  const before = changed && animate ? captureCapsule(picker) : null;
+  highlightCategory(-1);
+  picker.classList.toggle('is-expanded', expanded);
+  trigger.setAttribute('aria-expanded', String(expanded));
+  trigger.setAttribute('aria-label', expanded ? 'Свернуть разделы' : 'Разделы: ' + categoryButtons[categoryIndex].textContent);
+  options.hidden = !expanded;
+  if (expanded) {
+    syncCategoryIndicator();
+  }
+  if (before) animateCapsule(picker, before, 180, false);
+}
+
+// Выбирает категорию и заново наполняет главную ленту.
+function selectCategory(index) {
+  cancelCategorySwipe();
+  const before = captureCapsule(picker);
+  const next = Math.max(0, Math.min(categoryButtons.length - 1, index));
+  if (next !== categoryIndex) {
+    categoryIndex = next;
+    categoryButtons.forEach((button, i) => button.setAttribute('aria-pressed', String(i === next)));
+    trigger.querySelector('span').textContent = categoryButtons[next].textContent;
+    feed.replaceChildren();
+    nextVideoNumber = 1;
+    appendVideos(6);
+    feed.scrollTop = 0;
+  }
+  setExpanded(false, false);
+  if (before) animateCapsule(picker, before, 180, false);
+}
+
+categoryButtons.forEach((button, index) => {
+  button.addEventListener('click', () => {
+    selectCategory(index);
+    trigger.focus({ preventScroll: true });
+  });
+});
+
+// Сбрасывает таймер удержания и состояние жеста категории.
+function cancelGesture() {
+  if (!gesture) return;
+  const id = gesture.id;
+  clearTimeout(gesture.timer);
+  gesture = null;
+  highlightCategory(-1);
+  if (trigger.hasPointerCapture(id)) trigger.releasePointerCapture(id);
+}
+
+// ===== 06. ПРЕОБРАЗОВАНИЕ НИЖНЕГО БАРА В ПОДСКАЗКИ =====
+
+const SEARCH_MORPH_MS = 280;
+// Чистый расчёт прямоугольника, скругления и прозрачности поисковой поверхности.
+function searchMorphGeometry(w, h, bar, progress) {
+  const p = Math.max(0, Math.min(1, progress));
+  const mix = (a, b) => a + (b - a) * p;
+  const top = w * 59 / 420 + 4 + w * .1143 + 20;
+  const y = mix(bar.y, top), bottom = mix(bar.y + bar.height, h);
+  return { x: mix(bar.x, 0), y, width: mix(bar.width, w),
+    height: Math.max(0, bottom - y), topRadius: mix(bar.height / 2, w * .07),
+    bottomRadius: mix(bar.height / 2, 0),
+    contentOpacity: Math.max(0, Math.min(1, (p - .16) / .68)),
+    tabsOpacity: Math.max(0, 1 - p * 3.5) };
+}
+
+// Измеряет общий бар относительно экрана; используется обоими морфингами.
+function measureBottomBar() {
+  const rect = screen.getBoundingClientRect();
+  const nav = bottomNavigation.querySelector('.tab-bar').getBoundingClientRect();
+  return { x: nav.left - rect.left, y: nav.top - rect.top, width: nav.width, height: nav.height };
+}
+
+// Применяет рассчитанную геометрию к подсказкам и декоративной копии вкладок.
+function paintSearchMorph(progress) {
+  searchMorphProgress = Math.max(0, Math.min(1, progress));
+  const bar = searchMorphBarRect ??= measureBottomBar();
+  const r = searchMorphGeometry(screen.clientWidth, screen.clientHeight, bar, searchMorphProgress);
+  if (!searchMorphTabs) {
+    searchMorphTabs = bottomNavigation.querySelector('.tab-bar').cloneNode(true);
+    searchMorphTabs.classList.add('search-morph-tabs');
+    searchMorphTabs.inert = true;
+    searchMorphTabs.setAttribute('aria-hidden', 'true');
+    searchLayer.appendChild(searchMorphTabs);
+  }
+  screen.classList.add('is-search-bar-morph');
+  Object.assign(searchLayer.style, {
+    left: r.x + 'px', top: r.y + 'px', width: r.width + 'px', height: r.height + 'px',
+    borderRadius: r.topRadius + 'px ' + r.topRadius + 'px ' + r.bottomRadius + 'px ' + r.bottomRadius + 'px',
+    boxShadow: '0 4px 16px rgba(0,0,0,' + (.12 * (1 - searchMorphProgress)) + ')'
+  });
+  searchLayer.style.setProperty('--search-morph-content-opacity', String(r.contentOpacity));
+  Object.assign(searchMorphTabs.style, { height: bar.height + 'px', opacity: String(r.tabsOpacity) });
+}
+
+// Завершает переход, удаляет временную копию и возвращает доступность навигации.
+function finishSearchMorph(target) {
+  searchMorphFrame = 0;
+  searchMorphProgress = target;
+  if (!target) {
+    screen.classList.remove('is-search-bar-morph');
+    searchMorphTabs?.remove();
+    searchMorphTabs = null;
+    searchMorphBarRect = null;
+    searchLayer.style.cssText = '';
+  }
+  bottomNavigation.inert = notificationsOpen || closingNotifications ||
+    (searching && !resultsShown);
+}
+
+// Освобождает захваченный указатель и очищает состояние свайпа.
+function releaseSearchMorphDrag() {
+  if (!searchMorphDrag) return;
+  const id = searchMorphDrag.id;
+  searchMorphDrag = null;
+  if (searchLayer.hasPointerCapture(id)) searchLayer.releasePointerCapture(id);
+}
+
+// Продолжает анимацию от текущего прогресса до нужного состояния.
+function animateSearchMorph(target, force = false) {
+  if (!force && target === searchMorphTarget &&
+      (searchMorphFrame || searchMorphProgress === target)) return;
+  releaseSearchMorphDrag();
+  cancelAnimationFrame(searchMorphFrame);
+  searchMorphFrame = 0;
+  searchMorphTarget = target;
+  const from = searchMorphProgress;
+  if (reduceMotion.matches || Math.abs(target - from) < .001) {
+    if (target) paintSearchMorph(target);
+    finishSearchMorph(target);
+    return;
+  }
+  bottomNavigation.inert = true;
+  paintSearchMorph(from);
+  const start = performance.now(), duration = Math.max(80, SEARCH_MORPH_MS * Math.abs(target - from));
+  function step(now) {
+    const t = Math.max(0, Math.min(1, (now - start) / duration));
+    paintSearchMorph(from + (target - from) * watchEase(t));
+    if (t < 1) searchMorphFrame = requestAnimationFrame(step);
+    else finishSearchMorph(target);
+  }
+  searchMorphFrame = requestAnimationFrame(step);
+}
+
+// Свайп вниз с верхней позиции списка сворачивает поверхность; остальные жесты прокручивают список.
+searchLayer.addEventListener('pointerdown', event => {
+  if (!searching || resultsShown || searchMorphFrame || searchMorphDrag ||
+      !event.isPrimary || event.button !== 0) return;
+  suppressSearchMorphClick = false;
+  searchMorphDrag = { id: event.pointerId, x: event.clientX, y: event.clientY,
+    scroll: searchSuggestions.scrollTop, mode: '', start: performance.now() };
+});
+searchLayer.addEventListener('pointermove', event => {
+  const state = searchMorphDrag;
+  if (!state || state.id !== event.pointerId) return;
+  const dx = event.clientX - state.x, dy = event.clientY - state.y;
+  if (!state.mode) {
+    if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy)) { releaseSearchMorphDrag(); return; }
+    if (Math.abs(dy) < 8 || Math.abs(dy) < Math.abs(dx)) return;
+    state.mode = dy > 0 && state.scroll <= 1 ? 'dismiss' : 'scroll';
+    suppressSearchMorphClick = true;
+    searchLayer.setPointerCapture(event.pointerId);
+  }
+  if (event.cancelable) event.preventDefault();
+  if (state.mode === 'scroll') {
+    searchSuggestions.scrollTop = state.scroll - dy;
+    return;
+  }
+  const bar = searchMorphBarRect ??= measureBottomBar();
+  const full = searchMorphGeometry(screen.clientWidth, screen.clientHeight, bar, 1);
+  paintSearchMorph(1 - Math.max(0, dy) / Math.max(1, bar.y - full.y));
+});
+searchLayer.addEventListener('pointerup', event => {
+  const state = searchMorphDrag;
+  if (!state || state.id !== event.pointerId) return;
+  const dy = event.clientY - state.y;
+  const dismiss = state.mode === 'dismiss';
+  const complete = dismiss && (dy >= screen.clientHeight * .2 ||
+    (dy >= 40 && dy / Math.max(1, performance.now() - state.start) >= .55));
+  releaseSearchMorphDrag();
+  if (complete) setSearching(false);
+  else if (dismiss) animateSearchMorph(1, true);
+});
+// При отмене смахивания возвращает окно в раскрытое состояние.
+function cancelSearchMorphDrag() {
+  if (!searchMorphDrag) return;
+  const dismiss = searchMorphDrag.mode === 'dismiss';
+  releaseSearchMorphDrag();
+  if (dismiss && searching && !resultsShown) animateSearchMorph(1, true);
+}
+searchLayer.addEventListener('pointercancel', cancelSearchMorphDrag);
+searchLayer.addEventListener('lostpointercapture', cancelSearchMorphDrag);
+searchLayer.addEventListener('pointerleave', () => {
+  if (searchMorphDrag && !searchMorphDrag.mode) releaseSearchMorphDrag();
+});
+searchLayer.addEventListener('click', event => {
+  if (suppressSearchMorphClick && event.detail !== 0) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    suppressSearchMorphClick = false;
+  }
+}, true);
+window.addEventListener('blur', cancelSearchMorphDrag);
+window.addEventListener('resize', () => {
+  searchMorphBarRect = null;
+  if (screen.classList.contains('is-search-bar-morph')) paintSearchMorph(searchMorphProgress);
+});
+
+// ===== 07. СОСТОЯНИЯ СТРАНИЦ, ПОИСК И УВЕДОМЛЕНИЯ =====
+
+// Синхронизирует видимость, inert и состояние морфинга подсказок и результатов.
+function syncSearchSurfaces() {
+  const suggestionsOpen = searching && !resultsShown;
+  const pageOpen = searching && resultsShown;
+  searchLayer.inert = !suggestionsOpen;
+  searchLayer.setAttribute('aria-hidden', String(!suggestionsOpen));
+  searchResultsPage.inert = !pageOpen;
+  searchResultsPage.setAttribute('aria-hidden', String(!pageOpen));
+  if (!pageOpen && searching) cancelTabGesture();
+  bottomNavigation.inert = notificationsOpen || closingNotifications || suggestionsOpen || Boolean(searchMorphFrame);
+  animateSearchMorph(suggestionsOpen ? 1 : 0);
+}
+
+// Обновляет CSS-классы экрана и блокирует фоновые интерактивные области.
+function syncPages() {
+  const covered = notificationsOpen || searching || closingNotifications;
+  if (covered) {
+    cancelTabGesture();
+    cancelCategorySwipe();
+  }
+  screen.classList.toggle('has-overlay', covered);
+  screen.classList.toggle('is-searching', searching);
+  screen.classList.toggle('is-notifying', notificationsOpen);
+  searchPanel.hidden = !searching;
+  searchBack.inert = !searching || !resultsShown;
+  if (!searching) searchFilterPanel.hidden = true;
+  syncSearchSurfaces();
+  [feed, sectionPanel, picker].forEach((element) => {
+    element.inert = covered;
+  });
+  // Верхние кнопки независимы от сдвига страницы.
+  notificationsBack.hidden = !notificationsOpen || searching;
+  notificationsHeading.hidden = !notificationsOpen || searching;
+  searchButton.inert = closingNotifications;
+  notificationsLayer.inert = !notificationsOpen || searching;
+  notificationsLayer.setAttribute('aria-hidden', String(!notificationsOpen || searching));
+  notificationButton.inert = covered;
+  notificationButton.setAttribute('aria-expanded', String(notificationsOpen));
+  searchButton.setAttribute('aria-expanded', String(searching));
+  syncSortButton();
+}
+
+// Включает или выключает поиск и запускает переход верхних капсул.
+function setSearching(active) {
+  if (closingNotifications || searching === active) return;
+  const before = captureToolbar();
+  cancelGesture();
+  setExpanded(false, false);
+  clearSearchBackGesture();
+  searching = active;
+  if (active) showSuggestions();
+  syncPages();
+  animateSearchTransition(before, active);
+  if (active) {
+    searchInput.focus({ preventScroll: true });
+  } else {
+    searchInput.value = '';
+    searchButton.focus({ preventScroll: true });
+  }
+}
+
+// Управляет открытием, закрытием и завершением перехода уведомлений.
+function setNotifications(open) {
+  if (searching || closingNotifications || notificationsOpen === open) return;
+  clearMergeGhost();
+  const before = captureToolbar();
+  cancelGesture();
+  setExpanded(false, false);
+  notificationsOpen = open;
+  if (!open) {
+    closingNotifications = true;
+    syncPages();
+    animateToolbar(before);
+    const finish = () => {
+      if (!closingNotifications) return;
+      clearTimeout(closeTimer);
+      closingNotifications = false;
+      syncPages();
+      notificationButton.focus({ preventScroll: true });
+    };
+    closeTimer = setTimeout(finish, 300);
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) finish();
+  } else {
+    syncPages();
+    animateToolbar(before);
+    notificationsBack.focus({ preventScroll: true });
+  }
+}
+
+// Назначает правой верхней кнопке соответствующую роль и ARIA-атрибуты.
+function syncSortButton() {
+  const sorting = notificationsOpen && !searching;
+  const filtering = searching && resultsShown;
+  screen.classList.toggle('sort-oldest', !newestFirst);
+  if (filtering) {
+    searchButton.setAttribute('aria-label', 'Фильтры');
+    searchButton.setAttribute('aria-controls', 'search-filter-panel');
+    searchButton.setAttribute('aria-expanded', String(!searchFilterPanel.hidden));
+    searchButton.removeAttribute('title');
+    return;
+  }
+  searchButton.setAttribute('aria-label', sorting
+    ? (newestFirst ? 'Сортировка: сначала новые. Показать старые первыми' : 'Сортировка: сначала старые. Показать новые первыми')
+    : (searching ? 'Отменить поиск' : 'Поиск'));
+  searchButton.setAttribute('aria-controls', sorting ? 'notifications-list' : 'search-layer search-panel');
+  if (sorting) {
+    searchButton.removeAttribute('aria-expanded');
+    searchButton.title = newestFirst ? 'Сначала новые' : 'Сначала старые';
+  } else {
+    searchButton.setAttribute('aria-expanded', String(searching));
+    searchButton.removeAttribute('title');
+  }
+}
+
+// Меняет порядок локальных уведомлений и прокручивает список вверх.
+function toggleNotificationSort() {
+  if (!notificationsOpen || searching || closingNotifications) return;
+  newestFirst = !newestFirst;
+  const cards = Array.from(notificationsList.children);
+  cards.sort((a, b) => newestFirst
+    ? Number(b.dataset.order) - Number(a.dataset.order)
+    : Number(a.dataset.order) - Number(b.dataset.order));
+  notificationsList.append(...cards);
+  notificationsList.scrollTop = 0;
+  syncSortButton();
+}
+
+searchButton.addEventListener('click', () => {
+  if (notificationsOpen && !searching) toggleNotificationSort();
+  else if (searching && resultsShown) {
+    searchFilterPanel.hidden = !searchFilterPanel.hidden;
+    syncSortButton();
+  } else setSearching(!searching);
+});
+searchBack.addEventListener('click', () => {
+  if (!searching || !resultsShown) return;
+  setSearching(false);
+});
+document.addEventListener('pointerdown', event => {
+  if (!searchFilterPanel.hidden && !searchFilterPanel.contains(event.target) &&
+      !searchButton.contains(event.target)) {
+    searchFilterPanel.hidden = true;
+    syncSortButton();
+  }
+});
+notificationButton.addEventListener('click', () => setNotifications(true));
+notificationsBack.addEventListener('click', () => setNotifications(false));
+
+trigger.addEventListener('pointerdown', (event) => {
+  if (!event.isPrimary || event.button !== 0 || gesture) return;
+  const state = {
+    id: event.pointerId,
+    x: event.clientX,
+    y: event.clientY,
+    currentX: event.clientX,
+    currentY: event.clientY,
+    startedExpanded: !options.hidden,
+    opened: false,
+    moved: false,
+    timer: null
+  };
+  gesture = state;
+  trigger.setPointerCapture(event.pointerId);
+  if (!state.startedExpanded) {
+    state.timer = setTimeout(() => {
+      if (gesture === state && !state.moved) {
+        state.opened = true;
+        setExpanded(true);
+      }
+    }, HOLD_MS);
+  }
+});
+
+trigger.addEventListener('pointermove', (event) => {
+  if (!gesture || gesture.id !== event.pointerId) return;
+  const dx = event.clientX - gesture.x;
+  const dy = event.clientY - gesture.y;
+  gesture.currentX = event.clientX;
+  gesture.currentY = event.clientY;
+  if (gesture.opened) {
+    gesture.moved = true;
+    highlightCategory(categoryAt(event.clientX, event.clientY), event.clientX);
+    return;
+  }
+  if (Math.hypot(dx, dy) > HOLD_TOLERANCE) {
+    gesture.moved = true;
+    clearTimeout(gesture.timer);
+  }
+});
+
+trigger.addEventListener('pointerup', (event) => {
+  if (!gesture || gesture.id !== event.pointerId) return;
+  const state = gesture;
+  const dx = event.clientX - state.x;
+  const dy = event.clientY - state.y;
+  cancelGesture();
+  if (state.opened) {
+    // Отпускание без движения оставляет меню открытым для нажатий.
+    if (state.moved || Math.hypot(dx, dy) > HOLD_TOLERANCE) {
+      const index = categoryAt(event.clientX, event.clientY);
+      if (index !== -1) selectCategory(index);
+    }
+    return;
+  }
+  if (state.startedExpanded) {
+    if (!state.moved && Math.hypot(dx, dy) <= HOLD_TOLERANCE) setExpanded(false);
+    return;
+  }
+  if (Math.abs(dx) >= SWIPE_DISTANCE && Math.abs(dx) > Math.abs(dy) * 1.4) {
+    selectCategory(categoryIndex + (dx < 0 ? 1 : -1));
+  }
+});
+
+trigger.addEventListener('pointercancel', cancelGesture);
+trigger.addEventListener('lostpointercapture', cancelGesture);
+trigger.addEventListener('contextmenu', (event) => event.preventDefault());
+trigger.addEventListener('click', (event) => {
+  // Клавиатура и вспомогательные технологии используют click; жесты — pointerup.
+  if (event.detail === 0) setExpanded(options.hidden);
+});
+trigger.addEventListener('keydown', (event) => {
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    event.preventDefault();
+    selectCategory(categoryIndex + (event.key === 'ArrowLeft' ? -1 : 1));
+  }
+});
+
+document.addEventListener('pointerdown', (event) => {
+  if (!options.hidden && !picker.contains(event.target)) {
+    cancelGesture();
+    setExpanded(false);
+  }
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && (videoOpen || videoClosing)) {
+    event.preventDefault();
+    if (videoOpen) closeVideo();
+    return;
+  }
+  if (event.key === 'Escape' && !videoPip.hidden &&
+      videoPip.contains(document.activeElement)) {
+    event.preventDefault();
+    videoPip.querySelector('.video-pip-close').click();
+    return;
+  }
+  if (event.key === 'Escape' && (searching || notificationsOpen)) {
+    event.preventDefault();
+    if (searching && !searchFilterPanel.hidden) {
+      searchFilterPanel.hidden = true;
+      syncSortButton();
+      searchButton.focus({ preventScroll: true });
+    } else if (searching) setSearching(false);
+    else setNotifications(false);
+    return;
+  }
+  if (event.key === 'Escape' && !options.hidden) {
+    cancelGesture();
+    setExpanded(false);
+    trigger.focus({ preventScroll: true });
+  }
+});
+
+// ===== 08. НИЖНЯЯ НАВИГАЦИЯ: НАЖАТИЕ И УДЕРЖАНИЕ =====
+
+// Переключает корневой раздел и закрывает поиск при выборе вкладки.
+function activateTab(button) {
+  if (!button || notificationsOpen || closingNotifications || (searching && !resultsShown)) return;
+  // Выбор корневой вкладки закрывает поиск.
+  if (searching) setSearching(false);
+  cancelCategorySwipe();
+  const isHome = button.dataset.tab === 'home';
+
+  tabButtons.forEach((tab) => tab.removeAttribute('aria-current'));
+  button.setAttribute('aria-current', 'page');
+
+  cancelGesture();
+  setExpanded(false);
+  picker.hidden = !isHome;
+  feed.hidden = !isHome;
+  sectionPanel.hidden = isHome;
+  if (!isHome) {
+    sectionTitle.textContent = button.getAttribute('aria-label') || button.textContent.trim();
+  }
+  syncTabIndicator();
+}
+
+const tabBar = bottomNavigation.querySelector('.tab-bar');
+const tabSelection = tabBar.querySelector('.tab-selection');
+const TAB_HOLD_MS = 100;
+let tabGesture = null;
+
+// Задаёт ширину и позицию нижнего индикатора.
+function positionTabIndicator(left, width) {
+  tabSelection.style.width = width + 'px';
+  tabSelection.style.transform = 'translateX(' + left + 'px)';
+}
+
+// Совмещает капсулу выбора с активной вкладкой.
+function syncTabIndicator() {
+  const selected = tabBar.querySelector('[aria-current="page"]');
+  if (!selected) return;
+  const barRect = tabBar.getBoundingClientRect();
+  const rect = selected.getBoundingClientRect();
+  positionTabIndicator(rect.left - barRect.left, rect.width);
+}
+
+// Перемещает индикатор вслед за указателем, ограничивая его рамками бара.
+function followTabPointer(x) {
+  const barRect = tabBar.getBoundingClientRect();
+  const first = tabButtons[0].getBoundingClientRect();
+  const last = tabButtons[tabButtons.length - 1].getBoundingClientRect();
+  const width = first.width;
+  const min = first.left - barRect.left;
+  const max = Math.max(min, last.right - barRect.left - width);
+  const left = Math.max(min, Math.min(max, x - barRect.left - width / 2));
+  positionTabIndicator(left, width);
+}
+
+// Определяет вкладку под указателем или ближайшую вкладку в зазоре.
+function tabAt(x, y) {
+  const hit = document.elementFromPoint(x, y);
+  if (!hit || !tabBar.contains(hit)) return null;
+  const button = hit.closest('.tab-button[data-tab]');
+  if (button) return button;
+  // Узкие промежутки между кнопками тоже входят в область выбора.
+  return Array.from(tabButtons).reduce((nearest, tab) => {
+    const rect = tab.getBoundingClientRect();
+    const distance = Math.abs(x - (rect.left + rect.width / 2));
+    return !nearest || distance < nearest.distance ? { tab, distance } : nearest;
+  }, null)?.tab || null;
+}
+
+// Управляет промежуточным выделением вкладок при перетаскивании.
+function highlightTab(target, pointerX = null) {
+  const dragging = pointerX !== null;
+  tabBar.classList.toggle('is-selecting', dragging);
+  tabButtons.forEach(button => button.classList.toggle('is-target', button === target));
+  if (dragging) followTabPointer(pointerX);
+  else syncTabIndicator();
+}
+
+// Останавливает удержание и освобождает указатель нижнего бара.
+function cancelTabGesture() {
+  if (!tabGesture) return;
+  const id = tabGesture.id;
+  clearTimeout(tabGesture.timer);
+  tabGesture = null;
+  highlightTab(null);
+  if (tabBar.hasPointerCapture(id)) tabBar.releasePointerCapture(id);
+}
+
+tabBar.addEventListener('pointerdown', (event) => {
+  if (!event.isPrimary || event.button !== 0 || tabGesture ||
+      notificationsOpen || closingNotifications || (searching && !resultsShown)) return;
+  const target = tabAt(event.clientX, event.clientY);
+  if (!target) return;
+  const state = {
+    id: event.pointerId,
+    x: event.clientX,
+    y: event.clientY,
+    currentX: event.clientX,
+    currentY: event.clientY,
+    initial: target,
+    holding: false,
+    moved: false,
+    timer: null
+  };
+  tabGesture = state;
+  tabBar.setPointerCapture(event.pointerId);
+  state.timer = setTimeout(() => {
+    if (tabGesture !== state || state.moved) return;
+    state.holding = true;
+    highlightTab(tabAt(state.currentX, state.currentY), state.currentX);
+  }, TAB_HOLD_MS);
+});
+
+tabBar.addEventListener('pointermove', (event) => {
+  if (!tabGesture || tabGesture.id !== event.pointerId) return;
+  const state = tabGesture;
+  state.currentX = event.clientX;
+  state.currentY = event.clientY;
+  if (state.holding) {
+    highlightTab(tabAt(state.currentX, state.currentY), state.currentX);
+  } else if (Math.hypot(event.clientX - state.x, event.clientY - state.y) > HOLD_TOLERANCE) {
+    state.moved = true;
+    clearTimeout(state.timer);
+  }
+});
+
+tabBar.addEventListener('pointerup', (event) => {
+  if (!tabGesture || tabGesture.id !== event.pointerId) return;
+  const state = tabGesture;
+  const target = tabAt(event.clientX, event.clientY);
+  const isTap = !state.moved && target === state.initial &&
+    Math.hypot(event.clientX - state.x, event.clientY - state.y) <= HOLD_TOLERANCE;
+  cancelTabGesture();
+  if (target && (state.holding || isTap)) {
+    activateTab(target);
+    target.focus({ preventScroll: true });
+  }
+});
+
+tabBar.addEventListener('pointercancel', cancelTabGesture);
+tabBar.addEventListener('lostpointercapture', cancelTabGesture);
+tabBar.addEventListener('contextmenu', (event) => event.preventDefault());
+window.addEventListener('blur', cancelTabGesture);
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') cancelTabGesture();
+});
+
+// Касания обрабатываются через pointerup; сохраняем активацию клавиатурой.
+tabButtons.forEach(button => {
+  button.addEventListener('click', (event) => {
+    if (event.detail === 0 && !event.pointerType) activateTab(button);
+  });
+});
+
+// Пересчитываем капсулу при изменении размеров макета.
+syncTabIndicator();
+// Пересчитывает индикатор при изменении размеров экрана.
+function resizeTabIndicator() {
+  if (tabGesture?.holding) followTabPointer(tabGesture.currentX);
+  else syncTabIndicator();
+}
+if (typeof ResizeObserver !== 'undefined') {
+  const tabResizeObserver = new ResizeObserver(resizeTabIndicator);
+  tabResizeObserver.observe(tabBar);
+} else {
+  window.addEventListener('resize', resizeTabIndicator);
+}
+
+// Жест возврата в левой безопасной зоне результатов поиска.
+// ===== 09. ИЕРАРХИЧЕСКИЙ ВОЗВРАТ ИЗ РЕЗУЛЬТАТОВ ПОИСКА =====
+
+const searchBackEdge = screen.querySelector('.touch-shield--left');
+let searchBackGesture = null;
+
+// Сбрасывает интерактивный горизонтальный возврат из результатов.
+function clearSearchBackGesture() {
+  if (!searchBackGesture) return;
+  const id = searchBackGesture.id;
+  searchBackGesture = null;
+  screen.classList.remove('is-search-back-dragging');
+  screen.style.removeProperty('--search-back-drag-x');
+  if (searchBackEdge.hasPointerCapture(id)) searchBackEdge.releasePointerCapture(id);
+}
+
+searchBackEdge.addEventListener('pointerdown', event => {
+  if (!searching || !resultsShown || !searchFilterPanel.hidden ||
+      searchBackGesture || !event.isPrimary || event.button !== 0) return;
+  // Жест доступен после завершения иерархического перехода.
+  if (searchResultsPage.getAnimations().some(animation => animation.playState === 'running')) return;
+  searchBackGesture = { id: event.pointerId, x: event.clientX, y: event.clientY, dragging: false };
+  searchBackEdge.setPointerCapture(event.pointerId);
+});
+
+searchBackEdge.addEventListener('pointermove', event => {
+  const state = searchBackGesture;
+  if (!state || state.id !== event.pointerId) return;
+  const dx = event.clientX - state.x;
+  const dy = event.clientY - state.y;
+  if (!state.dragging) {
+    if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) {
+      clearSearchBackGesture();
+      return;
+    }
+    if (dx < 8 || dx < Math.abs(dy)) return;
+    state.dragging = true;
+    screen.classList.add('is-search-back-dragging');
+  }
+  screen.style.setProperty('--search-back-drag-x', Math.max(0, Math.min(screen.clientWidth, dx)) + 'px');
+});
+
+searchBackEdge.addEventListener('pointerup', event => {
+  const state = searchBackGesture;
+  if (!state || state.id !== event.pointerId) return;
+  const complete = state.dragging && event.clientX - state.x >= screen.clientWidth * .35;
+  if (complete) setSearching(false);
+  else clearSearchBackGesture();
+});
+
+searchBackEdge.addEventListener('pointercancel', clearSearchBackGesture);
+searchBackEdge.addEventListener('lostpointercapture', clearSearchBackGesture);
+window.addEventListener('blur', clearSearchBackGesture);
+
+// Блокируем колёсико мыши в тех же зонах, что и касания.
+document.querySelectorAll('.touch-shield').forEach((shield) => {
+  shield.addEventListener('wheel', (event) => event.preventDefault(), { passive: false });
+});
+
+// Исходная страница и её прокрутка сохраняются при открытии видео.
+// ===== 10. СОСТОЯНИЯ ВИДЕО И PIP =====
+
+const videoModal = document.querySelector('.video-modal');
+const videoPlayer = videoModal.querySelector('.video-player');
+const videoPreview = videoModal.querySelector('.video-player-preview');
+const videoDetails = videoModal.querySelector('.video-modal-content');
+const videoPip = document.querySelector('.video-pip');
+const videoPipExpand = videoPip.querySelector('.video-pip-expand');
+const VIDEO_PUSH_MS = 320;
+const VIDEO_ASCENT_MIN_MS = 180;
+const VIDEO_ASCENT_EXTRA_MS = 140;
+const VIDEO_PIP_MS = 280;
+let videoOpen = false, videoClosing = false, videoOpening = false;
+let videoOrigin = null, videoUnderlying = [];
+let videoFrame = 0, videoMotionRunning = false, videoCloseRequested = false;
+let watchMode = '', watchProgress = 1;
+let pipPosition = null, pipDrag = null, suppressPipClick = false;
+let watchOpeningSource = null, watchSourceVisibility = '', watchOpeningGeometry = null;
+let watchMorphTabs = null;
+let pipSurface = null, pipCurrentRect = null, watchBarProfile = null;
+let videoDrag = null, pipFlightOffset = { x: 0, y: 0 };
+
+// ===== 11. ГРАНИЦЫ И ПРИВЯЗКА МИНИ-ПЛЕЕРА =====
+
+// Рассчитывает допустимые границы PiP, не перекрывающие плавающие панели.
+function pipBounds() {
+  const w = screen.clientWidth;
+  const h = screen.clientHeight;
+  const width = w * .4;
+  const height = width * 9 / 16;
+  const margin = w * (16 / 420 + .01);
+  // Углы закрепления оставляют плавающие панели доступными.
+  const minY = h * 59 / 910 + 4 + w * .1143 + 8;
+  const maxY = Math.max(minY, h * (1 - 20 / 910 - .07) - 12 - height);
+  return { width, height, minX: margin, maxX: Math.max(margin, w - width - margin),
+    minY, maxY };
+}
+
+// Преобразует нормализованные координаты мини-плеера в экранный прямоугольник.
+function pipRect() {
+  const b = pipBounds();
+  const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+  return {
+    x: pipPosition ? b.minX + pipPosition.x * (b.maxX - b.minX) : clamp(screen.clientWidth * .5519, b.minX, b.maxX),
+    y: pipPosition ? b.minY + pipPosition.y * (b.maxY - b.minY) : clamp(screen.clientHeight * (1 - 20 / 910 - .07) - 12 - b.height, b.minY, b.maxY),
+    width: b.width, height: b.height
+  };
+}
+
+// Записывает позицию мини-плеера с учётом ограничений экрана.
+function positionVideoPip(x, y) {
+  const b = pipBounds();
+  const clamp = value => Math.max(0, Math.min(1, value));
+  pipPosition = {
+    x: clamp((x - b.minX) / Math.max(1, b.maxX - b.minX)),
+    y: clamp((y - b.minY) / Math.max(1, b.maxY - b.minY))
+  };
+  layoutVideoPip();
+}
+
+// Выбирает ближайший из четырёх углов и запускает магнитное закрепление.
+function snapVideoPipToCorner() {
+  const r = pipRect();
+  const b = pipBounds();
+  videoPip.classList.add('is-snapping');
+  pipPosition = {
+    x: r.x >= (b.minX + b.maxX) / 2 ? 1 : 0,
+    y: r.y >= (b.minY + b.maxY) / 2 ? 1 : 0
+  };
+  layoutVideoPip();
+}
+
+// Применяет рассчитанные координаты мини-плеера к DOM.
+function layoutVideoPip() {
+  const r = pipRect();
+  Object.assign(videoPip.style, { left: r.x + 'px', top: r.y + 'px', right: 'auto', bottom: 'auto' });
+}
+
+// ===== 12. ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ ВИДЕОПЕРЕХОДОВ =====
+
+// Общая кривая плавного разгона и торможения с фиксированным коэффициентом.
+function watchEase(t) {
+  return watchFlightEase(t, .56);
+}
+
+// Запоминает состояния фоновых элементов и временно блокирует ввод.
+function lockWatchSource() {
+  videoUnderlying = Array.from(screen.children)
+    .filter(el => el !== videoModal && el !== videoPip && !el.matches('.system-home-indicator'))
+    .map(el => [el, el.inert, el.style.translate]);
+  videoUnderlying.forEach(([el]) => { el.inert = true; });
+}
+
+// Смещает фон при резервном иерархическом переходе.
+function paintWatchSource(progress) {
+  const x = -screen.clientWidth * .25 * progress;
+  videoUnderlying.forEach(([el]) => { el.style.translate = x + 'px 0px'; });
+}
+
+// Восстанавливает смещения и при необходимости исходную доступность фона.
+function restoreWatchSource(unlock = false) {
+  videoUnderlying.forEach(([el, inert, translate]) => {
+    el.style.translate = translate;
+    if (unlock) el.inert = inert;
+  });
+  if (unlock) videoUnderlying = [];
+}
+
+// Очищает временные стили, классы, копии вкладок и геометрию после перехода.
+function resetWatchVisuals() {
+  screen.classList.remove('is-watch-detaching', 'is-watch-under-toolbar',
+    'is-watch-pip-flight', 'is-video-dragging', 'is-watch-bar-morph', 'is-watch-under-bottom', 'is-watch-no-bar');
+  for (const property of ['left', 'top', 'right', 'bottom', 'width', 'height',
+    'border-radius', 'box-shadow', 'transform']) videoModal.style.removeProperty(property);
+  videoDetails.style.opacity = '';
+  videoDetails.style.padding = '';
+  videoModal.style.removeProperty('--watch-dim');
+  videoModal.style.removeProperty('--watch-blur');
+  pipSurface = null;
+  pipCurrentRect = null;
+  for (const property of ['left', 'top', 'width', 'height', 'border-radius', 'box-shadow', '--watch-bar-content-opacity'])
+    videoDetails.style.removeProperty(property);
+  if (watchMorphTabs) watchMorphTabs.remove();
+  watchMorphTabs = null;
+  videoPreview.querySelector('svg').style.cssText = '';
+  videoPreview.querySelector('.video-player-duration').style.cssText = '';
+  pipFlightOffset = { x: 0, y: 0 };
+  videoPlayer.style.left = '';
+  videoPlayer.style.top = '';
+  videoPlayer.style.width = '';
+  videoPlayer.style.paddingTop = '';
+  videoPlayer.style.borderRadius = '';
+  videoPlayer.style.boxShadow = '';
+  videoPreview.style.height = '';
+  if (watchOpeningSource) watchOpeningSource.style.visibility = watchSourceVisibility;
+  watchOpeningSource = null;
+  watchOpeningGeometry = null;
+  watchMode = '';
+}
+
+// Проверяет доступность общего бара перед морфингом.
+function measureWatchBarRect() {
+  // Бар доступен на главной и в результатах, но не в подсказках и уведомлениях.
+  if ((searching && !resultsShown) || notificationsOpen || closingNotifications || bottomNavigation.hidden ||
+      getComputedStyle(bottomNavigation).display === 'none') return null;
+  const bar = measureBottomBar();
+  return bar.width && bar.height ? bar : null;
+}
+
+// Изменяет размытие до 18 px и затемнение до 42% по прогрессу.
+function paintWatchBackdrop(progress) {
+  const p = Math.max(0, Math.min(1, progress));
+  videoModal.style.setProperty('--watch-dim', String(.42 * p));
+  videoModal.style.setProperty('--watch-blur', (18 * p) + 'px');
+}
+
+// ===== 13. РАСЧЁТ ОТДЕЛЕНИЯ ПЛЕЕРА И РАСШИРЕНИЯ БАРА =====
+
+// Измеряет исходное превью, перекрытия кнопок и бар; кэширует тайминг перехода.
+function measureWatchDetach() {
+  const rect = screen.getBoundingClientRect();
+  const thumb = watchOpeningSource.getBoundingClientRect();
+  const w = screen.clientWidth;
+  const buttons = searching ? [searchBack, searchPanel, searchButton] :
+    [picker, notificationButton, searchButton];
+  let escapeY = thumb.top - rect.top;
+  let underToolbar = false;
+  for (const button of buttons) {
+    const style = getComputedStyle(button), box = button.getBoundingClientRect();
+    if (button.hidden || style.display === 'none' || style.visibility === 'hidden' ||
+        Number(style.opacity) === 0 || !box.width || !box.height) continue;
+    if (thumb.left < box.right && thumb.right > box.left &&
+        thumb.top < box.bottom && thumb.bottom > box.top) {
+      underToolbar = true;
+      escapeY = Math.max(escapeY, box.bottom - rect.top + 4);
+    }
+  }
+  // Освобождаем все видимые капсулы на пути, включая расположенные ниже первой.
+  if (underToolbar) {
+    for (const button of buttons) {
+      const style = getComputedStyle(button), box = button.getBoundingClientRect();
+      if (button.hidden || style.display === 'none' || style.visibility === 'hidden' ||
+          Number(style.opacity) === 0 || !box.width || !box.height) continue;
+      if (thumb.left < box.right && thumb.right > box.left)
+        escapeY = Math.max(escapeY, box.bottom - rect.top + 4);
+    }
+  }
+  const bar = measureWatchBarRect();
+  watchOpeningGeometry = {
+    x: thumb.left - rect.left, y: thumb.top - rect.top,
+    width: thumb.width, height: thumb.height, w, h: screen.clientHeight,
+    safe: w * 59 / 420, escapeY, underToolbar, bar
+  };
+  watchOpeningGeometry.timing = watchBarTiming(watchOpeningGeometry);
+}
+
+// Большое расстояние требует более сильного разгона; время растёт медленнее расстояния.
+// Определяет время и интенсивность разгона по расстоянию до верхней границы.
+function watchDetachTiming(g) {
+  const clamp = value => Math.max(0, Math.min(1, value));
+  const start = g.underToolbar ? g.escapeY : g.y;
+  const distance = Math.abs(start - g.safe);
+  const range = Math.max(1, g.h * .8);
+  const fraction = clamp(distance / range);
+  const ascent = VIDEO_ASCENT_MIN_MS + VIDEO_ASCENT_EXTRA_MS * fraction;
+  const escape = g.underToolbar
+    ? 90 + 65 * clamp(Math.abs(g.escapeY - g.y) / Math.max(1, g.h * .3))
+    : 0;
+  return { duration: ascent + escape, split: escape / (ascent + escape),
+    bias: .60 + .18 * fraction };
+}
+
+// Кривая Безье шестой степени: нулевая скорость и ускорение на концах.
+// Вычисляет кривую Безье шестой степени с нулевой скоростью на концах.
+function watchFlightEase(t, bias) {
+  const u = Math.max(0, Math.min(1, t)), v = 1 - u;
+  return 20 * v**3 * u**3 * bias + 15 * v**2 * u**4 + 6 * v * u**5 + u**6;
+}
+
+// Возвращает прямоугольник плеера; при перекрытии сначала освобождает верхние кнопки.
+function watchDetachGeometry(g, progress, timing = watchDetachTiming(g)) {
+  const t = Math.max(0, Math.min(1, progress));
+  const split = timing.split;
+  const lerp = (a, b, p) => a + (b - a) * p;
+  if (split && t < split) {
+    return { x: g.x, y: lerp(g.y, g.escapeY, watchFlightEase(t / split, .58)),
+      width: g.width, height: g.height, safe: 0, under: true };
+  }
+  const p = watchFlightEase((t - split) / (1 - split), timing.bias);
+  return { x: lerp(g.x, 0, p), y: lerp(g.underToolbar ? g.escapeY : g.y, g.safe, p),
+    width: lerp(g.width, g.w, p), height: lerp(g.height, g.w * 9 / 16, p),
+    safe: g.safe * p, under: false };
+}
+
+// Бар начинает расширяться после освобождения его верхнего края.
+// Однократно находит момент освобождения бара двоичным поиском и рассчитывает длительность.
+function watchBarTiming(g) {
+  const flight = watchDetachTiming(g);
+  if (!g.bar) return { flight: flight.duration, flightTiming: flight, start: 0, duration: 0, total: flight.duration, bias: .56 };
+  const clamp = v => Math.max(0, Math.min(1, v));
+  const top = g.bar.y, startBottom = g.y + g.height;
+  let start = g.underToolbar ? flight.duration * flight.split : 0;
+  const bottomAt = ms => {
+    const r = watchDetachGeometry(g, ms / flight.duration, flight);
+    return r.y + r.height;
+  };
+  if (bottomAt(start) > top - 4) {
+    let lo = start, hi = flight.duration;
+    for (let i = 0; i < 24; i++) {
+      const mid = (lo + hi) / 2;
+      if (bottomAt(mid) <= top - 4) hi = mid; else lo = mid;
+    }
+    start = hi;
+  }
+  const gap = Math.max(0, top - startBottom);
+  const fraction = clamp(gap / Math.max(1, g.h * .65));
+  // Чем дальше плеер, тем быстрее расширение; время самого плеера сохраняется.
+  const duration = Math.max(flight.duration - start, 310 - 120 * fraction);
+  return { flight: flight.duration, flightTiming: flight, start, duration, total: start + duration,
+    bias: .48 + .30 * fraction };
+}
+
+// Вычисляет положение плеера и расширяемой контекстной области без пересечения.
+function watchBarGeometry(g, elapsed, timing = watchBarTiming(g)) {
+  const player = watchDetachGeometry(g, elapsed / timing.flight, timing.flightTiming);
+  if (!g.bar) return { player, active: false, underBottom: false, timing };
+  const bar = g.bar, clamp = v => Math.max(0, Math.min(1, v));
+  const p = watchFlightEase(clamp((elapsed - timing.start) / timing.duration), timing.bias);
+  const active = elapsed >= timing.start;
+  const targetTop = g.safe + g.w * 9 / 16;
+  // Движущаяся граница не позволяет контекстной области пересечь плеер.
+  const boundary = Math.max(targetTop, player.y + player.height);
+  const y = bar.y + (boundary - bar.y) * p;
+  const bottom = bar.y + bar.height + (g.h - bar.y - bar.height) * p;
+  return { player, active, underBottom: !active && player.y + player.height > bar.y - 4,
+    p, x: bar.x * (1 - p), y, width: bar.width + (g.w - bar.width) * p,
+    height: Math.max(0, bottom - y), radius: bar.height / 2 * (1 - p), timing };
+}
+
+// ===== 14. ОТРИСОВКА ПЕРЕХОДА ПО КАДРАМ =====
+
+// Превращает нижнюю капсулу в контекстную страницу и обратно.
+function paintWatchBar(r, g) {
+  screen.classList.toggle('is-watch-under-bottom', r.underBottom);
+  screen.classList.toggle('is-watch-bar-morph', r.active);
+  if (!r.active) {
+    if (watchMorphTabs) watchMorphTabs.style.visibility = 'hidden';
+    return;
+  }
+  if (!watchMorphTabs) {
+    watchMorphTabs = bottomNavigation.querySelector('.tab-bar').cloneNode(true);
+    watchMorphTabs.classList.add('watch-morph-tabs');
+    watchMorphTabs.inert = true;
+    watchMorphTabs.setAttribute('aria-hidden', 'true');
+    videoModal.appendChild(watchMorphTabs);
+  }
+  Object.assign(videoDetails.style, {
+    left: r.x + 'px', top: r.y + 'px', width: r.width + 'px', height: r.height + 'px',
+    borderRadius: r.radius + 'px',
+    boxShadow: '0 4px 16px rgba(0,0,0,' + (.12 * (1 - r.p)) + ')'
+  });
+  videoDetails.style.setProperty('--watch-bar-content-opacity',
+    String(Math.max(0, Math.min(1, (r.p - .18) / .65))));
+  const bar = g.bar;
+  Object.assign(watchMorphTabs.style, {
+    visibility: 'visible', left: r.x + 'px', top: r.y + 'px',
+    width: r.width + 'px', height: bar.height + 'px',
+    borderRadius: r.radius + 'px',
+    opacity: String(Math.max(0, 1 - r.p * 3.5))
+  });
+}
+
+// Отрисовывает один кадр подъёма плеера, морфинга бара и эффектов фона.
+function paintWatchDetach(progress) {
+  watchMode = 'detach';
+  watchProgress = Math.max(0, Math.min(1, progress));
+  const g = watchOpeningGeometry;
+  const morph = watchBarGeometry(g, watchProgress * g.timing.total, g.timing);
+  const r = morph.player;
+  screen.classList.add('is-watch-detaching');
+  screen.classList.toggle('is-watch-under-toolbar', r.under);
+  videoModal.style.transform = '';
+  Object.assign(videoPlayer.style, {
+    left: r.x + 'px', top: (r.y - r.safe) + 'px',
+    width: r.width + 'px', paddingTop: r.safe + 'px'
+  });
+  videoPreview.style.height = r.height + 'px';
+  paintWatchBar(morph, g);
+  paintWatchBackdrop(watchEase(watchProgress));
+}
+
+// Резервный горизонтальный переход без исходного превью.
+// Резервный переход, если исходное превью недоступно.
+function paintWatchPush(progress) {
+  watchMode = 'push';
+  watchProgress = Math.max(0, Math.min(1, progress));
+  videoModal.style.transform = 'translateX(' + ((1 - watchProgress) * screen.clientWidth) + 'px)';
+  paintWatchSource(watchProgress);
+}
+
+// Управляет временем requestAnimationFrame, отменой и завершением анимации.
+function animateWatch(paint, target, duration, finish, easing = watchEase) {
+  cancelAnimationFrame(videoFrame);
+  videoMotionRunning = true;
+  const from = watchProgress;
+  const length = Math.max(80, duration * Math.abs(target - from));
+  if (reduceMotion.matches || Math.abs(target - from) < .001) {
+    paint(target); videoMotionRunning = false; finish(); return;
+  }
+  const start = performance.now();
+  function step(now) {
+    const t = Math.max(0, Math.min(1, (now - start) / length));
+    paint(from + (target - from) * easing(t));
+    if (t < 1) videoFrame = requestAnimationFrame(step);
+    else { videoFrame = 0; videoMotionRunning = false; finish(); }
+  }
+  videoFrame = requestAnimationFrame(step);
+}
+
+// Фиксирует конечное состояние страницы и выполняет отложенное закрытие.
+function finishWatchOpen() {
+  resetWatchVisuals();
+  restoreWatchSource();
+  watchProgress = 1;
+  videoOpening = false;
+  screen.classList.remove('is-video-motion');
+  videoModal.focus({ preventScroll: true });
+  if (videoCloseRequested) {
+    videoCloseRequested = false;
+    closeVideo();
+  }
+}
+
+// ===== 15. ЗАПОЛНЕНИЕ И ОТКРЫТИЕ СТРАНИЦЫ ВИДЕО =====
+
+// Подбирает три локальные рекомендации с приоритетом темы и канала.
+function renderWatchRecommendations(video) {
+  const list = videoDetails.querySelector('.watch-recommendation-list');
+  list.replaceChildren();
+  const source = homeVideoSamples.find(sample => sample.title === video.title);
+  const category = video.category ?? source?.category;
+  const alternatives = homeVideoSamples.filter(sample => sample.title !== video.title);
+  const related = alternatives.filter(sample => category !== undefined && sample.category === category);
+  const sameChannel = alternatives.filter(sample => sample.channel === video.channel && !related.includes(sample));
+  const other = alternatives.filter(sample => !related.includes(sample) && !sameChannel.includes(sample));
+  for (const sample of [...related, ...sameChannel, ...other].slice(0, 3)) {
+    const card = createVideoCard(sample);
+    // Рекомендации пока демонстрационные, без навигации.
+    card.removeAttribute('role');
+    card.removeAttribute('tabindex');
+    card.removeAttribute('aria-label');
+    // Клонирование убирает обработчики активации карточки.
+    list.appendChild(card.cloneNode(true));
+  }
+}
+
+// Заполняет страницу выбранным видео, блокирует фон и запускает общий переход.
+function openVideo(video, origin) {
+  if (videoOpen || videoClosing || closingNotifications) return;
+  if (searchMorphFrame && searchMorphTarget === 0) {
+    cancelAnimationFrame(searchMorphFrame);
+    finishSearchMorph(0);
+  }
+  cancelCategorySwipe();
+  videoPip.hidden = true;
+  resetWatchVisuals();
+  watchBarProfile = null;
+  cancelGesture();
+  cancelTabGesture();
+  clearSearchBackGesture();
+  setExpanded(false, false);
+  if (searching) {
+    searchFilterPanel.hidden = true;
+    syncSortButton();
+  }
+  videoOrigin = origin;
+  videoModal.querySelector('.video-modal-title').textContent = video.title;
+  videoModal.querySelector('.video-modal-meta').textContent = video.meta;
+  videoModal.querySelector('.video-modal-channel-name').textContent = video.channel;
+  videoModal.querySelector('.video-modal-avatar').textContent = video.initials;
+  videoModal.querySelector('.video-player-duration').textContent = video.duration;
+  const colors = video.colors || homePalettes[0];
+  videoPreview.style.setProperty('--preview-bg', colors[0]);
+  videoPreview.style.setProperty('--preview-end', colors[1]);
+  videoPreview.style.setProperty('--preview-ink', colors[2]);
+  videoPip.style.setProperty('--preview-bg', colors[0]);
+  videoPip.style.setProperty('--preview-end', colors[1]);
+  videoPip.style.setProperty('--preview-ink', colors[2]);
+  videoPip.querySelector('.video-pip-duration').textContent = video.duration;
+  videoPipExpand.setAttribute('aria-label', 'Развернуть: ' + video.title);
+  renderWatchRecommendations(video);
+  videoDetails.scrollTop = 0;
+  lockWatchSource();
+  videoOpen = true;
+  videoOpening = true;
+  videoModal.inert = false;
+  videoModal.setAttribute('aria-hidden', 'false');
+  screen.classList.add('is-video-open', 'is-video-motion');
+  watchOpeningSource = origin?.querySelector('.home-thumbnail') || null;
+  if (watchOpeningSource) {
+    measureWatchDetach();
+    if (watchOpeningGeometry.bar) {
+      const timing = watchOpeningGeometry.timing;
+      watchBarProfile = { start: timing.start / timing.total, bias: timing.bias };
+    }
+    watchSourceVisibility = watchOpeningSource.style.visibility;
+    watchOpeningSource.style.visibility = 'hidden';
+    paintWatchDetach(0);
+    animateWatch(paintWatchDetach, 1, watchOpeningGeometry.timing.total,
+      finishWatchOpen, t => t);
+  } else {
+    paintWatchPush(0);
+    animateWatch(paintWatchPush, 1, VIDEO_PUSH_MS, finishWatchOpen);
+  }
+}
+
+// Плеер уменьшается к PiP, а точка захвата следует за указателем.
+// ===== 16. СВОРАЧИВАНИЕ В PIP И ОБРАТНОЕ ПРЕОБРАЗОВАНИЕ БАРА =====
+
+// Рассчитывает прямоугольник при перетаскивании и сохраняет точку захвата.
+function pipFlightGeometry(w, h, dock, progress, offset, point = null) {
+  const p = Math.max(0, Math.min(1, progress)), q = 1 - p;
+  const width = w * p + dock.width * q, height = h * p + dock.height * q;
+  const safe = w * 59 / 420 * p, previewHeight = width * 9 / 16;
+  const baseX = dock.x * q, baseY = dock.y * q;
+  let x = baseX + offset.x, y = baseY + offset.y;
+  if (point) {
+    x = Math.max(0, Math.min(w - width, point.x - point.grabX * width));
+    y = Math.max(0, Math.min(h - height, point.y - safe - point.grabY * previewHeight));
+  }
+  return { x, y, width, height, safe, previewHeight, p, q,
+    offset: { x: x - baseX, y: y - baseY } };
+}
+
+// Воспроизводит кривую морфинга бара в обратном направлении.
+function pipBarGeometry(g, player, progress, profile) {
+  const p = Math.max(0, Math.min(1, progress));
+  if (!g.bar) return { active: false, underBottom: false };
+  const bar = g.bar;
+  const start = profile?.start ?? 0, bias = profile?.bias ?? .56;
+  // При свайпе вниз кривая расширения бара воспроизводится обратно.
+  const phase = watchFlightEase((p - start) / Math.max(.001, 1 - start), bias);
+  const targetTop = g.safe + g.w * 9 / 16;
+  const desiredTop = bar.y + (targetTop - bar.y) * phase;
+  const playerBottom = player.y + player.safe + player.previewHeight;
+  // При отклонении жеста удерживаем контекст ниже плеера, пока позволяет пространство.
+  const y = Math.min(bar.y, Math.max(desiredTop, playerBottom));
+  const bottom = bar.y + bar.height + (g.h - bar.y - bar.height) * phase;
+  return { active: phase > 0, underBottom: false, p: phase,
+    x: bar.x * (1 - phase), y, width: bar.width + (g.w - bar.width) * phase,
+    height: Math.max(0, bottom - y), radius: bar.height / 2 * (1 - phase) };
+}
+
+// Измеряет экран и доступный бар перед сворачиванием или раскрытием PiP.
+function measurePipSurface() {
+  const w = screen.clientWidth, h = screen.clientHeight;
+  pipSurface = { w, h, safe: w * 59 / 420, bar: measureWatchBarRect() };
+}
+
+// Отрисовывает независимое движение плеера, контекста и эффектов фона.
+function paintWatchPip(progress, point = null) {
+  watchMode = 'pip';
+  watchProgress = Math.max(0, Math.min(1, progress));
+  if (!pipSurface) measurePipSurface();
+  const g = pipSurface, w = g.w, h = g.h;
+  const r = pipFlightGeometry(w, h, pipRect(), watchProgress, pipFlightOffset, point);
+  pipFlightOffset = r.offset;
+  pipCurrentRect = r;
+  screen.classList.add('is-watch-pip-flight');
+  screen.classList.toggle('is-watch-no-bar', !g.bar);
+  // Прозрачная поверхность остаётся размером с экран; движутся плеер и бар.
+  Object.assign(videoPlayer.style, {
+    left: r.x + 'px', top: r.y + 'px',
+    width: r.width + 'px', paddingTop: r.safe + 'px',
+    borderRadius: (12 * r.q) + 'px',
+    boxShadow: '0 4px 16px rgba(0,0,0,' + (.16 * r.q) + ')'
+  });
+  videoPreview.style.height = r.previewHeight + 'px';
+  const icon = videoPreview.querySelector('svg');
+  icon.style.width = icon.style.height = (w * .13 * r.p + w * .052 * r.q) + 'px';
+  Object.assign(videoPreview.querySelector('.video-player-duration').style, {
+    right: (4 + 4 * r.p) + 'px', bottom: (4 + 4 * r.p) + 'px',
+    borderRadius: (3 + 2 * r.p) + 'px',
+    padding: (2 + r.p) + 'px ' + (3 + 3 * r.p) + 'px',
+    fontSize: (Math.max(7, Math.min(9, w * .019)) * r.q + Math.max(9, Math.min(12, w * .028)) * r.p) + 'px',
+    lineHeight: String(1 + .4 * r.p)
+  });
+  const morph = pipBarGeometry(g, r, watchProgress, watchBarProfile);
+  paintWatchBar(morph, g);
+  if (!g.bar) {
+    videoDetails.style.top = (g.safe + w * 9 / 16) + 'px';
+    videoDetails.style.opacity = String(watchProgress);
+  }
+  paintWatchBackdrop(watchEase(watchProgress));
+}
+
+// Плавно устраняет смещение от жеста и доводит переход до цели.
+function animateWatchPip(target, finish) {
+  const offset = { ...pipFlightOffset }, from = watchProgress;
+  // Доводим размер до цели и устраняем смещение, вызванное жестом.
+  const paint = p => {
+    const fraction = Math.abs(target - from) < .001 ? 1 :
+      Math.max(0, Math.min(1, (p - from) / (target - from)));
+    pipFlightOffset = { x: offset.x * (1 - fraction), y: offset.y * (1 - fraction) };
+    paintWatchPip(p);
+  };
+  animateWatch(paint, target, VIDEO_PIP_MS, finish);
+}
+
+// ===== 17. ЖЕСТ СМАХИВАНИЯ ПЛЕЕРА И ЗАВЕРШЕНИЕ ПЕРЕХОДА =====
+
+// Освобождает указатель, захваченный жестом сворачивания видео.
+function releaseVideoDrag() {
+  if (!videoDrag) return;
+  const id = videoDrag.id;
+  videoDrag = null;
+  screen.classList.remove('is-video-dragging');
+  if (videoPlayer.hasPointerCapture(id)) videoPlayer.releasePointerCapture(id);
+}
+
+// Восстанавливает исходный экран при недостаточном или отменённом свайпе.
+function cancelVideoDrag() {
+  if (!videoDrag) return;
+  const dragging = videoDrag.dragging;
+  releaseVideoDrag();
+  if (dragging && videoOpen && !videoClosing) {
+    videoOpening = true;
+    animateWatchPip(1, finishWatchOpen);
+  }
+}
+
+// Выбирает нижний угол и завершает обратную анимацию в мини-плеер.
+function minimizeVideoPip(dockX = 1) {
+  if (!videoOpen || videoClosing || videoOpening) return;
+  const p = watchMode === 'pip' ? watchProgress : 1;
+  const current = watchMode === 'pip' && pipCurrentRect
+    ? pipCurrentRect : { x: 0, y: 0 };
+  videoPip.classList.remove('is-snapping');
+  pipPosition = { x: dockX === 0 ? 0 : 1, y: 1 };
+  const dock = pipRect();
+  pipFlightOffset = {
+    x: current.x - dock.x * (1 - p),
+    y: current.y - dock.y * (1 - p)
+  };
+  releaseVideoDrag();
+  videoOpen = false;
+  videoClosing = true;
+  screen.classList.add('is-video-closing', 'is-video-motion');
+  screen.classList.remove('is-video-open');
+  // После освобождения указателя отключаем интерактивность страницы видео.
+  videoModal.inert = true;
+  videoModal.setAttribute('aria-hidden', 'true');
+  paintWatchPip(p);
+  animateWatchPip(0, finishWatchClose);
+}
+
+videoPlayer.addEventListener('pointerdown', event => {
+  if (!videoOpen || videoClosing || videoOpening || videoMotionRunning || videoDrag ||
+      !event.isPrimary || event.button !== 0) return;
+  const preview = videoPreview.getBoundingClientRect();
+  videoDrag = { id: event.pointerId, x: event.clientX, y: event.clientY, dragging: false,
+    grabX: (event.clientX - preview.left) / Math.max(1, preview.width),
+    grabY: (event.clientY - preview.top) / Math.max(1, preview.height) };
+  videoPlayer.setPointerCapture(event.pointerId);
+});
+videoPlayer.addEventListener('pointermove', event => {
+  const state = videoDrag;
+  if (!state || state.id !== event.pointerId) return;
+  const dx = event.clientX - state.x, dy = event.clientY - state.y;
+  if (!state.dragging) {
+    if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy)) { releaseVideoDrag(); return; }
+    if (dy < 8 || dy < Math.abs(dx)) return;
+    state.dragging = true;
+    pipPosition = { x: 1, y: 1 };
+    pipFlightOffset = { x: 0, y: 0 };
+    screen.classList.add('is-video-dragging', 'is-video-motion');
+  }
+  const rect = screen.getBoundingClientRect();
+  paintWatchPip(1 - Math.max(0, dy) / Math.max(1, screen.clientHeight * .65), {
+    x: event.clientX - rect.left, y: event.clientY - rect.top,
+    grabX: state.grabX, grabY: state.grabY
+  });
+});
+videoPlayer.addEventListener('pointerup', event => {
+  const state = videoDrag;
+  if (!state || state.id !== event.pointerId) return;
+  if (state.dragging && event.clientY - state.y >= screen.clientHeight * .2) {
+    const dx = event.clientX - state.x;
+    minimizeVideoPip(dx < -screen.clientWidth * .03 ? 0 : 1);
+  } else cancelVideoDrag();
+});
+videoPlayer.addEventListener('pointercancel', cancelVideoDrag);
+videoPlayer.addEventListener('lostpointercapture', cancelVideoDrag);
+videoPlayer.addEventListener('contextmenu', event => event.preventDefault());
+window.addEventListener('blur', cancelVideoDrag);
+
+// Атомарно заменяет анимируемый плеер на PiP и восстанавливает фон.
+function finishWatchClose() {
+  // В одном кадре восстанавливаем исходную страницу и показываем PiP.
+  videoModal.style.visibility = 'hidden';
+  screen.classList.remove('is-video-closing', 'is-video-motion');
+  resetWatchVisuals();
+  restoreWatchSource(true);
+  videoClosing = false;
+  videoModal.style.visibility = '';
+  layoutVideoPip();
+  videoPip.hidden = false;
+  videoPipExpand.focus({ preventScroll: true });
+}
+
+// Закрывает видео через PiP; при открытии откладывает команду до конца перехода.
+function closeVideo() {
+  if (!videoOpen || videoClosing) return;
+  if (videoOpening) { videoCloseRequested = true; return; }
+  minimizeVideoPip();
+}
+
+window.addEventListener('resize', () => {
+  layoutVideoPip();
+  if (watchMode === 'detach' && watchOpeningSource) {
+    measureWatchDetach();
+    paintWatchDetach(watchProgress);
+  } else if (watchMode === 'push') paintWatchPush(watchProgress);
+  else if (watchMode === 'pip') { measurePipSurface(); paintWatchPip(watchProgress); }
+});
+
+// ===== 18. РАСКРЫТИЕ, ПЕРЕТАСКИВАНИЕ И ЗАКРЫТИЕ PIP =====
+
+// Раскрывает мини-плеер из текущего угла с обратным морфингом бара.
+function expandVideoPip() {
+  if (videoPip.hidden || videoOpen || videoClosing || closingNotifications) return;
+  cancelCategorySwipe();
+  cancelGesture();
+  cancelTabGesture();
+  clearSearchBackGesture();
+  if (searching) {
+    searchFilterPanel.hidden = true;
+    syncSortButton();
+  }
+  const rect = screen.getBoundingClientRect();
+  const current = videoPip.getBoundingClientRect();
+  videoPip.classList.remove('is-snapping');
+  positionVideoPip(current.left - rect.left, current.top - rect.top);
+  videoPip.hidden = true;
+  resetWatchVisuals();
+  lockWatchSource();
+  videoOpen = true;
+  videoOpening = true;
+  videoModal.inert = false;
+  videoModal.setAttribute('aria-hidden', 'false');
+  screen.classList.add('is-video-motion', 'is-video-open');
+  // Раскрытие использует ту же обратимую геометрию.
+  paintWatchPip(0);
+  animateWatchPip(1, finishWatchOpen);
+}
+
+videoPipExpand.addEventListener('pointerdown', event => {
+  if (videoPip.hidden || pipDrag || !event.isPrimary || event.button !== 0) return;
+  // Новое перетаскивание прерывает закрепление без скачка координат.
+  const rect = screen.getBoundingClientRect();
+  const current = videoPip.getBoundingClientRect();
+  videoPip.classList.remove('is-snapping');
+  positionVideoPip(current.left - rect.left, current.top - rect.top);
+  const r = pipRect();
+  suppressPipClick = false;
+  pipDrag = { id: event.pointerId, x: event.clientX, y: event.clientY, left: r.x, top: r.y, moved: false };
+  videoPipExpand.setPointerCapture(event.pointerId);
+});
+videoPipExpand.addEventListener('pointermove', event => {
+  if (!pipDrag || pipDrag.id !== event.pointerId) return;
+  const dx = event.clientX - pipDrag.x;
+  const dy = event.clientY - pipDrag.y;
+  if (!pipDrag.moved && Math.hypot(dx, dy) < 5) return;
+  pipDrag.moved = true;
+  positionVideoPip(pipDrag.left + dx, pipDrag.top + dy);
+});
+// Завершает перетаскивание и привязывает PiP к ближайшему углу.
+function finishPipDrag(event) {
+  if (!pipDrag || (event && event.pointerId !== pipDrag.id)) return;
+  const state = pipDrag;
+  pipDrag = null;
+  suppressPipClick = state.moved;
+  if (state.moved || event?.type === 'pointercancel' || !event) snapVideoPipToCorner();
+  if (videoPipExpand.hasPointerCapture(state.id)) videoPipExpand.releasePointerCapture(state.id);
+}
+videoPipExpand.addEventListener('pointerup', finishPipDrag);
+videoPipExpand.addEventListener('pointercancel', finishPipDrag);
+videoPipExpand.addEventListener('lostpointercapture', finishPipDrag);
+videoPipExpand.addEventListener('contextmenu', event => event.preventDefault());
+window.addEventListener('blur', () => finishPipDrag());
+videoPipExpand.addEventListener('click', event => {
+  if (suppressPipClick && event.detail !== 0) {
+    suppressPipClick = false;
+    return;
+  }
+  suppressPipClick = false;
+  expandVideoPip();
+});
+videoPip.querySelector('.video-pip-close').addEventListener('click', () => {
+  videoPip.hidden = true;
+  const origin = videoOrigin;
+  videoOrigin = null;
+  if (origin?.isConnected && !origin.closest('[inert], [hidden]')) {
+    origin.focus({ preventScroll: true });
+  } else searchButton.focus({ preventScroll: true });
+});
+
+// ===== 19. ОБЩИЙ КОНСТРУКТОР КАРТОЧЕК И ЛОКАЛЬНЫЕ ДАННЫЕ =====
+
+// Добавляет открытие видео мышью, касанием и клавиатурой.
+function bindVideoCard(card, getVideo) {
+  card.setAttribute('role', 'button');
+  card.tabIndex = 0;
+  card.addEventListener('click', () => openVideo(getVideo(), card));
+  card.addEventListener('keydown', event => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      openVideo(getVideo(), card);
+    }
+  });
+}
+
+// Вымышленные метаданные для четырёх категорий.
+const homeVideoSamples = [
+  { label: 'iOS', title: 'Обзор iOS: что нового в интерфейсе', channel: 'Tech Review', initials: 'TR', views: '124 тыс.', age: '2 дня назад', duration: '12:48', category: 0, palette: 0 },
+  { label: 'Liquid Glass', title: 'Как устроен Liquid Glass', channel: 'Design Notes', initials: 'DN', views: '86 тыс.', age: '4 дня назад', duration: '18:24', category: 0, palette: 1 },
+  { label: 'Музыкальная сессия', title: 'Музыка для спокойного вечера', channel: 'Music Lab', initials: 'ML', views: '53 тыс.', age: '1 день назад', duration: '48:36', category: 1, palette: 2 },
+  { label: 'Игровой обзор', title: 'Что интересного в мире игр', channel: 'Game Space', initials: 'GS', views: '42 тыс.', age: '5 часов назад', duration: '22:15', category: 2, palette: 3 },
+  { label: 'Новости технологий', title: 'Главные события недели в мире технологий', channel: 'Tech Review', initials: 'TR', views: '98 тыс.', age: '3 часа назад', duration: '10:32', category: 3, palette: 0 },
+  { label: 'SwiftUI', title: 'Создаём интерфейс приложения для iPhone', channel: 'Code Lab', initials: 'CL', views: '17 тыс.', age: 'неделю назад', duration: '24:16', category: 0, palette: 1 },
+  { label: 'Live Session', title: 'Новая студийная запись', channel: 'Music Lab', initials: 'ML', views: '28 тыс.', age: '2 дня назад', duration: '36:08', category: 1, palette: 3 },
+  { label: 'Геймплей', title: 'Первое знакомство с новой игрой', channel: 'Game Space', initials: 'GS', views: '63 тыс.', age: 'вчера', duration: '32:10', category: 2, palette: 2 },
+  { label: 'Дайджест', title: 'Самое важное за сегодня', channel: 'News Desk', initials: 'ND', views: '75 тыс.', age: '1 час назад', duration: '08:42', category: 3, palette: 1 }
+];
+
+const homePalettes = [
+  ['#dceeff', '#a9cee9', '#254f75'],
+  ['#e8e2f7', '#c9c4ec', '#51426e'],
+  ['#dceee5', '#a9cfbd', '#285e4a'],
+  ['#f3e6d7', '#e2c4a5', '#704e35']
+];
+
+// Общий конструктор обеспечивает одинаковый вид карточек.
+// Общий конструктор превью, заголовка, канала и метаданных.
+function createVideoCard(video) {
+  const card = document.createElement('article');
+  card.className = 'video-card';
+  const colors = homePalettes[video.palette];
+  card.style.setProperty('--preview-bg', colors[0]);
+  card.style.setProperty('--preview-end', colors[1]);
+  card.style.setProperty('--preview-ink', colors[2]);
+  card.innerHTML = '<div class="home-thumbnail" aria-hidden="true"><div class="home-thumbnail-label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="4"/><path d="m10 8 6 4-6 4z"/></svg><span></span></div><span class="home-duration"></span></div><div class="home-video-info"><div class="home-avatar" aria-hidden="true"></div><div class="home-video-copy"><h2></h2><p></p></div></div>';
+  card.querySelector('.home-thumbnail-label span').textContent = video.label;
+  card.querySelector('.home-duration').textContent = video.duration;
+  card.querySelector('.home-avatar').textContent = video.initials;
+  card.querySelector('h2').textContent = video.title;
+  card.querySelector('p').textContent = video.channel + ' · ' + video.views + ' просмотров · ' + video.age;
+  card.setAttribute('aria-label', video.title + ', ' + video.duration);
+  bindVideoCard(card, () => ({
+    title: video.title, channel: video.channel, initials: video.initials,
+    meta: video.views + ' просмотров · ' + video.age,
+    duration: video.duration, colors, category: video.category
+  }));
+  return card;
+}
+
+const searchVideoSamples = [
+  { channel: 'Tech Review', initials: 'TR', views: '124 тыс.', age: '2 дня назад', duration: '12:48', palette: 0 },
+  { channel: 'Design Notes', initials: 'DN', views: '86 тыс.', age: '4 дня назад', duration: '18:24', palette: 1 },
+  { channel: 'Liquid Studio', initials: 'LS', views: '42 тыс.', age: 'неделю назад', duration: '24:16', palette: 2 },
+  { channel: 'Code Lab', initials: 'CL', views: '17 тыс.', age: '2 недели назад', duration: '16:32', palette: 3 },
+  { channel: 'Tech Review', initials: 'TR', views: '63 тыс.', age: 'месяц назад', duration: '09:45', palette: 0 },
+  { channel: 'Design Notes', initials: 'DN', views: '28 тыс.', age: 'месяц назад', duration: '21:08', palette: 1 },
+  { channel: 'Code Lab', initials: 'CL', views: '12 тыс.', age: 'месяц назад', duration: '14:52', palette: 2 },
+  { channel: 'Liquid Studio', initials: 'LS', views: '39 тыс.', age: '2 месяца назад', duration: '26:30', palette: 3 }
+];
+
+// Создаёт тестовые результаты, используя запрос в заголовках карточек.
+function renderSearchVideos(query) {
+  const titles = ['Обзор', 'Что нужно знать', 'Подробный разбор', 'Основы', 'Советы', 'На практике', 'Частые вопросы', 'Руководство'];
+  const batch = document.createDocumentFragment();
+  searchVideoSamples.forEach((sample, index) => {
+    const card = createVideoCard({
+      ...sample,
+      title: query + ' — ' + titles[index],
+      label: titles[index]
+    });
+    batch.appendChild(card);
+  });
+  searchResults.replaceChildren(batch);
+}
+
+// Добавляет следующую порцию роликов выбранной категории.
+function appendVideos(count = 3) {
+  const samples = categoryIndex === 0 ? homeVideoSamples
+    : homeVideoSamples.filter(video => video.category === categoryIndex);
+  const batch = document.createDocumentFragment();
+  for (let i = 0; i < count; i++) {
+    const video = samples[(nextVideoNumber - 1) % samples.length];
+    batch.appendChild(createVideoCard(video));
+    nextVideoNumber++;
+  }
+  feed.appendChild(batch);
+}
+
+// Интерактивные горизонтальные переходы между категориями.
+// ===== 20. ГОРИЗОНТАЛЬНЫЕ ПЕРЕХОДЫ МЕЖДУ КАТЕГОРИЯМИ =====
+
+const CATEGORY_PAGE_MS = 220;
+let categorySwipe = null;
+let categorySwipeAnimations = [];
+let suppressCategoryClick = false;
+
+// Проверяет, разрешён ли свайп по главной ленте.
+function categorySwipeAvailable() {
+  return !feed.hidden && !feed.inert && !searching && !notificationsOpen &&
+    !closingNotifications && !videoOpen && !videoClosing && options.hidden;
+}
+
+// Удаляет временную соседнюю страницу и отменяет анимации перехода.
+function cancelCategorySwipe() {
+  const state = categorySwipe;
+  categorySwipe = null;
+  categorySwipeAnimations.forEach(animation => animation.cancel());
+  categorySwipeAnimations = [];
+  state?.page?.remove();
+  feed.style.transform = '';
+  screen.classList.remove('is-category-swiping');
+  if (state && screen.hasPointerCapture(state.id)) screen.releasePointerCapture(state.id);
+}
+
+// Создаёт временную ленту соседней категории для интерактивного перехода.
+function buildCategorySwipePage(index) {
+  const page = document.createElement('div');
+  page.className = 'content-area category-swipe-page';
+  page.setAttribute('aria-hidden', 'true');
+  page.inert = true;
+  const samples = index === 0 ? homeVideoSamples : homeVideoSamples.filter(video => video.category === index);
+  for (let i = 0; i < 6; i++) page.appendChild(createVideoCard(samples[i % samples.length]));
+  screen.appendChild(page);
+  return page;
+}
+
+// Сдвигает обе ленты вслед за пальцем; на границе использует сопротивление.
+function paintCategorySwipe(state, dx) {
+  const width = Math.max(1, screen.clientWidth);
+  const direction = dx < 0 ? 1 : -1;
+  const index = categoryIndex + direction;
+  const valid = index >= 0 && index < categoryButtons.length;
+  if (state.index !== index) {
+    state.page?.remove();
+    state.page = valid ? buildCategorySwipePage(index) : null;
+    state.index = index;
+  }
+  state.direction = direction;
+  state.offset = valid ? Math.max(-width, Math.min(width, dx))
+    : Math.sign(dx) * Math.min(width * .12, Math.abs(dx) * .22);
+  feed.style.transform = 'translateX(' + state.offset + 'px)';
+  if (state.page) state.page.style.transform = 'translateX(' + (direction * width + state.offset) + 'px)';
+}
+
+// Завершает переход к соседней категории или возвращает исходную.
+function settleCategorySwipe(state, complete) {
+  if (categorySwipe !== state) return;
+  state.settling = true;
+  const width = screen.clientWidth;
+  const from = state.offset || 0;
+  const to = complete ? -state.direction * width : 0;
+  const finish = () => {
+    if (categorySwipe !== state) return;
+    const index = state.index;
+    cancelCategorySwipe();
+    if (complete) selectCategory(index);
+  };
+  if (reduceMotion.matches || !feed.animate || Math.abs(to - from) < 1) {
+    finish();
+    return;
+  }
+  const timing = { duration: CATEGORY_PAGE_MS, easing: 'cubic-bezier(.2,.75,.25,1)', fill: 'forwards' };
+  const outgoing = feed.animate([
+    { transform: 'translateX(' + from + 'px)' },
+    { transform: 'translateX(' + to + 'px)' }
+  ], timing);
+  categorySwipeAnimations.push(outgoing);
+  if (state.page) {
+    categorySwipeAnimations.push(state.page.animate([
+      { transform: 'translateX(' + (state.direction * width + from) + 'px)' },
+      { transform: 'translateX(' + (state.direction * width + to) + 'px)' }
+    ], timing));
+  }
+  outgoing.onfinish = finish;
+}
+
+screen.addEventListener('pointerdown', event => {
+  // Жест начинается на ленте или боковой зоне, но не на кнопках.
+  if (!event.isPrimary || event.button !== 0 || !categorySwipeAvailable()) return;
+  const hit = event.target;
+  if (!feed.contains(hit) && !hit.closest('.touch-shield--left, .touch-shield--right')) return;
+  if (categorySwipe?.settling) return;
+  if (categorySwipe) return;
+  suppressCategoryClick = false;
+  categorySwipe = { id: event.pointerId, x: event.clientX, y: event.clientY,
+    start: performance.now(), dragging: false, settling: false, page: null, index: categoryIndex, offset: 0 };
+});
+
+screen.addEventListener('pointermove', event => {
+  const state = categorySwipe;
+  if (!state || state.id !== event.pointerId || state.settling) return;
+  const dx = event.clientX - state.x;
+  const dy = event.clientY - state.y;
+  if (!state.dragging) {
+    if (Math.abs(dy) > 10 && Math.abs(dy) >= Math.abs(dx)) {
+      cancelCategorySwipe();
+      return;
+    }
+    if (Math.abs(dx) < 10 || Math.abs(dx) < Math.abs(dy) * 1.25) return;
+    state.dragging = true;
+    suppressCategoryClick = true;
+    screen.classList.add('is-category-swiping');
+    screen.setPointerCapture(event.pointerId);
+  }
+  if (event.cancelable) event.preventDefault();
+  paintCategorySwipe(state, dx);
+});
+
+screen.addEventListener('pointerup', event => {
+  const state = categorySwipe;
+  if (!state || state.id !== event.pointerId || state.settling) return;
+  if (!state.dragging) { cancelCategorySwipe(); return; }
+  const dx = event.clientX - state.x;
+  const distance = Math.abs(dx);
+  const width = screen.clientWidth;
+  const speed = distance / Math.max(1, performance.now() - state.start);
+  paintCategorySwipe(state, dx);
+  const complete = !!state.page && (distance >= width * .25 || (distance >= 35 && speed >= .5));
+  settleCategorySwipe(state, complete);
+});
+
+// Отменяет активный горизонтальный жест при потере указателя.
+function abortCategoryPointer(event) {
+  const state = categorySwipe;
+  if (!state || state.settling || (event && state.id !== event.pointerId)) return;
+  if (state.dragging) settleCategorySwipe(state, false);
+  else cancelCategorySwipe();
+}
+screen.addEventListener('pointercancel', abortCategoryPointer);
+screen.addEventListener('lostpointercapture', abortCategoryPointer);
+screen.addEventListener('pointerleave', event => {
+  if (categorySwipe && !categorySwipe.dragging && !categorySwipe.settling) abortCategoryPointer(event);
+});
+window.addEventListener('blur', () => cancelCategorySwipe());
+window.addEventListener('resize', () => cancelCategorySwipe());
+screen.addEventListener('click', event => {
+  if (suppressCategoryClick && event.detail !== 0) {
+    suppressCategoryClick = false;
+    if (feed.contains(event.target) || event.target === screen) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }
+}, true);
+// Новое касание не относится к синтетическому click после свайпа.
+screen.addEventListener('pointerdown', () => { suppressCategoryClick = false; }, true);
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape') cancelCategorySwipe();
+});
+
+// Начальная лента и подгрузка используют общий конструктор.
+appendVideos(6);
+
+feed.addEventListener('scroll', () => {
+  if (feed.hidden || categorySwipe?.dragging) return;
+  const remaining = feed.scrollHeight - feed.scrollTop - feed.clientHeight;
+
+  // Добавляем следующую порцию до достижения конца списка.
+  if (remaining <= feed.clientHeight / 3) {
+    appendVideos();
+  }
+}, { passive: true });
