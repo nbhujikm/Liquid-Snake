@@ -17,8 +17,12 @@ function renderScreenState(){
   searchFilterMenu.hidden=!filtersOpen;searchFilterMenu.inert=!filtersOpen;
   screen.classList.toggle('is-notifying',navigation.notificationsOpen);
   screen.classList.toggle('has-overlay',navigation.searching||navigation.notificationsOpen||closingNotifications);
-  screen.classList.toggle('is-video-open',navigation.videoOpen);
-  screen.classList.toggle('is-video-closing',navigation.videoClosing);
+  // Видимость горизонтального окна зависит только от его собственного маршрута.
+  const watchActive=route.modal?.id==='video';
+  videoModal.hidden=!watchActive;
+  if(!watchActive){videoModal.inert=true;videoModal.setAttribute('aria-hidden','true');}
+  screen.classList.toggle('is-video-open',watchActive&&navigation.videoOpen);
+  screen.classList.toggle('is-video-closing',watchActive&&navigation.videoClosing);
   syncMediaPresentation(route);
   return next;
 }

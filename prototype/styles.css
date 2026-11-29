@@ -931,14 +931,15 @@ body {
   font: 400 clamp(11px, 3.5cqw, 15px)/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
 }
 
-.screen.is-video-open .video-modal {
+.video-modal[hidden], .screen:not([data-modal="video"]) > .video-modal { display:none!important; }
+.screen[data-modal="video"].is-video-open > .video-modal:not([hidden]) {
   visibility: visible;
   pointer-events: auto;
 }
 
 
 .screen.is-video-motion .video-modal { transition: none; }
-.screen.is-video-closing .video-modal { visibility: visible; pointer-events: none; }
+.screen[data-modal="video"].is-video-closing > .video-modal:not([hidden]) { visibility: visible; pointer-events: none; }
 /* ===== 11. МИНИ-ПЛЕЕР И МАГНИТНОЕ ЗАКРЕПЛЕНИЕ ===== */
 .video-pip {
   position: absolute;
