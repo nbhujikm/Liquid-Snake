@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.60</title>
+  <title>Liquid Snake — Prototype 0.0.61</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -2222,6 +2222,7 @@
     const VIDEO_TOTAL_OPEN_MS = VIDEO_PICKUP_MS + VIDEO_OPEN_MS;
     const VIDEO_MAX_PICKUP_MS = 190;
     const VIDEO_PIP_MS = 240;
+    const VIDEO_PICKUP_IMPACT_MS = 24;
     let videoProgress = 0;
     let videoFrame = 0;
     let videoMotionRunning = false;
@@ -2382,6 +2383,50 @@
       return videoMotionCurve(0, 1, 0, 0, t);
     }
 
+    // Lower-bar pickup: a braking hop, rising sheet, and momentum transfer.
+    function lowerVideoPickup(g, elapsed, pre, post) {
+      const ease = videoInertialEase;
+      const clamp = value => Math.max(0, Math.min(1, value));
+      const extraHop = Math.min(g.screenWidth * .035,
+        Math.max(0, g.liftedBottom - g.targetBottom) * .12);
+      const contact = g.liftedBottom - extraHop;
+      const hopDistance = Math.max(0, g.sourceBottom - contact);
+      const sheetStart = pre * .20;
+      const approachDuration = pre - sheetStart;
+      const sheetOrigin = Math.max(g.screenHeight, g.sourceBottom);
+      const sheetDistance = Math.max(0, sheetOrigin - contact);
+      const remaining = Math.max(0, contact - g.targetBottom);
+      const impact = Math.min(VIDEO_PICKUP_IMPACT_MS, post * .2);
+      // The approaching sheet has more momentum than the nearly settled player.
+      const sheetSpeed = 1.25 * sheetDistance / approachDuration;
+      const playerSpeed = Math.min(.35 * hopDistance / pre, .4 * sheetSpeed,
+        .45 * remaining / post);
+      const joinedSpeed = Math.min(playerSpeed + .35 * Math.max(0, sheetSpeed - playerSpeed),
+        .75 * remaining / post);
+      const slowSpeed = .45 * joinedSpeed;
+      const impactEnd = contact - (joinedSpeed + slowSpeed) * impact / 2;
+      let previewBottom, sheetTop;
+      if (elapsed < pre) {
+        previewBottom = videoMotionCurve(g.sourceBottom, contact, 0,
+          -playerSpeed * pre, elapsed / pre);
+        sheetTop = videoMotionCurve(sheetOrigin, contact, 0,
+          -sheetSpeed * approachDuration, (elapsed - sheetStart) / approachDuration);
+        sheetTop = Math.max(sheetTop, previewBottom);
+      } else if (elapsed < pre + impact) {
+        // Brief braking after impact, without a stationary frame.
+        previewBottom = videoMotionCurve(contact, impactEnd,
+          -joinedSpeed * impact, -slowSpeed * impact, (elapsed - pre) / impact);
+        sheetTop = previewBottom;
+      } else {
+        const settle = post - impact;
+        previewBottom = videoMotionCurve(impactEnd, g.targetBottom,
+          -slowSpeed * settle, 0, (elapsed - pre - impact) / settle);
+        sheetTop = previewBottom;
+      }
+      const lift = clamp((elapsed - pre) / post);
+      return { previewBottom, sheetTop, lift, shape: ease(lift) };
+    }
+
     function paintVideoOpening(progress) {
       videoOpeningProgress = Math.max(0, Math.min(1, progress));
       const t = videoOpeningProgress;
@@ -2409,7 +2454,9 @@
       const velocity = hasUpperClearance ? 0 : Math.min(2 * g.clearance / pre, 2 * travel / post,
         2 * approachDistance / approachDuration);
       let sheetTop, previewBottom, lift, shape;
-      if (elapsed < pre) {
+      if (hasPrelift && g.liftedBottom > g.targetBottom + 1) {
+        ({ sheetTop, previewBottom, lift, shape } = lowerVideoPickup(g, elapsed, pre, post));
+      } else if (elapsed < pre) {
         previewBottom = videoMotionCurve(g.sourceBottom, g.liftedBottom,
           0, -velocity * pre, elapsed / pre);
         sheetTop = videoMotionCurve(g.screenHeight, g.liftedBottom,
