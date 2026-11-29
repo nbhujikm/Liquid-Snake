@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.73</title>
+  <title>Liquid Snake — Prototype 0.0.74</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -1120,6 +1120,19 @@
       font: 500 clamp(7px, 1.9cqw, 9px)/1 Arial, sans-serif;
     }
     .video-modal-content { position: relative; background: #ffffff; }
+    /* Only the detached player is visible during the opening experiment. */
+    .screen.is-watch-detaching .video-modal { background: transparent; }
+    .screen.is-watch-detaching .video-player {
+      position: absolute; z-index: 2; overflow: hidden;
+    }
+    .screen.is-watch-detaching .video-modal-content,
+    .screen.is-watch-detaching .watch-back,
+    .screen.is-watch-detaching .watch-back-edge { visibility: hidden; }
+    /* Keep overlapping toolbar capsules in front until the preview clears them. */
+    .screen.is-watch-under-toolbar > :is(.category-picker, .notifications-button,
+      .search-button, .search-panel, .search-back, .notifications-back, .notifications-heading) {
+      z-index: 13;
+    }
     .video-player {
       position: relative;
       flex: 0 0 auto;
@@ -2217,12 +2230,15 @@
     const videoPip = document.querySelector('.video-pip');
     const videoPipExpand = videoPip.querySelector('.video-pip-expand');
     const VIDEO_PUSH_MS = 320;
+    const VIDEO_DETACH_MS = 320;
+    const VIDEO_TOOLBAR_ESCAPE_FRACTION = .36;
     const VIDEO_POP_MS = 280;
     let videoOpen = false, videoClosing = false, videoOpening = false;
     let videoOrigin = null, videoUnderlying = [];
     let videoFrame = 0, videoMotionRunning = false, videoCloseRequested = false;
     let watchMode = '', watchProgress = 1, watchGesture = null;
     let pipPosition = null, pipDrag = null, suppressPipClick = false;
+    let watchOpeningSource = null, watchSourceVisibility = '', watchOpeningGeometry = null;
 
     function pipBounds() {
       const w = screen.clientWidth;
@@ -2299,9 +2315,83 @@
     }
 
     function resetWatchVisuals() {
-      screen.classList.remove('is-watch-gesture');
+      screen.classList.remove('is-watch-gesture', 'is-watch-detaching', 'is-watch-under-toolbar');
       videoModal.style.transform = '';
+      videoPlayer.style.left = '';
+      videoPlayer.style.top = '';
+      videoPlayer.style.width = '';
+      videoPlayer.style.paddingTop = '';
+      videoPreview.style.height = '';
+      if (watchOpeningSource) watchOpeningSource.style.visibility = watchSourceVisibility;
+      watchOpeningSource = null;
+      watchOpeningGeometry = null;
       watchMode = '';
+    }
+
+    function measureWatchDetach() {
+      const rect = screen.getBoundingClientRect();
+      const thumb = watchOpeningSource.getBoundingClientRect();
+      const w = screen.clientWidth;
+      const buttons = searching ? [searchBack, searchPanel, searchButton] :
+        [picker, notificationButton, searchButton];
+      let escapeY = thumb.top - rect.top;
+      let underToolbar = false;
+      for (const button of buttons) {
+        const style = getComputedStyle(button), box = button.getBoundingClientRect();
+        if (button.hidden || style.display === 'none' || style.visibility === 'hidden' ||
+            Number(style.opacity) === 0 || !box.width || !box.height) continue;
+        if (thumb.left < box.right && thumb.right > box.left &&
+            thumb.top < box.bottom && thumb.bottom > box.top) {
+          underToolbar = true;
+          escapeY = Math.max(escapeY, box.bottom - rect.top + 4);
+        }
+      }
+      // Clear every visible capsule in the same horizontal span, even when
+      // its bottom is lower than the first capsule that was intersected.
+      if (underToolbar) {
+        for (const button of buttons) {
+          const style = getComputedStyle(button), box = button.getBoundingClientRect();
+          if (button.hidden || style.display === 'none' || style.visibility === 'hidden' ||
+              Number(style.opacity) === 0 || !box.width || !box.height) continue;
+          if (thumb.left < box.right && thumb.right > box.left)
+            escapeY = Math.max(escapeY, box.bottom - rect.top + 4);
+        }
+      }
+      watchOpeningGeometry = {
+        x: thumb.left - rect.left, y: thumb.top - rect.top,
+        width: thumb.width, height: thumb.height, w,
+        safe: w * 59 / 420, escapeY, underToolbar
+      };
+    }
+
+    // Pure geometry: a downward escape (if needed) and a direct upward flight.
+    // Each segment starts and ends with zero velocity, without a dwell frame.
+    function watchDetachGeometry(g, progress) {
+      const t = Math.max(0, Math.min(1, progress));
+      const split = g.underToolbar ? VIDEO_TOOLBAR_ESCAPE_FRACTION : 0;
+      const lerp = (a, b, p) => a + (b - a) * p;
+      if (split && t < split) {
+        return { x: g.x, y: lerp(g.y, g.escapeY, watchEase(t / split)),
+          width: g.width, height: g.height, safe: 0, under: true };
+      }
+      const p = watchEase((t - split) / (1 - split));
+      return { x: lerp(g.x, 0, p), y: lerp(g.underToolbar ? g.escapeY : g.y, g.safe, p),
+        width: lerp(g.width, g.w, p), height: lerp(g.height, g.w * 9 / 16, p),
+        safe: g.safe * p, under: false };
+    }
+
+    function paintWatchDetach(progress) {
+      watchMode = 'detach';
+      watchProgress = Math.max(0, Math.min(1, progress));
+      const r = watchDetachGeometry(watchOpeningGeometry, watchProgress);
+      screen.classList.add('is-watch-detaching');
+      screen.classList.toggle('is-watch-under-toolbar', r.under);
+      videoModal.style.transform = '';
+      Object.assign(videoPlayer.style, {
+        left: r.x + 'px', top: (r.y - r.safe) + 'px',
+        width: r.width + 'px', paddingTop: r.safe + 'px'
+      });
+      videoPreview.style.height = r.height + 'px';
     }
 
     // Both directions use the same full-page horizontal navigation geometry.
@@ -2404,8 +2494,17 @@
       videoModal.inert = false;
       videoModal.setAttribute('aria-hidden', 'false');
       screen.classList.add('is-video-open', 'is-video-motion');
-      paintWatchPush(0);
-      animateWatch(paintWatchPush, 1, VIDEO_PUSH_MS, finishWatchOpen);
+      watchOpeningSource = origin?.querySelector('.home-thumbnail') || null;
+      if (watchOpeningSource) {
+        measureWatchDetach();
+        watchSourceVisibility = watchOpeningSource.style.visibility;
+        watchOpeningSource.style.visibility = 'hidden';
+        paintWatchDetach(0);
+        animateWatch(paintWatchDetach, 1, VIDEO_DETACH_MS, finishWatchOpen);
+      } else {
+        paintWatchPush(0);
+        animateWatch(paintWatchPush, 1, VIDEO_PUSH_MS, finishWatchOpen);
+      }
     }
 
     function releaseWatchGesture() {
@@ -2498,7 +2597,10 @@
     window.addEventListener('blur', cancelWatchGesture);
     window.addEventListener('resize', () => {
       layoutVideoPip();
-      if (watchMode === 'push') paintWatchPush(watchProgress);
+      if (watchMode === 'detach' && watchOpeningSource) {
+        measureWatchDetach();
+        paintWatchDetach(watchProgress);
+      } else if (watchMode === 'push') paintWatchPush(watchProgress);
       else if (watchMode === 'pop') paintWatchPop(watchProgress);
     });
 
