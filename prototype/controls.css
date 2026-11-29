@@ -46,3 +46,14 @@
   font:inherit;padding:9px;min-height:36px;cursor:pointer;
 }
 .search-filter-menu button[aria-pressed="true"] {background:#eeeef0;font-weight:600;}
+
+/* Временные визуальные копии верхних кнопок — только в control-layer.
+   Настоящие кнопки не просвечивают сквозь анимацию и не ловят касания. */
+.control-layer > .shorts-toolbar-piece {
+  position:absolute;z-index:4;overflow:hidden;pointer-events:none;box-sizing:border-box;
+}
+.control-layer > .shorts-toolbar-piece * {pointer-events:none!important;}
+.screen.is-shorts-toolbar-transition > .control-layer > :is(.category-picker,.notifications-button),
+.screen.is-shorts-toolbar-transition > .control-layer > .shorts-controls > .shorts-tool {
+  visibility:hidden!important;pointer-events:none!important;
+}

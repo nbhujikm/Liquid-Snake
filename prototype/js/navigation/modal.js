@@ -18,7 +18,7 @@ function openVideo(video,origin){
   if(navigation.videoOpen||navigation.videoClosing||closingNotifications)return;
   if(searchMorphFrame&&searchMorphTarget===0){cancelAnimationFrame(searchMorphFrame);finishSearchMorph(0);}
   setSearchFiltersOpen(false);
-  finishShortsSplit();finishShortsNavReveal();cancelCategorySwipe();cancelGesture();cancelTabGesture();
+  finishShortsToolbarTransition();finishShortsSplit();finishShortsNavReveal();cancelCategorySwipe();cancelGesture();cancelTabGesture();
   playbackCoordinator.requestPip(false);syncMediaPresentation();resetWatchVisuals();videoOrigin=origin;
   mediaSession.load(video);renderWatchContent(mediaSession.snapshot().video);presentWatchSheet();
 }
@@ -51,6 +51,6 @@ function expandVideoPip(){
     searchKeyboardOpen=false;searchInput.blur();cancelAnimationFrame(searchMorphFrame);
     searchMorphTarget=1;searchKeyboardTarget=0;paintSearchMorph(1,0);finishSearchMorph(1,0);
   }else if(searchMorphFrame&&searchMorphTarget===0){cancelAnimationFrame(searchMorphFrame);finishSearchMorph(0,0);}
-  finishShortsSplit();finishShortsNavReveal();cancelCategorySwipe();cancelGesture();cancelTabGesture();
+  finishShortsToolbarTransition();finishShortsSplit();finishShortsNavReveal();cancelCategorySwipe();cancelGesture();cancelTabGesture();
   videoPip.classList.remove('is-snapping');playbackCoordinator.requestPip(false);resetWatchVisuals();presentWatchSheet();
 }

@@ -2,7 +2,7 @@
 // (в том числе пустую), повторная активация переводит её в редактирование.
 function setSearching(active) {
   if (navigation.videoOpen || navigation.videoClosing || closingNotifications || navigation.searching === active) return;
-  finishShortsSplit();finishShortsNavReveal();
+  finishShortsToolbarTransition();finishShortsSplit();finishShortsNavReveal();
   const before=captureToolbar();
   cancelGesture();setExpanded(false,false);
   setSearchFiltersOpen(false);

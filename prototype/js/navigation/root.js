@@ -34,6 +34,8 @@ function applyRootTab(button) {
   const splitSource = isShorts && !screen.classList.contains('is-shorts') ?
     captureShortsSplitSource() : null;
   const previousShorts=screen.classList.contains('is-shorts');
+  finishShortsToolbarTransition();
+  const toolbarSource=previousShorts!==isShorts?captureShortsToolbar(previousShorts):null;
   // При явной смене раздела начинаем с полной навигации.
   resetFeedNavigation();
   tabButtons.forEach((tab) => tab.removeAttribute('aria-current'));
@@ -52,6 +54,7 @@ function applyRootTab(button) {
     sectionTitle.textContent = button.getAttribute('aria-label') || button.textContent.trim();
   }
   renderScreenState();
+  if(toolbarSource)startShortsToolbarTransition(toolbarSource,isShorts);
   syncTabIndicator();
 }
 

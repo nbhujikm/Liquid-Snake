@@ -78,6 +78,113 @@ function animateSearchMorph(target, force = false) {
 }
 
 
+
+// ===== ВЕРХНЯЯ НАВИГАЦИЯ: ОБЩИЙ ПЕРЕХОД К SHORTS =====
+let shortsToolbarRun=null;
+function finishShortsToolbarTransition(){
+  const run=shortsToolbarRun;shortsToolbarRun=null;
+  if(run){
+    cancelAnimationFrame(run.frame);clearTimeout(run.timer);
+    run.pieces.forEach(piece=>piece.remove());
+    run.headingAnimation?.cancel();
+  }
+  screen.classList.remove('is-shorts-toolbar-transition');
+}
+function captureShortsToolbarItem(element){
+  if(!element)return null;
+  const style=getComputedStyle(element),rect=controlRect(element);
+  if(!rect.width||!rect.height||style.display==='none')return null;
+  const copy=cloneControlVisual(element);
+  // Копии существуют в control-layer, а не в старом разделе. Фиксируем
+  // внешний вид и геометрию иконок до изменения классов маршрута.
+  const live=[element,...element.querySelectorAll('*')],clones=[copy,...copy.querySelectorAll('*')];
+  live.forEach((node,i)=>{
+    const cs=getComputedStyle(node),dest=clones[i];
+    if(!dest)return;
+    for(const key of ['color','font-family','font-size','font-weight','line-height','opacity','visibility','transform','display']){
+      dest.style.setProperty(key,cs.getPropertyValue(key),'important');
+    }
+    dest.style.setProperty('transition','none','important');
+    dest.style.setProperty('animation','none','important');
+  });
+  Object.assign(copy.style,{position:'absolute',inset:'auto',left:'0',top:'0',
+    width:rect.width+'px',height:rect.height+'px',maxWidth:'none',minWidth:'0',
+    background:'transparent',boxShadow:'none',borderRadius:'0',pointerEvents:'none'});
+  copy.style.setProperty('opacity','1','important');
+  copy.style.setProperty('visibility','visible','important');
+  copy.style.setProperty('transform','none','important');
+  return {rect,copy,background:style.backgroundColor||'#fff'};
+}
+function captureShortsToolbar(shorts){
+  if(reduceMotion.matches)return null;
+  if(shorts)return {
+    back:captureShortsToolbarItem(shortsControls.querySelector('.shorts-tool--back')),
+    sound:captureShortsToolbarItem(shortsControls.querySelector('.shorts-tool--sound')),
+    settings:captureShortsToolbarItem(shortsControls.querySelector('.shorts-tool--settings'))
+  };
+  return {category:captureShortsToolbarItem(picker),bell:captureShortsToolbarItem(notificationButton)};
+}
+function startShortsToolbarTransition(before,entering){
+  if(!before||reduceMotion.matches)return;
+  const after=captureShortsToolbar(entering);
+  if(!after)return;
+  const normal=entering?before:after,shorts=entering?after:before;
+  if(!normal.bell||!shorts.sound||!shorts.settings)return;
+  const groups=[];
+  if(normal.category&&shorts.back)groups.push({single:normal.category,targets:[shorts.back]});
+  else if(shorts.back)groups.push({single:null,targets:[shorts.back]});
+  groups.push({single:normal.bell,targets:[shorts.sound,shorts.settings]});
+  const run={pieces:[],frame:0,timer:null,headingAnimation:null};shortsToolbarRun=run;
+  groups.forEach(group=>{
+    group.pieces=group.targets.map(target=>{
+      const piece=document.createElement('div');piece.className='shorts-toolbar-piece';piece.inert=true;
+      piece.setAttribute('aria-hidden','true');
+      const outgoing=group.single?cloneControlVisual(group.single.copy):null;
+      const incoming=cloneControlVisual(target.copy);
+      if(outgoing)piece.append(outgoing);
+      piece.append(incoming);
+      controlLayer.append(piece);run.pieces.push(piece);
+      return {piece,outgoing,incoming,target};
+    });
+  });
+  screen.classList.add('is-shorts-toolbar-transition');
+  const heading=shortsControls.querySelector('.shorts-heading');
+  if(entering&&heading?.animate)run.headingAnimation=heading.animate([
+    {opacity:0,transform:'translateX(-6px)',offset:0},
+    {opacity:0,transform:'translateX(-6px)',offset:.22},
+    {opacity:1,transform:'translateX(0)',offset:1}
+  ],controlTiming(CONTROL_MOTION.toolbar));
+  function paint(t){
+    const p=entering?t:1-t;
+    groups.forEach(group=>{
+      if(!group.single){
+        const {piece,incoming,target}=group.pieces[0],r=target.rect;
+        const size=.7+.3*p;
+        Object.assign(piece.style,{left:r.x+'px',top:r.y+'px',width:r.width+'px',height:r.height+'px',
+          borderRadius:r.height/2+'px',background:target.background,opacity:String(p),transform:'scale('+size+')'});
+        return;
+      }
+      const frames=capsuleGroupFrame(group.single.rect,group.targets.map(target=>target.rect),p);
+      frames.forEach((frame,i)=>{
+        const {piece,outgoing,incoming,target}=group.pieces[i],r=frame.rect;
+        Object.assign(piece.style,{left:r.x+'px',top:r.y+'px',width:r.width+'px',height:r.height+'px',
+          borderRadius:frame.radii.map(v=>v+'px').join(' '),background:group.single.background,
+          boxShadow:'0 4px 16px rgba(0,0,0,'+(.12*Math.min(1,p*2))+')'});
+        const oldOpacity=1-capsuleMergeEase(p/.6),newOpacity=capsuleMergeEase((p-.25)/.65);
+        Object.assign(outgoing.style,{left:(group.single.rect.x-frame.start.x)+'px',
+          top:(r.height-group.single.rect.height)/2+'px'});
+        outgoing.style.setProperty('opacity',String(oldOpacity),'important');
+        Object.assign(incoming.style,{left:(r.width-target.rect.width)/2+'px',top:(r.height-target.rect.height)/2+'px'});
+        incoming.style.setProperty('opacity',String(newOpacity),'important');
+      });
+    });
+  }
+  paint(0);
+  runControlFrames({duration:CONTROL_MOTION.toolbar,paint,onFrame:id=>run.frame=id,
+    finish:()=>{if(shortsToolbarRun===run)finishShortsToolbarTransition();}});
+  run.timer=setTimeout(()=>{if(shortsToolbarRun===run)finishShortsToolbarTransition();},CONTROL_MOTION.toolbar+100);
+}
+
 // ===== РАСКРЫТИЕ SHORTS: ДВЕ КАПСУЛЫ СХОДЯТСЯ В ЦЕНТРЕ =====
 // Декоративные копии не перехватывают касания. Реальный бар сразу получает
 // конечную геометрию, поэтому удержание и выбор вкладки работают и во время перехода.

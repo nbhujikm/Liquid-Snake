@@ -207,7 +207,7 @@ function initShortsSearch() {
 
 // Подключается из app.js в исходном порядке инициализации.
 function initShortsSplitResize() {
-  window.addEventListener('resize',()=>{ finishShortsSplit(); finishShortsNavReveal(); });
+  window.addEventListener('resize',()=>{ finishShortsToolbarTransition(); finishShortsSplit(); finishShortsNavReveal(); });
 }
 
 // Подключается из app.js в исходном порядке инициализации.

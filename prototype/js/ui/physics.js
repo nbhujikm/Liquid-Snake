@@ -131,3 +131,15 @@ function pipFlightGeometry(source,dock,progress,offset,point=null,bounds=null){
   if(point&&bounds){x=Math.max(0,Math.min(bounds.width-width,point.x-point.grabX*width));y=Math.max(0,Math.min(bounds.height-height,point.y-point.grabY*height));}
   return {x,y,width,height,p,q,offset:{x:x-baseX,y:y-baseY}};
 }
+
+// Переход группы капсул: исходный контур разделяется пропорционально
+// целевым размерам. В обратном направлении используем те же кадры.
+function capsuleGroupFrame(single,targets,progress){
+  const t=Math.max(0,Math.min(1,progress)),mix=(a,b)=>a+(b-a)*t;
+  return splitCapsuleGeometry(single,targets).map(({start,target},i)=>{
+    const r=single.height/2,finalRadius=Math.min(target.width,target.height)/2;
+    const startRadii=[i===0?r:0,i===targets.length-1?r:0,i===targets.length-1?r:0,i===0?r:0];
+    const rect=Object.fromEntries(['x','y','width','height'].map(key=>[key,mix(start[key],target[key])]));
+    return {start,target,rect,radii:startRadii.map(radius=>mix(radius,finalRadius))};
+  });
+}
