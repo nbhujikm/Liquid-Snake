@@ -53,7 +53,7 @@ function applyRootTab(button) {
   setShortsMode(isShorts,previousShorts);
   if (splitSource) startShortsSplit(splitSource);
   if (!isHome && !isShorts) {
-    sectionTitle.textContent = button.getAttribute('aria-label') || button.textContent.trim();
+    settingsFeature.render(button);
   }
   renderScreenState();
   if(toolbarSource)startShortsToolbarTransition(toolbarSource,isShorts);

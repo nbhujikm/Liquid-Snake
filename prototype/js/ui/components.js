@@ -25,7 +25,7 @@ function selectCategory(index) {
     categoryButtons.forEach((button, i) => button.setAttribute('aria-pressed', String(i === next)));
     trigger.querySelector('span').textContent = categoryButtons[next].textContent;
     feed.replaceChildren();
-    nextVideoNumber = 1;
+    resetFeedCardSequence();
     appendVideos(6);
     feed.scrollTop = 0;
     resetFeedNavigation();
