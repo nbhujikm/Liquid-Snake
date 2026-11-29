@@ -183,7 +183,7 @@ function resetShortsFeedGesture() {
 
 // Колесо мыши и трекпад: одна страница за серию импульсов одного жеста.
 function onShortsWheel(event) {
-  if (!screen.classList.contains('is-shorts') || screen.dataset.mediaOwner!=='shorts') return;
+  if (!screen.classList.contains('is-shorts') || navigation.shortsModalTransitioning || screen.dataset.mediaOwner!=='shorts') return;
   event.preventDefault();
   if (shortsFeedGesture) return;
   clearTimeout(shortsWheelTimer);
@@ -246,7 +246,7 @@ function initShortsActions() {
   }));
   shortsControls.querySelectorAll('[data-shorts-action]').forEach(button => button.addEventListener('click', () => {
     const action = button.dataset.shortsAction;
-    if (action === 'back') { activateTab(shortsHomeTab); return; }
+    if (action === 'back') { if(navigation.shortsModal)closeShortsModal();else activateTab(shortsHomeTab); return; }
     if (['like','save','sound'].includes(action)) {
       const active = button.getAttribute('aria-pressed') !== 'true';
       button.setAttribute('aria-pressed',String(active));
@@ -264,7 +264,7 @@ function initShortsActions() {
     showShortsFeedback({comments:'Комментарии — пока заглушка',share:'Поделиться — заглушка',remix:'Ремикс — заглушка',settings:'Настройки Shorts — заглушка'}[action]);
   }));
   document.addEventListener('keydown', event => {
-    if (event.key !== 'Escape' || event.defaultPrevented || !screen.classList.contains('is-shorts')) return;
+    if (event.key !== 'Escape' || event.defaultPrevented || navigation.shortsModal || !screen.classList.contains('is-shorts')) return;
     if (screen.classList.contains('is-shorts-nav-open')) setShortsNavigation(false);
     else activateTab(shortsHomeTab);
   });
@@ -289,7 +289,7 @@ function initShortsFramesAndSwipe() {
 
   shortsPlayer.addEventListener('pointerdown', event => {
     if (!event.isPrimary || event.button !== 0 || shortsFeedGesture ||
-        !screen.classList.contains('is-shorts') || event.target.closest('button,input') ||
+        !screen.classList.contains('is-shorts') || navigation.shortsModalTransitioning || event.target.closest('button,input') ||
         shortsSeekPointer !== null) return;
     shortsFeedGesture = {id:event.pointerId,x:event.clientX,y:event.clientY,start:performance.now(),dragging:false};
     shortsPlayer.setPointerCapture(event.pointerId);

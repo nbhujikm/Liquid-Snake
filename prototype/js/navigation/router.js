@@ -9,6 +9,9 @@ function createNavigation(){
     get searching(){return temporary?.id==='search';},
     get resultsShown(){return temporary?.stage==='results';},
     get notificationsOpen(){return stacks[root].at(-1)==='notifications';},
+    get shortsModal(){return modal?.id==='shorts';},
+    get shortsModalTransitioning(){return modal?.id==='shorts'&&modal.phase!=='open';},
+    get shortsActive(){return root==='shorts'||modal?.id==='shorts';},
     get videoOpen(){return modal?.id==='video'&&modal.phase!=='closing';},
     get videoOpening(){return modal?.phase==='opening';},
     get videoClosing(){return modal?.phase==='closing';},
@@ -28,6 +31,7 @@ const navigation=createNavigation();
 // Подключается из app.js в исходном порядке инициализации.
 function initGlobalEscape() {
   document.addEventListener('keydown', (event) => {
+    if(event.key==='Escape'&&navigation.shortsModal){event.preventDefault();closeShortsModal();return;}
     if (event.key === 'Escape' && (navigation.videoOpen || navigation.videoClosing)) {
       event.preventDefault();
       if (navigation.videoOpen) closeVideo();

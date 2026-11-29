@@ -15,7 +15,8 @@ const SCREEN_LAYOUTS=Object.freeze({
 const layoutState={shortsExpanded:false,feedCompact:false,searchFiltersOpen:false};
 function resolveScreenLayout(route,ui){
   const base=route.root==='shorts'&&ui.shortsExpanded?'shorts-expanded':route.root==='home'&&ui.feedCompact?'home-compact':route.root;
+  const shortsModal=route.modal?.id==='shorts';
   const temporary=route.temporary?.id==='search'?(route.temporary.stage==='results'?(ui.searchFiltersOpen?'search-filters':'search-results'):ui.keyboardOpen?'search-suggestions':'search-suggestions-no-keyboard'):null;
-  const key=temporary||(route.hierarchy.at(-1)==='notifications'?'notifications':base);
-  return {key,layout:SCREEN_LAYOUTS[key],base,modal:route.modal?SCREEN_LAYOUTS[route.modal.id]:null,route};
+  const key=shortsModal?(ui.shortsExpanded?'shorts-expanded':'shorts'):temporary||(route.hierarchy.at(-1)==='notifications'?'notifications':base);
+  return {key,layout:SCREEN_LAYOUTS[key],base,modal:route.modal?SCREEN_LAYOUTS[shortsModal?key:route.modal.id]:null,route};
 }

@@ -5,8 +5,9 @@ function renderScreenState(){
   screen.dataset.screen=next.key;screen.dataset.root=route.root;
   screen.dataset.modal=route.modal?.id||'';screen.dataset.modalPhase=route.modal?.phase||'';
   controlLayer.dataset.layout=next.key;controlLayer.dataset.top=next.layout.top;controlLayer.dataset.bottom=next.layout.bottom;
-  screen.classList.toggle('is-shorts',route.root==='shorts');
-  screen.classList.toggle('is-shorts-nav-open',route.root==='shorts'&&layoutState.shortsExpanded);
+  screen.classList.toggle('is-shorts',navigation.shortsActive);
+  screen.classList.toggle('is-shorts-modal',navigation.shortsModal);
+  screen.classList.toggle('is-shorts-nav-open',navigation.shortsActive&&layoutState.shortsExpanded);
   screen.classList.toggle('is-feed-nav-compact',layoutState.feedCompact);
   screen.classList.toggle('is-searching',navigation.searching);
   screen.classList.toggle('has-search-results',navigation.resultsShown);

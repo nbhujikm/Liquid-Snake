@@ -12,7 +12,7 @@
 @supports (animation-timing-function: linear(0,1)) {
   .screen {--control-ease:linear(0.00000 0%, 0.04903 5%, 0.15695 10%, 0.28470 15%, 0.41117 20%, 0.52596 25%, 0.62494 30%, 0.70745 35%, 0.77457 40%, 0.82821 45%, 0.87046 50%, 0.90338 55%, 0.92880 60%, 0.94827 65%, 0.96309 70%, 0.97431 75%, 0.98276 80%, 0.98910 85%, 0.99385 90%, 0.99738 95%, 1.00000 100%);}
 }
-.screen > .control-layer {
+.screen > .control-layer, .shorts-modal > .control-layer {
   position:absolute;inset:0;z-index:var(--layer-navigation);isolation:isolate;pointer-events:none;
 }
 .control-layer > .search-layer {z-index:0;}
@@ -53,7 +53,7 @@
   position:absolute;z-index:4;overflow:hidden;pointer-events:none;box-sizing:border-box;
 }
 .control-layer > .shorts-toolbar-piece * {pointer-events:none!important;}
-.screen.is-shorts-toolbar-transition > .control-layer > :is(.category-picker,.notifications-button),
-.screen.is-shorts-toolbar-transition > .control-layer > .shorts-controls > .shorts-tool {
+.screen.is-shorts-toolbar-transition .control-layer > :is(.category-picker,.notifications-button),
+.screen.is-shorts-toolbar-transition .control-layer > .shorts-controls > .shorts-tool {
   visibility:hidden!important;pointer-events:none!important;
 }

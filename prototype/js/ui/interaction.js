@@ -3,7 +3,7 @@ function initControlInteractions(){
   const pointers=new Map(),keys=new Map(),effects=new WeakMap();
   function eligible(target){
     const el=target.closest?.('button,input,[role="button"]');
-    return el&&controlLayer.contains(el)&&!el.disabled&&!el.closest('[inert],[hidden]')?el:null;
+    return el&&(rootControlLayer.contains(el)||shortsModalControls.contains(el))&&!el.disabled&&!el.closest('[inert],[hidden]')?el:null;
   }
   function effect(el,pressed){
     const previous=effects.get(el);
@@ -23,19 +23,19 @@ function initControlInteractions(){
     const active=new Set([...pointers.values(),...keys.values()]);
     pointers.clear();keys.clear();active.forEach(el=>effect(el,false));
   }
-  controlLayer.addEventListener('pointerdown',event=>{
+  screen.addEventListener('pointerdown',event=>{
     if(event.button!==0)return;const el=eligible(event.target);if(!el)return;
     release(pointers,event.pointerId);pointers.set(event.pointerId,el);effect(el,true);
   },true);
   for(const event of ['pointerup','pointercancel','lostpointercapture'])
     window.addEventListener(event,e=>release(pointers,e.pointerId),true);
-  controlLayer.addEventListener('keydown',event=>{
+  screen.addEventListener('keydown',event=>{
     if(!['Enter',' '].includes(event.key)||event.repeat)return;const el=eligible(event.target);
     if(!el||el.matches('input:not([type="range"])'))return;
     keys.set(event.key,el);effect(el,true);
   },true);
   window.addEventListener('keyup',event=>release(keys,event.key),true);
-  controlLayer.addEventListener('focusout',event=>{
+  screen.addEventListener('focusout',event=>{
     for(const [id,el] of keys)if(el===event.target)release(keys,id);
   });
   window.addEventListener('blur',clear);

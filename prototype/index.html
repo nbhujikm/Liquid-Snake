@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.116</title>
+  <title>Liquid Snake — Prototype 0.0.117</title>
   <link rel="stylesheet" href="./styles.css">
   <link rel="stylesheet" href="./controls.css">
 </head>
@@ -252,6 +252,10 @@
         </section>
       </div>
     </section>
+    <!-- Модальная оболочка Shorts: монтирует общий плеер и его локальное управление. -->
+    <section class="shorts-modal" role="dialog" aria-modal="true" aria-label="Просмотр Shorts" aria-hidden="true" hidden inert>
+      <div class="control-layer shorts-modal-controls" data-layer="modal-controls"></div>
+    </section>
     <!-- Имитация системного индикатора iOS; не является кнопкой. -->
     <div class="system-home-indicator" aria-hidden="true"></div>
     <!-- Безопасные зоны: блокируют нежелательные касания и создают градиентное размытие. -->
@@ -277,6 +281,7 @@
   <script src="./js/navigation/hierarchical.js"></script>
   <script src="./js/navigation/temporary.js"></script>
   <script src="./js/navigation/modal.js"></script>
+  <script src="./js/navigation/shorts-modal.js"></script>
   <script src="./js/ui/gestures.js"></script>
   <script src="./js/ui/interaction.js"></script>
   <script src="./js/content/search.js"></script>

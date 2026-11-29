@@ -41,6 +41,24 @@ function createVideoCard(video) {
 }
 
 
+// Подборка с теми же кадрами и индексами, что и вертикальная лента Shorts.
+function createShortsShelf(){
+  const shelf=document.createElement('section');shelf.className='feed-shorts-shelf';
+  shelf.setAttribute('aria-label','Shorts');
+  const heading=document.createElement('h2');heading.textContent='Shorts';shelf.append(heading);
+  const row=document.createElement('div');row.className='feed-shorts-row';shelf.append(row);
+  shortsFormatOrder.forEach((format,index)=>{
+    const card=document.createElement('button');card.type='button';card.className='feed-shorts-card';
+    card.setAttribute('aria-label','Открыть Shorts: тестовый кадр '+format);
+    const preview=document.createElement('div');preview.className='feed-shorts-preview';
+    const image=document.createElement('img');image.src=makeShortsTestFrame(format);image.alt='';image.draggable=false;
+    preview.append(image);card.append(preview);
+    const label=document.createElement('span');label.textContent='Тестовый ролик '+format;card.append(label);
+    card.addEventListener('click',()=>openShortsModal(index,card));
+    row.append(card);
+  });
+  return shelf;
+}
 function appendVideos(count = 3) {
   const samples = categoryIndex === 0 ? homeVideoSamples
     : homeVideoSamples.filter(video => video.category === categoryIndex);
@@ -49,6 +67,7 @@ function appendVideos(count = 3) {
     const video = samples[(nextVideoNumber - 1) % samples.length];
     batch.appendChild(createVideoCard(video));
     nextVideoNumber++;
+    if(categoryIndex===0&&nextVideoNumber===3)batch.appendChild(createShortsShelf());
   }
   feed.appendChild(batch);
 }
@@ -61,7 +80,7 @@ function appendVideos(count = 3) {
 // Проверяет, разрешён ли свайп по главной ленте.
 function categorySwipeAvailable() {
   return !feed.hidden && !feed.inert && !navigation.searching && !navigation.notificationsOpen &&
-    !closingNotifications && !navigation.videoOpen && !navigation.videoClosing && options.hidden;
+    !closingNotifications && !navigation.videoOpen && !navigation.videoClosing && !navigation.shortsModal && options.hidden;
 }
 
 // Удаляет временную соседнюю страницу и отменяет анимации перехода.
@@ -83,7 +102,7 @@ function buildCategorySwipePage(index) {
   page.setAttribute('aria-hidden', 'true');
   page.inert = true;
   const samples = index === 0 ? homeVideoSamples : homeVideoSamples.filter(video => video.category === index);
-  for (let i = 0; i < 6; i++) page.appendChild(createVideoCard(samples[i % samples.length]));
+  for (let i = 0; i < 6; i++) {page.appendChild(createVideoCard(samples[i % samples.length]));if(index===0&&i===1)page.appendChild(createShortsShelf());}
   screen.appendChild(page);
   return page;
 }
@@ -169,7 +188,7 @@ function nextFeedNavState(state, y, enabled) {
 function updateFeedNavigation() {
   const y = Math.max(0, feed.scrollTop);
   const enabled = !feed.hidden && !navigation.searching && !navigation.notificationsOpen && !closingNotifications &&
-    !navigation.videoOpen && !navigation.videoClosing && !tabGesture && !categorySwipe?.dragging;
+    !navigation.videoOpen && !navigation.videoClosing && !navigation.shortsModal && !tabGesture && !categorySwipe?.dragging;
   const next = nextFeedNavState({
     compact: screen.classList.contains('is-feed-nav-compact'),
     lastY: feedNavLastY, travel: feedNavTravel
@@ -186,6 +205,7 @@ function initFeedSwipe() {
     // Жест начинается на ленте или боковой зоне, но не на кнопках.
     if (!event.isPrimary || event.button !== 0 || !categorySwipeAvailable()) return;
     const hit = event.target;
+    if(hit.closest('.feed-shorts-shelf'))return;
     if (!feed.contains(hit) && !hit.closest('.touch-shield--left, .touch-shield--right')) return;
     if (categorySwipe?.settling) return;
     if (categorySwipe) return;
@@ -262,7 +282,7 @@ function initFeedSwipeCleanupAndInitialCards() {
 function initFeedScroll() {
   feed.addEventListener('scroll', () => {
     updateFeedNavigation();
-    if (feed.hidden || categorySwipe?.dragging) return;
+    if (feed.hidden || navigation.shortsModal || categorySwipe?.dragging) return;
     const remaining = feed.scrollHeight - feed.scrollTop - feed.clientHeight;
 
     // Добавляем следующую порцию до достижения конца списка.

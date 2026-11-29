@@ -2,7 +2,9 @@
 
 // Переключает корневой раздел и закрывает поиск при выборе вкладки.
 function activateTab(button, toggleCurrent = true) {
-  if (!button || navigation.videoOpen || navigation.videoClosing || navigation.notificationsOpen || closingNotifications || (navigation.searching && !navigation.resultsShown && searchKeyboardOpen)) return;
+  if(!button||navigation.shortsModalTransitioning)return;
+  if(navigation.shortsModal&&button!==shortsTab){closeShortsModal(()=>activateTab(button,toggleCurrent));return;}
+  if (navigation.videoOpen || navigation.videoClosing || navigation.notificationsOpen || closingNotifications || (navigation.searching && !navigation.resultsShown && searchKeyboardOpen)) return;
   if (button === searchTab) {
     if (!navigation.searching) setSearching(true);
     else reopenSearchKeyboard();

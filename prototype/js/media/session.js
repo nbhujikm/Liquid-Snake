@@ -19,12 +19,12 @@ function createPlaybackCoordinator(session){
   return Object.freeze({
     requestPip(active){pipRequested=!!active;},
     resolve(route,{keyboardVisible=false,covered=false}={}){
-      const shortsPriority=route.root==='shorts'&&!route.modal;
+      const modalShorts=route.modal?.id==='shorts';
+      const shortsPriority=modalShorts||(route.root==='shorts'&&!route.modal);
       session.setSuspended(shortsPriority);
       const watch=session.snapshot();
       const pipVisible=pipRequested&&!!watch.video&&!route.modal&&!shortsPriority&&!keyboardVisible;
-      const owner=route.modal?(watch.video?'watch':'none'):
-        shortsPriority?((route.temporary||covered)?'none':'shorts'):
+      const owner=shortsPriority?((route.temporary||covered||modalShorts&&route.modal.phase==='closing')?'none':'shorts'):
         watch.video?'watch':'none';
       return {owner,pipVisible,pipRequested,shortsPriority,watchPlaying:watch.playing};
     }
