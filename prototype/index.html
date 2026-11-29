@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.64</title>
+  <title>Liquid Snake — Prototype 0.0.65</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -2221,7 +2221,7 @@
     const VIDEO_PICKUP_MS = 140;
     const VIDEO_TOTAL_OPEN_MS = VIDEO_PICKUP_MS + VIDEO_OPEN_MS;
     const VIDEO_MAX_PICKUP_MS = 210;
-    const VIDEO_LOWER_PICKUP_MS = 165;
+    const VIDEO_LOWER_PICKUP_MS = 245;
     const VIDEO_PIP_MS = 280;
     let videoProgress = 0;
     let videoFrame = 0;
@@ -2358,7 +2358,7 @@
     // Sixth-degree Bezier position curve with matched boundary velocities
     // and zero boundary acceleration. The early velocity peak leaves a longer
     // braking tail; existing pickup momentum is carried into the next segment.
-    function videoMotionCurve(a, b, startTangent, endTangent, t) {
+    function videoMotionCurve(a, b, startTangent, endTangent, t, bias = .56) {
       const u = Math.max(0, Math.min(1, t));
       if (u === 0) return a;
       if (u === 1) return b;
@@ -2369,7 +2369,7 @@
       const p2 = m0 / 3;
       const p4 = 1 - m1 / 3;
       // A monotone control polygon avoids bouncing beyond the screen edges.
-      const p3 = p2 + (p4 - p2) * .56;
+      const p3 = p2 + (p4 - p2) * bias;
       const v = 1 - u;
       const q = 6 * v**5 * u * (m0 / 6) +
         15 * v**4 * u**2 * p2 +
@@ -2388,14 +2388,16 @@
     function lowerVideoPickup(g, elapsed, pre, post) {
       const ease = videoInertialEase;
       const clamp = value => Math.max(0, Math.min(1, value));
-      const midpoint = (g.sourceBottom + g.targetBottom) / 2;
+      // Contact occurs after about 85% of the player's upward travel.
       const room = Math.max(0, g.liftedBottom - g.targetBottom);
-      const contact = Math.min(midpoint, g.liftedBottom - room * .2);
+      const contact = g.targetBottom + Math.min((g.sourceBottom - g.targetBottom) * .15, room * .15);
       const hopDistance = Math.max(0, g.sourceBottom - contact);
       const remaining = Math.max(0, contact - g.targetBottom);
-      const contactSpeed = Math.min(.35 * hopDistance / pre, .45 * remaining / post);
+      const contactSpeed = Math.min(.35 * hopDistance / pre, .75 * remaining / post);
+      // The same Bezier family, with a higher middle control point, gives the
+      // player a quicker initial rise while the sheet retains its softer curve.
       const playerAt = time => videoMotionCurve(g.sourceBottom, contact, 0,
-        -contactSpeed * pre, time / pre);
+        -contactSpeed * pre, time / pre, .90);
       // Find the exact clearance crossing on the same Bezier trajectory.
       // liftedBottom includes the measured bar boundary and its 4px clearance.
       let lo = 0, hi = pre;
