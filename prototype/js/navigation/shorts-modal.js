@@ -147,7 +147,7 @@ function closeShortsModal(afterClose=null){
   // Если крайние капсулы недоступны для измерения, используем снимок бара.
   if(!reduceMotion.matches&&!source.edges&&!source.expandedBar)source.expandedBar=captureShortsReturnVisual(tabBar);
   const duration=CONTROL_MOTION.merge;
-  shortsModal.inert=true;screen.classList.add('is-shorts-card-closing');
+  shortsModal.inert=true;screen.classList.add('is-shorts-card-closing','is-shorts-return-covered');
   unmountSharedShorts(run);
   tabButtons.forEach(tab=>tab.removeAttribute('aria-current'));run.selection?.setAttribute('aria-current','page');
   navigation.setModalPhase('closing');
@@ -156,6 +156,9 @@ function closeShortsModal(afterClose=null){
   run.rect=shortsCardRect(run.preview);
   const finish=()=>{
     if(shortsModalRun!==run)return;
+    // Сначала открываем готовый настоящий бар, пока анимационная копия ещё существует.
+    // CSS-переходы размеров и индикатора всё ещё отключены.
+    screen.classList.remove('is-shorts-return-covered');syncTabIndicator();
     clearShortsReturnControls(run);stopShortsCardFlight(run);
     shortsModal.hidden=true;shortsModal.setAttribute('aria-hidden','true');shortsModalControls.inert=false;
     navigation.dismissModal();screen.classList.remove('is-shorts-card-closing');

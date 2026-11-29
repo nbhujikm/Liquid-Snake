@@ -30,6 +30,6 @@ function setSearching(active) {
   }
   syncPages();
   animateSearchTransition(before,active);
-  if(active){searchResults.scrollTop=searchBrowseScroll;searchTab.focus({preventScroll:true});}
+  if(active){searchResults.scrollTop=searchBrowseScroll;rebaseSearchNavigation();searchTab.focus({preventScroll:true});}
   else tabBar.querySelector('[aria-current="page"]')?.focus({preventScroll:true});
 }

@@ -167,6 +167,7 @@ function abortCategoryPointer(event) {
 }
 
 // ===== АДАПТИВНЫЙ НИЖНИЙ БАР ГЛАВНОЙ ЛЕНТЫ =====
+// Общая физика адаптивного бара для главной ленты и поисковой выдачи.
 // Положительное изменение scrollTop означает движение контента вверх.
 // Небольшой накопительный порог не даёт бару дрожать от микропрокрутки.
 
@@ -195,7 +196,7 @@ function updateFeedNavigation() {
   }, y, enabled);
   feedNavLastY = next.lastY;
   feedNavTravel = next.travel;
-  if (enabled) setLayoutState({feedCompact:next.compact});
+  if (enabled&&layoutState.feedCompact!==next.compact) setLayoutState({feedCompact:next.compact});
 }
 
 

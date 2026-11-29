@@ -1279,15 +1279,20 @@ body {
 
 /* Полный бар поиска, без изменения сохранённого состояния Shorts.
    До измерения поискового морфинга фиксируем фактическую геометрию. */
-.screen.is-shorts.is-searching .control-layer > .bottom-navigation,
-.screen.is-shorts.is-searching .control-layer > .bottom-navigation > .tab-bar,
-.screen.is-shorts.is-searching .control-layer > .bottom-navigation .tab-selection { transition: none; }
-.screen.is-shorts.is-searching .control-layer > .bottom-navigation { width: var(--shorts-span); height: var(--nav-height); }
+.screen.is-shorts.is-searching:not(.has-search-results) .control-layer > .bottom-navigation,
+.screen.is-shorts.is-searching:not(.has-search-results) .control-layer > .bottom-navigation > .tab-bar,
+.screen.is-shorts.is-searching:not(.has-search-results) .control-layer > .bottom-navigation .tab-selection { transition: none; }
+.screen.is-shorts.is-searching:not(.has-search-results) .control-layer > .bottom-navigation { width: var(--shorts-span); height: var(--nav-height); }
 
-/* Поиск использует обычную полную ширину навигации, в том числе из
-   уменьшенного бара главной. Пять подписей остаются в одной строке. */
+/* Поиск использует общий бар. В выдаче действует то же уменьшение,
+   что и в главной ленте; редактирование запроса всегда использует полный бар. */
 .screen.is-searching { --nav-scale: 1; }
 .screen.is-searching .control-layer > .bottom-navigation { left: var(--shorts-side); width: var(--shorts-span); }
+.screen.is-searching.has-search-results.is-search-nav-compact {--nav-scale:var(--nav-compact-scale);}
+.screen.is-searching.has-search-results.is-search-nav-compact .control-layer > .bottom-navigation {
+  width:calc(var(--shorts-span) * var(--nav-compact-scale));
+  left:calc(var(--shorts-side) + var(--shorts-span) * (1 - var(--nav-compact-scale)) / 2);
+}
 .bottom-navigation .tab-button span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .screen.is-searching .control-layer > .bottom-navigation .tab-selection { transition: none; }
 
@@ -1424,7 +1429,9 @@ body {
 .screen.is-shorts-card-closing > .control-layer > .bottom-navigation,
 .screen.is-shorts-card-closing > .control-layer > .bottom-navigation > .tab-bar,
 .screen.is-shorts-card-closing > .control-layer > .bottom-navigation .tab-selection {transition:none!important;}
-.screen.is-shorts-card-closing > .control-layer > .bottom-navigation {opacity:0!important;}
+/* Скрываем реальный бар без изменения opacity: при handoff нечему затухать. */
+.screen.is-shorts-return-covered > .control-layer > .bottom-navigation {visibility:hidden!important;}
+.screen.is-shorts-card-closing > .control-layer > .bottom-navigation {opacity:1!important;}
 .screen.is-shorts-card-closing > .shorts-player,
 .screen.is-shorts-card-closing > .control-layer > :is(.shorts-controls,.shorts-context,.shorts-search) {visibility:hidden!important;opacity:0!important;transition:none!important;}
 .shorts-modal .shorts-return-visual {z-index:var(--control-bar-z);pointer-events:none!important;}

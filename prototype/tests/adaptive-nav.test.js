@@ -1,0 +1,5 @@
+// Run: node prototype/tests/adaptive-nav.test.js
+const fs=require('node:fs'),path=require('node:path');
+const src=fs.readFileSync(path.join(__dirname,'..','js','content','feed.js'),'utf8');
+const model=src.slice(src.indexOf('function nextFeedNavState('),src.indexOf('function updateFeedNavigation('));
+console.log(new Function(model+'\n'+"\nconst FEED_NAV_THRESHOLD=12;\nconst assert=(v,s)=>{if(!v)throw Error(s)};\nfor(const surface of ['feed','search']){\n let s={compact:false,lastY:0,travel:0};\n s=nextFeedNavState(s,7,true);assert(!s.compact,surface+' threshold');\n s=nextFeedNavState(s,14,true);assert(s.compact,surface+' down');\n s=nextFeedNavState(s,9,true);assert(s.compact,surface+' short reverse');\n s=nextFeedNavState(s,2,true);assert(!s.compact,surface+' up');\n s=nextFeedNavState(s,30,true);s=nextFeedNavState(s,0,false);assert(s.compact,surface+' inactive retains');\n s=nextFeedNavState(s,0,true);assert(!s.compact,surface+' top');\n}\nreturn 'identical feed and search scroll physics passed';")());

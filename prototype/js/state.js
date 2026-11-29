@@ -112,6 +112,7 @@ let suppressCategoryClick = false;
 
 const FEED_NAV_THRESHOLD = 12;
 let feedNavLastY = 0, feedNavTravel = 0;
+let searchNavLastY=0,searchNavTravel=0;
 
 // ===== SHORTS: КОНТЕКСТ РОЛИКА И ОБЩИЙ КОНТРОЛЛЕР НАВИГАЦИИ =====
 const shortsPlayer = screen.querySelector('.shorts-player');

@@ -62,6 +62,7 @@ function submitSearch(value) {
   syncSortButton();
   searchResults.scrollTop = 0;
   searchBrowseScroll = 0;
+  resetSearchNavigation();
 }
 
 // Отмена редактирования возвращает прежнюю выдачу без повторного
@@ -83,6 +84,7 @@ function cancelSearchEditing() {
   syncSortButton();
   searchResults.scrollTop = origin.scrollTop;
   searchBrowseScroll = origin.scrollTop;
+  rebaseSearchNavigation();
   if (before) animateCapsule(searchPanel, before, TOOLBAR_MS, false);
   notificationButton.focus({preventScroll:true});
 }
@@ -191,7 +193,7 @@ function selectSearchFilter(filter){
     searchDurationFilter=filter;
     searchFilterMenu.querySelectorAll('[data-search-filter]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.searchFilter===filter)));
     renderSearchVideos(submittedSearchQuery);
-    searchResults.scrollTop=0;searchBrowseScroll=0;
+    searchResults.scrollTop=0;searchBrowseScroll=0;resetSearchNavigation();
   }
   setSearchFiltersOpen(false);
   notificationButton.focus({preventScroll:true});
@@ -201,7 +203,23 @@ function selectSearchFilter(filter){
 // Добавляет следующую порцию роликов выбранной категории.
 
 // Подключается из app.js в исходном порядке инициализации.
+// Тот же порог, коэффициент и направление, что у главной ленты.
+function rebaseSearchNavigation(){
+  searchNavLastY=Math.max(0,searchResults.scrollTop);searchNavTravel=0;
+}
+function resetSearchNavigation(){
+  rebaseSearchNavigation();setLayoutState({searchCompact:false});
+}
+function updateSearchNavigation(){
+  const enabled=navigation.searching&&navigation.resultsShown&&!navigation.snapshot().modal&&
+    !navigation.notificationsOpen&&!closingNotifications&&!tabGesture&&!layoutState.searchFiltersOpen;
+  const next=nextFeedNavState({compact:layoutState.searchCompact,lastY:searchNavLastY,travel:searchNavTravel},
+    Math.max(0,searchResults.scrollTop),enabled);
+  searchNavLastY=next.lastY;searchNavTravel=next.travel;
+  if(enabled&&layoutState.searchCompact!==next.compact)setLayoutState({searchCompact:next.compact});
+}
 function initSearchInput() {
+  searchResults.addEventListener('scroll',updateSearchNavigation,{passive:true});
   searchFilterMenu.addEventListener('click',event=>{const filter=event.target.closest('[data-search-filter]')?.dataset.searchFilter;if(filter)selectSearchFilter(filter);});
   screen.addEventListener('pointerdown',event=>{
     if(layoutState.searchFiltersOpen&&!searchFilterMenu.contains(event.target)&&!notificationButton.contains(event.target))setSearchFiltersOpen(false);
