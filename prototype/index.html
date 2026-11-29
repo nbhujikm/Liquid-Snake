@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.53</title>
+  <title>Liquid Snake — Prototype 0.0.54</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -1034,7 +1034,7 @@
     .screen.is-video-open .system-home-indicator,
     .screen.is-video-closing .system-home-indicator { z-index: 13; }
 
-    /* A single expanding card covers the stationary navigation and feed. */
+    /* The watch sheet rises below the source preview and carries it upward. */
     .screen.is-video-motion .video-modal { transition: none; }
     .screen.is-video-closing.is-video-motion .video-modal {
       visibility: visible;
@@ -1109,10 +1109,22 @@
       font: 500 clamp(7px, 1.9cqw, 9px)/1 Arial, sans-serif;
     }
     .video-modal-content { position: relative; background: #ffffff; }
-    .screen.is-video-opening .video-modal-content { overflow: hidden; }
-    .video-modal-content > :not(.video-caption-echo) {
-      opacity: var(--video-detail-opacity, 1);
+    .screen.is-video-opening .video-modal { background: transparent; }
+    .screen.is-video-prelift .video-modal { visibility: hidden; pointer-events: none; }
+    .screen.is-video-opening .video-player {
+      position: absolute;
+      left: 0;
+      width: 100%;
+      z-index: 2;
     }
+    .screen.is-video-opening .video-modal-content {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      overflow: hidden;
+    }
+    .video-modal-content > * { opacity: var(--video-detail-opacity, 1); }
     .video-player-preview > .video-source-echo {
       position: absolute;
       inset: 0;
@@ -1120,12 +1132,6 @@
       height: 100%;
       z-index: 1;
       pointer-events: none;
-    }
-    .video-modal-content > .video-caption-echo {
-      position: absolute;
-      inset: 0 0 auto;
-      pointer-events: none;
-      color: #1c1c1e;
     }
     .video-player-preview > svg,
     .video-player-preview > .video-player-duration {
@@ -2208,6 +2214,7 @@
 
     const videoDetails = videoModal.querySelector('.video-modal-content');
     const VIDEO_OPEN_MS = 160;
+    const VIDEO_PRELIFT_MS = 120;
     const VIDEO_PIP_MS = 240;
     let videoProgress = 0;
     let videoFrame = 0;
@@ -2217,8 +2224,9 @@
     let videoCloseRequested = false;
     let videoOpeningGeometry = null;
     let videoSourceEcho = null;
-    let videoCaptionEcho = null;
+    let videoOpeningSource = null;
     let videoOriginVisibility = '';
+    let videoPrelift = null;
     const videoPip = document.querySelector('.video-pip');
     const videoPipExpand = videoPip.querySelector('.video-pip-expand');
     let videoPipMotion = false;
@@ -2295,60 +2303,96 @@
 
     function measureVideoOpening() {
       const rect = screen.getBoundingClientRect();
-      const card = videoOrigin.getBoundingClientRect();
-      const thumbnail = videoOrigin.querySelector('.home-thumbnail').getBoundingClientRect();
+      const thumbnail = videoOpeningSource.getBoundingClientRect();
+      const w = screen.clientWidth;
+      const h = screen.clientHeight;
+      const safeHeight = w * 59 / 420;
+      const sourceTop = thumbnail.top - rect.top;
+      const sourceBottom = sourceTop + thumbnail.height;
+      const targetBottom = safeHeight + w * 9 / 16;
+      // The contact point is the actual lower edge of the thumbnail, not its caption.
+      const contact = Math.max(0, Math.min(h, sourceBottom));
+      const approachDistance = Math.max(0, h - contact);
+      const liftDistance = Math.max(1, Math.abs(contact - targetBottom));
       videoOpeningGeometry = {
-        x: card.left - rect.left,
-        y: card.top - rect.top,
-        width: card.width,
-        height: card.height,
-        previewHeight: thumbnail.height,
-        screenWidth: screen.clientWidth,
-        screenHeight: screen.clientHeight,
-        safeHeight: screen.clientWidth * 59 / 420
+        sourceTop, sourceBottom, sourceHeight: thumbnail.height,
+        screenWidth: w, screenHeight: h, safeHeight, targetBottom, contact,
+        contactTime: Math.max(.12, Math.min(.58, approachDistance / (approachDistance + liftDistance) * .7))
       };
+    }
+
+    function measureVideoPrelift() {
+      // The navigation capsule must remain stationary while the feed scrolls.
+      if (searching || bottomNavigation.hidden || feed.hidden || !feed.contains(videoOpeningSource)) return null;
+      const bar = bottomNavigation.querySelector('.tab-bar').getBoundingClientRect();
+      const preview = videoOpeningSource.getBoundingClientRect();
+      if (!bar.width || !bar.height || preview.bottom <= bar.top) return null;
+      const scrollStart = feed.scrollTop;
+      const max = Math.max(0, feed.scrollHeight - feed.clientHeight);
+      const scrollEnd = Math.min(max, scrollStart + preview.bottom - bar.top + 4);
+      return scrollEnd - scrollStart > .5 ? { start: scrollStart, end: scrollEnd } : null;
     }
 
     function paintVideoOpening(progress) {
       videoOpeningProgress = Math.max(0, Math.min(1, progress));
-      const p = videoOpeningProgress;
+      const t = videoOpeningProgress;
       const g = videoOpeningGeometry;
-      const lerp = (a, b) => a + (b - a) * p;
       const clamp = value => Math.max(0, Math.min(1, value));
-      // All four edges of the same card expand together. The internal boundary
-      // between thumbnail and caption moves with it, not with a separate bar.
-      Object.assign(videoModal.style, {
-        left: lerp(g.x, 0) + 'px',
-        top: lerp(g.y, 0) + 'px',
-        right: 'auto',
-        bottom: 'auto',
-        width: lerp(g.width, g.screenWidth) + 'px',
-        height: lerp(g.height, g.screenHeight) + 'px',
-        transform: 'none'
-      });
-      videoPlayer.style.paddingTop = lerp(0, g.safeHeight) + 'px';
-      videoPreview.style.height = lerp(g.previewHeight, g.screenWidth * 9 / 16) + 'px';
-      const replace = clamp((p - .12) / .66);
+      const lerp = (a, b, p) => a + (b - a) * p;
+      const ease = p => p * p * (3 - 2 * p);
+      const approach = ease(clamp(t / g.contactTime));
+      const lift = ease(clamp((t - g.contactTime) / (1 - g.contactTime)));
+      const captured = t >= g.contactTime;
+      // The sheet is initially independent of the stationary preview. After
+      // touching its lower edge, sheet and player share a single boundary.
+      const sheetTop = captured ? lerp(g.contact, g.targetBottom, lift)
+        : lerp(g.screenHeight, g.contact, approach);
+      const previewHeight = lerp(g.sourceHeight, g.screenWidth * 9 / 16, lift);
+      const previewBottom = captured ? lerp(g.sourceBottom, g.targetBottom, lift) : g.sourceBottom;
+      const safe = g.safeHeight * lift;
+      const playerTop = previewBottom - previewHeight - safe;
+      videoModal.style.transform = 'none';
+      videoPlayer.style.top = playerTop + 'px';
+      videoPlayer.style.paddingTop = safe + 'px';
+      videoPreview.style.height = previewHeight + 'px';
+      videoDetails.style.top = sheetTop + 'px';
+      const replace = clamp((lift - .05) / .75);
       videoPreview.style.setProperty('--video-player-opacity', String(replace));
-      videoDetails.style.setProperty('--video-detail-opacity', String(replace));
+      videoDetails.style.setProperty('--video-detail-opacity', String(clamp((lift - .15) / .65)));
       videoSourceEcho.style.opacity = String(1 - replace);
-      videoCaptionEcho.style.opacity = String(1 - replace);
+    }
+
+    function beginVideoPickup() {
+      videoPrelift = null;
+      screen.classList.remove('is-video-prelift');
+      measureVideoOpening();
+      videoSourceEcho = videoOpeningSource.cloneNode(true);
+      videoSourceEcho.classList.add('video-source-echo');
+      videoSourceEcho.setAttribute('aria-hidden', 'true');
+      ['--preview-bg', '--preview-end', '--preview-ink'].forEach(property => {
+        videoSourceEcho.style.setProperty(property, getComputedStyle(videoOrigin).getPropertyValue(property));
+      });
+      videoPreview.appendChild(videoSourceEcho);
+      videoOriginVisibility = videoOpeningSource.style.visibility;
+      videoOpeningSource.style.visibility = 'hidden';
+      paintVideoOpening(0);
     }
 
     function finishVideoOpening() {
       videoOpening = false;
       videoMotionRunning = false;
-      screen.classList.remove('is-video-opening');
-      ['left', 'top', 'right', 'bottom', 'width', 'height'].forEach(property => videoModal.style.removeProperty(property));
+      screen.classList.remove('is-video-opening', 'is-video-prelift');
+      videoPlayer.style.top = '';
       videoPlayer.style.paddingTop = '';
+      videoDetails.style.top = '';
       videoPreview.style.height = '';
       videoPreview.style.removeProperty('--video-player-opacity');
       videoDetails.style.removeProperty('--video-detail-opacity');
       videoSourceEcho?.remove();
-      videoCaptionEcho?.remove();
       videoSourceEcho = null;
-      videoCaptionEcho = null;
-      if (videoOrigin) videoOrigin.style.visibility = videoOriginVisibility;
+      if (videoOpeningSource) videoOpeningSource.style.visibility = videoOriginVisibility;
+      videoOpeningSource = null;
+      videoPrelift = null;
       setVideoPipMotion(true);
       paintVideoProgress(1);
       videoPlayer.focus({ preventScroll: true });
@@ -2362,19 +2406,42 @@
       cancelAnimationFrame(videoFrame);
       videoMotionRunning = true;
       if (reduceMotion.matches) {
+        if (videoPrelift) feed.scrollTop = videoPrelift.end;
+        beginVideoPickup();
         paintVideoOpening(1);
         finishVideoOpening();
         return;
       }
-      let start = null;
-      function step(now) {
-        if (start === null) start = now;
-        const t = Math.min(1, (now - start) / VIDEO_OPEN_MS);
-        paintVideoOpening(t * t * (3 - 2 * t));
-        if (t < 1) videoFrame = requestAnimationFrame(step);
-        else { videoFrame = 0; finishVideoOpening(); }
+      function runPickup() {
+        beginVideoPickup();
+        let start = null;
+        function step(now) {
+          if (start === null) start = now;
+          const t = Math.min(1, (now - start) / VIDEO_OPEN_MS);
+          paintVideoOpening(t);
+          if (t < 1) videoFrame = requestAnimationFrame(step);
+          else { videoFrame = 0; finishVideoOpening(); }
+        }
+        videoFrame = requestAnimationFrame(step);
       }
-      videoFrame = requestAnimationFrame(step);
+      if (!videoPrelift) {
+        runPickup();
+        return;
+      }
+      let start = null;
+      const lift = videoPrelift;
+      function preliftStep(now) {
+        if (start === null) start = now;
+        const t = Math.min(1, (now - start) / VIDEO_PRELIFT_MS);
+        const eased = 1 - Math.pow(1 - t, 3);
+        feed.scrollTop = lift.start + (lift.end - lift.start) * eased;
+        if (t < 1) videoFrame = requestAnimationFrame(preliftStep);
+        else {
+          feed.scrollTop = lift.end;
+          runPickup();
+        }
+      }
+      videoFrame = requestAnimationFrame(preliftStep);
     }
 
     function paintVideoProgress(progress, dragPoint = null) {
@@ -2457,32 +2524,16 @@
     }
 
     function prepareVideoMotion() {
-      const thumbnail = videoOrigin?.querySelector('.home-thumbnail');
-      const caption = videoOrigin?.querySelector('.home-video-info');
-      videoOpening = !!(thumbnail && caption && !notificationsOpen);
+      videoOpeningSource = videoOrigin?.querySelector('.home-thumbnail') || null;
+      videoOpening = !!(videoOpeningSource && !notificationsOpen);
       screen.classList.add('is-video-motion');
       screen.classList.toggle('is-video-opening', videoOpening);
       if (!videoOpening) {
         paintVideoProgress(0);
         return;
       }
-      measureVideoOpening();
-      videoSourceEcho = thumbnail.cloneNode(true);
-      videoSourceEcho.classList.add('video-source-echo');
-      videoSourceEcho.setAttribute('aria-hidden', 'true');
-      videoCaptionEcho = caption.cloneNode(true);
-      videoCaptionEcho.classList.add('video-caption-echo');
-      videoCaptionEcho.setAttribute('aria-hidden', 'true');
-      ['--preview-bg', '--preview-end', '--preview-ink'].forEach(property => {
-        const value = getComputedStyle(videoOrigin).getPropertyValue(property);
-        videoSourceEcho.style.setProperty(property, value);
-        videoCaptionEcho.style.setProperty(property, value);
-      });
-      videoPreview.appendChild(videoSourceEcho);
-      videoDetails.appendChild(videoCaptionEcho);
-      videoOriginVisibility = videoOrigin.style.visibility;
-      videoOrigin.style.visibility = 'hidden';
-      paintVideoOpening(0);
+      videoPrelift = measureVideoPrelift();
+      screen.classList.toggle('is-video-prelift', !!videoPrelift);
     }
 
     function openVideo(video, origin) {
@@ -2633,8 +2684,10 @@
       layoutVideoPip();
       if (!videoOpen && !videoClosing) return;
       if (videoOpening) {
-        measureVideoOpening();
-        paintVideoOpening(videoOpeningProgress);
+        if (!videoPrelift && videoSourceEcho) {
+          measureVideoOpening();
+          paintVideoOpening(videoOpeningProgress);
+        }
       } else paintVideoProgress(videoProgress);
     });
     videoPlayer.addEventListener('keydown', event => {
