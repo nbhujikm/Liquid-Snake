@@ -2476,7 +2476,67 @@ const shortsFill = shortsContext.querySelector('.shorts-progress-fill');
 const shortsTab = Array.from(tabButtons).find(tab => tab.dataset.tab === 'shorts');
 const shortsHomeTab = Array.from(tabButtons).find(tab => tab.dataset.tab === 'home');
 const shortsFeedback = shortsPlayer.querySelector('.shorts-feedback');
+const shortsDescription = shortsContext.querySelector('.shorts-description');
+const shortsIdentity = shortsContext.querySelector('.shorts-channel-identity');
+const shortsDescriptionClose = shortsContext.querySelector('.shorts-description-close');
+const SHORTS_DESCRIPTION_HOLD_MS = 350;
+let shortsDescriptionGesture = null;
 let shortsElapsed = 0, shortsFrame = 0, shortsPreviousTime = 0, shortsSeekPointer = null, shortsFeedbackTimer = null;
+
+// Долгое касание контекстной панели переключает описание. Нажатия на
+// подписку, перемотка и прокрутка текста обрабатываются независимо.
+function setShortsDescription(open) {
+  const expanded = Boolean(open && screen.classList.contains('is-shorts'));
+  if (!expanded && shortsDescription.contains(document.activeElement))
+    shortsIdentity.focus({preventScroll:true});
+  screen.classList.toggle('is-shorts-description-open', expanded);
+  shortsDescription.inert = !expanded;
+  shortsDescription.setAttribute('aria-hidden', String(!expanded));
+  shortsIdentity.setAttribute('aria-expanded', String(expanded));
+  if (expanded) shortsDescription.scrollTop = 0;
+}
+function toggleShortsDescription() {
+  setShortsDescription(!screen.classList.contains('is-shorts-description-open'));
+}
+function clearShortsDescriptionGesture() {
+  const state = shortsDescriptionGesture;
+  if (!state) return;
+  shortsDescriptionGesture = null;
+  clearTimeout(state.timer);
+  if (shortsContext.hasPointerCapture(state.id)) shortsContext.releasePointerCapture(state.id);
+}
+shortsContext.addEventListener('pointerdown', event => {
+  if (!event.isPrimary || event.button !== 0 || shortsDescriptionGesture ||
+      !screen.classList.contains('is-shorts') || shortsSeekPointer !== null ||
+      event.target.closest('.shorts-subscribe,.shorts-progress,.shorts-description')) return;
+  const state = {id:event.pointerId, x:event.clientX, y:event.clientY, timer:null};
+  shortsDescriptionGesture = state;
+  shortsContext.setPointerCapture(state.id);
+  state.timer = setTimeout(() => {
+    if (shortsDescriptionGesture !== state) return;
+    toggleShortsDescription();
+  }, SHORTS_DESCRIPTION_HOLD_MS);
+});
+shortsContext.addEventListener('pointermove', event => {
+  const state = shortsDescriptionGesture;
+  if (state && state.id === event.pointerId &&
+      Math.hypot(event.clientX-state.x,event.clientY-state.y) > HOLD_TOLERANCE)
+    clearShortsDescriptionGesture();
+});
+for (const name of ['pointerup','pointercancel','lostpointercapture']) {
+  shortsContext.addEventListener(name, event => {
+    if (shortsDescriptionGesture?.id === event.pointerId) clearShortsDescriptionGesture();
+  });
+}
+shortsContext.addEventListener('contextmenu', event => {
+  if (!event.target.closest('.shorts-description')) event.preventDefault();
+});
+window.addEventListener('blur', clearShortsDescriptionGesture);
+// Клавиатурная активация доступна без удержания указателя.
+shortsIdentity.addEventListener('click', event => {
+  if (event.detail === 0 && !event.pointerType) toggleShortsDescription();
+});
+shortsDescriptionClose.addEventListener('click', () => setShortsDescription(false));
 
 // Один и тот же бар используется в свёрнутом и раскрытом положении.
 function setShortsNavigation(open) {
@@ -2524,7 +2584,9 @@ function setShortsMode(active) {
   const previous = screen.classList.contains('is-shorts');
   if (previous === active) return;
   // Смена класса возвращает контекст под навигацию; visibility скрывается только по окончании.
+  clearShortsDescriptionGesture();
   screen.classList.toggle('is-shorts', active);
+  setShortsDescription(false);
   setShortsNavigation(false);
   for (const element of [shortsPlayer, shortsContext]) {
     element.inert = !active;
@@ -2601,7 +2663,8 @@ shortsPlayer.querySelectorAll('[data-shorts-action]').forEach(button => button.a
 }));
 document.addEventListener('keydown', event => {
   if (event.key !== 'Escape' || event.defaultPrevented || !screen.classList.contains('is-shorts')) return;
-  if (screen.classList.contains('is-shorts-nav-open')) setShortsNavigation(false);
+  if (screen.classList.contains('is-shorts-description-open')) setShortsDescription(false);
+  else if (screen.classList.contains('is-shorts-nav-open')) setShortsNavigation(false);
   else activateTab(shortsHomeTab);
 });
 
@@ -2639,7 +2702,7 @@ function selectShortsFormat(format, open = true) {
   const [w,h] = shortsFormats[format];
   shortsFormatStatus.textContent = format+' · '+w+' × '+h+' px · без обрезки';
   if (open && !screen.classList.contains('is-shorts')) activateTab(shortsTab);
-  if (open) { shortsElapsed = 0; shortsPreviousTime = 0; paintShortsProgress(); }
+  if (open) { clearShortsDescriptionGesture(); setShortsDescription(false); shortsElapsed = 0; shortsPreviousTime = 0; paintShortsProgress(); }
 }
 shortsFormatButtons.forEach(button => button.addEventListener('click', () => selectShortsFormat(button.dataset.shortsFormat)));
 selectShortsFormat('9:16', false);

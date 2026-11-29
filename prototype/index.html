@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.91</title>
+  <title>Liquid Snake — Prototype 0.0.92</title>
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
@@ -173,8 +173,24 @@
     </div>
     <!-- Контекстная капсула Shorts. При выходе уходит под общую навигацию. -->
     <section class="shorts-context" aria-label="Управление воспроизведением Shorts" aria-hidden="true" inert>
-      <div class="shorts-channel"><strong class="shorts-channel-name">Liquid Snake Studio</strong><button class="shorts-subscribe" type="button" aria-pressed="false">Подписаться</button></div>
+      <!-- Аватар и название канала: область удержания для раскрытия описания. -->
+      <div class="shorts-channel">
+        <button class="shorts-channel-identity" type="button" aria-label="Описание ролика канала Liquid Snake Studio" aria-expanded="false" aria-controls="shorts-description">
+          <span class="shorts-channel-avatar" aria-hidden="true">
+            <svg viewBox="0 0 40 40" aria-hidden="true"><defs><linearGradient id="shorts-avatar-gradient" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#456b8e"/><stop offset="1" stop-color="#233b4c"/></linearGradient></defs><rect width="40" height="40" fill="url(#shorts-avatar-gradient)"/><path d="M9 14Q15 6 23 12T30 22Q25 28 17 23T10 30" fill="none" stroke="#e5f3f6" stroke-width="3.5" stroke-linecap="round"/><circle cx="24.5" cy="13.5" r="1.2" fill="#fff"/></svg>
+          </span>
+          <strong class="shorts-channel-name">Liquid Snake Studio</strong>
+        </button>
+        <button class="shorts-subscribe" type="button" aria-pressed="false">Подписаться</button>
+      </div>
       <div class="shorts-progress"><div class="shorts-progress-track" aria-hidden="true"><div class="shorts-progress-fill"></div></div><input class="shorts-progress-hit" type="range" min="0" max="30" step="0.1" value="0" aria-label="Прогресс демонстрационного ролика" disabled></div>
+      <!-- Описание располагается под шкалой, а не поверх видеокадра отдельным окном. -->
+      <section class="shorts-description" id="shorts-description" aria-label="Описание ролика" aria-hidden="true" inert>
+        <div class="shorts-description-header"><h2>Концепт интерфейса Shorts</h2><button class="shorts-description-close" type="button" aria-label="Свернуть описание"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></button></div>
+        <p>Как будет выглядеть Liquid Snake на iPhone? Плавающая панель объединяет управление воспроизведением и навигацию.</p>
+        <p class="shorts-description-tags">#LiquidSnake #iOS #Shorts</p>
+        <p class="shorts-description-sound">♫ Оригинальный звук · Liquid Snake Studio</p>
+      </section>
     </section>
     <!-- Общий плавающий бар: четыре вкладки и движущийся индикатор. -->
     <div class="bottom-navigation">

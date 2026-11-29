@@ -1304,6 +1304,8 @@ body {
   --shorts-span: calc(100% - 2 * var(--shorts-side));
   --shorts-gap: 2cqw;
   --shorts-context-height: calc(var(--nav-live-height) * .95); /* 95% фактической высоты навигации. */
+  --shorts-expanded-height: 48cqw;
+  --shorts-control-top: calc((var(--shorts-context-height) - 10.25cqw) / 2);
   --shorts-bottom: calc(var(--safe-bottom) + var(--tab-bar-gap));
   --shorts-motion: 360ms;
   --shorts-ease: cubic-bezier(.4,0,.2,1);
@@ -1350,16 +1352,17 @@ body {
   height: var(--shorts-context-height); border-radius: 999px; overflow: hidden;
   background: rgba(255,255,255,.9); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
   box-shadow: 0 4px 16px #00000020;
-  display: flex; flex-direction: column; justify-content: center; gap: .35cqw;
-  padding: .55cqw 3cqw; color: #34343a;
+  display: flex; flex-direction: column; justify-content: flex-start; gap: .35cqw;
+  padding: var(--shorts-control-top) 3cqw .55cqw; color: #34343a;
   opacity: 0; visibility: hidden; pointer-events: none;
   transition: left var(--shorts-motion) var(--shorts-ease), width var(--shorts-motion) var(--shorts-ease),
     bottom var(--shorts-motion) var(--shorts-ease), height var(--shorts-motion) var(--shorts-ease),
-    opacity 100ms ease 260ms, visibility 0s linear var(--shorts-motion);
+    opacity 100ms ease 260ms, visibility 0s linear var(--shorts-motion),
+    border-radius var(--shorts-motion) var(--shorts-ease), padding-top var(--shorts-motion) var(--shorts-ease);
 }
 .screen.is-shorts .shorts-context {
   opacity: 1; visibility: visible; pointer-events: auto;
-  transition-delay: 0s,0s,0s,0s,60ms,0s;
+  transition-delay: 0s,0s,0s,0s,60ms,0s,0s,0s;
 }
 .screen.is-shorts:not(.is-shorts-nav-open) .shorts-context {
   left: calc(var(--shorts-side) + var(--nav-live-height) + var(--shorts-gap));
@@ -1368,7 +1371,10 @@ body {
 .screen.is-shorts.is-shorts-nav-open .shorts-context {
   bottom: calc(var(--shorts-bottom) + var(--nav-live-height) + var(--shorts-gap));
 }
-.shorts-channel { display: flex; align-items: center; justify-content: space-between; min-width: 0; gap: 1.2cqw; }
+.shorts-channel { display: flex; flex: none; height: 6.7cqw; align-items: center; justify-content: space-between; min-width: 0; gap: 1.2cqw; }
+.shorts-channel-identity { flex: 1; min-width: 0; display: flex; align-items: center; gap: 1.5cqw; border: 0; background: none; color: inherit; padding: 0; text-align: left; cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.shorts-channel-avatar { flex: none; width: 6.7cqw; height: 6.7cqw; border-radius: 50%; overflow: hidden; display: block; }
+.shorts-channel-avatar svg { width: 100%; height: 100%; display: block; }
 .shorts-channel-name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 600 3.35cqw/1.2 Arial,sans-serif; }
 .shorts-subscribe { flex: none; border: 1px solid #34343a24; border-radius: 999px; background: white; color: #17191e; height: 6.7cqw; padding: 0 2.2cqw; font: 600 2.9cqw/1 Arial,sans-serif; white-space: nowrap; cursor: pointer; }
 .shorts-progress { position: relative; height: 3.2cqw; flex: none; display: flex; align-items: center; }
@@ -1377,6 +1383,41 @@ body {
 .shorts-progress-hit { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; touch-action: none; cursor: pointer; }
 .screen.is-shorts-scrubbing .shorts-progress-track { height: 6px; }
 .shorts-progress:has(.shorts-progress-hit:focus-visible) { outline: 2px solid #007aff; border-radius: 999px; }
+
+/* Удержание контекстной капсулы раскрывает описание под прогрессом.
+   В обоих состояниях навигации панель становится полноширинной и поднимается
+   над круглой кнопкой или общим баром. Сама навигация не меняет состояния. */
+.screen.is-shorts.is-shorts-description-open {
+  --shorts-control-top: 3cqw;
+  --shorts-rise: calc(var(--nav-live-height) + var(--shorts-gap) + var(--shorts-expanded-height));
+}
+.screen.is-shorts.is-shorts-description-open .shorts-context {
+  left: var(--shorts-side); width: var(--shorts-span);
+  bottom: calc(var(--shorts-bottom) + var(--nav-live-height) + var(--shorts-gap));
+  height: var(--shorts-expanded-height); border-radius: 7cqw;
+}
+.shorts-description {
+  position: absolute; left: 3cqw; right: 3cqw;
+  top: calc(var(--shorts-control-top) + 12.25cqw); bottom: 2.6cqw;
+  overflow: auto; overscroll-behavior: contain; touch-action: pan-y;
+  visibility: hidden; opacity: 0; pointer-events: none;
+  font: 400 3.35cqw/1.45 Arial,sans-serif; overflow-wrap: anywhere;
+  transition: top var(--shorts-motion) var(--shorts-ease), opacity 150ms ease,
+    visibility 0s linear 150ms;
+}
+.screen.is-shorts.is-shorts-description-open .shorts-description {
+  visibility: visible; opacity: 1; pointer-events: auto;
+  transition-delay: 0s,120ms,0s;
+}
+.shorts-description-header { display: flex; align-items: center; gap: 2cqw; justify-content: space-between; }
+.shorts-description h2 { margin: 0; font-size: 4.05cqw; line-height: 1.25; }
+.shorts-description-close { flex: none; width: 7cqw; height: 7cqw; border: 0; padding: 0; border-radius: 50%; display: grid; place-items: center; background: #34343a12; color: #34343a; cursor: pointer; }
+.shorts-description-close svg { width: 4.5cqw; height: 4.5cqw; }
+.shorts-description p { margin: 1.8cqw 0 0; }
+.shorts-description-tags { color: #426786; }
+.shorts-description-sound { color: #606068; font-size: 2.95cqw; }
+.shorts-context :is(.shorts-channel-identity,.shorts-subscribe,.shorts-description-close):focus-visible { outline: 2px solid #007aff; outline-offset: -2px; }
+@media (prefers-reduced-motion: reduce) { .shorts-description { transition: none; } }
 
 /* Полноэкранный плеер и элементы черновика №22. Изображение не растягивается. */
 .shorts-player { position: absolute; inset: 0; z-index: 0; background: #111317; color: #fff; overflow: hidden; visibility: hidden; opacity: 0; pointer-events: none; transition: opacity 200ms ease, visibility 0s linear 200ms; font-family: Arial,sans-serif; }
