@@ -3,7 +3,7 @@ const videoCardsFeature=LiquidSnakeCore.createVideoCardsFeature({document,homePa
 function bindVideoCard(...args){return videoCardsFeature.bindVideoCard(...args);}
 function createVideoCard(...args){return videoCardsFeature.createVideoCard(...args);}
 // Временный адаптер. Реализация: features/feed.mjs.
-const feedFeature=LiquidSnakeCore.createFeedFeature({document,window,performance,screen,feed,options,categoryButtons,homeVideoSamples,shortsFormatOrder,makeShortsTestFrame,createVideoCard:(...args)=>createVideoCard(...args),openShortsModal:(...args)=>openShortsModal(...args),navigation,reduceMotion,feedNavigation,getCategoryIndex:()=>categoryIndex,isClosingNotifications:()=>closingNotifications,isTabGestureActive:()=>!!tabGesture,selectCategory:(...args)=>selectCategory(...args),CATEGORY_PAGE_MS});
+const feedFeature=LiquidSnakeCore.createFeedFeature({document,window,performance,screen,feed,options,categoryButtons,homeVideoSamples,shortsFormatOrder,makeShortsTestFrame,createVideoCard:(...args)=>createVideoCard(...args),openShortsModal:(...args)=>openShortsModal(...args),navigation,reduceMotion,feedNavigation,getCategoryIndex:()=>categoryIndex,isClosingNotifications:()=>isClosingNotifications(),isTabGestureActive:()=>!!tabGesture,selectCategory:(...args)=>selectCategory(...args),CATEGORY_PAGE_MS});
 function createShortsShelf(...args){return feedFeature.createShortsShelf(...args);}
 function appendVideos(...args){return feedFeature.appendVideos(...args);}
 function categorySwipeAvailable(...args){return feedFeature.categorySwipeAvailable(...args);}

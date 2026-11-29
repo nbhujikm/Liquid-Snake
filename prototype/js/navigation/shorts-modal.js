@@ -42,7 +42,7 @@ function playShortsCardFlight(run,opening,finish,duration=CONTROL_MOTION.layout)
     onFrame:id=>run.frame=id,finish:()=>{stopShortsCardFlight(run);finish();}});
 }
 function openShortsModal(index,card){
-  if(shortsModalRun||navigation.snapshot().modal||navigation.searching||navigation.notificationsOpen||closingNotifications||navigation.root!=='home')return;
+  if(shortsModalRun||navigation.snapshot().modal||navigation.searching||navigation.notificationsOpen||isClosingNotifications()||navigation.root!=='home')return;
   if(!Number.isInteger(index)||index<0||index>=shortsFormatOrder.length)return;
   const preview=card.querySelector('.feed-shorts-preview');if(!preview)return;
   const rect=shortsCardRect(preview);if(!rect.width||!rect.height)return;

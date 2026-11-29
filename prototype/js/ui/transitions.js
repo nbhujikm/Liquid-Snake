@@ -43,7 +43,7 @@ function paintSearchMorph(progress, keyboardProgress = searchKeyboardProgress) {
 function finishSearchMorph(target, keyboardTarget = searchKeyboardTarget) {
   searchMorphFrame = 0;
   paintSearchMorph(target, keyboardTarget);
-  bottomNavigation.inert = navigation.notificationsOpen || closingNotifications ||
+  bottomNavigation.inert = navigation.notificationsOpen || isClosingNotifications() ||
     (navigation.searching && !navigation.resultsShown && searchKeyboardOpen);
 }
 
@@ -71,7 +71,7 @@ function animateSearchMorph(target, force = false) {
     finishSearchMorph(target, keyboardTarget);
     return;
   }
-  bottomNavigation.inert = navigation.notificationsOpen || closingNotifications || (navigation.searching && !navigation.resultsShown && searchKeyboardOpen);
+  bottomNavigation.inert = navigation.notificationsOpen || isClosingNotifications() || (navigation.searching && !navigation.resultsShown && searchKeyboardOpen);
   paintSearchMorph(from, keyboardFrom);
   runControlFrames({duration:Math.max(80,SEARCH_MORPH_MS*distance),paint:p=>paintSearchMorph(from+(target-from)*p,keyboardFrom+(keyboardTarget-keyboardFrom)*p),onFrame:id=>{searchMorphFrame=id;},finish:()=>finishSearchMorph(target,keyboardTarget)});
 }

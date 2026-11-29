@@ -18,7 +18,7 @@ const pipActivation=createPipActivationGate();
 function syncMediaPresentation(route=navigation.snapshot()){
   const next=playbackCoordinator.resolve(route,{
     keyboardVisible:searchKeyboardOpen||searchKeyboardProgress>0,
-    covered:navigation.notificationsOpen||closingNotifications
+    covered:navigation.notificationsOpen||isClosingNotifications()
   });
   screen.dataset.mediaOwner=next.owner;
   const focused=videoPip.contains(document.activeElement);

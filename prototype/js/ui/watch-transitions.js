@@ -2,7 +2,7 @@
 let watchZoom=null,watchReturnZoom=null,watchBarProfile=null;
 function measureVisibleWatchBar(){
   const style=getComputedStyle(bottomNavigation),barStyle=getComputedStyle(tabBar),r=controlRect(tabBar);
-  return (!navigation.searching||navigation.resultsShown)&&!navigation.notificationsOpen&&!closingNotifications&&
+  return (!navigation.searching||navigation.resultsShown)&&!navigation.notificationsOpen&&!isClosingNotifications()&&
     !bottomNavigation.hidden&&style.display!=='none'&&style.visibility!=='hidden'&&
     barStyle.visibility!=='hidden'&&r.width&&r.height?r:null;
 }
