@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.1.0-alpha.3.1</title>
+  <title>Liquid Snake — Prototype 0.1.0-alpha.3.2</title>
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./css/tokens.css">
   <link rel="stylesheet" href="./styles.css">
@@ -169,7 +169,7 @@
       </div>
       <div class="search-panel" id="search-panel" role="search" hidden>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.2 15.2 5 5"/></svg>
-        <input type="text" inputmode="none" enterkeyhint="search" aria-label="Поисковый запрос" placeholder="Поиск" autocomplete="off">
+        <input id="search-query" name="search-query" type="text" inputmode="none" enterkeyhint="search" aria-label="Поисковый запрос" placeholder="Поиск" autocomplete="off">
       </div>
       <!-- Кнопка возврата со страницы уведомлений. -->
       <button class="tab-button notifications-back" type="button" aria-label="Назад" hidden>
@@ -191,7 +191,7 @@
           </div>
           <button class="shorts-subscribe" type="button" aria-pressed="false">Подписаться</button>
         </div>
-        <div class="shorts-progress"><div class="shorts-progress-track" aria-hidden="true"><div class="shorts-progress-fill"></div></div><input class="shorts-progress-hit" type="range" min="0" max="30" step="0.1" value="0" aria-label="Прогресс демонстрационного ролика" disabled></div>
+        <div class="shorts-progress"><div class="shorts-progress-track" aria-hidden="true"><div class="shorts-progress-fill"></div></div><input id="shorts-playback-progress" name="shorts-playback-progress" class="shorts-progress-hit" type="range" min="0" max="30" step="0.1" value="0" aria-label="Прогресс демонстрационного ролика" disabled></div>
       </section>
       <!-- Общий плавающий бар: четыре вкладки и движущийся индикатор. -->
       <div class="bottom-navigation">

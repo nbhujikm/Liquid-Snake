@@ -1,5 +1,15 @@
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const dir=path.join(__dirname,'..'),html=fs.readFileSync(path.join(dir,'index.html'),'utf8');
+
+ // All permanent input elements must have unique, nonempty IDs and names.
+ const inputIds=new Set(),inputNames=new Set();
+ for(const [tag] of html.matchAll(/<input\b[^>]*>/g)){
+   const id=tag.match(/\bid="([^"]+)"/)?.[1],name=tag.match(/\bname="([^"]+)"/)?.[1];
+   if(!id||!name||inputIds.has(id)||inputNames.has(name))throw Error('Missing or duplicate input identity: '+tag);
+   if([...html.matchAll(/\bid="([^"]+)"/g)].filter(m=>m[1]===id).length!==1)throw Error('Duplicate DOM ID: '+id);
+   inputIds.add(id);inputNames.add(name);
+ }
+
 const voids=new Set(['area','base','br','col','embed','hr','img','input','link','meta','param','source','track','wbr']);
 const root={children:[]},stack=[root];
 for(const token of html.matchAll(/<!--[\s\S]*?-->|<\/?[a-zA-Z][^>]*>/g)){
