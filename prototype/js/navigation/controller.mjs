@@ -69,8 +69,12 @@ function activateTab(button, toggleCurrent = true) {
   // вкладки равнозначен отмене и не сбрасывает её состояние.
   const fromSearch = navigation.searching;
   const sameAsOrigin = fromSearch && button === searchOriginTab;
-  if (fromSearch) setSearching(false);
-  if (sameAsOrigin) return;
+  if(fromSearch){
+    // Explicit root selection is not a back action. Do not restore and
+    // render the old root before committing the requested destination.
+    setSearching(false,sameAsOrigin?null:button);
+    return;
+  }
   cancelCategorySwipe();
   const isHome = button.dataset.tab === 'home';
   const isShorts = button.dataset.tab === 'shorts';
@@ -85,14 +89,16 @@ function activateTab(button, toggleCurrent = true) {
 }
 
 // Отрисовка корневой вкладки отделена от временного слоя поиска.
-function applyRootTab(button) {
+function applyRootTab(button,{fromSearch=false}={}) {
   const isHome = button.dataset.tab === 'home';
   const isShorts = button.dataset.tab === 'shorts';
   const splitSource = isShorts && !screen.classList.contains('is-shorts') ?
     captureShortsSplitSource() : null;
   const previousShorts=screen.classList.contains('is-shorts');
   finishShortsToolbarTransition();
-  const toolbarSource=previousShorts!==isShorts?captureShortsToolbar(previousShorts):null;
+  // Search has its own visible toolbar; the underlying Shorts toolbar
+  // must never become an animation source when leaving search directly.
+  const toolbarSource=!fromSearch&&previousShorts!==isShorts?captureShortsToolbar(previousShorts):null;
   // При явной смене раздела начинаем с полной навигации.
   resetFeedNavigation();
   tabButtons.forEach((tab) => tab.removeAttribute('aria-current'));
@@ -155,7 +161,7 @@ function setNotifications(open) {
 
 // Поиск — временный маршрут. Первый вход всегда открывает сохранённую выдачу
 // (в том числе пустую), повторная активация переводит её в редактирование.
-function setSearching(active) {
+function setSearching(active,destination=null) {
   if (navigation.videoOpen || navigation.videoClosing || closingNotifications || navigation.searching === active) return;
   settleControlTransitions();
   const before=captureToolbar();
@@ -184,9 +190,15 @@ function setSearching(active) {
     searchState.searchEditOrigin=null;
     searchInput.blur();
     searchInput.value=searchState.submittedSearchQuery;
-    navigation.endSearch();
-    restoreSearchOrigin();
-
+    if(destination){
+      // selectRoot clears the temporary route in the same state mutation.
+      // Keep the search overlay until the new root is selected.
+      searchOriginTab=null;
+      applyRootTab(destination,{fromSearch:true});
+    }else{
+      navigation.endSearch();
+      restoreSearchOrigin();
+    }
   }
   syncPages();
   animateSearchTransition(before,active);

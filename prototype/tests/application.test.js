@@ -60,6 +60,12 @@ const assert=require('node:assert/strict');
  click(first.domReferences.notificationButton);assert.equal(app.snapshot().route.hierarchy.at(-1),'notifications');
  click(first.domReferences.notificationsBack);assert.equal(app.snapshot().route.hierarchy.length,0);
  click(shorts);assert.equal(app.snapshot().route.root,'shorts');assert.equal(first.domReferences.screen.dataset.mediaOwner,'shorts');
+ click(first.domReferences.shortsSearch);
+ assert.equal(app.snapshot().route.temporary.id,'search');
+ click(home);assert.equal(app.snapshot().route.temporary,null);
+ assert.equal(first.domReferences.feed.inert,false);
+ assert.equal(first.domReferences.searchPanel.hidden,true);
+ click(shorts);assert.equal(app.snapshot().route.root,'shorts');
  click(home);assert.equal(app.snapshot().route.root,'home');assert.equal(first.domReferences.screen.dataset.mediaOwner,'none');
 
  assert.equal(globalThis.LiquidSnakeCore,undefined);
