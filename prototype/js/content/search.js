@@ -26,6 +26,7 @@ function renderSuggestions() {
 // Возвращает поиск к списку подсказок и обновляет содержимое.
 function showSuggestions() {
   if (!navigation.searching) return;
+  finishSearchResultZoom();
   const before = navigation.resultsShown ? captureCapsule(searchPanel) : null;
   if (navigation.resultsShown) {
     setSearchFiltersOpen(false);
@@ -47,6 +48,7 @@ function submitSearch(value) {
   const query = value.trim();
   if (!navigation.searching || !query) return;
   const before = !navigation.resultsShown ? captureCapsule(searchPanel) : null;
+  const zoom=!navigation.resultsShown?prepareSearchResultZoom(true):null;
   searchInput.value = query;
   submittedSearchQuery = query;
   searchEditOrigin = null;
@@ -63,6 +65,7 @@ function submitSearch(value) {
   searchResults.scrollTop = 0;
   searchBrowseScroll = 0;
   resetSearchNavigation();
+  startSearchResultZoom(zoom);
 }
 
 // Отмена редактирования возвращает прежнюю выдачу без повторного
@@ -71,6 +74,7 @@ function cancelSearchEditing() {
   if (!navigation.searching) return;
   if (navigation.resultsShown) return;
   const before = captureCapsule(searchPanel);
+  const zoom=prepareSearchResultZoom(true);
   const origin = searchEditOrigin || {query:submittedSearchQuery,scrollTop:searchBrowseScroll};
   searchEditOrigin = null;
   searchInput.value = origin.query;
@@ -87,6 +91,7 @@ function cancelSearchEditing() {
   rebaseSearchNavigation();
   if (before) animateCapsule(searchPanel, before, TOOLBAR_MS, false);
   notificationButton.focus({preventScroll:true});
+  startSearchResultZoom(zoom);
 }
 
 
@@ -211,7 +216,7 @@ function resetSearchNavigation(){
   rebaseSearchNavigation();setLayoutState({searchCompact:false});
 }
 function updateSearchNavigation(){
-  const enabled=navigation.searching&&navigation.resultsShown&&!navigation.snapshot().modal&&!closingNotifications;
+  const enabled=navigation.searching&&navigation.resultsShown&&!navigation.snapshot().modal&&!closingNotifications&&!searchResultZoom;
   // Выдача остаётся прокручиваемой даже с открытым фильтром.
   const next=nextFeedNavState({compact:layoutState.searchCompact,lastY:searchNavLastY,travel:searchNavTravel},
     Math.max(0,searchResults.scrollTop),enabled);
@@ -219,6 +224,7 @@ function updateSearchNavigation(){
   if(enabled&&layoutState.searchCompact!==next.compact)setLayoutState({searchCompact:next.compact});
 }
 function initSearchInput() {
+  window.addEventListener('resize',finishSearchResultZoom);
   searchResults.addEventListener('scroll',updateSearchNavigation,{passive:true});
   searchFilterMenu.addEventListener('click',event=>{const filter=event.target.closest('[data-search-filter]')?.dataset.searchFilter;if(filter)selectSearchFilter(filter);});
   screen.addEventListener('pointerdown',event=>{

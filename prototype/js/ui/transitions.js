@@ -236,3 +236,88 @@ function startShortsSplit(source){
   shortsSplitRun=run;
   run.timer=setTimeout(()=>{if(shortsSplitRun===run)finishShortsSplit();},CONTROL_MOTION.layout+90);
 }
+
+/* Поисковая выдача остаётся на content-layer. Zoom — временная инертная
+   копия, ниже верхних кнопок, PiP и модальных плееров. */
+let searchResultZoom=null;
+function searchResultRect(element){
+  const r=element.getBoundingClientRect(),s=screen.getBoundingClientRect();
+  return {x:r.left-s.left,y:r.top-s.top,width:r.width,height:r.height};
+}
+function captureSearchResultBar(){
+  const compactShorts=navigation.root==='shorts'&&!navigation.searching&&!layoutState.shortsExpanded;
+  const element=compactShorts?shortsSearch:tabBar;
+  const rect=searchResultRect(element);
+  if(!rect.width||!rect.height)return null;
+  const copy=cloneControlVisual(element);
+  const selection=copy.querySelector('.tab-selection');
+  if(selection){
+    const r=searchResultRect(tabSelection);
+    selection.style.width=r.width+'px';
+    selection.style.transform='translateX('+(r.x-rect.x)+'px)';
+    selection.style.transition='none';
+  }
+  // Геометрия берётся с настоящего бара, а не с нового маршрута.
+  // При выходе из клавиатуры он измеряется даже под клавиатурой.
+  return {rect,copy,compactShorts};
+}
+function finishSearchResultZoom(){
+  const run=searchResultZoom;searchResultZoom=null;
+  if(run){
+    cancelAnimationFrame(run.frame||0);
+    // Реальная поверхность и бар уже имеют конечную раскладку.
+    screen.style.setProperty('--search-results-bar-opacity','1');
+    run.zoom.dispose();
+  }
+  screen.classList.remove('is-search-results-zoom','is-search-results-zoom-shorts');
+  screen.style.removeProperty('--search-results-bar-opacity');
+  if(run)syncTabIndicator();
+}
+function prepareSearchResultZoom(opening){
+  finishSearchResultZoom();
+  if(reduceMotion.matches)return null;
+  const bar=opening?captureSearchResultBar():null;
+  if(opening&&!bar)return null;
+  const plan={opening,bar,scrollTop:searchResults.scrollTop};
+  // Отключаем переходы ширины/высоты до смены маршрута, чтобы сразу
+  // измерить конечный прямоугольник при обратном преобразовании.
+  screen.classList.add('is-search-results-zoom');
+  screen.style.setProperty('--search-results-bar-opacity','0');
+  return plan;
+}
+function startSearchResultZoom(plan){
+  if(!plan)return;
+  const bar=plan.opening?plan.bar:captureSearchResultBar(),page=searchResultRect(searchResultsPage);
+  if(!bar||!page.width||!page.height){finishSearchResultZoom();return;}
+  screen.classList.toggle('is-search-results-zoom-shorts',!plan.opening&&bar.compactShorts);
+  // Временная оболочка сама не управляет реальным баром: его foreground
+  // возвращается в конце раскрытия выдачи, не меняя слой или маршрут.
+  const zoom=createLayerZoom({source:null,destination:searchResultsPage,host:screen,sourceCopy:bar.copy});
+  zoom.shell.classList.add('search-results-zoom-shell');
+  // Контент не перевёрстывается во время увеличения. В точке передачи
+  // скролл и ширина совпадают с настоящим списком.
+  Object.assign(zoom.content.style,{width:page.width+'px',height:page.height+'px'});
+  zoom.content.style.setProperty('visibility','visible','important');
+  Object.assign(zoom.visual.style,{width:bar.rect.width+'px',left:'0',top:'0',visibility:'visible',background:'transparent',transition:'none'});
+  const cloneList=zoom.content.querySelector('.search-results');
+  const scroll=plan.opening?searchResults.scrollTop:plan.scrollTop;
+  if(cloneList)cloneList.scrollTop=scroll;
+  const run={zoom,frame:0};searchResultZoom=run;
+  function paint(progress){
+    const p=plan.opening?progress:1-progress,r=searchResultZoomGeometry(bar.rect,page,p);
+    zoom.paint(r,{sourceOpacity:r.tabsOpacity,contentOpacity:r.contentOpacity,sourceHeight:bar.rect.height,
+      shadow:'0 4px 16px rgba(0,0,0,'+(.12*(1-p))+')'});
+    if(cloneList)cloneList.scrollTop=scroll;
+    // Финальный настоящий бар проявляется поверх уже раскрытой выдачи.
+    // При закрытии его точное изображение несёт копия до handoff.
+    const opacity=plan.opening?capsuleMergeEase((p-.78)/.22):0;
+    screen.style.setProperty('--search-results-bar-opacity',String(opacity));
+  }
+  paint(0);
+  runControlFrames({duration:SEARCH_MORPH_MS,paint,onFrame:id=>run.frame=id,
+    finish:()=>{if(searchResultZoom===run){
+      finishSearchResultZoom();
+      if(navigation.searching&&navigation.resultsShown&&!navigation.snapshot().modal)searchTab.focus({preventScroll:true});
+      else if(!navigation.searching&&!navigation.snapshot().modal)tabBar.querySelector('[aria-current="page"]')?.focus({preventScroll:true});
+    }}});
+}

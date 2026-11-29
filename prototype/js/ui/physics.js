@@ -308,3 +308,14 @@ function createGroupMeshTimeline(single,targets,duration,axis='x'){
     return groupMeshFrame(single,targets,p,nodes,axis);
   },seams:meshes.length};
 }
+
+/* Визуальная логика 0.0.89: капсула раскрывается, вкладки исчезают
+   в начале, содержимое появляется позже. Для выдачи конечная поверхность
+   совпадает с её реальной полноэкранной раскладкой, а не с панелью подсказок. */
+function searchResultZoomGeometry(bar,page,progress){
+  const p=Math.max(0,Math.min(1,progress)),mix=(a,b)=>a+(b-a)*p;
+  return {x:mix(bar.x,page.x),y:mix(bar.y,page.y),width:mix(bar.width,page.width),
+    height:mix(bar.height,page.height),radius:mix(Math.min(bar.width,bar.height)/2,0),
+    tabsOpacity:Math.max(0,1-p*3.5),
+    contentOpacity:Math.max(0,Math.min(1,(p-.16)/.68))};
+}

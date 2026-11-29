@@ -14,7 +14,7 @@ function activateTab(button, toggleCurrent = true) {
   // вкладки равнозначен отмене и не сбрасывает её состояние.
   const fromSearch = navigation.searching;
   const sameAsOrigin = fromSearch && button === searchOriginTab;
-  if (fromSearch) setSearching(false);
+  if (fromSearch) setSearching(false,{animate:sameAsOrigin});
   if (sameAsOrigin) return;
   cancelCategorySwipe();
   const isHome = button.dataset.tab === 'home';
@@ -31,6 +31,7 @@ function activateTab(button, toggleCurrent = true) {
 
 // Отрисовка корневой вкладки отделена от временного слоя поиска.
 function applyRootTab(button) {
+  finishSearchResultZoom();
   const isHome = button.dataset.tab === 'home';
   const isShorts = button.dataset.tab === 'shorts';
   const splitSource = isShorts && !screen.classList.contains('is-shorts') ?

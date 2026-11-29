@@ -1,11 +1,13 @@
 // Поиск — временный маршрут. Первый вход всегда открывает сохранённую выдачу
 // (в том числе пустую), повторная активация переводит её в редактирование.
-function setSearching(active) {
+function setSearching(active,{animate=true}={}) {
   if (navigation.videoOpen || navigation.videoClosing || closingNotifications || navigation.searching === active) return;
   finishShortsToolbarTransition();finishShortsSplit();finishShortsNavReveal();
+  finishSearchResultZoom();
   const before=captureToolbar();
   cancelGesture();setExpanded(false,false);
   setSearchFiltersOpen(false);
+  const zoom=animate&&(active||navigation.resultsShown)?prepareSearchResultZoom(active):null;
   if (active) {
     searchOriginTab=Array.from(tabButtons).find(tab=>tab.getAttribute('aria-current')==='page')||null;
     if(screen.classList.contains('is-shorts')){resetShortsFeedGesture();stopShortsSeek();}
@@ -32,4 +34,5 @@ function setSearching(active) {
   animateSearchTransition(before,active);
   if(active){searchResults.scrollTop=searchBrowseScroll;rebaseSearchNavigation();searchTab.focus({preventScroll:true});}
   else tabBar.querySelector('[aria-current="page"]')?.focus({preventScroll:true});
+  startSearchResultZoom(zoom);
 }

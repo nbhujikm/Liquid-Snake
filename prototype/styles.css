@@ -1452,3 +1452,36 @@ body {
 .control-group-copy {box-sizing:border-box;pointer-events:none!important;}
 .control-group-foreground * {pointer-events:none!important;transition:none!important;}
 .control-group-foreground .shorts-context {padding-inline:2cqw;}
+
+/* Межслойный Zoom выдачи: геометрия существует только у временной копии.
+   Контент остаётся под постоянным интерфейсом, а модальные окна выше обоих. */
+.screen > .search-results-zoom-shell {
+  position:absolute;z-index:calc(var(--layer-content) + 3);overflow:hidden;
+  background:#fff;pointer-events:none;box-sizing:border-box;
+}
+.search-results-zoom-shell > .layer-zoom-content {
+  position:absolute;inset:0;visibility:visible!important;pointer-events:none!important;
+}
+.search-results-zoom-shell > .layer-zoom-source {
+  position:absolute;left:0;top:0;box-shadow:none!important;pointer-events:none!important;
+}
+.search-results-zoom-shell * {pointer-events:none!important;transition:none!important;}
+.screen.is-search-results-zoom > .search-results-page {visibility:hidden!important;pointer-events:none!important;}
+.screen.is-search-results-zoom > .control-layer > .bottom-navigation,
+.screen.is-search-results-zoom > .control-layer > .bottom-navigation > .tab-bar,
+.screen.is-search-results-zoom > .control-layer > .bottom-navigation .tab-selection,
+.screen.is-search-results-zoom > .control-layer > .bottom-navigation .tab-button {transition:none!important;}
+.screen.is-search-results-zoom:not(.is-search-results-zoom-shorts) > .control-layer > .bottom-navigation {
+  opacity:var(--search-results-bar-opacity,0)!important;pointer-events:none!important;
+}
+.screen.is-search-results-zoom:not(.is-search-results-zoom-shorts) > .control-layer > .bottom-navigation * {pointer-events:none!important;}
+.screen.is-search-results-zoom.is-search-results-zoom-shorts > .control-layer > .shorts-search {
+  opacity:0!important;transition:none!important;pointer-events:none!important;
+}
+.screen.is-search-results-zoom.is-searching[data-root="home"] > .content-area:not([hidden]),
+.screen.is-search-results-zoom.is-searching[data-root="settings"] > .section-panel:not([hidden]) {
+  visibility:visible!important;pointer-events:none!important;
+}
+.screen.is-search-results-zoom.is-searching[data-root="shorts"] > .shorts-player {
+  visibility:visible!important;opacity:1!important;pointer-events:none!important;transition:none!important;
+}
