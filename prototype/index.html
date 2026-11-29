@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.69</title>
+  <title>Liquid Snake — Prototype 0.0.70</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -1034,7 +1034,7 @@
     .screen.is-video-open .system-home-indicator,
     .screen.is-video-closing .system-home-indicator { z-index: 13; }
 
-    /* The watch sheet rises below the source preview and carries it upward. */
+    /* The detached player moves above the fading-in watch page. */
     .screen.is-video-motion .video-modal { transition: none; }
     .screen.is-video-closing.is-video-motion .video-modal {
       visibility: visible;
@@ -1042,6 +1042,7 @@
     }
     /* The entire modal contracts as one clipped surface into the floating player. */
     .screen.is-video-pip-motion .video-modal-content { overflow: hidden; }
+    .screen.is-video-open.is-video-pip-motion:not(.is-video-dragging) .video-modal-content { overflow-y: auto; }
     .screen.is-video-pip-motion .video-modal { overflow: hidden; }
     .video-pip {
       position: absolute;
@@ -1110,12 +1111,7 @@
     }
     .video-modal-content { position: relative; background: #ffffff; }
     .screen.is-video-opening .video-modal { background: transparent; }
-    /* Keep the toolbar in front while the player emerges from underneath it. */
-    .screen.is-video-upper-clearance > :is(.category-picker, .notifications-button,
-      .search-button, .search-panel, .search-back, .notifications-back, .notifications-heading) {
-      z-index: 13;
-    }
-    /* The detached player and rising sheet stay sharp above a live blurred backdrop. */
+    /* The background is blurred independently of the watch page and player. */
     .screen.is-video-opening .video-modal::before {
       content: "";
       position: absolute;
@@ -1140,7 +1136,10 @@
       z-index: 1;
       overflow: hidden;
     }
-    .video-modal-content > * { opacity: var(--video-detail-opacity, 1); }
+    .screen.is-video-opening .video-modal-content {
+      opacity: var(--watch-page-opacity, 0);
+      pointer-events: none;
+    }
 
     .video-player {
       position: relative;
@@ -1189,6 +1188,19 @@
     .video-modal-meta { margin: 0 0 12px; color: #727279; }
     .video-modal-channel { display: flex; align-items: center; gap: 2.5cqw; padding: 12px 0; border-block: 1px solid rgba(60,60,67,.18); }
     .video-modal-avatar { flex: 0 0 9cqw; aspect-ratio: 1; border-radius: 50%; display: grid; place-items: center; background: #f1f1f3; font-weight: 600; }
+    .watch-section { padding: 3cqw 0; border-bottom: 1px solid rgba(60,60,67,.18); }
+    .watch-section-heading { margin: 0 0 2.5cqw; font-size: clamp(13px, 3.8cqw, 16px); font-weight: 650; }
+    .watch-count { color: #727279; font-size: .85em; font-weight: 400; margin-left: 1.5cqw; }
+    .watch-comment { display: flex; gap: 2.5cqw; align-items: flex-start; margin-top: 2cqw; }
+    .watch-comment-avatar { flex: 0 0 7cqw; aspect-ratio: 1; border-radius: 50%; display: grid; place-items: center; background: #e5e5ea; font-size: .75em; font-weight: 600; }
+    .watch-comment-copy { flex: 1; min-width: 0; }
+    .watch-comment-copy strong { font-size: .85em; }
+    .watch-comment-copy p { margin: .5cqw 0 0; font-size: .95em; overflow-wrap: anywhere; }
+    .watch-recommendations { margin-inline: calc(-1 * (var(--safe-side) + 1%)); }
+    .watch-recommendations .watch-section-heading { margin-inline: calc(var(--safe-side) + 1%); }
+    .watch-recommendations .video-card { flex: none; height: auto; cursor: default; }
+    .watch-recommendations .home-thumbnail { flex: none; aspect-ratio: 16 / 9; }
+    .watch-recommendations .home-video-info { min-height: 14cqw; }
     .video-card[role="button"] { cursor: pointer; }
     .video-player:focus-visible, .video-card:focus-visible { outline: 2px solid #85858a; outline-offset: -2px; }
 
@@ -1354,6 +1366,15 @@
           <div class="video-modal-avatar" aria-hidden="true"></div>
           <strong class="video-modal-channel-name"></strong>
         </div>
+        <section class="watch-section" aria-labelledby="watch-comments-heading">
+          <h2 class="watch-section-heading" id="watch-comments-heading">Комментарии <span class="watch-count">2</span></h2>
+          <div class="watch-comment"><div class="watch-comment-avatar" aria-hidden="true">А</div><div class="watch-comment-copy"><strong>Алексей</strong><p>Спасибо за интересное видео!</p></div></div>
+          <div class="watch-comment"><div class="watch-comment-avatar" aria-hidden="true">М</div><div class="watch-comment-copy"><strong>Мария</strong><p>Буду ждать продолжения.</p></div></div>
+        </section>
+        <section class="watch-section watch-recommendations" aria-labelledby="watch-recommendations-heading">
+          <h2 class="watch-section-heading" id="watch-recommendations-heading">По теме видео</h2>
+          <div class="watch-recommendation-list"></div>
+        </section>
       </div>
     </section>
     <div class="video-pip" id="video-pip" hidden>
@@ -2220,7 +2241,6 @@
     const VIDEO_OPEN_MS = 180;
     const VIDEO_PICKUP_MS = 140;
     const VIDEO_TOTAL_OPEN_MS = VIDEO_PICKUP_MS + VIDEO_OPEN_MS;
-    const VIDEO_SHEET_HEADSTART_MS = 24;
     const VIDEO_PIP_MS = 280;
     let videoProgress = 0;
     let videoFrame = 0;
@@ -2314,37 +2334,9 @@
       const sourceTop = thumbnail.top - rect.top;
       const sourceBottom = sourceTop + thumbnail.height;
       const targetBottom = safeHeight + w * 9 / 16;
-      let clearance = 0;
-      if (!searching && !bottomNavigation.hidden && !feed.hidden && feed.contains(videoOpeningSource)) {
-        const bar = bottomNavigation.querySelector('.tab-bar').getBoundingClientRect();
-        if (bar.width && bar.height && thumbnail.bottom > bar.top &&
-            thumbnail.left < bar.right && thumbnail.right > bar.left) {
-          clearance = Math.max(0, thumbnail.bottom - bar.top + 4);
-        }
-      }
-      // Measure visible toolbar capsules rather than relying on a card index.
-      let upperClearance = 0;
-      const toolbar = searching ? [searchBack, searchPanel, searchButton]
-        : [picker, notificationButton, searchButton];
-      for (const button of toolbar) {
-        const style = getComputedStyle(button);
-        const box = button.getBoundingClientRect();
-        if (button.hidden || style.display === 'none' || style.visibility === 'hidden' ||
-            Number(style.opacity) === 0 || !box.width || !box.height) continue;
-        if (thumbnail.left < box.right && thumbnail.right > box.left &&
-            thumbnail.top < box.bottom && thumbnail.bottom > box.top) {
-          upperClearance = Math.max(upperClearance, box.bottom - thumbnail.top + 4);
-        }
-      }
-      if (upperClearance > .5) {
-        upperClearance = Math.min(upperClearance, Math.max(0, h - sourceBottom));
-        if (upperClearance > .5) clearance = 0;
-      }
-      // Upper obstruction: move down. Lower obstruction: move up. Never scroll the feed.
-      const liftedBottom = sourceBottom - clearance + upperClearance;
       videoOpeningGeometry = {
-        sourceTop, sourceBottom, sourceHeight: thumbnail.height, clearance, upperClearance,
-        liftedBottom, screenWidth: w, screenHeight: h, safeHeight, targetBottom
+        sourceTop, sourceBottom, sourceHeight: thumbnail.height,
+        screenWidth: w, screenHeight: h, safeHeight, targetBottom
       };
     }
 
@@ -2382,90 +2374,36 @@
       return videoMotionCurve(0, 1, 0, 0, t);
     }
 
-    // Two independent curves meet only at the final player position.
-    // Both arrive at rest, with zero boundary acceleration and no shared tail.
-    function joinedVideoOpening(g, elapsed) {
-      const clamp = value => Math.max(0, Math.min(1, value));
-      const duration = VIDEO_TOTAL_OPEN_MS;
-      const playerPhase = time => videoMotionCurve(0, 1, 0, 0, time / duration, .90);
-      const playerAt = time => g.sourceBottom +
-        (g.targetBottom - g.sourceBottom) * playerPhase(time);
-      let sheetStart = VIDEO_SHEET_HEADSTART_MS;
-      if (g.clearance > .5) {
-        // Find when the player's bottom edge clears the measured bottom bar.
-        let lo = 0, hi = duration;
-        for (let i = 0; i < 24; i++) {
-          const mid = (lo + hi) / 2;
-          if (playerAt(mid) <= g.liftedBottom) hi = mid;
-          else lo = mid;
-        }
-        sheetStart = Math.max(sheetStart, hi);
-      }
-      const previewBottom = playerAt(elapsed);
-      const sheetPhase = clamp((elapsed - sheetStart) / Math.max(.001, duration - sheetStart));
-      const sheetProgress = videoMotionCurve(0, 1, 0, 0, sheetPhase, .32);
-      const sheetTop = elapsed <= sheetStart ||
-        (g.clearance > .5 && previewBottom > g.liftedBottom)
-        ? g.screenHeight
-        : g.screenHeight + (g.targetBottom - g.screenHeight) * sheetProgress;
-      return {
-        previewBottom, sheetTop,
-        shape: playerPhase(elapsed),
-        lift: sheetProgress
-      };
-    }
-
+    // One moving player and a stationary watch page that fades into view.
     function paintVideoOpening(progress) {
       videoOpeningProgress = Math.max(0, Math.min(1, progress));
       const t = videoOpeningProgress;
       const g = videoOpeningGeometry;
-      const clamp = value => Math.max(0, Math.min(1, value));
       const lerp = (a, b, p) => a + (b - a) * p;
-      const ease = videoInertialEase;
-      const elapsed = t * VIDEO_TOTAL_OPEN_MS;
-      const hasUpperClearance = g.upperClearance > .5;
-      const pre = 190;
-      const post = VIDEO_TOTAL_OPEN_MS - pre;
-      screen.classList.toggle('is-video-upper-clearance', hasUpperClearance && elapsed < pre);
-      let sheetTop, previewBottom, lift, shape;
-      if (!hasUpperClearance) {
-        ({ sheetTop, previewBottom, lift, shape } = joinedVideoOpening(g, elapsed));
-      } else if (elapsed < pre) {
-        // Retain the existing downward escape from the upper toolbar.
-        previewBottom = videoMotionCurve(g.sourceBottom, g.liftedBottom,
-          0, 0, elapsed / pre);
-        sheetTop = videoMotionCurve(g.screenHeight, g.liftedBottom,
-          0, 0, elapsed / pre);
-        sheetTop = Math.max(sheetTop, previewBottom);
-        lift = 0;
-        shape = 0;
-      } else {
-        const u = clamp((elapsed - pre) / post);
-        previewBottom = videoMotionCurve(g.liftedBottom, g.targetBottom, 0, 0, u);
-        sheetTop = previewBottom;
-        lift = u;
-        shape = ease(u);
-      }
-      const previewHeight = lerp(g.sourceHeight, g.screenWidth * 9 / 16, shape);
-      const safe = g.safeHeight * shape;
+      const motion = videoInertialEase(t);
+      const previewHeight = lerp(g.sourceHeight, g.screenWidth * 9 / 16, motion);
+      const safe = g.safeHeight * motion;
+      const playerTop = lerp(g.sourceTop, g.safeHeight, motion) - safe;
+      // The lower content occupies its final layout from the first frame.
+      // No moving sheet or collision with the player.
       videoModal.style.transform = 'none';
-      videoPlayer.style.top = (previewBottom - previewHeight - safe) + 'px';
+      videoPlayer.style.top = playerTop + 'px';
       videoPlayer.style.paddingTop = safe + 'px';
       videoPreview.style.height = previewHeight + 'px';
-      videoDetails.style.top = sheetTop + 'px';
-      videoDetails.style.setProperty('--video-detail-opacity', String(clamp((lift - .15) / .65)));
-      paintVideoBackdrop(ease(t));
+      videoDetails.style.top = g.targetBottom + 'px';
+      videoDetails.style.setProperty('--watch-page-opacity', String(motion));
+      paintVideoBackdrop(motion);
     }
 
     function finishVideoOpening() {
       videoOpening = false;
       videoMotionRunning = false;
-      screen.classList.remove('is-video-opening', 'is-video-upper-clearance');
+      screen.classList.remove('is-video-opening');
       videoPlayer.style.top = '';
       videoPlayer.style.paddingTop = '';
       videoDetails.style.top = '';
       videoPreview.style.height = '';
-      videoDetails.style.removeProperty('--video-detail-opacity');
+      videoDetails.style.removeProperty('--watch-page-opacity');
       videoModal.style.removeProperty('--video-bg-dim');
       videoModal.style.removeProperty('--video-bg-blur');
       if (videoOpeningSource) videoOpeningSource.style.visibility = videoOriginVisibility;
@@ -2594,6 +2532,26 @@
       paintVideoOpening(0);
     }
 
+    function renderWatchRecommendations(video) {
+      const list = videoDetails.querySelector('.watch-recommendation-list');
+      list.replaceChildren();
+      const source = homeVideoSamples.find(sample => sample.title === video.title);
+      const category = video.category ?? source?.category;
+      const alternatives = homeVideoSamples.filter(sample => sample.title !== video.title);
+      const related = alternatives.filter(sample => category !== undefined && sample.category === category);
+      const sameChannel = alternatives.filter(sample => sample.channel === video.channel && !related.includes(sample));
+      const other = alternatives.filter(sample => !related.includes(sample) && !sameChannel.includes(sample));
+      for (const sample of [...related, ...sameChannel, ...other].slice(0, 3)) {
+        const card = createVideoCard(sample);
+        // These are preview-only mock cards until watch-page navigation is implemented.
+        card.removeAttribute('role');
+        card.removeAttribute('tabindex');
+        card.removeAttribute('aria-label');
+        // Clone to remove the feed's click and keyboard event listeners.
+        list.appendChild(card.cloneNode(true));
+      }
+    }
+
     function openVideo(video, origin) {
       if (videoOpen || videoClosing || closingNotifications) return;
       cancelCategorySwipe();
@@ -2622,6 +2580,7 @@
       videoPip.style.setProperty('--preview-ink', colors[2]);
       videoPip.querySelector('.video-pip-duration').textContent = video.duration;
       videoPipExpand.setAttribute('aria-label', 'Развернуть: ' + video.title);
+      renderWatchRecommendations(video);
       videoDetails.scrollTop = 0;
       videoUnderlying = Array.from(screen.children)
         .filter(element => element !== videoModal && !element.matches('.system-home-indicator'))
@@ -2881,7 +2840,7 @@
       bindVideoCard(card, () => ({
         title: video.title, channel: video.channel, initials: video.initials,
         meta: video.views + ' просмотров · ' + video.age,
-        duration: video.duration, colors
+        duration: video.duration, colors, category: video.category
       }));
       return card;
     }
