@@ -345,3 +345,42 @@ function initTouchShields() {
   });
 
 }
+
+// Имитация iOS edge-back: приоритет бокового возврата над свайпом категорий.
+function edgeBackCompletes(dx,dy,elapsed,width){
+  return dx>0&&dx>=Math.abs(dy)*1.25&&(dx>=width*.25||(dx>=36&&dx/Math.max(1,elapsed)>=.5));
+}
+function initEdgeBackGesture(){
+  let state=null,suppressClick=false;
+  function clear(){
+    const old=state;state=null;
+    if(old&&screen.hasPointerCapture(old.id))screen.releasePointerCapture(old.id);
+  }
+  screen.addEventListener('pointerdown',event=>{
+    suppressClick=false;
+    if(state||!event.isPrimary||event.button!==0)return;
+    const rect=screen.getBoundingClientRect(),edge=event.clientX-rect.left,y=event.clientY-rect.top;
+    if(edge<0||edge>Math.max(16,rect.width*.05)||y<0||y>rect.height)return;
+    const action=currentBackAction();if(!action)return;
+    state={id:event.pointerId,x:event.clientX,y:event.clientY,start:performance.now(),action,width:rect.width,dragging:false};
+    event.stopImmediatePropagation();if(event.cancelable)event.preventDefault();screen.setPointerCapture(event.pointerId);
+  },true);
+  screen.addEventListener('pointermove',event=>{
+    if(!state||event.pointerId!==state.id)return;
+    event.stopImmediatePropagation();if(event.cancelable)event.preventDefault();
+    const dx=event.clientX-state.x,dy=event.clientY-state.y;
+    if(!state.dragging){
+      if(dx< -10||(Math.abs(dy)>12&&Math.abs(dy)>Math.abs(dx))){suppressClick=true;clear();return;}
+      if(dx>=8&&dx>=Math.abs(dy)*1.25){state.dragging=true;suppressClick=true;}
+    }
+  },true);
+  screen.addEventListener('pointerup',event=>{
+    if(!state||event.pointerId!==state.id)return;
+    const s=state;event.stopImmediatePropagation();if(event.cancelable)event.preventDefault();
+    suppressClick=true;clear();
+    if(currentBackAction()===s.action&&edgeBackCompletes(event.clientX-s.x,event.clientY-s.y,performance.now()-s.start,s.width))performBackAction(s.action);
+  },true);
+  for(const name of ['pointercancel','lostpointercapture'])screen.addEventListener(name,event=>{if(state?.id===event.pointerId)clear();},true);
+  screen.addEventListener('click',event=>{if(suppressClick&&event.detail!==0){suppressClick=false;event.preventDefault();event.stopImmediatePropagation();}},true);
+  window.addEventListener('blur',clear);
+}

@@ -124,7 +124,7 @@ function captureShortsToolbar(shorts){
   };
   return {category:captureShortsToolbarItem(picker),bell:captureShortsToolbarItem(notificationButton)};
 }
-function startShortsToolbarTransition(before,entering){
+function startShortsToolbarTransition(before,entering,{host=controlLayer,duration=CONTROL_MOTION.toolbar}={}){
   if(!before||reduceMotion.matches)return;
   const after=captureShortsToolbar(entering);
   if(!after)return;
@@ -143,7 +143,7 @@ function startShortsToolbarTransition(before,entering){
       const incoming=cloneControlVisual(target.copy);
       if(outgoing)piece.append(outgoing);
       piece.append(incoming);
-      controlLayer.append(piece);run.pieces.push(piece);
+      host.append(piece);run.pieces.push(piece);
       return {piece,outgoing,incoming,target};
     });
   });
@@ -180,9 +180,9 @@ function startShortsToolbarTransition(before,entering){
     });
   }
   paint(0);
-  runControlFrames({duration:CONTROL_MOTION.toolbar,paint,onFrame:id=>run.frame=id,
+  runControlFrames({duration,paint,onFrame:id=>run.frame=id,
     finish:()=>{if(shortsToolbarRun===run)finishShortsToolbarTransition();}});
-  run.timer=setTimeout(()=>{if(shortsToolbarRun===run)finishShortsToolbarTransition();},CONTROL_MOTION.toolbar+100);
+  run.timer=setTimeout(()=>{if(shortsToolbarRun===run)finishShortsToolbarTransition();},duration+100);
 }
 
 // ===== РАСКРЫТИЕ SHORTS: ДВЕ КАПСУЛЫ СХОДЯТСЯ В ЦЕНТРЕ =====

@@ -32,7 +32,7 @@ function stopShortsCardFlight(run){
   run.visual?.remove();run.visual=null;run.originalImage=null;
   screen.classList.remove('is-shorts-card-flight');
 }
-function playShortsCardFlight(run,opening,finish){
+function playShortsCardFlight(run,opening,finish,duration=CONTROL_MOTION.layout){
   const visual=document.createElement('div');visual.className='shorts-card-flight';visual.inert=true;
   visual.setAttribute('aria-hidden','true');
   const image=document.createElement('img');image.src=makeShortsTestFrame(shortsFormatOrder[shortsClipIndex]);image.alt='';
@@ -44,7 +44,7 @@ function playShortsCardFlight(run,opening,finish){
   shortsModal.append(visual);run.visual=visual;
   screen.classList.add('is-shorts-card-flight');
   paintShortsCardFlight(run,opening?0:1);
-  runControlFrames({duration:CONTROL_MOTION.layout,paint:p=>paintShortsCardFlight(run,opening?p:1-p),
+  runControlFrames({duration,paint:p=>paintShortsCardFlight(run,opening?p:1-p),
     onFrame:id=>run.frame=id,finish:()=>{stopShortsCardFlight(run);finish();}});
 }
 function openShortsModal(index,card){
@@ -81,6 +81,56 @@ function openShortsModal(index,card){
   };
   playShortsCardFlight(run,true,finish);
 }
+// Снимки остаются в модальном слое на протяжении обратного перехода.
+function captureShortsReturnVisual(element){
+  const rect=controlRect(element),copy=cloneControlVisual(element),cs=getComputedStyle(element);
+  Object.assign(copy.style,{position:'absolute',inset:'auto',left:rect.x+'px',top:rect.y+'px',
+    width:rect.width+'px',height:rect.height+'px',visibility:'visible',opacity:'1',transition:'none',
+    transform:'none',background:cs.background,boxShadow:cs.boxShadow,pointerEvents:'none'});
+  copy.classList.add('shorts-return-visual');return {rect,copy};
+}
+function clearShortsReturnControls(run){
+  if(run.returnMerge){
+    cancelAnimationFrame(run.returnMerge.frame);clearTimeout(run.returnMerge.timer);
+    run.returnMerge.pieces.forEach(el=>el.remove());run.returnMerge.disposeForeground?.();run.returnMerge=null;
+  }
+  cancelAnimationFrame(run.returnFrame||0);run.returnFrame=0;
+  run.returnPieces?.forEach(el=>el.remove());run.returnPieces=[];
+  finishShortsToolbarTransition();
+}
+function startShortsReturnControls(run,source,duration){
+  if(reduceMotion.matches)return;
+  const host=shortsModalControls,bar=controlRect(tabBar);
+  if(source.edges){
+    run.returnMerge=startControlMerge({source:source.edges,bar,finalElement:tabBar,host,duration,
+      edges:[{element:shortsTab,inset:4,background:'#eeeeef',iconHeight:'58%'},{element:shortsSearch,inset:0,background:'transparent',iconHeight:'48%'}],
+      finish:()=>{}});
+  }
+  const context=source.context,expanded=source.expandedBar;
+  run.returnPieces=[];
+  if(context){host.append(context.copy);run.returnPieces.push(context.copy);}
+  if(expanded){
+    const target=cloneControlVisual(tabBar);
+    target.classList.add('shorts-return-visual');
+    Object.assign(target.style,{position:'absolute',inset:'auto',left:bar.x+'px',top:bar.y+'px',width:bar.width+'px',height:bar.height+'px',opacity:'0',transition:'none',pointerEvents:'none'});
+    host.append(expanded.copy,target);run.returnPieces.push(expanded.copy,target);expanded.target=target;
+  }
+  const paint=p=>{
+    if(context){
+      context.copy.style.opacity=String(1-capsuleMergeEase(p/.52));
+      context.copy.style.transform='translateY('+(p*bar.height*.45)+'px) scale('+(1-.12*p)+')';
+    }
+    if(expanded){
+      const a=expanded.rect,mix=(x,y)=>x+(y-x)*p;
+      Object.assign(expanded.copy.style,{left:mix(a.x,bar.x)+'px',top:mix(a.y,bar.y)+'px',
+        width:mix(a.width,bar.width)+'px',height:mix(a.height,bar.height)+'px',
+        opacity:String(1-capsuleMergeEase(p/.85))});
+      expanded.target.style.opacity=String(capsuleMergeEase((p-.15)/.7));
+    }
+  };
+  paint(0);runControlFrames({duration,paint,onFrame:id=>run.returnFrame=id});
+  if(source.toolbar)startShortsToolbarTransition(source.toolbar,false,{host,duration});
+}
 function closeShortsModal(afterClose=null){
   const run=shortsModalRun;if(!run||!navigation.shortsModal)return;
   if(navigation.shortsModalTransitioning){
@@ -88,32 +138,35 @@ function closeShortsModal(afterClose=null){
     return;
   }
   finishShortsToolbarTransition();finishShortsSplit();finishShortsNavReveal();cancelTabGesture();resetShortsFeedGesture();stopShortsSeek();
-  const toolbar=captureShortsToolbar(true);
-  const split=!layoutState.shortsExpanded?captureShortsNavReveal():null;
-  navigation.setModalPhase('closing');renderScreenState();
+  const source=reduceMotion.matches?{}:{
+    toolbar:captureShortsToolbar(true),
+    edges:!layoutState.shortsExpanded?captureShortsNavReveal():null,
+    expandedBar:layoutState.shortsExpanded?captureShortsReturnVisual(tabBar):null,
+    context:captureShortsReturnVisual(shortsContext)
+  };
+  // Если крайние капсулы недоступны для измерения, используем снимок бара.
+  if(!reduceMotion.matches&&!source.edges&&!source.expandedBar)source.expandedBar=captureShortsReturnVisual(tabBar);
+  const duration=CONTROL_MOTION.merge;
   shortsModal.inert=true;screen.classList.add('is-shorts-card-closing');
+  unmountSharedShorts(run);
+  tabButtons.forEach(tab=>tab.removeAttribute('aria-current'));run.selection?.setAttribute('aria-current','page');
+  navigation.setModalPhase('closing');
+  setShortsMode(false,true);
+  renderScreenState();syncTabIndicator();
   run.rect=shortsCardRect(run.preview);
   const finish=()=>{
     if(shortsModalRun!==run)return;
-    stopShortsCardFlight(run);
-    // Восстановление исходного DOM, а не пересоздание ленты или плеера.
-    unmountSharedShorts(run);navigation.dismissModal();
+    clearShortsReturnControls(run);stopShortsCardFlight(run);
     shortsModal.hidden=true;shortsModal.setAttribute('aria-hidden','true');shortsModalControls.inert=false;
-    screen.classList.remove('is-shorts-card-closing');
-    tabButtons.forEach(tab=>tab.removeAttribute('aria-current'));run.selection?.setAttribute('aria-current','page');
-    setShortsMode(false,true);
-    if(split&&!afterClose)screen.classList.add('is-shorts-nav-revealing');
-    // Восстанавливаем индекс общего корневого плеера без фонового проигрывания.
+    navigation.dismissModal();screen.classList.remove('is-shorts-card-closing');
     changeShortsClip(run.rootClip-shortsClipIndex);shortsElapsed=run.rootElapsed;paintShortsProgress();
     run.preview.style.visibility=run.previousVisibility;
     run.background.forEach(([el,inert])=>el.inert=inert);
     shortsModalRun=null;syncPages();
-    if(split&&!afterClose)startShortsNavReveal(split);
-    if(toolbar&&!afterClose)startShortsToolbarTransition(toolbar,false);
     if(afterClose)afterClose();else run.card.focus({preventScroll:true});
   };
-  if(!run.rect.width||!run.rect.height||!run.card.isConnected){finish();return;}
-  // Если пользователь пролистал ролики, при возврате в карточку показываем
-  // исходный кадр: краткая смена кадра в конце обратного перехода.
-  playShortsCardFlight(run,false,finish);
+  if(!run.rect.width||!run.rect.height||!run.card.isConnected||reduceMotion.matches){finish();return;}
+  // Общий момент начала и окончания; PiP остаётся приостановлен до dismissal.
+  startShortsReturnControls(run,source,duration);
+  playShortsCardFlight(run,false,finish,duration);
 }

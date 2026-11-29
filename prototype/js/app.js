@@ -17,6 +17,7 @@ initGlobalEscape();
 initTabGestures();
 initTabResize();
 initTouchShields();
+initEdgeBackGesture();
 initVideoDrag();
 initVideoResize();
 initPipDrag();

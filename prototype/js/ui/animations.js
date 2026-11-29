@@ -97,7 +97,7 @@ function animateCapsule(element, from, duration = TOOLBAR_MS, fadeContent = true
 }
 
 // Универсальное слияние; раздел передаёт элементы и геометрию.
-function startControlMerge({source,bar,edges,finalElement,finish,duration=CONTROL_MOTION.merge,liveForeground=false}) {
+function startControlMerge({source,bar,edges,finalElement,finish,duration=CONTROL_MOTION.merge,liveForeground=false,host=controlLayer}) {
   if (!bar.width || !bar.height) return null;
   const run={pieces:[],frame:0,timer:null};
   const mesh=createCapsuleMergeMesh();
@@ -110,7 +110,7 @@ function startControlMerge({source,bar,edges,finalElement,finish,duration=CONTRO
   const shape=document.createElementNS(ns,'path');
   shape.setAttribute('fill','#fff');
   svg.append(shape);
-  controlLayer.append(svg);
+  host.append(svg);
   run.pieces.push(svg);
 
   const icons=edges.map(({element,inset,background,iconHeight})=>{
@@ -123,7 +123,7 @@ function startControlMerge({source,bar,edges,finalElement,finish,duration=CONTRO
     });
     const label=copy.querySelector('span');if(label)label.style.display='none';
     const icon=copy.querySelector('svg');if(icon)icon.style.height=iconHeight;
-    controlLayer.append(copy);run.pieces.push(copy);
+    host.append(copy);run.pieces.push(copy);
     return copy;
   });
   // При живом foreground меш рисует только общую оболочку. Сами кнопки
@@ -147,7 +147,7 @@ function startControlMerge({source,bar,edges,finalElement,finish,duration=CONTRO
     });
     const selection=next.querySelector('.tab-selection');
     if(selection)selection.style.transition='none';
-    controlLayer.append(next);run.pieces.push(next);
+    host.append(next);run.pieces.push(next);
   }
 
   function draw(p,dt){

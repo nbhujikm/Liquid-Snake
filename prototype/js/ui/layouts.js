@@ -16,7 +16,8 @@ const layoutState={shortsExpanded:false,feedCompact:false,searchFiltersOpen:fals
 function resolveScreenLayout(route,ui){
   const base=route.root==='shorts'&&ui.shortsExpanded?'shorts-expanded':route.root==='home'&&ui.feedCompact?'home-compact':route.root;
   const shortsModal=route.modal?.id==='shorts';
+  const shortsPresented=shortsModal&&route.modal.phase!=='closing';
   const temporary=route.temporary?.id==='search'?(route.temporary.stage==='results'?(ui.searchFiltersOpen?'search-filters':'search-results'):ui.keyboardOpen?'search-suggestions':'search-suggestions-no-keyboard'):null;
-  const key=shortsModal?(ui.shortsExpanded?'shorts-expanded':'shorts'):temporary||(route.hierarchy.at(-1)==='notifications'?'notifications':base);
-  return {key,layout:SCREEN_LAYOUTS[key],base,modal:route.modal?SCREEN_LAYOUTS[shortsModal?key:route.modal.id]:null,route};
+  const key=shortsPresented?(ui.shortsExpanded?'shorts-expanded':'shorts'):temporary||(route.hierarchy.at(-1)==='notifications'?'notifications':base);
+  return {key,layout:SCREEN_LAYOUTS[key],base,modal:route.modal?SCREEN_LAYOUTS[shortsModal?(ui.shortsExpanded?'shorts-expanded':'shorts'):route.modal.id]:null,route};
 }
