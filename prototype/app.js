@@ -105,7 +105,7 @@ searchInput.addEventListener('keydown', event => {
 });
 // ===== 03. СОСТОЯНИЕ НАВИГАЦИИ И ОБЩИЕ НАСТРОЙКИ ЖЕСТОВ =====
 
-const HOLD_MS = 100;
+const HOLD_MS = 50; // Задержка активации верхнего слайдера, мс.
 const HOLD_TOLERANCE = 10;
 const SWIPE_DISTANCE = 35;
 let categoryIndex = 0;
@@ -982,7 +982,7 @@ function activateTab(button) {
 
 const tabBar = bottomNavigation.querySelector('.tab-bar');
 const tabSelection = tabBar.querySelector('.tab-selection');
-const TAB_HOLD_MS = 100;
+const TAB_HOLD_MS = HOLD_MS; // Единая задержка удержания для обоих баров.
 let tabGesture = null;
 
 // Задаёт ширину и позицию нижнего индикатора.
