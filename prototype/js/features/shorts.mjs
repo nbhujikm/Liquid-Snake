@@ -1,7 +1,7 @@
 import {setSurfaceAccessible} from '../dom/layers.mjs';
 
 // Each instance owns its local state; other systems are supplied as ports.
-export function createShortsFeature({document,window,performance,screen,shortsSearch,shortsTab,tabButtons,shortsPlayer,shortsControls,shortsContext,shortsProgress,shortsFill,shortsTrack,shortsFeedback,shortsFeedTrack,shortsSubscribe,shortsFilters,searchTab,navigation,isClosingNotifications,shortsFormatOrder,makeShortsTestFrame,requestAnimationFrame,cancelAnimationFrame,setTimeout,clearTimeout,state,finishShortsSplit,finishShortsNavReveal,captureShortsNavReveal,setLayoutState,syncTabIndicator,startShortsNavReveal,renderScreenState,activateTab,finishShortsToolbarTransition,closeShortsModal}){
+export function createShortsFeature({document,window,performance,screen,shortsSearch,shortsTab,tabButtons,shortsPlayer,shortsControls,shortsContext,shortsProgress,shortsFill,shortsTrack,shortsFeedback,shortsFeedTrack,shortsSubscribe,shortsFilters,searchTab,navigation,isClosingNotifications,shortsFormatOrder,makeShortsTestFrame,requestAnimationFrame,cancelAnimationFrame,setTimeout,clearTimeout,state:playbackState,finishShortsSplit,finishShortsNavReveal,captureShortsNavReveal,setLayoutState,syncTabIndicator,startShortsNavReveal,renderScreenState,activateTab,finishShortsToolbarTransition,closeShortsModal}){
 let shortsFrame=0,shortsPreviousTime=0,shortsSeekPointer=null,shortsFeedbackTimer=null,shortsFeedGesture=null,shortsWheelTimer=null,shortsWheelTravel=0,shortsWheelLocked=false;
 const shortsClipStates=shortsFormatOrder.map(()=>({like:false,save:false}));
 // Liquid Snake — Вертикальная лента Shorts, управление и пропорциональное разделение бара.
@@ -65,13 +65,13 @@ function setShortsNavigation(open) {
 
 // Прогресс не зависит от положения или ширины контекстной капсулы.
 function paintShortsProgress() {
-  shortsFill.style.width = (state.shortsElapsed / 30 * 100) + '%';
-  shortsProgress.value = String(state.shortsElapsed);
+  shortsFill.style.width = (playbackState.shortsElapsed / 30 * 100) + '%';
+  shortsProgress.value = String(playbackState.shortsElapsed);
 }
 function tickShorts(now) {
   if (!screen.classList.contains('is-shorts')) return;
   if (screen.dataset.mediaOwner==='shorts' && shortsPreviousTime && shortsSeekPointer === null)
-    state.shortsElapsed = (state.shortsElapsed + Math.min(.1,(now - shortsPreviousTime) / 1000)) % 30;
+    playbackState.shortsElapsed = (playbackState.shortsElapsed + Math.min(.1,(now - shortsPreviousTime) / 1000)) % 30;
   shortsPreviousTime = now;
   paintShortsProgress();
   shortsFrame = requestAnimationFrame(tickShorts);
@@ -99,14 +99,14 @@ function setShortsMode(active, previous = screen.classList.contains('is-shorts')
   clearTimeout(shortsFeedbackTimer);
   shortsFeedback.hidden = true;
   if (active) {
-    state.shortsElapsed = 0;
+    playbackState.shortsElapsed = 0;
     paintShortsProgress();
     shortsFrame = requestAnimationFrame(tickShorts);
   }
 }
 function seekShorts(x) {
   const r = shortsTrack.getBoundingClientRect();
-  state.shortsElapsed = Math.max(0, Math.min(30, (x - r.left) / Math.max(1,r.width) * 30));
+  playbackState.shortsElapsed = Math.max(0, Math.min(30, (x - r.left) / Math.max(1,r.width) * 30));
   paintShortsProgress();
 }
 
@@ -132,12 +132,12 @@ function shortsSwipeStep(dx, dy, elapsed, height) {
     ? (dy<0 ? 1 : -1) : 0;
 }
 function paintShortsFeed(offset = 0) {
-  shortsFeedTrack.style.transform = 'translate3d(0,calc(' + (-state.shortsClipIndex*100) + '% + ' + offset + 'px),0)';
+  shortsFeedTrack.style.transform = 'translate3d(0,calc(' + (-playbackState.shortsClipIndex*100) + '% + ' + offset + 'px),0)';
 }
 function renderShortsClipActions(saveOld, target) {
   for (const action of ['like','save']) {
     const button = shortsControls.querySelector('[data-shorts-action="'+action+'"]');
-    if (saveOld) shortsClipStates[state.shortsClipIndex][action] = button.getAttribute('aria-pressed') === 'true';
+    if (saveOld) shortsClipStates[playbackState.shortsClipIndex][action] = button.getAttribute('aria-pressed') === 'true';
     const active = shortsClipStates[target][action];
     button.setAttribute('aria-pressed',String(active));
     button.querySelector('strong').textContent = String((action === 'like' ? 962 : 89) + Number(active));
@@ -152,15 +152,15 @@ function collapseShortsNavigationForScroll() {
 }
 function changeShortsClip(step) {
   if (step) collapseShortsNavigationForScroll();
-  const target = clampShortsIndex(state.shortsClipIndex+step, shortsFormatOrder.length);
-  if (target === state.shortsClipIndex) { paintShortsFeed(); return false; }
+  const target = clampShortsIndex(playbackState.shortsClipIndex+step, shortsFormatOrder.length);
+  if (target === playbackState.shortsClipIndex) { paintShortsFeed(); return false; }
   stopShortsSeek();
   renderShortsClipActions(true,target);
-  state.shortsClipIndex = target;
+  playbackState.shortsClipIndex = target;
   for (const [i,slide] of Array.from(shortsFeedTrack.children).entries()) {
     slide.setAttribute('aria-hidden',String(i !== target));
   }
-  state.shortsElapsed = 0; shortsPreviousTime = 0; paintShortsProgress();
+  playbackState.shortsElapsed = 0; shortsPreviousTime = 0; paintShortsProgress();
   clearTimeout(shortsFeedbackTimer); shortsFeedback.hidden = true;
   paintShortsFeed();
   return true;
@@ -206,7 +206,7 @@ function initShortsSplitResize() {
 
 // Подключается из app.js в исходном порядке инициализации.
 function initShortsProgress() {
-  shortsProgress.addEventListener('input', () => { state.shortsElapsed = Number(shortsProgress.value); paintShortsProgress(); });
+  shortsProgress.addEventListener('input', () => { playbackState.shortsElapsed = Number(shortsProgress.value); paintShortsProgress(); });
   shortsProgress.addEventListener('pointerdown', event => {
     if (!event.isPrimary || event.button !== 0 || shortsSeekPointer !== null || !screen.classList.contains('is-shorts')) return;
     event.preventDefault();
@@ -300,7 +300,7 @@ function initShortsFramesAndSwipe() {
       // Сворачиваем уже в начале вертикального свайпа, пока кадр следует за пальцем.
       collapseShortsNavigationForScroll();
     }
-    const edge = (state.shortsClipIndex===0 && dy>0) || (state.shortsClipIndex===shortsFormatOrder.length-1 && dy<0);
+    const edge = (playbackState.shortsClipIndex===0 && dy>0) || (playbackState.shortsClipIndex===shortsFormatOrder.length-1 && dy<0);
     const offset = Math.max(-screen.clientHeight,Math.min(screen.clientHeight,dy));
     paintShortsFeed(edge ? offset*.23 : offset);
   });

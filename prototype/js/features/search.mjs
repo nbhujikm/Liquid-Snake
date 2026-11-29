@@ -1,7 +1,7 @@
 import {setSurfaceAccessible} from '../dom/layers.mjs';
 
 // Each instance owns its local state; other systems are supplied as ports.
-export function createSearchFeature({document,window,performance,screen,searchInput,searchSuggestions,searchResults,searchLayer,searchResultsPage,searchPanel,searchTab,searchKeyboard,keyboardRows,searchFilterMenu,bottomNavigation,notificationButton,navigation,layoutState,searchNavigation,isClosingNotifications,captureCapsule,animateCapsule,renderScreenState,syncSortButton,setLayoutState,animateSearchMorph,releaseSearchMorphDrag,cancelTabGesture,createVideoCard,sampleQueries,searchVideoSamples,TOOLBAR_MS,state}){
+export function createSearchFeature({document,window,performance,screen,searchInput,searchSuggestions,searchResults,searchLayer,searchResultsPage,searchPanel,searchTab,searchKeyboard,keyboardRows,searchFilterMenu,bottomNavigation,notificationButton,navigation,layoutState,searchNavigation,isClosingNotifications,captureCapsule,animateCapsule,renderScreenState,syncSortButton,setLayoutState,animateSearchMorph,releaseSearchMorphDrag,cancelTabGesture,createVideoCard,sampleQueries,searchVideoSamples,TOOLBAR_MS,state:searchState}){
 let searchDurationFilter='all',keyboardLanguage='ru',keyboardSwipe=null,suppressKeyboardClick=false;
 // Liquid Snake — Поиск, подсказки, выдача и клавиатура.
 
@@ -35,9 +35,9 @@ function showSuggestions() {
   if (navigation.resultsShown) {
     setSearchFiltersOpen(false);
     // Запоминаем именно отправленный запрос, а не уже изменённое поле.
-    state.searchEditOrigin = { query: state.submittedSearchQuery, scrollTop: searchResults.scrollTop };
+    searchState.searchEditOrigin = { query: searchState.submittedSearchQuery, scrollTop: searchResults.scrollTop };
 
-    state.searchKeyboardOpen = true;
+    searchState.searchKeyboardOpen = true;
   }
   navigation.setSearchStage('suggestions');
   renderScreenState();
@@ -53,10 +53,10 @@ function submitSearch(value) {
   if (!navigation.searching || !query) return;
   const before = !navigation.resultsShown ? captureCapsule(searchPanel) : null;
   searchInput.value = query;
-  state.submittedSearchQuery = query;
-  state.searchEditOrigin = null;
+  searchState.submittedSearchQuery = query;
+  searchState.searchEditOrigin = null;
 
-  state.searchKeyboardOpen = false;
+  searchState.searchKeyboardOpen = false;
   searchInput.blur();
   // Тестовые заголовки основаны на запросе; сетевых запросов нет.
   renderSearchVideos(query);
@@ -66,7 +66,7 @@ function submitSearch(value) {
   if (before) animateCapsule(searchPanel, before, TOOLBAR_MS, false);
   syncSortButton();
   searchResults.scrollTop = 0;
-  state.searchBrowseScroll = 0;
+  searchState.searchBrowseScroll = 0;
   resetSearchNavigation();
   // После выбора подсказки фокус переходит на доступную выдачу/вкладку.
   searchTab.focus({preventScroll:true});
@@ -78,11 +78,11 @@ function cancelSearchEditing() {
   if (!navigation.searching) return;
   if (navigation.resultsShown) return;
   const before = captureCapsule(searchPanel);
-  const origin = state.searchEditOrigin || {query:state.submittedSearchQuery,scrollTop:state.searchBrowseScroll};
-  state.searchEditOrigin = null;
+  const origin = searchState.searchEditOrigin || {query:searchState.submittedSearchQuery,scrollTop:searchState.searchBrowseScroll};
+  searchState.searchEditOrigin = null;
   searchInput.value = origin.query;
-  state.submittedSearchQuery = origin.query;
-  state.searchKeyboardOpen = false;
+  searchState.submittedSearchQuery = origin.query;
+  searchState.searchKeyboardOpen = false;
   searchInput.blur();
   navigation.setSearchStage('results');
   renderScreenState();
@@ -90,7 +90,7 @@ function cancelSearchEditing() {
   syncSearchSurfaces();
   syncSortButton();
   searchResults.scrollTop = origin.scrollTop;
-  state.searchBrowseScroll = origin.scrollTop;
+  searchState.searchBrowseScroll = origin.scrollTop;
   rebaseSearchNavigation();
   if (before) animateCapsule(searchPanel, before, TOOLBAR_MS, false);
   notificationButton.focus({preventScroll:true});
@@ -99,8 +99,8 @@ function cancelSearchEditing() {
 
 // Клавиатура скрывается, но запрос и список подсказок остаются на месте.
 function hideSearchKeyboard() {
-  if (!navigation.searching || navigation.resultsShown || !state.searchKeyboardOpen) return;
-  state.searchKeyboardOpen = false;
+  if (!navigation.searching || navigation.resultsShown || !searchState.searchKeyboardOpen) return;
+  searchState.searchKeyboardOpen = false;
   searchInput.blur();
   animateSearchMorph(1, true);
 }
@@ -109,10 +109,10 @@ function hideSearchKeyboard() {
 function reopenSearchKeyboard() {
   if (!navigation.searching) return;
   if (navigation.resultsShown) {
-    state.searchKeyboardOpen=true;
+    searchState.searchKeyboardOpen=true;
     showSuggestions();
-  } else if (!state.searchKeyboardOpen) {
-    state.searchKeyboardOpen=true;
+  } else if (!searchState.searchKeyboardOpen) {
+    searchState.searchKeyboardOpen=true;
     animateSearchMorph(1,true);
   }
   if(document.activeElement!==searchInput)searchInput.focus({preventScroll:true});
@@ -152,8 +152,8 @@ function renderSearchKeyboard() {
 
 
 function cancelSearchMorphDrag() {
-  if (!state.searchMorphDrag) return;
-  const dismiss = state.searchMorphDrag.mode === 'dismiss';
+  if (!searchState.searchMorphDrag) return;
+  const dismiss = searchState.searchMorphDrag.mode === 'dismiss';
   releaseSearchMorphDrag();
   if (dismiss && navigation.searching && !navigation.resultsShown) animateSearchMorph(1, true);
 }
@@ -166,8 +166,8 @@ function syncSearchSurfaces() {
   const pageOpen = navigation.searching && navigation.resultsShown;
   setSurfaceAccessible(searchLayer,suggestionsOpen);
   setSurfaceAccessible(searchResultsPage,pageOpen);
-  if (suggestionsOpen && state.searchKeyboardOpen) cancelTabGesture();
-  bottomNavigation.inert = navigation.notificationsOpen || isClosingNotifications() || (suggestionsOpen && state.searchKeyboardOpen);
+  if (suggestionsOpen && searchState.searchKeyboardOpen) cancelTabGesture();
+  bottomNavigation.inert = navigation.notificationsOpen || isClosingNotifications() || (suggestionsOpen && searchState.searchKeyboardOpen);
   animateSearchMorph(suggestionsOpen ? 1 : 0);
 }
 
@@ -191,8 +191,8 @@ function selectSearchFilter(filter){
   if(searchDurationFilter!==filter){
     searchDurationFilter=filter;
     searchFilterMenu.querySelectorAll('[data-search-filter]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.searchFilter===filter)));
-    renderSearchVideos(state.submittedSearchQuery);
-    searchResults.scrollTop=0;state.searchBrowseScroll=0;resetSearchNavigation();
+    renderSearchVideos(searchState.submittedSearchQuery);
+    searchResults.scrollTop=0;searchState.searchBrowseScroll=0;resetSearchNavigation();
   }
   setSearchFiltersOpen(false);
   notificationButton.focus({preventScroll:true});
@@ -253,7 +253,7 @@ function initSearchKeyboardAndSwipe() {
       event.preventDefault();
       return;
     }
-    if (!state.searchKeyboardOpen || !navigation.searching || navigation.resultsShown) return;
+    if (!searchState.searchKeyboardOpen || !navigation.searching || navigation.resultsShown) return;
     if (event.target.closest('.keyboard-hide')) { hideSearchKeyboard(); return; }
     const key = event.target.closest('[data-key]')?.dataset.key;
     if (!key) return;
@@ -277,22 +277,22 @@ function initSearchKeyboardAndSwipe() {
 
   // Свайп вниз с верхней позиции списка сворачивает поверхность; остальные жесты прокручивают список.
   searchLayer.addEventListener('pointerdown', event => {
-    if (!navigation.searching || navigation.resultsShown || state.searchMorphFrame || state.searchMorphDrag ||
+    if (!navigation.searching || navigation.resultsShown || searchState.searchMorphFrame || searchState.searchMorphDrag ||
         !event.isPrimary || event.button !== 0) return;
-    state.suppressSearchMorphClick = false;
-    state.searchMorphDrag = { id: event.pointerId, x: event.clientX, y: event.clientY,
+    searchState.suppressSearchMorphClick = false;
+    searchState.searchMorphDrag = { id: event.pointerId, x: event.clientX, y: event.clientY,
       scroll: searchSuggestions.scrollTop, mode: '', start: performance.now(),
-      keyboardStart: state.searchKeyboardProgress };
+      keyboardStart: searchState.searchKeyboardProgress };
   });
   searchLayer.addEventListener('pointermove', event => {
-    const state = state.searchMorphDrag;
+    const state = searchState.searchMorphDrag;
     if (!state || state.id !== event.pointerId) return;
     const dx = event.clientX - state.x, dy = event.clientY - state.y;
     if (!state.mode) {
       if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy)) { releaseSearchMorphDrag(); return; }
       if (Math.abs(dy) < 8 || Math.abs(dy) < Math.abs(dx)) return;
       state.mode = dy > 0 && state.scroll <= 1 ? 'dismiss' : 'scroll';
-      state.suppressSearchMorphClick = true;
+      searchState.suppressSearchMorphClick = true;
       searchLayer.setPointerCapture(event.pointerId);
     }
     if (event.cancelable) event.preventDefault();
@@ -303,7 +303,7 @@ function initSearchKeyboardAndSwipe() {
     // Смахивание отменяет редактирование по порогу, не двигая саму страницу.
   });
   searchLayer.addEventListener('pointerup', event => {
-    const state = state.searchMorphDrag;
+    const state = searchState.searchMorphDrag;
     if (!state || state.id !== event.pointerId) return;
     const dy = event.clientY - state.y;
     const dismiss = state.mode === 'dismiss';
@@ -321,13 +321,13 @@ function initSearchSwipeCleanup() {
   searchLayer.addEventListener('pointercancel', cancelSearchMorphDrag);
   searchLayer.addEventListener('lostpointercapture', cancelSearchMorphDrag);
   searchLayer.addEventListener('pointerleave', () => {
-    if (state.searchMorphDrag && !state.searchMorphDrag.mode) releaseSearchMorphDrag();
+    if (searchState.searchMorphDrag && !searchState.searchMorphDrag.mode) releaseSearchMorphDrag();
   });
   searchLayer.addEventListener('click', event => {
-    if (state.suppressSearchMorphClick && event.detail !== 0) {
+    if (searchState.suppressSearchMorphClick && event.detail !== 0) {
       event.preventDefault();
       event.stopImmediatePropagation();
-      state.suppressSearchMorphClick = false;
+      searchState.suppressSearchMorphClick = false;
     }
   }, true);
   window.addEventListener('blur', cancelSearchMorphDrag);
