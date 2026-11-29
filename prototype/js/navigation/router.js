@@ -1,6 +1,6 @@
 // Liquid Snake — маршруты и состояние навигации, независимо от DOM.
 function createNavigation(){
-  const roots=['home','shorts','subscriptions','profile'];
+  const roots=['home','shorts','settings'];
   let root='home',temporary=null,modal=null;
   const stacks=Object.fromEntries(roots.map(id=>[id,[]]));
   return Object.freeze({

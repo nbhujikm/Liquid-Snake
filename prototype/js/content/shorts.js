@@ -13,7 +13,7 @@ function syncShortsSearchButton(covered = navigation.searching || navigation.not
 }
 
 // Поиск перекрывает Shorts, но не меняет текущий ролик и навигацию.
-// В поиске доступна общая навигация из пяти вкладок.
+// В поиске доступна общая навигация из четырёх вкладок.
 function syncShortsSearchAccess(covered) {
   const active = screen.classList.contains('is-shorts');
   const expanded = screen.classList.contains('is-shorts-nav-open');

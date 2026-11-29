@@ -6,12 +6,12 @@ const scenario=`
 const assert=(ok,label)=>{if(!ok)throw Error(label);};
 let expanded=false,selected=1,heldTimer=null,pickup=null,tabGesture=null,activated=[],mergeStarts=0,clock=0;
 const handlers={},classes=new Set(),buttonClasses=()=>({toggle(){},remove(){}});
-const tabButtons=Array.from({length:5},(_,i)=>({
- dataset:{tab:['home','shorts','subscriptions','profile','search'][i]},classList:buttonClasses(),
+const tabButtons=Array.from({length:4},(_,i)=>({
+ dataset:{tab:['home','shorts','settings','search'][i]},classList:buttonClasses(),
  getBoundingClientRect(){return expanded?{left:24+i*70,width:68}:{left:24,width:i===1?44:0};},
  focus(){},addEventListener(){}
 }));
-const searchTab=tabButtons[4],tabSelection={style:{},getBoundingClientRect(){return{left:24,width:44};}};
+const searchTab=tabButtons[3],tabSelection={style:{},getBoundingClientRect(){return{left:24,width:44};}};
 let captured=false;
 const tabBar={scrollLeft:0,getBoundingClientRect:()=>({left:20}),querySelector:()=>tabButtons[selected],
  classList:{add:k=>classes.add(k),remove:k=>classes.delete(k)},contains:()=>true,
@@ -36,7 +36,8 @@ pickup.paint(1);assert(left()===4,'indicator approaches stationary finger clampe
 handlers.pointermove(event(139));assert(tabGesture.indicatorIndex===1&&left()!==74,'within Shorts attraction, indicator follows finger');
 clock=300;handlers.pointerup(event(139));assert(activated.at(-1)==='shorts'&&selected===1&&left()===74&&!tabGesture&&!classes.has('is-selecting'),'same tab snaps');
 begin();pickup.paint(1);clock=300;handlers.pointerup(event(44));assert(activated.at(-1)==='shorts'&&left()===74,'stationary hold does not navigate');
-begin();handlers.pointermove(event(230));assert(tabGesture.indicatorIndex===2,'movement immediately takes control');clock=300;handlers.pointerup(event(300));assert(activated.at(-1)==='profile'&&selected===3&&left()===214,'pointerup latest coordinate');
+begin();handlers.pointermove(event(230));assert(tabGesture.indicatorIndex===2,'movement immediately takes control');clock=300;handlers.pointerup(event(300));assert(activated.at(-1)==='search'&&selected===3&&left()===214,'pointerup latest coordinate');
+begin();handlers.pointermove(event(230));clock=300;handlers.pointerup(event(230));assert(activated.at(-1)==='settings'&&selected===2&&left()===144,'settings snap');
 begin();handlers.pointermove(event(139));handlers.pointercancel(event(139));assert(selected===1&&left()===74&&!tabGesture,'cancel snaps');
 begin();const count=mergeStarts;clock=90;handlers.pointerup(event(44));assert(expanded&&selected===1&&left()===74&&mergeStarts===count,'short tap after hold timer does not restart merge');
 return 'tab gestures: live pickup, same-tab snap, stationary hold, final pointer, cancellation, quick tap passed';

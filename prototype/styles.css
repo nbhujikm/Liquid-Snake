@@ -215,7 +215,7 @@ body {
   flex: 1;
   min-width: 0;
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   pointer-events: auto;
   gap: 2px;
   padding: 4px;
@@ -1111,7 +1111,7 @@ body {
     transform var(--shorts-motion) var(--shorts-ease), opacity 140ms ease;
 }
 .bottom-navigation > .tab-bar {
-  grid-template-columns: minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr);
+  grid-template-columns: minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr);
   transition: grid-template-columns var(--shorts-motion) var(--shorts-ease), gap var(--shorts-motion) var(--shorts-ease);
 }
 .bottom-navigation > .tab-bar > .tab-button {
@@ -1128,7 +1128,7 @@ body {
 .screen.is-shorts:not(.is-shorts-nav-open):not(.is-searching) > .control-layer > .bottom-navigation { width: var(--nav-live-height); }
 .bottom-navigation.is-nav-resizing .tab-selection { transition: none; }
 .screen.is-shorts:not(.is-shorts-nav-open):not(.is-searching) > .control-layer > .bottom-navigation > .tab-bar {
-  grid-template-columns: minmax(0,0fr) minmax(0,1fr) minmax(0,0fr) minmax(0,0fr) minmax(0,0fr); gap: 0;
+  grid-template-columns: minmax(0,0fr) minmax(0,1fr) minmax(0,0fr) minmax(0,0fr); gap: 0;
 }
 .screen.is-shorts:not(.is-shorts-nav-open):not(.is-searching) > .control-layer > .bottom-navigation .tab-button:not([data-tab="shorts"]) {
   opacity: 0; padding: 0; pointer-events: none;
