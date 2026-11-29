@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.68</title>
+  <title>Liquid Snake — Prototype 0.0.69</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -2220,7 +2220,6 @@
     const VIDEO_OPEN_MS = 180;
     const VIDEO_PICKUP_MS = 140;
     const VIDEO_TOTAL_OPEN_MS = VIDEO_PICKUP_MS + VIDEO_OPEN_MS;
-    const VIDEO_SHARED_PICKUP_MS = 240;
     const VIDEO_SHEET_HEADSTART_MS = 24;
     const VIDEO_PIP_MS = 280;
     let videoProgress = 0;
@@ -2383,28 +2382,18 @@
       return videoMotionCurve(0, 1, 0, 0, t);
     }
 
-    // Independent approaches join with equal position, velocity and acceleration.
-    // The shared final segment has no stop, impact or restart at pickup.
+    // Two independent curves meet only at the final player position.
+    // Both arrive at rest, with zero boundary acceleration and no shared tail.
     function joinedVideoOpening(g, elapsed) {
       const clamp = value => Math.max(0, Math.min(1, value));
-      const meet = VIDEO_SHARED_PICKUP_MS;
       const duration = VIDEO_TOTAL_OPEN_MS;
-      const tail = duration - meet;
-      const travel = g.sourceBottom - g.targetBottom;
-      const contact = travel > 0
-        ? Math.min(g.targetBottom + travel * .18,
-          g.clearance > .5 ? g.liftedBottom : g.sourceBottom)
-        : g.targetBottom;
-      const remaining = Math.max(0, contact - g.targetBottom);
-      // A braking-only tail needs twice its average travel speed at contact.
-      // This fixes the endpoint tangent of BOTH approaching Bezier curves.
-      const speed = 2 * remaining / tail;
-      const playerAt = time => videoMotionCurve(g.sourceBottom, contact, 0,
-        -speed * meet, time / meet, .90);
+      const playerPhase = time => videoMotionCurve(0, 1, 0, 0, time / duration, .90);
+      const playerAt = time => g.sourceBottom +
+        (g.targetBottom - g.sourceBottom) * playerPhase(time);
       let sheetStart = VIDEO_SHEET_HEADSTART_MS;
       if (g.clearance > .5) {
-        // Solve the actual bar-clearance crossing on the player's curve.
-        let lo = 0, hi = meet;
+        // Find when the player's bottom edge clears the measured bottom bar.
+        let lo = 0, hi = duration;
         for (let i = 0; i < 24; i++) {
           const mid = (lo + hi) / 2;
           if (playerAt(mid) <= g.liftedBottom) hi = mid;
@@ -2412,30 +2401,18 @@
         }
         sheetStart = Math.max(sheetStart, hi);
       }
-      let previewBottom, sheetTop;
-      if (elapsed < meet) {
-        previewBottom = playerAt(elapsed);
-        if (elapsed <= sheetStart ||
-            (g.clearance > .5 && previewBottom > g.liftedBottom)) {
-          sheetTop = g.screenHeight;
-        } else {
-          const sheetTime = Math.max(.001, meet - sheetStart);
-          sheetTop = videoMotionCurve(g.screenHeight, contact, 0,
-            -speed * sheetTime, (elapsed - sheetStart) / sheetTime, .32);
-        }
-      } else {
-        // A sixth-degree Bezier with normalized controls
-        // [0, 1/3, 2/3, 5/6, 1, 1, 1] has nonincreasing derivative.
-        // Contact speed is preserved and then falls monotonically to zero.
-        previewBottom = videoMotionCurve(contact, g.targetBottom,
-          -speed * tail, 0, (elapsed - meet) / tail, .5);
-        sheetTop = previewBottom;
-      }
-      // Size and safe-area interpolation use a continuous independent curve.
-      const shape = videoInertialEase(elapsed / duration);
-      const lift = clamp((g.screenHeight - sheetTop) /
-        Math.max(1, g.screenHeight - g.targetBottom));
-      return { previewBottom, sheetTop, shape, lift };
+      const previewBottom = playerAt(elapsed);
+      const sheetPhase = clamp((elapsed - sheetStart) / Math.max(.001, duration - sheetStart));
+      const sheetProgress = videoMotionCurve(0, 1, 0, 0, sheetPhase, .32);
+      const sheetTop = elapsed <= sheetStart ||
+        (g.clearance > .5 && previewBottom > g.liftedBottom)
+        ? g.screenHeight
+        : g.screenHeight + (g.targetBottom - g.screenHeight) * sheetProgress;
+      return {
+        previewBottom, sheetTop,
+        shape: playerPhase(elapsed),
+        lift: sheetProgress
+      };
     }
 
     function paintVideoOpening(progress) {
