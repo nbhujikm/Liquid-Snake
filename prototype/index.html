@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.63</title>
+  <title>Liquid Snake — Prototype 0.0.64</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -2383,32 +2383,41 @@
       return videoMotionCurve(0, 1, 0, 0, t);
     }
 
-    // The lower player coasts toward the midpoint of its journey before pickup.
+    // The player gets a head start. The sheet cannot rise until the player
+    // has geometrically cleared the bottom navigation capsule.
     function lowerVideoPickup(g, elapsed, pre, post) {
       const ease = videoInertialEase;
       const clamp = value => Math.max(0, Math.min(1, value));
-      // Finish the free rise halfway to the final player position, or higher
-      // if necessary to clear the bottom bar.
       const midpoint = (g.sourceBottom + g.targetBottom) / 2;
-      const contact = Math.min(g.liftedBottom, midpoint);
+      const room = Math.max(0, g.liftedBottom - g.targetBottom);
+      const contact = Math.min(midpoint, g.liftedBottom - room * .2);
       const hopDistance = Math.max(0, g.sourceBottom - contact);
-      const sheetStart = pre * .08;
-      const approachDuration = pre - sheetStart;
-      const sheetOrigin = Math.max(g.screenHeight, g.sourceBottom);
-      const sheetDistance = Math.max(0, sheetOrigin - contact);
       const remaining = Math.max(0, contact - g.targetBottom);
-      // Both surfaces arrive with the same nonzero speed and acceleration.
-      // The coupled curve then accelerates gently, without a separate impact phase.
-      const contactSpeed = Math.min(.35 * hopDistance / pre,
-        .35 * sheetDistance / approachDuration, .45 * remaining / post);
+      const contactSpeed = Math.min(.35 * hopDistance / pre, .45 * remaining / post);
+      const playerAt = time => videoMotionCurve(g.sourceBottom, contact, 0,
+        -contactSpeed * pre, time / pre);
+      // Find the exact clearance crossing on the same Bezier trajectory.
+      // liftedBottom includes the measured bar boundary and its 4px clearance.
+      let lo = 0, hi = pre;
+      for (let i = 0; i < 24; i++) {
+        const mid = (lo + hi) / 2;
+        if (playerAt(mid) <= g.liftedBottom) hi = mid;
+        else lo = mid;
+      }
+      const sheetStart = hi;
+      const approachDuration = Math.max(.001, pre - sheetStart);
       let previewBottom, sheetTop;
       if (elapsed < pre) {
-        previewBottom = videoMotionCurve(g.sourceBottom, contact, 0,
-          -contactSpeed * pre, elapsed / pre);
-        sheetTop = videoMotionCurve(sheetOrigin, contact, 0,
-          -contactSpeed * approachDuration, (elapsed - sheetStart) / approachDuration);
-        sheetTop = Math.max(sheetTop, previewBottom);
+        previewBottom = playerAt(elapsed);
+        if (elapsed <= sheetStart || previewBottom > g.liftedBottom) {
+          sheetTop = g.screenHeight;
+        } else {
+          sheetTop = videoMotionCurve(g.screenHeight, contact, 0,
+            -contactSpeed * approachDuration, (elapsed - sheetStart) / approachDuration);
+          sheetTop = Math.max(sheetTop, previewBottom);
+        }
       } else {
+        // After contact the two surfaces follow one curve to the final position.
         previewBottom = videoMotionCurve(contact, g.targetBottom,
           -contactSpeed * post, 0, (elapsed - pre) / post);
         sheetTop = previewBottom;
