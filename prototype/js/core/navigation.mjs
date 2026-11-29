@@ -15,6 +15,8 @@ function createNavigation(){
     get videoOpen(){return modal?.id==='video'&&modal.phase!=='closing';},
     get videoOpening(){return modal?.id==='video'&&modal.phase==='opening';},
     get videoClosing(){return modal?.id==='video'&&modal.phase==='closing';},
+    // Explicit destination: commit the root and discard the temporary route atomically.
+    // Never restore an origin as an intermediate step of root selection.
     selectRoot(id){if(!roots.includes(id))throw Error('Unknown root '+id);root=id;temporary=null;},
     push(id){if(stacks[root].at(-1)!==id)stacks[root].push(id);},
     pop(id){if(stacks[root].at(-1)===id)stacks[root].pop();},

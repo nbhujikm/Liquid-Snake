@@ -36,9 +36,12 @@ function verify({createRouteController,createNavigation,createMediaSession,creat
       animateSearchTransition:(_,active)=>trace.push('search-transition:'+active)});
     return {route,navigation,session,coordinator,trace,snapshots,home,shortsTab,settings,searchTab,searchState,searchResults,searchInput,feed,picker,sectionPanel,layoutState};
   }
-  for(const [origin,destination] of [['shorts','home'],['shorts','settings'],['home','settings'],['home','shorts'],['settings','home']]){
+  const roots=['home','shorts','settings'];
+  const pairs=roots.flatMap(origin=>roots.filter(destination=>destination!==origin).map(destination=>[origin,destination]));
+  for(const [origin,destination] of pairs)for(const stage of ['results','suggestions']){
     const f=fixture(origin);
     f.route.activateTab(f.searchTab);
+    f.navigation.setSearchStage(stage);
     f.searchResults.scrollTop=63;f.searchInput.value='unsent';
     f.trace.length=0;f.snapshots.length=0;
     f.route.activateTab(destination==='shorts'?f.shortsTab:f[destination]);
@@ -51,6 +54,24 @@ function verify({createRouteController,createNavigation,createMediaSession,creat
     assert(f.searchState.searchBrowseScroll===63&&f.searchInput.value==='saved','search state retained');
     assert(f.session.snapshot().position===42,'media position retained');
     if(origin==='shorts')assert(f.trace.includes('shorts-mode:false:true'),'underlying Shorts lifecycle still stopped');
+  }
+  // Direct root selection has no temporary route and never visits a third
+  // root or restores the source after the destination has been committed.
+  for(const [origin,destination] of pairs){
+    const f=fixture(origin);
+    f.route.activateTab(destination==='shorts'?f.shortsTab:f[destination]);
+    assert(f.navigation.root===destination&&!f.navigation.searching,'direct root committed');
+    assert(f.snapshots.length>0&&f.snapshots.every(s=>!s.searching&&(s.root===origin||s.root===destination)),'direct transition has no intermediate root');
+    const committed=f.snapshots.findIndex(s=>s.root===destination);
+    assert(committed>=0&&f.snapshots.slice(committed).every(s=>s.root===destination),'never restore source after commit');
+    assert(f.snapshots.slice(committed).every(s=>s.owner===(destination==='shorts'?'shorts':'watch')),'direct target owns media');
+    assert(f.session.snapshot().position===42,'direct transition preserves media');
+  }
+  for(const root of roots){
+    const f=fixture(root);
+    f.route.activateTab(f.searchTab);
+    f.route.activateTab(root==='shorts'?f.shortsTab:f[root]);
+    assert(f.navigation.root===root&&!f.navigation.searching,'selecting original root is back');
   }
   const back=fixture('shorts');back.route.activateTab(back.searchTab);back.snapshots.length=0;back.trace.length=0;
   back.route.setSearching(false);
@@ -66,5 +87,5 @@ function verify({createRouteController,createNavigation,createMediaSession,creat
   const {createNavigation}=await import('../js/core/navigation.mjs');
   const {createMediaSession,createPlaybackCoordinator}=await import('../js/core/media.mjs');
   verify({createRouteController,createNavigation,createMediaSession,createPlaybackCoordinator},assert);
-  console.log('search root switch: no intermediate origin, correct media owner and preserved search state passed');
+  console.log('root navigation contract: all six direct pairs, search results and suggestions, back and media passed');
 })().catch(error=>{console.error(error);process.exitCode=1;});
