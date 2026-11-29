@@ -1,14 +1,20 @@
 // Presentation scenario. Dependencies and mutable domain ports are explicit.
-export function createRendererController({cancelCategorySwipe, cancelTabGesture, feed, isClosingNotifications, layerController, layoutState, navigation, notificationButton, notificationsBack, notificationsHeading, notificationsLayer, picker, renderScreen, screen, searchFilterMenu, searchPanel, searchState, sectionPanel, setSurfaceAccessible, syncMediaPresentation, syncSearchSurfaces, syncShortsSearchAccess, syncSortButton, videoModal}){
+export function createRendererController({cancelCategorySwipe, cancelTabGesture, feed, finishShortsSplit, isClosingNotifications, layerController, layoutState, navigation, notificationButton, notificationsBack, notificationsHeading, notificationsLayer, picker, renderScreen, screen, searchFilterMenu, searchPanel, searchState, sectionPanel, setSurfaceAccessible, syncMediaPresentation, syncSearchSurfaces, syncShortsSearchAccess, syncSortButton, videoModal}){
 // SCENARIO_BEGIN
 // Временный координатор классических представлений.
 function renderScreenState(){
   const route=navigation.snapshot();
+  if(route.temporary?.id==='search'&&route.temporary.stage!=='results'&&
+      screen.classList.contains('is-shorts-search-merging'))finishShortsSplit();
   const next=renderScreen({screen,controlLayer:layerController.activeControls,searchFilterMenu,videoModal},route,{...layoutState,keyboardOpen:searchState.searchKeyboardOpen},{closingNotifications:isClosingNotifications()});
   syncMediaPresentation(route);
   return next;
 }
-function setLayoutState(patch){Object.assign(layoutState,patch);return renderScreenState();}
+function setLayoutState(patch){
+  if(Object.hasOwn(patch,'searchCompact')&&patch.searchCompact!==layoutState.searchCompact&&
+      screen.classList.contains('is-shorts-search-merging'))finishShortsSplit();
+  Object.assign(layoutState,patch);return renderScreenState();
+}
 
 // Обновляет CSS-классы экрана и блокирует фоновые интерактивные области.
 function syncPages() {

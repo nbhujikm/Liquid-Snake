@@ -222,10 +222,11 @@ function finishShortsSplit() {
   clearTimeout(run.timer);
   cancelAnimationFrame(run.frame||0);
   run.pieces.forEach(piece=>piece.remove());
-  screen.classList.remove('is-shorts-splitting');
+  screen.classList.remove('is-shorts-splitting','is-shorts-search-merging');
   syncTabIndicator();
 }
 function captureShortsSplitTargets(expanded=false){
+  if(reduceMotion.matches)return null;
   const elements=expanded?[shortsContext,tabBar]:[tabBar,shortsContext,shortsSearch];
   const copies=expanded?[shortsContext,tabBar]:[shortsTab,shortsContext,shortsSearch];
   const targets=elements.map((element,i)=>({rect:controlRect(element),copy:expanded&&i===1?(captureShortsSplitSource()?.copy||cloneControlVisual(element)):cloneControlVisual(copies[i]),shortButton:!expanded&&i===0}));
@@ -241,9 +242,11 @@ function buildShortsSplit(source,destination,{host=layerController.activeControl
   paint(0);runControlFrames({duration,easing:t=>t,paint,onFrame:id=>run.frame=id,finish});
   return run;
 }
-function startShortsSplit(source){
-  const run=buildShortsSplit(source,captureShortsSplitTargets(),{finish:finishShortsSplit});
-  if(!run){screen.classList.remove('is-shorts-splitting');return;}
+function startShortsSplit(source,{reverseTargets=null}={}){
+  const run=!reduceMotion.matches&&buildShortsSplit(source,reverseTargets||captureShortsSplitTargets(),{
+    reverse:!!reverseTargets,finish:finishShortsSplit
+  });
+  if(!run){screen.classList.remove('is-shorts-splitting','is-shorts-search-merging');syncTabIndicator();return;}
   shortsSplitRun=run;
   run.timer=setTimeout(()=>{if(shortsSplitRun===run)finishShortsSplit();},CONTROL_MOTION.layout+90);
 }

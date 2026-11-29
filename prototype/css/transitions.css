@@ -119,3 +119,12 @@
 .control-group-copy {box-sizing:border-box;pointer-events:none!important;}
 .control-group-foreground * {pointer-events:none!important;transition:none!important;}
 .control-group-foreground .shorts-context {padding-inline:2cqw;}
+
+/* Root Shorts → search: the same reverse group mesh owns the visual bar.
+   Opacity, rather than visibility, keeps the real search tab focusable. */
+.screen.is-shorts-search-merging > .control-layer > :is(.bottom-navigation,.shorts-context,.shorts-search) {
+  opacity:0!important;transition:none!important;pointer-events:none!important;
+}
+.screen.is-shorts-search-merging > .control-layer > .bottom-navigation :is(.tab-bar,.tab-button,.tab-selection) {
+  transition:none!important;pointer-events:none!important;
+}

@@ -2,7 +2,7 @@ import {resolveBackAction} from '../core/navigation.mjs';
 
 // Owns the navigation presentation lifecycle, not media or visual physics.
 // State for returning from search and closing notifications is instance-local.
-export function createRouteController({document, window, screen, tabButtons, shortsTab, searchTab, tabBar, picker, feed, sectionPanel, options, trigger, videoPip, notificationButton, notificationsBack, searchInput, searchResults, navigation, layoutState, settingsFeature, searchState, setTimeout, clearTimeout, closeShortsModal, closeVideo, setSearchFiltersOpen, cancelSearchEditing, cancelGesture, setExpanded, reopenSearchKeyboard, cancelCategorySwipe, setShortsNavigation, captureShortsSplitSource, finishShortsToolbarTransition, captureShortsToolbar, resetFeedNavigation, setShortsMode, startShortsSplit, renderScreenState, startShortsToolbarTransition, syncTabIndicator, captureToolbar, syncPages, animateToolbar, settleControlTransitions, resetShortsFeedGesture, stopShortsSeek, syncShortsSearchAccess, animateSearchTransition, rebaseSearchNavigation}){
+export function createRouteController({document, window, screen, tabButtons, shortsTab, searchTab, tabBar, picker, feed, sectionPanel, options, trigger, videoPip, notificationButton, notificationsBack, searchInput, searchResults, navigation, layoutState, settingsFeature, searchState, setTimeout, clearTimeout, closeShortsModal, closeVideo, setSearchFiltersOpen, cancelSearchEditing, cancelGesture, setExpanded, reopenSearchKeyboard, cancelCategorySwipe, setShortsNavigation, captureShortsSplitSource, captureShortsSplitTargets, finishShortsToolbarTransition, captureShortsToolbar, resetFeedNavigation, setShortsMode, startShortsSplit, renderScreenState, startShortsToolbarTransition, syncTabIndicator, captureToolbar, syncPages, animateToolbar, settleControlTransitions, resetShortsFeedGesture, stopShortsSeek, syncShortsSearchAccess, animateSearchTransition, rebaseSearchNavigation}){
   let searchOriginTab=null,closingNotifications=false,closeTimer=null;
 // Подключается из app.js в исходном порядке инициализации.
 function initGlobalEscape() {
@@ -159,6 +159,11 @@ function setSearching(active) {
   if (navigation.videoOpen || navigation.videoClosing || closingNotifications || navigation.searching === active) return;
   settleControlTransitions();
   const before=captureToolbar();
+  // Snapshot the separated root Shorts controls before changing the route.
+  // Modal Shorts keeps its own return-to-card transition.
+  const shortsSearchSource=active&&navigation.root==='shorts'&&!navigation.shortsModal
+    ?captureShortsSplitTargets(layoutState.shortsExpanded):null;
+  if(shortsSearchSource)screen.classList.add('is-shorts-search-merging');
   cancelGesture();setExpanded(false,false);
   setSearchFiltersOpen(false);
   if (active) {
@@ -185,7 +190,12 @@ function setSearching(active) {
   }
   syncPages();
   animateSearchTransition(before,active);
-  if(active){searchResults.scrollTop=searchState.searchBrowseScroll;rebaseSearchNavigation();searchTab.focus({preventScroll:true});}
+  if(active){
+    searchResults.scrollTop=searchState.searchBrowseScroll;rebaseSearchNavigation();
+    // The real search bar is already laid out; reverse the shared split mesh.
+    if(shortsSearchSource)startShortsSplit(captureShortsSplitSource(),{reverseTargets:shortsSearchSource});
+    searchTab.focus({preventScroll:true});
+  }
   else tabBar.querySelector('[aria-current="page"]')?.focus({preventScroll:true});
 }
   return Object.freeze({initGlobalEscape, currentBackAction, performBackAction, activateTab, applyRootTab, restoreSearchOrigin, setNotifications, setSearching,get closingNotifications(){return closingNotifications;}});
