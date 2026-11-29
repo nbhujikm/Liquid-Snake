@@ -1,3 +1,15 @@
+// Снимаем фокус синхронно, пока поверхность ещё доступна.
+// inert сам по себе не гарантирует синхронного снятия фокуса перед aria-hidden.
+function releaseSurfaceFocus(element){
+  const focused=element.ownerDocument?.activeElement;
+  if(focused&&element.contains(focused))focused.blur();
+}
+function setSurfaceAccessible(element,active){
+  if(!active)releaseSurfaceFocus(element);
+  element.inert=!active;
+  element.setAttribute('aria-hidden',String(!active));
+}
+
 // Контракт слоёв. Только этот модуль перемещает общие поверхности между
 // корневым и модальным представлением и восстанавливает фон.
 function lockBackgroundLayers(root,activeModal){

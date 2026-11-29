@@ -38,8 +38,7 @@ function paintSearchMorph(progress, keyboardProgress = searchKeyboardProgress) {
   screen.classList.toggle('is-search-keyboard-visible',searchKeyboardProgress>0);
   renderScreenState();
   searchKeyboard.style.transform = 'translateY(' + ((1-searchKeyboardProgress)*100) + '%)';
-  searchKeyboard.inert = !searchKeyboardOpen || !navigation.searching || navigation.resultsShown;
-  searchKeyboard.setAttribute('aria-hidden',String(searchKeyboard.inert));
+  setSurfaceAccessible(searchKeyboard,searchKeyboardOpen&&navigation.searching&&!navigation.resultsShown);
 }
 function finishSearchMorph(target, keyboardTarget = searchKeyboardTarget) {
   searchMorphFrame = 0;

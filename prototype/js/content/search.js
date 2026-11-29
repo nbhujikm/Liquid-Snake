@@ -63,6 +63,8 @@ function submitSearch(value) {
   searchResults.scrollTop = 0;
   searchBrowseScroll = 0;
   resetSearchNavigation();
+  // После выбора подсказки фокус переходит на доступную выдачу/вкладку.
+  searchTab.focus({preventScroll:true});
 }
 
 // Отмена редактирования возвращает прежнюю выдачу без повторного
@@ -157,10 +159,8 @@ function cancelSearchMorphDrag() {
 function syncSearchSurfaces() {
   const suggestionsOpen = navigation.searching && !navigation.resultsShown;
   const pageOpen = navigation.searching && navigation.resultsShown;
-  searchLayer.inert = !suggestionsOpen;
-  searchLayer.setAttribute('aria-hidden', String(!suggestionsOpen));
-  searchResultsPage.inert = !pageOpen;
-  searchResultsPage.setAttribute('aria-hidden', String(!pageOpen));
+  setSurfaceAccessible(searchLayer,suggestionsOpen);
+  setSurfaceAccessible(searchResultsPage,pageOpen);
   if (suggestionsOpen && searchKeyboardOpen) cancelTabGesture();
   bottomNavigation.inert = navigation.notificationsOpen || closingNotifications || (suggestionsOpen && searchKeyboardOpen);
   animateSearchMorph(suggestionsOpen ? 1 : 0);

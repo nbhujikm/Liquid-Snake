@@ -19,8 +19,8 @@ function renderScreenState(){
   screen.classList.toggle('has-overlay',navigation.searching||navigation.notificationsOpen||closingNotifications);
   // Видимость горизонтального окна зависит только от его собственного маршрута.
   const watchActive=route.modal?.id==='video';
+  if(!watchActive)setSurfaceAccessible(videoModal,false);
   videoModal.hidden=!watchActive;
-  if(!watchActive){videoModal.inert=true;videoModal.setAttribute('aria-hidden','true');}
   screen.classList.toggle('is-video-open',watchActive&&navigation.videoOpen);
   screen.classList.toggle('is-video-closing',watchActive&&navigation.videoClosing);
   syncMediaPresentation(route);
@@ -45,8 +45,7 @@ function syncPages() {
   // Верхние кнопки независимы от сдвига страницы.
   notificationsBack.hidden = !navigation.notificationsOpen || navigation.searching;
   notificationsHeading.hidden = !navigation.notificationsOpen || navigation.searching;
-  notificationsLayer.inert = !navigation.notificationsOpen || navigation.searching;
-  notificationsLayer.setAttribute('aria-hidden', String(!navigation.notificationsOpen || navigation.searching));
+  setSurfaceAccessible(notificationsLayer,navigation.notificationsOpen&&!navigation.searching);
   notificationButton.inert = closingNotifications;
   syncSortButton();
 }

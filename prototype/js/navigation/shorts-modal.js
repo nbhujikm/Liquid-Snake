@@ -143,6 +143,7 @@ function closeShortsModal(afterClose=null){
     context:captureShortsReturnVisual(shortsContext)
   };
   const duration=CONTROL_MOTION.layout;
+  releaseSurfaceFocus(shortsModal);
   shortsModal.inert=true;screen.classList.add('is-shorts-card-closing','is-shorts-return-covered');
   unmountSharedShorts(run);
   tabButtons.forEach(tab=>tab.removeAttribute('aria-current'));run.selection?.setAttribute('aria-current','page');

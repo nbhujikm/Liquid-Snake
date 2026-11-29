@@ -10,9 +10,8 @@ function syncMediaPresentation(route=navigation.snapshot()){
   screen.dataset.mediaOwner=next.owner;
   const focused=videoPip.contains(document.activeElement);
   if(!next.pipVisible&&pipDrag)finishPipDrag();
+  setSurfaceAccessible(videoPip,next.pipVisible);
   videoPip.hidden=!next.pipVisible;
-  videoPip.inert=!next.pipVisible;
-  videoPip.setAttribute('aria-hidden',String(!next.pipVisible));
   if(next.pipVisible)layoutVideoPip();
   if(!next.pipVisible&&focused&&!route.modal&&!searchKeyboardOpen)
     tabBar.querySelector('[aria-current="page"]')?.focus({preventScroll:true});

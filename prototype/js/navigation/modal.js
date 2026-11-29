@@ -34,7 +34,7 @@ function minimizeVideoPip(dockX=1){
   const base=pipFlightGeometry(pipFlightSource,pipRect(),progress,{x:0,y:0});
   pipFlightOffset={x:current.x-base.x,y:current.y-base.y};
   releaseVideoDrag();navigation.setModalPhase('closing');renderScreenState();
-  screen.classList.add('is-video-motion');videoModal.inert=true;videoModal.setAttribute('aria-hidden','true');
+  screen.classList.add('is-video-motion');setSurfaceAccessible(videoModal,false);
   paintWatchPip(progress);animateWatchPip(0,finishWatchClose);
 }
 function finishWatchClose(){
