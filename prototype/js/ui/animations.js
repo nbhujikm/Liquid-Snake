@@ -97,7 +97,7 @@ function animateCapsule(element, from, duration = TOOLBAR_MS, fadeContent = true
 }
 
 // Универсальное слияние; раздел передаёт элементы и геометрию.
-function startControlMerge({source,bar,edges,finalElement,finish,duration=CONTROL_MOTION.merge}) {
+function startControlMerge({source,bar,edges,finalElement,finish,duration=CONTROL_MOTION.merge,liveForeground=false}) {
   if (!bar.width || !bar.height) return null;
   const run={pieces:[],frame:0,timer:null};
   const mesh=createCapsuleMergeMesh();
@@ -126,16 +126,29 @@ function startControlMerge({source,bar,edges,finalElement,finish,duration=CONTRO
     controlLayer.append(copy);run.pieces.push(copy);
     return copy;
   });
-  const next=cloneControlVisual(finalElement);
-  next.classList.add('control-merge-final');
-  Object.assign(next.style,{
-    position:'absolute',left:bar.x+'px',top:bar.y+'px',
-    width:bar.width+'px',height:bar.height+'px',opacity:'0',
-    transition:'none',boxShadow:'none',background:'transparent',pointerEvents:'none'
-  });
-  const selection=next.querySelector('.tab-selection');
-  if(selection)selection.style.transition='none';
-  controlLayer.append(next);run.pieces.push(next);
+  // При живом foreground меш рисует только общую оболочку. Сами кнопки
+  // и индикатор остаются в настоящем баре с захватом указателя.
+  // Для других сценариев сохраняется прежняя декоративная копия.
+  let next=null;
+  if(liveForeground){
+    finalElement.classList.add('is-live-merge-foreground');
+    run.disposeForeground=()=>{
+      finalElement.classList.remove('is-live-merge-foreground');
+      finalElement.style.removeProperty('--merge-foreground-opacity');
+      finalElement.style.removeProperty('--merge-held-indicator-opacity');
+    };
+  }else{
+    next=cloneControlVisual(finalElement);
+    next.classList.add('control-merge-final');
+    Object.assign(next.style,{
+      position:'absolute',left:bar.x+'px',top:bar.y+'px',
+      width:bar.width+'px',height:bar.height+'px',opacity:'0',
+      transition:'none',boxShadow:'none',background:'transparent',pointerEvents:'none'
+    });
+    const selection=next.querySelector('.tab-selection');
+    if(selection)selection.style.transition='none';
+    controlLayer.append(next);run.pieces.push(next);
+  }
 
   function draw(p,dt){
     const geometry=capsuleMergeFrame(source,bar,p,mesh);
@@ -144,15 +157,21 @@ function startControlMerge({source,bar,edges,finalElement,finish,duration=CONTRO
     stepCapsuleMergeMesh(mesh,target,dt);
     const frame=capsuleMergeFrame(source,bar,p,mesh);
     shape.setAttribute('d',frame.path);
+    const held=liveForeground&&finalElement.classList.contains('is-selecting');
+    const heldIndicator=capsuleMergeEase((p-.08)/.24);
     const fade=1-capsuleMergeEase((p-.28)/.28);
     [frame.left,frame.right].forEach((rect,i)=>{
       const old=icons[i], inset=edges[i].inset, size=rect.height-2*inset;
       Object.assign(old.style,{
         left:(i===0?rect.x+inset:rect.x+rect.width-size-inset)+'px',
-        top:(rect.y+inset)+'px',width:size+'px',height:size+'px',opacity:String(fade)
+        top:(rect.y+inset)+'px',width:size+'px',height:size+'px',opacity:String(i===0&&held?Math.min(fade,1-heldIndicator):fade)
       });
     });
-    next.style.opacity=String(capsuleMergeEase((p-.63)/.26));
+    const foreground=capsuleMergeEase((p-.63)/.26);
+    if(liveForeground){
+      finalElement.style.setProperty('--merge-foreground-opacity',String(foreground));
+      finalElement.style.setProperty('--merge-held-indicator-opacity',String(Math.max(foreground,heldIndicator)));
+    }else next.style.opacity=String(foreground);
   }
   draw(0,0);
   runControlFrames({duration,easing:t=>t,paint:draw,onFrame:id=>{run.frame=id;},finish});

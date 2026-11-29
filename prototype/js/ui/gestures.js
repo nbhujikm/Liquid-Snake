@@ -272,9 +272,9 @@ function initTabGestures() {
       const selected = tabBar.querySelector('[aria-current="page"]');
       const index = Math.max(0, Array.from(tabButtons).indexOf(selected));
       if (state.fromShortsCircle) {
-        // На удержании не подменяем настоящий бар статической копией.
-        // CSS раскрывает его, а общая механика pickup ведёт индикатор к пальцу.
-        setShortsNavigation(true,{interactive:true});
+        // Оболочка сливается с двух краёв; реальный индикатор остаётся
+        // живым и управляется тем же захваченным указателем.
+        setShortsNavigation(true);
         beginIndicatorPickup(tabButtons,tabBar,tabSelection,state,index,followTabPointer,'absolute');
       } else beginIndicatorPickup(tabButtons, tabBar, tabSelection, state, index, followTabPointer);
     }, TAB_HOLD_MS);

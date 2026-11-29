@@ -1335,7 +1335,18 @@ body {
 .screen.is-shorts-nav-revealing > .control-layer > .bottom-navigation .tab-selection {
   transition: none !important;
 }
-.screen.is-shorts-nav-revealing > .control-layer > .bottom-navigation > .tab-bar { opacity: 0; }
+/* Меш находится под живыми кнопками. Сам бар не рисует белую подложку,
+   иначе левая капсула визуально растягивалась бы поверх правой. */
+.screen.is-shorts-nav-revealing > .control-layer > .bottom-navigation {z-index:calc(var(--control-bar-z) + 1);}
+.screen.is-shorts-nav-revealing > .control-layer > .bottom-navigation > .tab-bar {
+  opacity:1;background:transparent;box-shadow:none;
+}
+.screen.is-shorts-nav-revealing > .control-layer > .bottom-navigation > .tab-bar > :is(.tab-button,.tab-selection) {
+  opacity:var(--merge-foreground-opacity,0);transition:none!important;
+}
+.screen.is-shorts-nav-revealing > .control-layer > .bottom-navigation > .tab-bar.is-selecting > .tab-selection {
+  opacity:var(--merge-held-indicator-opacity,0);
+}
 .screen.is-shorts-nav-revealing > .control-layer > .shorts-search {
   opacity: 0; visibility: hidden; transition: none !important; pointer-events: none;
 }

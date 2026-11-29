@@ -204,6 +204,7 @@ function finishShortsNavReveal() {
     clearTimeout(run.timer);
     cancelAnimationFrame(run.frame);
     run.pieces.forEach(piece => piece.remove());
+    run.disposeForeground?.();
   }
   if (screen.classList.contains('is-shorts-nav-revealing')) {
     screen.classList.remove('is-shorts-nav-revealing');
@@ -213,7 +214,7 @@ function finishShortsNavReveal() {
 }
 
 function startShortsNavReveal(source){
-  shortsNavRevealRun=startControlMerge({source,bar:controlRect(tabBar),finalElement:tabBar,
+  shortsNavRevealRun=startControlMerge({source,bar:controlRect(tabBar),finalElement:tabBar,liveForeground:true,
     edges:[{element:shortsTab,inset:4,background:'#eeeeef',iconHeight:'58%'},{element:shortsSearch,inset:0,background:'transparent',iconHeight:'48%'}],
     finish:finishShortsNavReveal});
   if(!shortsNavRevealRun)finishShortsNavReveal();
