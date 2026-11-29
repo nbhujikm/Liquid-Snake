@@ -69,19 +69,9 @@ function cancelTabGesture() {
 
 // Различает тап и удержание независимо от момента запуска визуального подвода.
 // При тапе выбирается нажатая кнопка; при удержании — раздел под центром капсулы.
-function resolveTabGesture(state, releasedTab, distance, elapsed) {
-  const isTap = !state.moved && !state.dragged &&
-    distance <= HOLD_TOLERANCE && elapsed < TAB_TAP_MAX_MS &&
-    releasedTab === state.initial;
-  if (isTap) return { kind: 'tap', target: state.initial };
-  if (state.holding) {
-    // Неподвижное удержание раскрывает бар, но само по себе не меняет раздел.
-    if(state.fromShortsCircle&&!state.dragged&&distance<=HOLD_TOLERANCE)return {kind:'hold',target:state.initial};
-    return { kind: 'hold', target: tabButtons[state.indicatorIndex] || state.initial };
-  }
-  return { kind: 'cancel', target: null };
+function resolveTabGesture(state,releasedTab,distance,elapsed){
+  return gestureMath.resolveTabGesture(state,releasedTab,distance,elapsed,tabButtons,{tolerance:HOLD_TOLERANCE,tapMax:TAB_TAP_MAX_MS});
 }
-
 
 // Подключается из app.js в исходном порядке инициализации.
 function initCategoryTriggerGestures() {
@@ -347,9 +337,7 @@ function initTouchShields() {
 }
 
 // Имитация iOS edge-back: приоритет бокового возврата над свайпом категорий.
-function edgeBackCompletes(dx,dy,elapsed,width){
-  return dx>0&&dx>=Math.abs(dy)*1.25&&(dx>=width*.25||(dx>=36&&dx/Math.max(1,elapsed)>=.5));
-}
+function edgeBackCompletes(...args){return gestureMath.edgeBackCompletes(...args);}
 function initEdgeBackGesture(){
   let state=null,suppressClick=false;
   function clear(){

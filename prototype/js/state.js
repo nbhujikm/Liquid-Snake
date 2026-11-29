@@ -31,15 +31,14 @@ let keyboardLanguage = 'ru', keyboardSwipe = null, suppressKeyboardClick = false
 
 // ===== 03. СОСТОЯНИЕ НАВИГАЦИИ И ОБЩИЕ НАСТРОЙКИ ЖЕСТОВ =====
 
-const HOLD_MS = 50; // Задержка активации верхнего слайдера, мс.
-const HOLD_TOLERANCE = 10;
-const SWIPE_DISTANCE = 35;
+const HOLD_MS = GESTURE_TOKENS.hold; // Задержка активации верхнего слайдера, мс.
+const HOLD_TOLERANCE = GESTURE_TOKENS.tolerance;
+const SWIPE_DISTANCE = GESTURE_TOKENS.swipe;
 let categoryIndex = 0;
 let gesture = null;
 let closingNotifications = false;
 let closeTimer = null;
 const TOOLBAR_MS = CONTROL_MOTION.toolbar;
-const toolbarAnimations = new Map();
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
 
@@ -54,7 +53,7 @@ const SEARCH_MORPH_MS = CONTROL_MOTION.toolbar;
 let suppressCategoryOptionClick = false;
 
 const TAB_HOLD_MS = HOLD_MS; // Визуальная активация слайдера через 50 мс.
-const TAB_TAP_MAX_MS = 180; // Неподвижный короткий тап, даже если подвод уже начался.
+const TAB_TAP_MAX_MS = GESTURE_TOKENS.tapMax; // Неподвижный короткий тап, даже если подвод уже начался.
 let tabGesture = null;
 
 
@@ -63,8 +62,8 @@ let tabGesture = null;
 // Исходная страница и её прокрутка сохраняются при открытии видео.
 // ===== 10. СОСТОЯНИЯ ВИДЕО И PIP =====
 
-const VIDEO_SHEET_MS = 320;
-const VIDEO_PIP_MS = 320;
+const VIDEO_SHEET_MS = PRESENTATION_MOTION.videoSheet;
+const VIDEO_PIP_MS = PRESENTATION_MOTION.videoPip;
 let videoOrigin = null, videoUnderlying = [];
 let videoFrame = 0, videoMotionRunning = false, videoCloseRequested = false;
 let watchMode = '', watchProgress = 1;
@@ -72,7 +71,7 @@ let pipPosition = null, pipDrag = null, suppressPipClick = false;
 let pipFlightVisual = null, pipFlightSource = null, pipCurrentRect = null;
 let videoDrag = null, pipFlightOffset = { x: 0, y: 0 };
 
-const CATEGORY_PAGE_MS = 220;
+const CATEGORY_PAGE_MS = PRESENTATION_MOTION.categoryPage;
 let categorySwipe = null;
 let categorySwipeAnimations = [];
 let suppressCategoryClick = false;
@@ -91,3 +90,11 @@ const shortsFormatOrder = Object.keys(shortsFormats);
 let shortsClipIndex = 0, shortsFeedGesture = null;
 let shortsWheelTimer = null, shortsWheelTravel = 0, shortsWheelLocked = false;
 const shortsClipStates = shortsFormatOrder.map(() => ({like:false,save:false}));
+
+const animationEngine=createAnimationEngine({
+  documentRef:document,screen,getControlLayer:()=>controlLayer,
+  isReducedMotion:()=>reduceMotion.matches,
+  requestFrame:fn=>requestAnimationFrame(fn),setTimer:(fn,ms)=>setTimeout(fn,ms),
+  supportsSpring:value=>typeof CSS!=='undefined'&&CSS.supports('animation-timing-function',value),
+  readStyle:element=>getComputedStyle(element)
+});

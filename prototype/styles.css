@@ -15,25 +15,6 @@ body {
 }
 
 .screen {
-  /* Эталонный экран: 420 × 910 CSS-пикселей. */
-  --safe-top: 6.48351648%;    /* 59 / 910 */
-  --safe-bottom: calc(20 * 100% / 910); /* Высота нижней безопасной зоны в эталонных пикселях. */
-  --nav-compact-scale: .9;   /* Единый коэффициент уменьшения для ленты и Shorts. */
-  --nav-scale: 1;
-  --nav-live-height: calc(var(--nav-height) * var(--nav-scale));
-  --nav-height: 13.65cqw;    /* 57,33 px при ширине 420: на 10% меньше исходных 7% высоты. */
-  --tab-bar-gap: 4px;       /* Отступ над нижней безопасной зоной. */
-  --top-button-size: 11.43cqw;
-  --top-button-gap: 2cqw;
-  --toolbar-duration: var(--control-toolbar-duration);
-
-  /* Три уровня экрана. Внутренние смещения используются только
-     для порядка элементов внутри одного уровня, а не между уровнями. */
-  --layer-content: 0;
-  --layer-navigation: 10;
-  --layer-modal: 20;
-  --safe-side: 3.80952381%;   /* 16 / 420 */
-
   position: relative;
   container-type: inline-size;
   isolation: isolate;

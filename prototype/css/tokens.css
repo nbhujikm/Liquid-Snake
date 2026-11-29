@@ -1,0 +1,39 @@
+/* Общие дизайн-токены. Значения сохранены из alpha.2.1. */
+.screen {
+  /* Эталонный экран: 420 × 910 CSS-пикселей. */
+  --safe-top: 6.48351648%;    /* 59 / 910 */
+  --safe-bottom: calc(20 * 100% / 910); /* Высота нижней безопасной зоны в эталонных пикселях. */
+  --nav-compact-scale: .9;   /* Единый коэффициент уменьшения для ленты и Shorts. */
+  --nav-scale: 1;
+  --nav-live-height: calc(var(--nav-height) * var(--nav-scale));
+  --nav-height: 13.65cqw;    /* 57,33 px при ширине 420: на 10% меньше исходных 7% высоты. */
+  --tab-bar-gap: 4px;       /* Отступ над нижней безопасной зоной. */
+  --top-button-size: 11.43cqw;
+  --top-button-gap: 2cqw;
+  --toolbar-duration: var(--control-toolbar-duration);
+
+  /* Три уровня экрана. Внутренние смещения используются только
+     для порядка элементов внутри одного уровня, а не между уровнями. */
+  --layer-content: 0;
+  --layer-navigation: 10;
+  --layer-modal: 20;
+  --safe-side: 3.80952381%;   /* 16 / 420 */
+
+}
+
+.screen {
+  --control-toolbar-duration:280ms;
+  --control-layout-duration:360ms;
+  --control-merge-duration:440ms;
+  --control-indicator-duration:160ms;
+  --control-category-duration:180ms;
+  --control-snap-duration:200ms;
+  --control-ease:cubic-bezier(.4,0,.2,1);
+  --control-bar-z:3;
+}
+@supports (animation-timing-function: linear(0,1)) {
+  .screen {--control-ease:linear(0.00000 0%, 0.04903 5%, 0.15695 10%, 0.28470 15%, 0.41117 20%, 0.52596 25%, 0.62494 30%, 0.70745 35%, 0.77457 40%, 0.82821 45%, 0.87046 50%, 0.90338 55%, 0.92880 60%, 0.94827 65%, 0.96309 70%, 0.97431 75%, 0.98276 80%, 0.98910 85%, 0.99385 90%, 0.99738 95%, 1.00000 100%);}
+}
+@media (prefers-reduced-motion:reduce){
+  .screen {--control-toolbar-duration:0ms;--control-layout-duration:0ms;--control-merge-duration:0ms;--control-indicator-duration:0ms;--control-category-duration:0ms;--control-snap-duration:0ms;}
+}

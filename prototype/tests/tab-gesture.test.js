@@ -42,4 +42,5 @@ begin();handlers.pointermove(event(139));handlers.pointercancel(event(139));asse
 begin();const count=mergeStarts;clock=90;handlers.pointerup(event(44));assert(expanded&&selected===1&&left()===74&&mergeStarts===count,'short tap after hold timer does not restart merge');
 return 'tab gestures: live pickup, same-tab snap, stationary hold, final pointer, cancellation, quick tap passed';
 `;
-console.log(new Function(source+'\n'+scenario)());
+const {runWithCore}=require('./core-loader.cjs');
+runWithCore(source+'\n'+scenario).then(console.log).catch(error=>{console.error(error);process.exitCode=1;});
