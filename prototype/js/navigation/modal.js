@@ -38,6 +38,7 @@ function minimizeVideoPip(dockX=1){
   paintWatchPip(progress);animateWatchPip(0,finishWatchClose);
 }
 function finishWatchClose(){
+  if(!navigation.videoClosing)return;
   navigation.dismissModal();screen.classList.remove('is-video-motion');
   resetWatchVisuals();unlockWatchSource();
   playbackCoordinator.requestPip(true);renderScreenState();

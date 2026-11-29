@@ -1,6 +1,19 @@
 // Liquid Snake — Страница видео, геометрия переходов, жесты и мини-плеер (PiP).
 
 
+// A pointer click must belong to a fresh, completed tap on the visible PiP.
+// A modal transition can reveal PiP under a pointer from another surface.
+function createPipActivationGate(){
+  let pointer=null,completed=false;
+  return Object.freeze({
+    begin(id){pointer=id;completed=false;},
+    end(id,valid){if(pointer!==id)return;pointer=null;completed=!!valid;},
+    reset(){pointer=null;completed=false;},
+    consume(detail){const allowed=detail===0||completed;completed=false;pointer=null;return allowed;}
+  });
+}
+const pipActivation=createPipActivationGate();
+
 // Отображение PiP определяется медиакоординатором.
 function syncMediaPresentation(route=navigation.snapshot()){
   const next=playbackCoordinator.resolve(route,{
@@ -9,7 +22,10 @@ function syncMediaPresentation(route=navigation.snapshot()){
   });
   screen.dataset.mediaOwner=next.owner;
   const focused=videoPip.contains(document.activeElement);
-  if(!next.pipVisible&&pipDrag)finishPipDrag();
+  if(!next.pipVisible){
+    if(pipDrag)finishPipDrag();
+    pipActivation.reset();
+  }
   setSurfaceAccessible(videoPip,next.pipVisible);
   videoPip.hidden=!next.pipVisible;
   if(next.pipVisible)layoutVideoPip();
@@ -103,6 +119,7 @@ function finishPipDrag(event) {
   const state = pipDrag;
   pipDrag = null;
   suppressPipClick = state.moved;
+  pipActivation.end(state.id,event?.type==='pointerup'&&!state.moved&&!videoPip.hidden&&!videoPip.inert&&!navigation.snapshot().modal);
   if (state.moved || event?.type === 'pointercancel' || !event) snapVideoPipToCorner();
   if (videoPipExpand.hasPointerCapture(state.id)) videoPipExpand.releasePointerCapture(state.id);
 }
@@ -155,6 +172,7 @@ function initPipDrag() {
   videoPipExpand.addEventListener('pointerdown', event => {
     if (videoPip.hidden || videoPip.inert || pipDrag || !event.isPrimary || event.button !== 0) return;
     // Новое перетаскивание прерывает закрепление без скачка координат.
+    pipActivation.begin(event.pointerId);
     const rect = screen.getBoundingClientRect();
     const current = videoPip.getBoundingClientRect();
     videoPip.classList.remove('is-snapping');
@@ -180,13 +198,12 @@ function initPipActions() {
   videoPipExpand.addEventListener('pointercancel', finishPipDrag);
   videoPipExpand.addEventListener('lostpointercapture', finishPipDrag);
   videoPipExpand.addEventListener('contextmenu', event => event.preventDefault());
-  window.addEventListener('blur', () => finishPipDrag());
+  window.addEventListener('blur', () => {finishPipDrag();pipActivation.reset();});
   videoPipExpand.addEventListener('click', event => {
-    if (suppressPipClick && event.detail !== 0) {
-      suppressPipClick = false;
-      return;
-    }
-    suppressPipClick = false;
+    const allowed=pipActivation.consume(event.detail);
+    const dragged=suppressPipClick&&event.detail!==0;
+    suppressPipClick=false;
+    if(!allowed||dragged||videoPip.hidden||videoPip.inert||navigation.snapshot().modal)return;
     expandVideoPip();
   });
   videoPip.querySelector('.video-pip-close').addEventListener('click', () => {
