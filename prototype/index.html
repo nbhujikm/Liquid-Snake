@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.70</title>
+  <title>Liquid Snake — Prototype 0.0.71</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -1007,7 +1007,7 @@
       -webkit-mask-image: linear-gradient(to top, #000 0%, #000 20%, transparent 100%);
       mask-image: linear-gradient(to top, #000 0%, #000 20%, transparent 100%);
     }
-    /* Playback is a modal surface above both navigation bars and search. */
+    /* Watch page is a pushed navigation destination. */
     .video-modal {
       position: absolute;
       inset: 0;
@@ -1034,16 +1034,31 @@
     .screen.is-video-open .system-home-indicator,
     .screen.is-video-closing .system-home-indicator { z-index: 13; }
 
-    /* The detached player moves above the fading-in watch page. */
     .screen.is-video-motion .video-modal { transition: none; }
-    .screen.is-video-closing.is-video-motion .video-modal {
-      visibility: visible;
-      pointer-events: none;
+    .screen.is-video-closing .video-modal { visibility: visible; pointer-events: none; }
+    .watch-page-background { display: none; position: absolute; inset: 0; background: #fff; pointer-events: none; }
+    .watch-back {
+      position: absolute; z-index: 5; top: calc(14.04761905cqw + 8px);
+      left: calc(var(--safe-side) + 1%); width: var(--top-button-size);
+      aspect-ratio: 1; border: 0; border-radius: 50%;
+      background: rgba(255,255,255,.92); color: #1c1c1e;
+      display: grid; place-items: center; padding: 0; cursor: pointer;
+      box-shadow: 0 2px 10px rgba(0,0,0,.12);
     }
-    /* The entire modal contracts as one clipped surface into the floating player. */
-    .screen.is-video-pip-motion .video-modal-content { overflow: hidden; }
-    .screen.is-video-open.is-video-pip-motion:not(.is-video-dragging) .video-modal-content { overflow-y: auto; }
-    .screen.is-video-pip-motion .video-modal { overflow: hidden; }
+    .watch-back svg { width: 50%; height: 50%; }
+    .watch-back-edge {
+      position: absolute; z-index: 6; left: 0; top: 0; bottom: 0;
+      width: 18px; touch-action: none; user-select: none;
+    }
+    .screen.is-watch-pop .video-modal { background: transparent; }
+    .screen.is-watch-pop .watch-page-background { display: block; z-index: 0; }
+    .screen.is-watch-pop .video-player { position: absolute; z-index: 3; overflow: hidden; }
+    .screen.is-watch-pop .video-modal-content {
+      position: absolute; left: 0; right: 0; bottom: 0; z-index: 1; pointer-events: none;
+    }
+    .screen.is-watch-pop .watch-back { pointer-events: none; }
+    .screen.is-watch-pop .watch-back-edge { pointer-events: none; }
+    .screen.is-watch-gesture .watch-back-edge { pointer-events: auto; }
     .video-pip {
       position: absolute;
       z-index: 12;
@@ -1110,49 +1125,15 @@
       font: 500 clamp(7px, 1.9cqw, 9px)/1 Arial, sans-serif;
     }
     .video-modal-content { position: relative; background: #ffffff; }
-    .screen.is-video-opening .video-modal { background: transparent; }
-    /* The background is blurred independently of the watch page and player. */
-    .screen.is-video-opening .video-modal::before {
-      content: "";
-      position: absolute;
-      inset: 0;
-      z-index: 0;
-      pointer-events: none;
-      background: rgba(0, 0, 0, var(--video-bg-dim, 0));
-      -webkit-backdrop-filter: blur(var(--video-bg-blur, 0px));
-      backdrop-filter: blur(var(--video-bg-blur, 0px));
-    }
-    .screen.is-video-opening .video-player {
-      position: absolute;
-      left: 0;
-      width: 100%;
-      z-index: 2;
-    }
-    .screen.is-video-opening .video-modal-content {
-      position: absolute;
-      left: 0;
-      right: 0;
-      bottom: 0;
-      z-index: 1;
-      overflow: hidden;
-    }
-    .screen.is-video-opening .video-modal-content {
-      opacity: var(--watch-page-opacity, 0);
-      pointer-events: none;
-    }
-
     .video-player {
       position: relative;
       flex: 0 0 auto;
       padding-top: 14.04761905cqw;
       background: #151518;
-      touch-action: none;
+      touch-action: auto;
       user-select: none;
       -webkit-user-select: none;
-      cursor: grab;
     }
-
-    .screen.is-video-dragging .video-player { cursor: grabbing; }
 
     .video-player-preview {
       position: relative;
@@ -1352,8 +1333,13 @@
         </button>
       </nav>
     </div>
-    <section class="video-modal" id="video-modal" role="dialog" aria-modal="true" aria-labelledby="video-modal-title" aria-hidden="true" inert>
-      <div class="video-player" role="button" tabindex="0" aria-label="Область плеера. Проведите вниз или нажмите Escape для возврата">
+    <section class="video-modal" id="video-modal" role="region" aria-labelledby="video-modal-title" aria-hidden="true" inert>
+      <div class="watch-page-background" aria-hidden="true"></div>
+      <button class="watch-back" type="button" aria-label="Назад, свернуть видео в мини-плеер">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
+      </button>
+      <div class="watch-back-edge" aria-hidden="true"></div>
+      <div class="video-player" aria-label="Область проигрывателя">
         <div class="video-player-preview">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m10 7 7 5-7 5z"/></svg>
           <span class="video-player-duration"></span>
@@ -2227,37 +2213,23 @@
       shield.addEventListener('wheel', (event) => event.preventDefault(), { passive: false });
     });
 
-    // The playback modal preserves the existing page and its scroll position.
+    // A navigation push/pop retains the source page and its scroll position.
     const videoModal = document.querySelector('.video-modal');
     const videoPlayer = videoModal.querySelector('.video-player');
     const videoPreview = videoModal.querySelector('.video-player-preview');
-    let videoOpen = false;
-    let videoClosing = false;
-    let videoOrigin = null;
-    let videoUnderlying = [];
-    let videoDrag = null;
-
     const videoDetails = videoModal.querySelector('.video-modal-content');
-    const VIDEO_OPEN_MS = 180;
-    const VIDEO_PICKUP_MS = 140;
-    const VIDEO_TOTAL_OPEN_MS = VIDEO_PICKUP_MS + VIDEO_OPEN_MS;
-    const VIDEO_PIP_MS = 280;
-    let videoProgress = 0;
-    let videoFrame = 0;
-    let videoMotionRunning = false;
-    let videoOpening = false;
-    let videoOpeningProgress = 0;
-    let videoCloseRequested = false;
-    let videoOpeningGeometry = null;
-    let videoOpeningSource = null;
-    let videoOriginVisibility = '';
+    const watchPageBackground = videoModal.querySelector('.watch-page-background');
+    const watchBack = videoModal.querySelector('.watch-back');
+    const watchBackEdge = videoModal.querySelector('.watch-back-edge');
     const videoPip = document.querySelector('.video-pip');
     const videoPipExpand = videoPip.querySelector('.video-pip-expand');
-    let videoPipMotion = false;
-    let pipPosition = null;
-    let pipDrag = null;
-    let suppressPipClick = false;
-    let videoDragOffset = { x: 0, y: 0 };
+    const VIDEO_PUSH_MS = 320;
+    const VIDEO_PIP_MS = 280;
+    let videoOpen = false, videoClosing = false, videoOpening = false;
+    let videoOrigin = null, videoUnderlying = [];
+    let videoFrame = 0, videoMotionRunning = false, videoCloseRequested = false;
+    let watchMode = '', watchProgress = 1, watchGesture = null;
+    let pipPosition = null, pipDrag = null, suppressPipClick = false;
 
     function pipBounds() {
       const w = screen.clientWidth;
@@ -2308,170 +2280,79 @@
       Object.assign(videoPip.style, { left: r.x + 'px', top: r.y + 'px', right: 'auto', bottom: 'auto' });
     }
 
-    function setVideoPipMotion(active) {
-      videoPipMotion = active;
-      screen.classList.toggle('is-video-pip-motion', active);
+    function watchEase(t) {
+      const u = Math.max(0, Math.min(1, t)), v = 1 - u;
+      return 20 * v**3 * u**3 * .56 + 15 * v**2 * u**4 + 6 * v * u**5 + u**6;
     }
 
-    function resetVideoPipGeometry() {
-      ['left', 'top', 'right', 'bottom', 'width', 'height', 'border-radius', 'box-shadow'].forEach(property => videoModal.style.removeProperty(property));
-      videoPlayer.style.paddingTop = '';
-      videoPreview.style.height = '';
-      videoPreview.querySelector('svg').style.width = '';
-      videoPreview.querySelector('svg').style.height = '';
-      videoPreview.querySelector('.video-player-duration').style.cssText = '';
-      videoDetails.style.opacity = '';
-      videoDetails.style.padding = '';
-      videoDragOffset = { x: 0, y: 0 };
+    function lockWatchSource() {
+      videoUnderlying = Array.from(screen.children)
+        .filter(el => el !== videoModal && el !== videoPip && !el.matches('.system-home-indicator'))
+        .map(el => [el, el.inert, el.style.translate]);
+      videoUnderlying.forEach(([el]) => { el.inert = true; });
     }
 
-    function measureVideoOpening() {
-      const rect = screen.getBoundingClientRect();
-      const thumbnail = videoOpeningSource.getBoundingClientRect();
-      const w = screen.clientWidth;
-      const h = screen.clientHeight;
-      const safeHeight = w * 59 / 420;
-      const sourceTop = thumbnail.top - rect.top;
-      const sourceBottom = sourceTop + thumbnail.height;
-      const targetBottom = safeHeight + w * 9 / 16;
-      videoOpeningGeometry = {
-        sourceTop, sourceBottom, sourceHeight: thumbnail.height,
-        screenWidth: w, screenHeight: h, safeHeight, targetBottom
-      };
+    function paintWatchSource(progress) {
+      const x = -screen.clientWidth * .25 * progress;
+      videoUnderlying.forEach(([el]) => { el.style.translate = x + 'px 0px'; });
     }
 
-    function paintVideoBackdrop(progress) {
-      const p = Math.max(0, Math.min(1, progress));
-      videoModal.style.setProperty('--video-bg-dim', String(.42 * p));
-      videoModal.style.setProperty('--video-bg-blur', (18 * p) + 'px');
-    }
-
-    // Sixth-degree Bezier position curve with matched boundary velocities
-    // and zero boundary acceleration. The early velocity peak leaves a longer
-    // braking tail; existing pickup momentum is carried into the next segment.
-    function videoMotionCurve(a, b, startTangent, endTangent, t, bias = .56) {
-      const u = Math.max(0, Math.min(1, t));
-      if (u === 0) return a;
-      if (u === 1) return b;
-      const distance = b - a;
-      if (Math.abs(distance) < .000001) return a;
-      const m0 = Math.max(0, Math.min(2, startTangent / distance));
-      const m1 = Math.max(0, Math.min(2, endTangent / distance));
-      const p2 = m0 / 3;
-      const p4 = 1 - m1 / 3;
-      // A monotone control polygon avoids bouncing beyond the screen edges.
-      const p3 = p2 + (p4 - p2) * bias;
-      const v = 1 - u;
-      const q = 6 * v**5 * u * (m0 / 6) +
-        15 * v**4 * u**2 * p2 +
-        20 * v**3 * u**3 * p3 +
-        15 * v**2 * u**4 * p4 +
-        6 * v * u**5 * (1 - m1 / 6) + u**6;
-      return a + distance * q;
-    }
-
-    function videoInertialEase(t) {
-      return videoMotionCurve(0, 1, 0, 0, t);
-    }
-
-    // One moving player and a stationary watch page that fades into view.
-    function paintVideoOpening(progress) {
-      videoOpeningProgress = Math.max(0, Math.min(1, progress));
-      const t = videoOpeningProgress;
-      const g = videoOpeningGeometry;
-      const lerp = (a, b, p) => a + (b - a) * p;
-      const motion = videoInertialEase(t);
-      const previewHeight = lerp(g.sourceHeight, g.screenWidth * 9 / 16, motion);
-      const safe = g.safeHeight * motion;
-      const playerTop = lerp(g.sourceTop, g.safeHeight, motion) - safe;
-      // The lower content occupies its final layout from the first frame.
-      // No moving sheet or collision with the player.
-      videoModal.style.transform = 'none';
-      videoPlayer.style.top = playerTop + 'px';
-      videoPlayer.style.paddingTop = safe + 'px';
-      videoPreview.style.height = previewHeight + 'px';
-      videoDetails.style.top = g.targetBottom + 'px';
-      videoDetails.style.setProperty('--watch-page-opacity', String(motion));
-      paintVideoBackdrop(motion);
-    }
-
-    function finishVideoOpening() {
-      videoOpening = false;
-      videoMotionRunning = false;
-      screen.classList.remove('is-video-opening');
-      videoPlayer.style.top = '';
-      videoPlayer.style.paddingTop = '';
-      videoDetails.style.top = '';
-      videoPreview.style.height = '';
-      videoDetails.style.removeProperty('--watch-page-opacity');
-      videoModal.style.removeProperty('--video-bg-dim');
-      videoModal.style.removeProperty('--video-bg-blur');
-      if (videoOpeningSource) videoOpeningSource.style.visibility = videoOriginVisibility;
-      videoOpeningSource = null;
-      setVideoPipMotion(true);
-      paintVideoProgress(1);
-      videoPlayer.focus({ preventScroll: true });
-      if (videoCloseRequested) {
-        videoCloseRequested = false;
-        closeVideo();
-      }
-    }
-
-    function animateVideoOpening() {
-      cancelAnimationFrame(videoFrame);
-      videoMotionRunning = true;
-      if (reduceMotion.matches) {
-        paintVideoOpening(1);
-        finishVideoOpening();
-        return;
-      }
-      // One clock and one RAF loop for the entire transition; no restart or idle frame.
-      const duration = VIDEO_TOTAL_OPEN_MS;
-      const start = performance.now();
-      function step(now) {
-        const t = Math.max(0, Math.min(1, (now - start) / duration));
-        paintVideoOpening(t);
-        if (t < 1) videoFrame = requestAnimationFrame(step);
-        else { videoFrame = 0; finishVideoOpening(); }
-      }
-      videoFrame = requestAnimationFrame(step);
-    }
-
-    function paintVideoProgress(progress, dragPoint = null) {
-      videoProgress = Math.max(0, Math.min(1, progress));
-      const p = videoProgress;
-      const remaining = 1 - p;
-      const w = screen.clientWidth;
-      const h = screen.clientHeight;
-      if (!videoPipMotion) {
-        videoModal.style.transform = 'translateY(' + (h * remaining) + 'px)';
-        return;
-      }
-      const r = pipRect();
-      const width = w * p + r.width * remaining;
-      const height = h * p + r.height * remaining;
-      const safe = w * 59 / 420 * p;
-      const previewHeight = width * 9 / 16;
-      const baseX = r.x * remaining;
-      const baseY = r.y * remaining;
-      let x = baseX + videoDragOffset.x;
-      let y = baseY + videoDragOffset.y;
-      if (dragPoint) {
-        // Preserve the point held on the player as the whole window contracts.
-        x = dragPoint.x - dragPoint.grabX * width;
-        y = dragPoint.y - safe - dragPoint.grabY * previewHeight;
-        x = Math.max(0, Math.min(w - width, x));
-        y = Math.max(0, Math.min(h - height, y));
-        videoDragOffset = { x: x - baseX, y: y - baseY };
-      }
-      Object.assign(videoModal.style, {
-        left: x + 'px', top: y + 'px', right: 'auto', bottom: 'auto',
-        width: width + 'px', height: height + 'px',
-        borderRadius: 12 * remaining + 'px', transform: 'none',
-        boxShadow: '0 4px 16px rgba(0,0,0,' + (.16 * remaining) + ')'
+    function restoreWatchSource(unlock = false) {
+      videoUnderlying.forEach(([el, inert, translate]) => {
+        el.style.translate = translate;
+        if (unlock) el.inert = inert;
       });
-      videoPlayer.style.paddingTop = safe + 'px';
-      videoPreview.style.height = previewHeight + 'px';
+      if (unlock) videoUnderlying = [];
+    }
+
+    function resetWatchVisuals() {
+      screen.classList.remove('is-watch-pop', 'is-watch-gesture');
+      videoModal.style.transform = '';
+      videoPlayer.style.cssText = '';
+      videoPreview.style.height = '';
+      videoPreview.querySelector('svg').style.cssText = '';
+      videoPreview.querySelector('.video-player-duration').style.cssText = '';
+      videoDetails.style.top = '';
+      videoDetails.style.transform = '';
+      watchPageBackground.style.transform = '';
+      watchBack.style.transform = '';
+      watchBack.style.opacity = '';
+      watchMode = '';
+    }
+
+    function paintWatchPush(progress) {
+      watchMode = 'push';
+      watchProgress = Math.max(0, Math.min(1, progress));
+      videoModal.style.transform = 'translateX(' + ((1 - watchProgress) * screen.clientWidth) + 'px)';
+      paintWatchSource(watchProgress);
+    }
+
+    // p=1 is the watch page; p=0 is the restored source and its floating player.
+    // The page and player have separate rectangles: only the video shrinks.
+    function paintWatchPop(progress) {
+      watchMode = 'pop';
+      watchProgress = Math.max(0, Math.min(1, progress));
+      const p = watchProgress, q = 1 - p;
+      const w = screen.clientWidth;
+      const r = pipRect();
+      const safe = w * 59 / 420 * p;
+      const width = w * p + r.width * q;
+      const previewY = w * 59 / 420 * p + r.y * q;
+      const translate = 'translateX(' + (w * q) + 'px)';
+      screen.classList.add('is-watch-pop');
+      videoModal.style.transform = 'none';
+      watchPageBackground.style.transform = translate;
+      videoDetails.style.top = (w * (59 / 420 + 9 / 16)) + 'px';
+      videoDetails.style.transform = translate;
+      watchBack.style.transform = translate;
+      watchBack.style.opacity = String(Math.max(0, 1 - q * 2));
+      Object.assign(videoPlayer.style, {
+        left: (r.x * q) + 'px', top: (previewY - safe) + 'px',
+        width: width + 'px', paddingTop: safe + 'px',
+        borderRadius: (12 * q) + 'px',
+        boxShadow: '0 4px 16px rgba(0,0,0,' + (.16 * q) + ')'
+      });
+      videoPreview.style.height = (width * 9 / 16) + 'px';
       const icon = videoPreview.querySelector('svg');
       icon.style.width = icon.style.height = width * .13 + 'px';
       const duration = videoPreview.querySelector('.video-player-duration');
@@ -2479,57 +2360,41 @@
         right: (4 + 4 * p) + 'px', bottom: (4 + 4 * p) + 'px',
         borderRadius: (3 + 2 * p) + 'px',
         padding: (2 + p) + 'px ' + (3 + 3 * p) + 'px',
-        fontSize: (Math.max(7, Math.min(9, w * .019)) * remaining + Math.max(9, Math.min(12, w * .028)) * p) + 'px'
+        fontSize: (Math.max(7, Math.min(9, w * .019)) * q + Math.max(9, Math.min(12, w * .028)) * p) + 'px',
+        lineHeight: String(1 + .4 * p)
       });
-      // Details remain inside the shrinking modal; they never leave as another layer.
-      videoDetails.style.padding = (w * .03 * p) + 'px ' + (w * (16 / 420 + .01) * p) + 'px ' + ((12 + w * 20 / 420) * p) + 'px';
-      videoDetails.style.opacity = String(Math.min(1, p * 2));
+      paintWatchSource(p);
     }
 
-    function animateVideoProgress(target, finish) {
+    function animateWatch(paint, target, duration, finish) {
       cancelAnimationFrame(videoFrame);
       videoMotionRunning = true;
-      const from = videoProgress;
-      const offset = { ...videoDragOffset };
-      if (reduceMotion.matches || (Math.abs(target - from) < .001 && Math.hypot(offset.x, offset.y) < .5)) {
-        videoDragOffset = { x: 0, y: 0 };
-        paintVideoProgress(target);
-        videoMotionRunning = false;
-        if (finish) finish();
-        return;
+      const from = watchProgress;
+      const length = Math.max(80, duration * Math.abs(target - from));
+      if (reduceMotion.matches || Math.abs(target - from) < .001) {
+        paint(target); videoMotionRunning = false; finish(); return;
       }
-      const duration = Math.max(80, (videoPipMotion ? VIDEO_PIP_MS : VIDEO_OPEN_MS) * Math.abs(target - from));
-      let start = null;
+      const start = performance.now();
       function step(now) {
-        if (start === null) start = now;
-        const t = Math.min(1, (now - start) / duration);
-        const eased = videoInertialEase(t);
-        videoDragOffset = { x: offset.x * (1 - eased), y: offset.y * (1 - eased) };
-        paintVideoProgress(from + (target - from) * eased);
+        const t = Math.max(0, Math.min(1, (now - start) / length));
+        paint(from + (target - from) * watchEase(t));
         if (t < 1) videoFrame = requestAnimationFrame(step);
-        else {
-          videoFrame = 0;
-          videoMotionRunning = false;
-          if (finish) finish();
-        }
+        else { videoFrame = 0; videoMotionRunning = false; finish(); }
       }
       videoFrame = requestAnimationFrame(step);
     }
 
-    function prepareVideoMotion() {
-      videoOpeningSource = videoOrigin?.querySelector('.home-thumbnail') || null;
-      videoOpening = !!(videoOpeningSource && !notificationsOpen);
-      screen.classList.add('is-video-motion');
-      screen.classList.toggle('is-video-opening', videoOpening);
-      if (!videoOpening) {
-        paintVideoProgress(0);
-        return;
+    function finishWatchOpen() {
+      resetWatchVisuals();
+      restoreWatchSource();
+      watchProgress = 1;
+      videoOpening = false;
+      screen.classList.remove('is-video-motion');
+      watchBack.focus({ preventScroll: true });
+      if (videoCloseRequested) {
+        videoCloseRequested = false;
+        closeVideo();
       }
-      measureVideoOpening();
-      videoOriginVisibility = videoOpeningSource.style.visibility;
-      videoOpeningSource.style.visibility = 'hidden';
-      // On the first rendered frame the actual player replaces the source thumbnail.
-      paintVideoOpening(0);
     }
 
     function renderWatchRecommendations(video) {
@@ -2556,10 +2421,10 @@
       if (videoOpen || videoClosing || closingNotifications) return;
       cancelCategorySwipe();
       videoPip.hidden = true;
-      setVideoPipMotion(false);
-      resetVideoPipGeometry();
+      resetWatchVisuals();
       cancelGesture();
       cancelTabGesture();
+      clearSearchBackGesture();
       setExpanded(false, false);
       if (searching) {
         searchFilterPanel.hidden = true;
@@ -2582,134 +2447,102 @@
       videoPipExpand.setAttribute('aria-label', 'Развернуть: ' + video.title);
       renderWatchRecommendations(video);
       videoDetails.scrollTop = 0;
-      videoUnderlying = Array.from(screen.children)
-        .filter(element => element !== videoModal && !element.matches('.system-home-indicator'))
-        .map(element => [element, element.inert]);
-      videoUnderlying.forEach(([element]) => { element.inert = true; });
-      prepareVideoMotion();
+      lockWatchSource();
       videoOpen = true;
+      videoOpening = true;
       videoModal.inert = false;
       videoModal.setAttribute('aria-hidden', 'false');
-      screen.classList.add('is-video-open');
-      if (videoOpening) animateVideoOpening();
-      else {
-        videoPlayer.focus({ preventScroll: true });
-        animateVideoProgress(1, () => {
-          setVideoPipMotion(true);
-          paintVideoProgress(1);
-          if (videoCloseRequested) {
-            videoCloseRequested = false;
-            closeVideo();
-          }
-        });
-      }
+      screen.classList.add('is-video-open', 'is-video-motion');
+      paintWatchPush(0);
+      animateWatch(paintWatchPush, 1, VIDEO_PUSH_MS, finishWatchOpen);
     }
 
-    function clearVideoDrag() {
-      if (!videoDrag) return;
-      const id = videoDrag.id;
-      videoDrag = null;
-      screen.classList.remove('is-video-dragging');
-      if (videoPlayer.hasPointerCapture(id)) videoPlayer.releasePointerCapture(id);
-      if (videoOpen && !videoClosing) animateVideoProgress(1);
+    function releaseWatchGesture() {
+      if (!watchGesture) return;
+      const id = watchGesture.id;
+      watchGesture = null;
+      screen.classList.remove('is-watch-gesture');
+      if (watchBackEdge.hasPointerCapture(id)) watchBackEdge.releasePointerCapture(id);
     }
 
-    function closeVideo(dockX = 1) {
+    function finishWatchClose() {
+      // Replace the flying player with the matching docked PiP in the same frame.
+      videoModal.style.visibility = 'hidden';
+      layoutVideoPip();
+      videoPip.hidden = false;
+      screen.classList.remove('is-video-closing', 'is-video-motion');
+      resetWatchVisuals();
+      restoreWatchSource(true);
+      videoClosing = false;
+      videoModal.style.visibility = '';
+      videoPipExpand.focus({ preventScroll: true });
+    }
+
+    function closeVideo() {
       if (!videoOpen || videoClosing) return;
-      if (videoOpening || (videoMotionRunning && !videoPipMotion)) {
-        videoCloseRequested = true;
-        return;
-      }
-      // The downward gesture selects the left or right bottom dock.
-      // Preserve the current rectangle when changing the destination.
-      const rect = screen.getBoundingClientRect();
-      const current = videoModal.getBoundingClientRect();
+      if (videoOpening) { videoCloseRequested = true; return; }
       videoPip.classList.remove('is-snapping');
-      pipPosition = { x: dockX === 0 ? 0 : 1, y: 1 };
-      const target = pipRect();
-      videoDragOffset = {
-        x: current.left - rect.left - target.x * (1 - videoProgress),
-        y: current.top - rect.top - target.y * (1 - videoProgress)
-      };
-      setVideoPipMotion(true);
-      videoClosing = true;
+      pipPosition = { x: 1, y: 1 };
+      const from = watchMode === 'pop' ? watchProgress : 1;
+      releaseWatchGesture();
       videoOpen = false;
-      clearVideoDrag();
-      screen.classList.add('is-video-closing');
+      videoClosing = true;
+      screen.classList.add('is-video-closing', 'is-video-motion');
       screen.classList.remove('is-video-open');
       videoModal.inert = true;
       videoModal.setAttribute('aria-hidden', 'true');
-      animateVideoProgress(0, () => {
-        // Swap the matching rectangles in one frame, with no legacy exit transition.
-        videoModal.style.visibility = 'hidden';
-        layoutVideoPip();
-        videoPip.hidden = false;
-        screen.classList.remove('is-video-closing', 'is-video-motion');
-        videoModal.style.transform = '';
-        resetVideoPipGeometry();
-        setVideoPipMotion(false);
-        videoClosing = false;
-        videoUnderlying.forEach(([element, previous]) => { element.inert = previous; });
-        videoUnderlying = [];
-        videoModal.style.visibility = '';
-        videoPipExpand.focus({ preventScroll: true });
-      });
+      paintWatchPop(from);
+      animateWatch(paintWatchPop, 0, VIDEO_PIP_MS, finishWatchClose);
     }
 
-    videoPlayer.addEventListener('pointerdown', event => {
-      if (!videoOpen || videoClosing || videoDrag || videoMotionRunning ||
+    watchBack.addEventListener('click', closeVideo);
+    watchBackEdge.addEventListener('pointerdown', event => {
+      if (!videoOpen || videoOpening || videoMotionRunning || watchGesture ||
           !event.isPrimary || event.button !== 0) return;
-      const preview = videoPreview.getBoundingClientRect();
-      videoDrag = { id: event.pointerId, x: event.clientX, y: event.clientY, distance: 0, dragging: false,
-        grabX: (event.clientX - preview.left) / Math.max(1, preview.width),
-        grabY: (event.clientY - preview.top) / Math.max(1, preview.height) };
-      videoPlayer.setPointerCapture(event.pointerId);
+      watchGesture = { id: event.pointerId, x: event.clientX, y: event.clientY,
+        time: performance.now(), dragging: false };
+      watchBackEdge.setPointerCapture(event.pointerId);
     });
-
-    videoPlayer.addEventListener('pointermove', event => {
-      const state = videoDrag;
+    watchBackEdge.addEventListener('pointermove', event => {
+      const state = watchGesture;
+      if (!state || state.id !== event.pointerId) return;
+      const dx = event.clientX - state.x, dy = event.clientY - state.y;
+      if (!state.dragging) {
+        if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) {
+          releaseWatchGesture(); return;
+        }
+        if (dx < 8 || dx < Math.abs(dy)) return;
+        state.dragging = true;
+        pipPosition = { x: 1, y: 1 };
+        screen.classList.add('is-watch-gesture', 'is-video-motion');
+      }
+      paintWatchPop(1 - Math.max(0, dx) / Math.max(1, screen.clientWidth));
+    });
+    function cancelWatchGesture() {
+      if (!watchGesture) return;
+      const dragging = watchGesture.dragging;
+      releaseWatchGesture();
+      if (dragging && videoOpen) {
+        videoOpening = true;
+        animateWatch(paintWatchPop, 1, VIDEO_PIP_MS, finishWatchOpen);
+      }
+    }
+    watchBackEdge.addEventListener('pointerup', event => {
+      const state = watchGesture;
       if (!state || state.id !== event.pointerId) return;
       const dx = event.clientX - state.x;
-      const dy = event.clientY - state.y;
-      if (!state.dragging) {
-        if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy)) { clearVideoDrag(); return; }
-        if (dy < 8 || dy < Math.abs(dx)) return;
-        state.dragging = true;
-        screen.classList.add('is-video-dragging');
-      }
-      state.distance = Math.max(0, Math.min(screen.clientHeight, dy));
-      const rect = screen.getBoundingClientRect();
-      const point = { x: event.clientX - rect.left, y: event.clientY - rect.top, grabX: state.grabX, grabY: state.grabY };
-      paintVideoProgress(1 - state.distance / Math.max(1, screen.clientHeight * .65), point);
+      const speed = dx / Math.max(1, performance.now() - state.time);
+      if (state.dragging && (dx >= screen.clientWidth * .35 ||
+          (dx >= 35 && speed >= .5))) closeVideo();
+      else cancelWatchGesture();
     });
-
-    videoPlayer.addEventListener('pointerup', event => {
-      if (!videoDrag || videoDrag.id !== event.pointerId) return;
-      if (videoDrag.dragging && event.clientY - videoDrag.y >= screen.clientHeight * .2) {
-        const dx = event.clientX - videoDrag.x;
-        const tolerance = screen.clientWidth * .03;
-        // Ignore minor horizontal jitter during a straight downward swipe.
-        const dockX = dx < -tolerance ? 0 : 1;
-        closeVideo(dockX);
-      } else clearVideoDrag();
-    });
-    videoPlayer.addEventListener('pointercancel', clearVideoDrag);
-    videoPlayer.addEventListener('lostpointercapture', clearVideoDrag);
-    videoPlayer.addEventListener('contextmenu', event => event.preventDefault());
-    window.addEventListener('blur', clearVideoDrag);
+    watchBackEdge.addEventListener('pointercancel', cancelWatchGesture);
+    watchBackEdge.addEventListener('lostpointercapture', cancelWatchGesture);
+    window.addEventListener('blur', cancelWatchGesture);
     window.addEventListener('resize', () => {
       layoutVideoPip();
-      if (!videoOpen && !videoClosing) return;
-      if (videoOpening) {
-        measureVideoOpening();
-        paintVideoOpening(videoOpeningProgress);
-      } else paintVideoProgress(videoProgress);
-    });
-    videoPlayer.addEventListener('keydown', event => {
-      if (event.key === 'Enter' || event.key === ' ') {
-        event.preventDefault();
-        closeVideo();
-      }
+      if (watchMode === 'push') paintWatchPush(watchProgress);
+      else if (watchMode === 'pop') paintWatchPop(watchProgress);
     });
 
     function expandVideoPip() {
@@ -2727,17 +2560,15 @@
       videoPip.classList.remove('is-snapping');
       positionVideoPip(current.left - rect.left, current.top - rect.top);
       videoPip.hidden = true;
-      videoUnderlying = Array.from(screen.children)
-        .filter(element => element !== videoModal && !element.matches('.system-home-indicator'))
-        .map(element => [element, element.inert]);
-      videoUnderlying.forEach(([element]) => { element.inert = true; });
-      screen.classList.add('is-video-motion', 'is-video-open');
-      setVideoPipMotion(true);
+      resetWatchVisuals();
+      lockWatchSource();
       videoOpen = true;
+      videoOpening = true;
       videoModal.inert = false;
       videoModal.setAttribute('aria-hidden', 'false');
-      paintVideoProgress(0);
-      animateVideoProgress(1, () => videoPlayer.focus({ preventScroll: true }));
+      screen.classList.add('is-video-motion', 'is-video-open');
+      paintWatchPop(0);
+      animateWatch(paintWatchPop, 1, VIDEO_PIP_MS, finishWatchOpen);
     }
 
     videoPipExpand.addEventListener('pointerdown', event => {
