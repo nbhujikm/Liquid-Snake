@@ -38,6 +38,8 @@ const keyboardHide = searchKeyboard.querySelector('.keyboard-hide');
 const searchResultsPage = document.querySelector('.search-results-page');
 const searchResults = searchResultsPage.querySelector('.search-results');
 let resultsShown = false;
+// Повторное редактирование запроса — вложенное состояние поисковой выдачи.
+let submittedSearchQuery = '', searchEditOrigin = null;
 // Поиск — временный слой; корневая вкладка остаётся источником возврата.
 let searchOriginTab = null;
 let searchMorphProgress = 0, searchMorphTarget = 0, searchMorphFrame = 0;
@@ -74,8 +76,14 @@ function renderSuggestions() {
 
 // Возвращает поиск к списку подсказок и обновляет содержимое.
 function showSuggestions() {
-  const before = resultsShown && searching ? captureCapsule(searchPanel) : null;
-  if (resultsShown && searching) searchKeyboardOpen = true;
+  if (!searching) return;
+  const before = resultsShown ? captureCapsule(searchPanel) : null;
+  if (resultsShown) {
+    // Запоминаем именно отправленный запрос, а не уже изменённое поле.
+    searchEditOrigin = { query: submittedSearchQuery, scrollTop: searchResults.scrollTop };
+    screen.classList.add('is-editing-search-results');
+    searchKeyboardOpen = true;
+  }
   resultsShown = false;
   screen.classList.remove('has-search-results');
   searchBack.inert = true;
@@ -92,6 +100,9 @@ function submitSearch(value) {
   if (!searching || !query) return;
   const before = !resultsShown ? captureCapsule(searchPanel) : null;
   searchInput.value = query;
+  submittedSearchQuery = query;
+  searchEditOrigin = null;
+  screen.classList.remove('is-editing-search-results');
   searchKeyboardOpen = false;
   searchInput.blur();
   // Тестовые заголовки основаны на запросе; сетевых запросов нет.
@@ -104,6 +115,30 @@ function submitSearch(value) {
   if (before) animateCapsule(searchPanel, before, TOOLBAR_MS, false);
   syncSortButton();
   searchResults.scrollTop = 0;
+}
+
+// Отмена редактирования возвращает прежнюю выдачу без повторного
+// формирования карточек и без сброса исходного раздела приложения.
+function cancelSearchEditing() {
+  if (!searching) return;
+  if (!searchEditOrigin) { setSearching(false); return; }
+  const before = captureCapsule(searchPanel);
+  const origin = searchEditOrigin;
+  searchEditOrigin = null;
+  searchInput.value = origin.query;
+  submittedSearchQuery = origin.query;
+  searchKeyboardOpen = false;
+  searchInput.blur();
+  resultsShown = true;
+  screen.classList.add('has-search-results');
+  screen.classList.remove('is-editing-search-results');
+  searchBack.inert = false;
+  searchFilterPanel.hidden = true;
+  syncSearchSurfaces();
+  syncSortButton();
+  searchResults.scrollTop = origin.scrollTop;
+  if (before) animateCapsule(searchPanel, before, TOOLBAR_MS, false);
+  searchButton.focus({preventScroll:true});
 }
 
 searchInput.addEventListener('input', showSuggestions);
@@ -746,7 +781,7 @@ searchLayer.addEventListener('pointerup', event => {
   const complete = dismiss && (dy >= screen.clientHeight * .2 ||
     (dy >= 40 && dy / Math.max(1, performance.now() - state.start) >= .55));
   releaseSearchMorphDrag();
-  if (complete) setSearching(false);
+  if (complete) cancelSearchEditing();
   else if (dismiss) animateSearchMorph(1, true);
 });
 // При отмене смахивания возвращает окно в раскрытое состояние.
@@ -843,7 +878,9 @@ function setSearching(active) {
   } else {
     restoreSearchOrigin();
     resultsShown = false;
-    screen.classList.remove('has-search-results');
+    submittedSearchQuery = '';
+    searchEditOrigin = null;
+    screen.classList.remove('has-search-results','is-editing-search-results');
   }
   syncPages();
   animateSearchTransition(before, active);
@@ -897,7 +934,7 @@ function syncSortButton() {
   }
   searchButton.setAttribute('aria-label', sorting
     ? (newestFirst ? 'Сортировка: сначала новые. Показать старые первыми' : 'Сортировка: сначала старые. Показать новые первыми')
-    : (searching ? 'Отменить поиск' : 'Поиск'));
+    : (searching ? (searchEditOrigin ? 'Отменить изменение запроса' : 'Отменить поиск') : 'Поиск'));
   searchButton.setAttribute('aria-controls', sorting ? 'notifications-list' : 'search-layer search-panel');
   if (sorting) {
     searchButton.removeAttribute('aria-expanded');
@@ -926,7 +963,8 @@ searchButton.addEventListener('click', () => {
   else if (searching && resultsShown) {
     searchFilterPanel.hidden = !searchFilterPanel.hidden;
     syncSortButton();
-  } else setSearching(!searching);
+  } else if (searching) cancelSearchEditing();
+  else setSearching(true);
 });
 searchBack.addEventListener('click', () => {
   if (!searching || !resultsShown) return;
@@ -1110,7 +1148,8 @@ document.addEventListener('keydown', (event) => {
       searchFilterPanel.hidden = true;
       syncSortButton();
       searchButton.focus({ preventScroll: true });
-    } else if (searching) setSearching(false);
+    } else if (searching && !resultsShown) cancelSearchEditing();
+    else if (searching) setSearching(false);
     else setNotifications(false);
     return;
   }

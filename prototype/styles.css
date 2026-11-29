@@ -605,13 +605,17 @@ body {
               visibility 0s linear var(--toolbar-duration);
 }
 
-.screen.is-searching.has-search-results .search-results-page {
+.screen.is-searching.has-search-results .search-results-page,
+.screen.is-searching.is-editing-search-results .search-results-page {
   transform: translateX(0);
   visibility: visible;
   pointer-events: auto;
   transition: transform var(--toolbar-duration) ease-in-out, visibility 0s;
 }
 
+/* При изменении запроса прежняя выдача остаётся под подсказками,
+   но не принимает касания до отмены или отправки нового запроса. */
+.screen.is-searching.is-editing-search-results .search-results-page { pointer-events: none; }
 .screen.is-searching.has-search-results.is-search-back-dragging .search-results-page {
   transform: translateX(var(--search-back-drag-x, 0px));
   transition: none;
