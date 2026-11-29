@@ -8,8 +8,21 @@ function syncShortsSearchButton(covered = navigation.searching || navigation.not
     !screen.classList.contains('is-shorts-nav-open') && !covered;
   if (!visible && shortsSearch === document.activeElement && !navigation.searching)
     shortsTab.focus({preventScroll:true});
-  shortsSearch.inert = !visible;
-  shortsSearch.setAttribute('aria-hidden', String(!visible));
+  setSurfaceAccessible(shortsSearch,visible);
+}
+
+// Общая операция для обеих веток раскладки. Сначала разрешаем видимые
+// вкладки, затем снимаем фокус со скрываемых — даже если focus() не сработал.
+function syncShortsTabAccessibility(compact){
+  const hidden=tab=>compact&&tab!==shortsTab;
+  const focused=Array.from(tabButtons).some(tab=>hidden(tab)&&tab.contains(document.activeElement));
+  tabButtons.forEach(tab=>{
+    if(!hidden(tab)){tab.inert=false;tab.removeAttribute('aria-hidden');}
+  });
+  if(focused)shortsTab.focus({preventScroll:true});
+  tabButtons.forEach(tab=>{
+    if(hidden(tab))setSurfaceAccessible(tab,false);
+  });
 }
 
 // Поиск перекрывает Shorts, но не меняет текущий ролик и навигацию.
@@ -18,17 +31,11 @@ function syncShortsSearchAccess(covered) {
   const active = screen.classList.contains('is-shorts');
   const expanded = screen.classList.contains('is-shorts-nav-open');
   for (const element of [shortsPlayer, shortsControls, shortsContext]) {
-    element.inert = !active || covered;
-    element.setAttribute('aria-hidden', String(!active || covered));
+    setSurfaceAccessible(element,active&&!covered);
   }
   shortsProgress.disabled = !active || covered;
   syncShortsSearchButton(covered);
-  tabButtons.forEach(tab => {
-    const invisible = active && !expanded && !navigation.searching && tab !== shortsTab;
-    tab.inert = invisible;
-    if (invisible) tab.setAttribute('aria-hidden','true');
-    else tab.removeAttribute('aria-hidden');
-  });
+  syncShortsTabAccessibility(active&&!expanded&&!navigation.searching);
   if (active && navigation.searching) {
     shortsTab.removeAttribute('aria-expanded');
     shortsTab.removeAttribute('aria-label');
@@ -50,13 +57,7 @@ function setShortsNavigation(open) {
   if (source) screen.classList.add('is-shorts-nav-revealing');
   setLayoutState({shortsExpanded:expanded});
   syncShortsSearchButton();
-  tabButtons.forEach(tab => {
-    const invisible = active && !expanded && tab !== shortsTab;
-    if (invisible && tab.contains(document.activeElement)) shortsTab.focus({preventScroll:true});
-    tab.inert = invisible;
-    if (invisible) tab.setAttribute('aria-hidden','true');
-    else tab.removeAttribute('aria-hidden');
-  });
+  syncShortsTabAccessibility(active&&!expanded);
   if (active) {
     shortsTab.setAttribute('aria-expanded', String(expanded));
     shortsTab.setAttribute('aria-label', expanded ? 'Shorts — свернуть навигацию' : 'Shorts — раскрыть навигацию');
@@ -96,8 +97,7 @@ function setShortsMode(active, previous = screen.classList.contains('is-shorts')
   renderScreenState();
   setShortsNavigation(false);
   for (const element of [shortsPlayer, shortsControls, shortsContext]) {
-    element.inert = !active;
-    element.setAttribute('aria-hidden', String(!active));
+    setSurfaceAccessible(element,active);
   }
   shortsProgress.disabled = !active;
   cancelAnimationFrame(shortsFrame);
