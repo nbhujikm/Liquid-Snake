@@ -1,0 +1,60 @@
+// Permanent DOM references. Document is an explicit dependency.
+function required(parent,selector){
+  const element=parent.querySelector(selector);
+  if(!element)throw Error('Missing required DOM element: '+selector);
+  return element;
+}
+export function collectDomReferences(documentRef){
+  const screen=required(documentRef,'.screen');
+  const feed=required(screen,'.content-area');
+  const tabButtons=screen.querySelectorAll('.tab-button[data-tab]');
+  const sectionPanel=required(screen,'.section-panel');
+  const sectionTitle=required(screen,'#section-title');
+  const picker=required(screen,'.category-picker');
+  const trigger=required(picker,'.category-trigger');
+  const options=required(picker,'.category-options');
+  const categoryButtons=Array.from(options.querySelectorAll('.category-option'));
+  const categorySelection=required(options,'.category-selection');
+  const rootControlLayer=required(screen,':scope > [data-layer="controls"]');
+  const shortsModal=required(screen,'.shorts-modal');
+  const shortsModalControls=required(shortsModal,':scope > [data-layer="modal-controls"]');
+  const searchTab=Array.from(tabButtons).find(tab => tab.dataset.tab === 'search');
+  const searchLayer=required(screen,'.search-layer');
+  const notificationButton=required(screen,'.notifications-button');
+  const notificationsLayer=required(screen,'.notifications-layer');
+  const notificationsList=required(notificationsLayer,'.notifications-list');
+  const notificationsBack=required(screen,'.notifications-back');
+  const notificationsHeading=required(screen,'.notifications-heading');
+  const bottomNavigation=required(screen,'.bottom-navigation');
+  const searchPanel=required(screen,'.search-panel');
+  const searchInput=required(searchPanel,'input');
+  const searchSuggestions=required(searchLayer,'.search-suggestions');
+  const searchKeyboard=required(screen,'.search-keyboard');
+  const keyboardRows=required(searchKeyboard,'.keyboard-rows');
+  const keyboardHide=required(searchKeyboard,'.keyboard-hide');
+  const searchResultsPage=required(screen,'.search-results-page');
+  const searchResults=required(searchResultsPage,'.search-results');
+  const searchFilterMenu=required(screen,'.search-filter-menu');
+  const tabBar=required(bottomNavigation,'.tab-bar');
+  const tabSelection=required(tabBar,'.tab-selection');
+  const videoModal=required(screen,'.video-modal');
+  const videoPlayer=required(videoModal,'.video-player');
+  const videoPreview=required(videoModal,'.video-player-preview');
+  const videoDetails=required(videoModal,'.video-modal-content');
+  const videoPip=required(screen,'.video-pip');
+  const videoPipExpand=required(videoPip,'.video-pip-expand');
+  const shortsPlayer=required(screen,'.shorts-player');
+  const shortsControls=required(screen,'.shorts-controls');
+  const shortsSearch=required(screen,'.shorts-search');
+  const shortsContext=required(screen,'.shorts-context');
+  const shortsProgress=required(shortsContext,'.shorts-progress-hit');
+  const shortsTrack=required(shortsContext,'.shorts-progress-track');
+  const shortsFill=required(shortsContext,'.shorts-progress-fill');
+  const shortsTab=Array.from(tabButtons).find(tab => tab.dataset.tab === 'shorts');
+  const shortsFeedback=required(shortsControls,'.shorts-feedback');
+  const shortsSubscribe=required(shortsContext,'.shorts-subscribe');
+  const shortsFilters=Array.from(shortsControls.querySelectorAll('.shorts-filter'));
+  const shortsFeedTrack=required(shortsPlayer,'.shorts-feed-track');
+  if(!searchTab||!shortsTab||!categoryButtons.length||!shortsFilters.length)throw Error('Missing navigation controls');
+  return Object.freeze({feed, tabButtons, sectionPanel, sectionTitle, picker, trigger, options, categoryButtons, categorySelection, screen, rootControlLayer, shortsModal, shortsModalControls, searchTab, searchLayer, notificationButton, notificationsLayer, notificationsList, notificationsBack, notificationsHeading, bottomNavigation, searchPanel, searchInput, searchSuggestions, searchKeyboard, keyboardRows, keyboardHide, searchResultsPage, searchResults, searchFilterMenu, tabBar, tabSelection, videoModal, videoPlayer, videoPreview, videoDetails, videoPip, videoPipExpand, shortsPlayer, shortsControls, shortsSearch, shortsContext, shortsProgress, shortsTrack, shortsFill, shortsTab, shortsFeedback, shortsSubscribe, shortsFilters, shortsFeedTrack});
+}

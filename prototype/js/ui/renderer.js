@@ -1,28 +1,8 @@
-// Связывает реестр раскладок с существующими CSS-представлениями.
-// Отдельные сценарии снимают геометрию до изменения состояния.
+// Временный координатор классических представлений.
+const {renderScreen}=LiquidSnakeCore;
 function renderScreenState(){
-  const route=navigation.snapshot(),next=resolveScreenLayout(route,{...layoutState,keyboardOpen:searchKeyboardOpen});
-  screen.dataset.screen=next.key;screen.dataset.root=route.root;
-  screen.dataset.modal=route.modal?.id||'';screen.dataset.modalPhase=route.modal?.phase||'';
-  controlLayer.dataset.layout=next.key;controlLayer.dataset.top=next.layout.top;controlLayer.dataset.bottom=next.layout.bottom;
-  const shortsPresented=route.root==='shorts'||(route.modal?.id==='shorts'&&route.modal.phase!=='closing');
-  screen.classList.toggle('is-shorts',shortsPresented);
-  screen.classList.toggle('is-shorts-modal',navigation.shortsModal);
-  screen.classList.toggle('is-shorts-nav-open',shortsPresented&&layoutState.shortsExpanded);
-  screen.classList.toggle('is-searching',navigation.searching);
-  screen.classList.toggle('has-search-results',navigation.resultsShown);
-  screen.classList.toggle('is-search-editing',navigation.searching&&!navigation.resultsShown);
-  const filtersOpen=navigation.searching&&navigation.resultsShown&&layoutState.searchFiltersOpen;
-  screen.classList.toggle('is-search-filters-open',filtersOpen);
-  searchFilterMenu.hidden=!filtersOpen;searchFilterMenu.inert=!filtersOpen;
-  screen.classList.toggle('is-notifying',navigation.notificationsOpen);
-  screen.classList.toggle('has-overlay',navigation.searching||navigation.notificationsOpen||closingNotifications);
-  // Видимость горизонтального окна зависит только от его собственного маршрута.
-  const watchActive=route.modal?.id==='video';
-  if(!watchActive)setSurfaceAccessible(videoModal,false);
-  videoModal.hidden=!watchActive;
-  screen.classList.toggle('is-video-open',watchActive&&navigation.videoOpen);
-  screen.classList.toggle('is-video-closing',watchActive&&navigation.videoClosing);
+  const route=navigation.snapshot();
+  const next=renderScreen({screen,controlLayer,searchFilterMenu,videoModal},route,{...layoutState,keyboardOpen:searchKeyboardOpen},{closingNotifications});
   syncMediaPresentation(route);
   return next;
 }

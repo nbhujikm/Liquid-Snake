@@ -1,16 +1,13 @@
 // Модальное представление использует тот же DOM Shorts и те же обработчики.
 // Корневой маршрут, состояние прокрутки и обычная медиасессия не заменяются.
 let shortsModalRun=null;
-const sharedShortsControls=[shortsControls,shortsContext,bottomNavigation,shortsSearch];
-function mountSharedShorts(run){
-  run.mounts=mountLayerElements([[shortsPlayer,shortsModal],...sharedShortsControls.map(element=>[element,shortsModalControls])]);
-  controlLayer=shortsModalControls;
-  reportLayerErrors();
+function mountSharedShorts(){
+  layerController.mountShorts();
+  controlLayer=layerController.activeControls;
 }
-function unmountSharedShorts(run){
-  restoreLayerElements(run.mounts);run.mounts=[];
-  controlLayer=rootControlLayer;
-  reportLayerErrors();
+function unmountSharedShorts(){
+  layerController.restoreShorts();
+  controlLayer=layerController.activeControls;
 }
 function shortsCardRect(element){
   const a=element.getBoundingClientRect(),b=screen.getBoundingClientRect();

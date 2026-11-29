@@ -7,44 +7,19 @@
 
 // ===== 01. ССЫЛКИ НА DOM, СОСТОЯНИЕ И ТЕСТОВЫЕ ЗАПРОСЫ =====
 
-const feed = document.querySelector('.content-area');
+// Временные имена для классических сценариев. DOM собирается один раз.
+const dom=LiquidSnakeCore.collectDomReferences(document);
+const {feed, tabButtons, sectionPanel, sectionTitle, picker, trigger, options, categoryButtons, categorySelection, screen, rootControlLayer, shortsModal, shortsModalControls, searchTab, searchLayer, notificationButton, notificationsLayer, notificationsList, notificationsBack, notificationsHeading, bottomNavigation, searchPanel, searchInput, searchSuggestions, searchKeyboard, keyboardRows, keyboardHide, searchResultsPage, searchResults, searchFilterMenu, tabBar, tabSelection, videoModal, videoPlayer, videoPreview, videoDetails, videoPip, videoPipExpand, shortsPlayer, shortsControls, shortsSearch, shortsContext, shortsProgress, shortsTrack, shortsFill, shortsTab, shortsFeedback, shortsSubscribe, shortsFilters, shortsFeedTrack}=dom;
+const layerController=LiquidSnakeCore.createLayerController(dom);
+
 let nextVideoNumber = 1;
 
-const tabButtons = document.querySelectorAll('.tab-button[data-tab]');
-const sectionPanel = document.querySelector('.section-panel');
-const sectionTitle = document.querySelector('#section-title');
 
-const picker = document.querySelector('.category-picker');
-const trigger = picker.querySelector('.category-trigger');
-const options = picker.querySelector('.category-options');
-const categoryButtons = Array.from(options.querySelectorAll('.category-option'));
-const categorySelection = options.querySelector('.category-selection');
-const screen = document.querySelector('.screen');
-const rootControlLayer = screen.querySelector('.control-layer');
 let controlLayer=rootControlLayer;
-const shortsModal=screen.querySelector('.shorts-modal');
-const shortsModalControls=shortsModal.querySelector('.control-layer');
-const searchTab = Array.from(tabButtons).find(tab => tab.dataset.tab === 'search');
-const searchLayer = document.querySelector('.search-layer');
-const notificationButton = document.querySelector('.notifications-button');
-const notificationsLayer = document.querySelector('.notifications-layer');
-const notificationsList = notificationsLayer.querySelector('.notifications-list');
 let newestFirst = true;
-const notificationsBack = document.querySelector('.notifications-back');
-const notificationsHeading = document.querySelector('.notifications-heading');
-const bottomNavigation = document.querySelector('.bottom-navigation');
-const searchPanel = document.querySelector('.search-panel');
-const searchInput = searchPanel.querySelector('input');
-const searchSuggestions = searchLayer.querySelector('.search-suggestions');
-const searchKeyboard = document.querySelector('.search-keyboard');
-const keyboardRows = searchKeyboard.querySelector('.keyboard-rows');
-const keyboardHide = searchKeyboard.querySelector('.keyboard-hide');
-const searchResultsPage = document.querySelector('.search-results-page');
-const searchResults = searchResultsPage.querySelector('.search-results');
 // Повторное редактирование запроса — вложенное состояние поисковой выдачи.
 let submittedSearchQuery = '', searchEditOrigin = null;
 let searchBrowseScroll = 0;
-const searchFilterMenu = document.querySelector('.search-filter-menu');
 let searchDurationFilter = 'all';
 // Поиск — временный слой; корневая вкладка остаётся источником возврата.
 let searchOriginTab = null;
@@ -78,8 +53,6 @@ const SEARCH_MORPH_MS = CONTROL_MOTION.toolbar;
 
 let suppressCategoryOptionClick = false;
 
-const tabBar = bottomNavigation.querySelector('.tab-bar');
-const tabSelection = tabBar.querySelector('.tab-selection');
 const TAB_HOLD_MS = HOLD_MS; // Визуальная активация слайдера через 50 мс.
 const TAB_TAP_MAX_MS = 180; // Неподвижный короткий тап, даже если подвод уже начался.
 let tabGesture = null;
@@ -90,12 +63,6 @@ let tabGesture = null;
 // Исходная страница и её прокрутка сохраняются при открытии видео.
 // ===== 10. СОСТОЯНИЯ ВИДЕО И PIP =====
 
-const videoModal = document.querySelector('.video-modal');
-const videoPlayer = videoModal.querySelector('.video-player');
-const videoPreview = videoModal.querySelector('.video-player-preview');
-const videoDetails = videoModal.querySelector('.video-modal-content');
-const videoPip = document.querySelector('.video-pip');
-const videoPipExpand = videoPip.querySelector('.video-pip-expand');
 const VIDEO_SHEET_MS = 320;
 const VIDEO_PIP_MS = 320;
 let videoOrigin = null, videoUnderlying = [];
@@ -114,24 +81,12 @@ const feedNavigation=createAdaptiveNavigation(()=>layoutState.feedCompact,compac
 const searchNavigation=createAdaptiveNavigation(()=>layoutState.searchCompact,compact=>setLayoutState({searchCompact:compact}));
 
 // ===== SHORTS: КОНТЕКСТ РОЛИКА И ОБЩИЙ КОНТРОЛЛЕР НАВИГАЦИИ =====
-const shortsPlayer = screen.querySelector('.shorts-player');
-const shortsControls = screen.querySelector('.shorts-controls');
-const shortsSearch = screen.querySelector('.shorts-search');
-const shortsContext = screen.querySelector('.shorts-context');
-const shortsProgress = shortsContext.querySelector('.shorts-progress-hit');
-const shortsTrack = shortsContext.querySelector('.shorts-progress-track');
-const shortsFill = shortsContext.querySelector('.shorts-progress-fill');
-const shortsTab = Array.from(tabButtons).find(tab => tab.dataset.tab === 'shorts');
-const shortsFeedback = shortsControls.querySelector('.shorts-feedback');
 let shortsElapsed = 0, shortsFrame = 0, shortsPreviousTime = 0, shortsSeekPointer = null, shortsFeedbackTimer = null;
 
 let shortsSplitRun = null;
 
-const shortsSubscribe = shortsContext.querySelector('.shorts-subscribe');
 
-const shortsFilters = Array.from(shortsControls.querySelectorAll('.shorts-filter'));
 
-const shortsFeedTrack = shortsPlayer.querySelector('.shorts-feed-track');
 const shortsFormatOrder = Object.keys(shortsFormats);
 let shortsClipIndex = 0, shortsFeedGesture = null;
 let shortsWheelTimer = null, shortsWheelTravel = 0, shortsWheelLocked = false;
