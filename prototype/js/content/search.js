@@ -44,7 +44,7 @@ function showSuggestions() {
 // Формирует тестовые результаты, сворачивает подсказки и открывает страницу выдачи.
 function submitSearch(value) {
   const query = value.trim();
-  if (!navigation.searching || !query) return;
+  if (!navigation.searching || !query || searchPanel.inert) return;
   const before = !navigation.resultsShown ? captureCapsule(searchPanel) : null;
   searchInput.value = query;
   submittedSearchQuery = query;
@@ -98,7 +98,7 @@ function hideSearchKeyboard() {
 
 // Повторное нажатие вкладки или касание поля открывает редактирование.
 function reopenSearchKeyboard() {
-  if (!navigation.searching) return;
+  if (!navigation.searching || searchPanel.inert) return;
   if (navigation.resultsShown) {
     searchKeyboardOpen=true;
     showSuggestions();
@@ -224,7 +224,7 @@ function initSearchKeyboardAndSwipe() {
       event.preventDefault();
       return;
     }
-    if (!searchKeyboardOpen || !navigation.searching || navigation.resultsShown) return;
+    if (!searchKeyboardOpen || !navigation.searching || navigation.resultsShown || searchPanel.inert) return;
     if (event.target.closest('.keyboard-hide')) { hideSearchKeyboard(); return; }
     const key = event.target.closest('[data-key]')?.dataset.key;
     if (!key) return;

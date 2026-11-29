@@ -27,7 +27,7 @@ feedNavLastY = Math.max(0, feed.scrollTop);
 initFeedScroll();
 initShortsAudio();
 initShortsSplitResize();
-window.addEventListener('resize',finishSearchToolbarMerge);
+window.addEventListener('resize',completeSearchToolbarMerge);
 initShortsProgress();
 initShortsSubscribe();
 initShortsActions();

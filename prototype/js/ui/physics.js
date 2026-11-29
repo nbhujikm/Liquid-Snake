@@ -64,15 +64,31 @@ function capsuleMergeEase(t) {
 function capsuleMergeFrame(source, bar, progress, mesh) {
   const p=capsuleMergeEase(progress/.72);
   const r=bar.height/2, cy=bar.y+r;
-  // В конце капсулы перекрываются на один радиус: внешние края остаются
-  // закреплёнными, а внутренние дуги плавно поглощаются общим силуэтом.
-  const width=bar.width/2+r;
+  // Площадь капсулы служит визуальной массой. Большая сохраняет опору,
+  // получает более длинную долю общего контура и начинает расширение раньше.
+  // При равных площадях остаётся прежняя симметричная анимация.
+  const area=rect=>{const radius=Math.min(rect.width,rect.height)/2;
+    return rect.width*rect.height-(4-Math.PI)*radius*radius;};
+  const leftArea=area(source.left),rightArea=area(source.right);
+  const share=leftArea/Math.max(1,leftArea+rightArea);
+  const bias=Math.max(-1,Math.min(1,(share-.5)*2));
+  const weight=Math.min(.36,Math.max(-.36,bias*.6));
+  const seam=bar.width*(.5+weight);
+  const leftTarget=Math.min(bar.width,Math.max(bar.height,seam+r));
+  const rightTarget=bar.width-leftTarget+2*r;
   const lerp=(a,b,t)=>a+(b-a)*t;
-  const left={x:lerp(source.left.x,bar.x,p),y:lerp(source.left.y,bar.y,p),
-    width:lerp(source.left.width,width,p),height:lerp(source.left.height,bar.height,p)};
-  const rightWidth=lerp(source.right.width,width,p);
-  const right={x:lerp(source.right.x+source.right.width,bar.x+bar.width,p)-rightWidth,
-    y:lerp(source.right.y,bar.y,p),width:rightWidth,height:lerp(source.right.height,bar.height,p)};
+  const lead=Math.abs(bias)*.18;
+  const lp=bias>0?capsuleMergeEase(progress/(.72-lead)):bias<0?capsuleMergeEase((progress-lead*.55)/(.72-lead*.55)):p;
+  const rp=bias<0?capsuleMergeEase(progress/(.72-lead)):bias>0?capsuleMergeEase((progress-lead*.55)/(.72-lead*.55)):p;
+  // Меньшая капсула дополнительно смещается к ведущей в фазе сближения.
+  // Смещение затухает к концу, чтобы финальный силуэт точно совпал с баром.
+  const initialGap=Math.max(0,source.right.x-source.left.x-source.left.width);
+  const pull=initialGap*Math.abs(bias)*.22*4*p*(1-p);
+  const left={x:lerp(source.left.x,bar.x,lp)+(bias<0?pull:0),y:lerp(source.left.y,bar.y,lp),
+    width:lerp(source.left.width,leftTarget,lp),height:lerp(source.left.height,bar.height,lp)};
+  const rightWidth=lerp(source.right.width,rightTarget,rp);
+  const right={x:lerp(source.right.x+source.right.width,bar.x+bar.width,rp)-rightWidth-(bias>0?pull:0),
+    y:lerp(source.right.y,bar.y,rp),width:rightWidth,height:lerp(source.right.height,bar.height,rp)};
   const gap=right.x-left.x-left.width;
   const contact=capsuleMergeEase((r*.42-gap)/(r*1.65));
   let path=capsulePath(left)+' '+capsulePath(right);

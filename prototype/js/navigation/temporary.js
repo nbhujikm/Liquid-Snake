@@ -14,7 +14,7 @@ function setSearching(active){
     searchInput.value='';screen.classList.remove('is-editing-search-results');
   }
   syncPages();
-  animateSearchTransition(before,active,pair,fieldBefore);
-  if(active){renderSuggestions();searchInput.focus({preventScroll:true});}
+  const animating=animateSearchTransition(before,active,pair,fieldBefore);
+  if(active){renderSuggestions();if(!animating)searchInput.focus({preventScroll:true});}
   else searchButton.focus({preventScroll:true});
 }

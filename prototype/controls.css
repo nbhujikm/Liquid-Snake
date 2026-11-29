@@ -55,10 +55,10 @@
 .control-layer > .shorts-audio {gap:1px;}
 .shorts-audio > svg {height:43%;width:43%;}
 .shorts-audio > span {font-size:2cqw;line-height:1;max-width:85%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-/* Декоративный меш остаётся в слое управления; настоящий input уже активен. */
+/* Меш полностью заменяет поле до окончания перехода; сохраняем геометрию input. */
 .search-toolbar-mesh {position:absolute;inset:0;width:100%;height:100%;z-index:5;pointer-events:none;}
 .search-toolbar-mesh path {filter:drop-shadow(0 4px 8px #0002);}
 .control-layer > .search-toolbar-copy {z-index:5;pointer-events:none;}
-.screen.is-search-toolbar-merging > .control-layer > .search-panel {background:transparent;box-shadow:none;z-index:6;}
+.screen.is-search-toolbar-merging > .control-layer > .search-panel {visibility:hidden;pointer-events:none;}
 .screen.is-search-toolbar-splitting > .control-layer > :is(.category-picker,.notifications-button):not(.search-toolbar-copy) {opacity:0;}
 @media(prefers-reduced-motion:reduce){.top-search-button svg,.search-results-page {transition:none!important;}}
