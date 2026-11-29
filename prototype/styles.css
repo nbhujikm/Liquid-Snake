@@ -1318,7 +1318,8 @@ body {
   right: auto; width: var(--shorts-span);
   transition: width var(--shorts-motion) var(--shorts-ease),
     height var(--shorts-motion) var(--shorts-ease),
-    left var(--shorts-motion) var(--shorts-ease);
+    left var(--shorts-motion) var(--shorts-ease),
+    transform var(--shorts-motion) var(--shorts-ease), opacity 140ms ease;
 }
 .bottom-navigation > .tab-bar {
   grid-template-columns: minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr);
@@ -1358,11 +1359,12 @@ body {
   transition: left var(--shorts-motion) var(--shorts-ease), width var(--shorts-motion) var(--shorts-ease),
     bottom var(--shorts-motion) var(--shorts-ease), height var(--shorts-motion) var(--shorts-ease),
     opacity 100ms ease 260ms, visibility 0s linear var(--shorts-motion),
-    border-radius var(--shorts-motion) var(--shorts-ease), padding-top var(--shorts-motion) var(--shorts-ease);
+    border-radius var(--shorts-motion) var(--shorts-ease), padding-top var(--shorts-motion) var(--shorts-ease),
+    transform var(--shorts-motion) var(--shorts-ease), background-color var(--shorts-motion) var(--shorts-ease);
 }
 .screen.is-shorts .shorts-context {
   opacity: 1; visibility: visible; pointer-events: auto;
-  transition-delay: 0s,0s,0s,0s,60ms,0s,0s,0s;
+  transition-delay: 0s,0s,0s,0s,60ms,0s,0s,0s,0s,0s;
 }
 .screen.is-shorts:not(.is-shorts-nav-open) .shorts-context {
   left: calc(var(--shorts-side) + var(--nav-live-height) + var(--shorts-gap));
@@ -1384,22 +1386,32 @@ body {
 .screen.is-shorts-scrubbing .shorts-progress-track { height: 6px; }
 .shorts-progress:has(.shorts-progress-hit:focus-visible) { outline: 2px solid #007aff; border-radius: 999px; }
 
-/* Удержание контекстной капсулы раскрывает описание под прогрессом.
-   В обоих состояниях навигации панель становится полноширинной и поднимается
-   над круглой кнопкой или общим баром. Сама навигация не меняет состояния. */
+/* При раскрытии описания капсула расширяется влево до полной ширины
+   и опускается на уровень навигации. Круглая кнопка уходит внутрь неё. */
 .screen.is-shorts.is-shorts-description-open {
   --shorts-control-top: 3cqw;
-  --shorts-rise: calc(var(--nav-live-height) + var(--shorts-gap) + var(--shorts-expanded-height));
+  --shorts-rise: var(--shorts-expanded-height);
 }
 .screen.is-shorts.is-shorts-description-open .shorts-context {
-  left: var(--shorts-side); width: var(--shorts-span);
-  bottom: calc(var(--shorts-bottom) + var(--nav-live-height) + var(--shorts-gap));
+  z-index: 3; left: var(--shorts-side); width: var(--shorts-span);
+  bottom: var(--shorts-bottom);
   height: var(--shorts-expanded-height); border-radius: 7cqw;
+  background: rgba(255,255,255,.96);
 }
+.screen.is-shorts.is-shorts-description-open > .bottom-navigation {
+  transform: translateX(8cqw) scale(.72);
+  opacity: 0; transition-delay: 0s,0s,0s,0s,160ms;
+  pointer-events: none;
+}
+.screen.is-shorts.is-shorts-description-open > .bottom-navigation .tab-bar {
+  pointer-events: none;
+}
+.shorts-context { touch-action: none; }
+.shorts-context.is-description-dragging { transition: none; }
 .shorts-description {
   position: absolute; left: 3cqw; right: 3cqw;
   top: calc(var(--shorts-control-top) + 12.25cqw); bottom: 2.6cqw;
-  overflow: auto; overscroll-behavior: contain; touch-action: pan-y;
+  overflow: auto; overscroll-behavior: contain; touch-action: none;
   visibility: hidden; opacity: 0; pointer-events: none;
   font: 400 3.35cqw/1.45 Arial,sans-serif; overflow-wrap: anywhere;
   transition: top var(--shorts-motion) var(--shorts-ease), opacity 150ms ease,
@@ -1422,8 +1434,12 @@ body {
 /* Полноэкранный плеер и элементы черновика №22. Изображение не растягивается. */
 .shorts-player { position: absolute; inset: 0; z-index: 0; background: #111317; color: #fff; overflow: hidden; visibility: hidden; opacity: 0; pointer-events: none; transition: opacity 200ms ease, visibility 0s linear 200ms; font-family: Arial,sans-serif; }
 .screen.is-shorts .shorts-player { visibility: visible; opacity: 1; pointer-events: auto; transition-delay: 0s; }
-.shorts-art { position: absolute; inset: 0; pointer-events: none; }
-.shorts-art img { width: 100%; height: 100%; display: block; object-fit: contain; }
+.shorts-player { touch-action: none; user-select: none; -webkit-user-select: none; }
+.shorts-art { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.shorts-feed-track { position: absolute; inset: 0; display: flex; flex-direction: column; transition: transform 320ms cubic-bezier(.2,.75,.25,1); }
+.shorts-feed-track.is-dragging { transition: none; }
+.shorts-feed-slide { flex: 0 0 100%; min-height: 0; width: 100%; background: #111317; }
+.shorts-feed-slide img { width: 100%; height: 100%; display: block; object-fit: contain; }
 .screen.is-shorts .category-picker, .screen.is-shorts .notifications-button, .screen.is-shorts .search-button { display: none; }
 .screen.is-shorts .system-home-indicator { background: #fff; }
 .screen.is-shorts .video-pip { visibility: hidden; pointer-events: none; }
@@ -1451,20 +1467,7 @@ body {
 .shorts-feedback { position: absolute; right: var(--shorts-side); top: calc(var(--safe-top) + 4px + var(--top-button-size) + 13cqw); max-width: 75%; padding: 2.5cqw 3cqw; border-radius: 3cqw; background: #fffffff2; color: #222; font-size: 3.1cqw; pointer-events: none; }
 .shorts-feedback[hidden] { display: none; }
 
-/* Внешняя панель тестирования пропорций. */
-.prototype-workspace { display: flex; align-items: center; justify-content: center; gap: 24px; padding: 16px; max-width: 100%; }
-.shorts-format-tools { width: 190px; flex: none; display: grid; gap: 10px; color: #303038; font: 13px/1.4 Arial,sans-serif; }
-.shorts-format-tools h2 { margin: 0; font-size: 16px; }
-.shorts-format-tools p { margin: 0; color: #606068; }
-.shorts-format-options { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px; }
-.shorts-format-options button { padding: 10px 5px; background: #fff; border: 1px solid #ccc; border-radius: 9px; color: #24242a; font-weight: 600; cursor: pointer; }
-.shorts-format-options button[aria-pressed="true"] { background: #303038; color: #fff; border-color: #303038; }
-@media (max-width: 680px) {
-  .prototype-workspace { flex-direction: column; gap: 12px; padding: 12px 0; }
-  .shorts-format-tools { width: min(420px,calc(100vw - 32px)); }
-  .shorts-format-options { grid-template-columns: repeat(3,minmax(0,1fr)); }
-}
 @media (prefers-reduced-motion: reduce) {
   .screen { --shorts-motion: 0ms; }
-  .shorts-context, .shorts-player, .bottom-navigation > .tab-bar > .tab-button { transition: none; }
+  .shorts-context, .shorts-player, .shorts-feed-track, .bottom-navigation, .bottom-navigation > .tab-bar > .tab-button { transition: none; }
 }

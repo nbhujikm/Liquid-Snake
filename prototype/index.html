@@ -3,19 +3,19 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.92</title>
+  <title>Liquid Snake — Prototype 0.0.93</title>
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
   <!-- HTML описывает структуру. styles.css отвечает за внешний вид, app.js — за поведение. -->
-  <div class="prototype-workspace">
   <main class="screen" aria-label="Liquid Snake">
     <!-- Главная лента: карточки создаются JavaScript и добавляются при прокрутке. -->
     <div class="content-area" id="home-feed" role="region" aria-label="Лента роликов" tabindex="0">
     </div>
     <!-- Shorts: тестовые кадры без обрезки и собственные элементы управления. -->
-    <section class="shorts-player" id="shorts-player" aria-label="Shorts" aria-hidden="true" inert>
-      <div class="shorts-art"><img class="shorts-test-frame" alt="Тестовый видеокадр" draggable="false"></div>
+    <section class="shorts-player" id="shorts-player" aria-label="Shorts — свайп вверх или вниз для смены ролика" tabindex="0" aria-hidden="true" inert>
+      <!-- Вертикальная лента референсных кадров. Управление закреплено поверх неё. -->
+      <div class="shorts-art"><div class="shorts-feed-track"></div></div>
       <button class="shorts-tool shorts-tool--back" type="button" data-shorts-action="back" aria-label="Назад"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 5-7 7 7 7M5 12h14"/></svg></button>
 <button class="shorts-tool shorts-tool--sound" type="button" data-shorts-action="sound" aria-label="Выключить звук" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3zM16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12"/></svg></button>
 <button class="shorts-tool shorts-tool--settings" type="button" data-shorts-action="settings" aria-label="Настройки Shorts"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/></svg></button>
@@ -263,14 +263,6 @@
     <div class="touch-shield touch-shield--right" aria-hidden="true"></div>
     <div class="touch-shield touch-shield--bottom" aria-hidden="true"></div>
   </main>
-  <!-- Инструмент разработчика: не является частью интерфейса телефона. -->
-  <aside class="shorts-format-tools" aria-label="Тестирование форматов видео">
-    <h2>Формат Shorts</h2>
-    <div class="shorts-format-options" role="group" aria-label="Соотношение сторон"><button type="button" data-shorts-format="9:16" aria-pressed="true">9:16</button><button type="button" data-shorts-format="9:19.5" aria-pressed="false">9:19.5</button><button type="button" data-shorts-format="3:4" aria-pressed="false">3:4</button><button type="button" data-shorts-format="4:5" aria-pressed="false">4:5</button><button type="button" data-shorts-format="1:1" aria-pressed="false">1:1</button><button type="button" data-shorts-format="16:9" aria-pressed="false">16:9</button></div>
-    <p class="shorts-format-status" aria-live="polite"></p>
-    <p>Тестовые кадры без обрезки. Нажми или удерживай круглую кнопку Shorts для раскрытия навигации.</p>
-  </aside>
-  </div>
   <script src="./app.js"></script>
 </body>
 </html>

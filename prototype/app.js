@@ -2481,15 +2481,29 @@ const shortsIdentity = shortsContext.querySelector('.shorts-channel-identity');
 const shortsDescriptionClose = shortsContext.querySelector('.shorts-description-close');
 const SHORTS_DESCRIPTION_HOLD_MS = 350;
 let shortsDescriptionGesture = null;
+let shortsNavigationBeforeDescription = false;
+const SHORTS_DESCRIPTION_SWIPE = 44;
 let shortsElapsed = 0, shortsFrame = 0, shortsPreviousTime = 0, shortsSeekPointer = null, shortsFeedbackTimer = null;
 
 // Долгое касание контекстной панели переключает описание. Нажатия на
 // подписку, перемотка и прокрутка текста обрабатываются независимо.
 function setShortsDescription(open) {
   const expanded = Boolean(open && screen.classList.contains('is-shorts'));
+  const wasOpen = screen.classList.contains('is-shorts-description-open');
+  if (expanded === wasOpen) return;
   if (!expanded && shortsDescription.contains(document.activeElement))
     shortsIdentity.focus({preventScroll:true});
+  if (expanded) {
+    shortsNavigationBeforeDescription = screen.classList.contains('is-shorts-nav-open');
+    // Объединение происходит с круглой кнопкой, а не с полным баром.
+    if (shortsNavigationBeforeDescription) setShortsNavigation(false);
+    if (bottomNavigation.contains(document.activeElement)) shortsIdentity.focus({preventScroll:true});
+  }
   screen.classList.toggle('is-shorts-description-open', expanded);
+  bottomNavigation.inert = expanded || notificationsOpen || closingNotifications || (searching && !resultsShown);
+  if (!expanded && shortsNavigationBeforeDescription && screen.classList.contains('is-shorts'))
+    setShortsNavigation(true);
+  if (!expanded) shortsNavigationBeforeDescription = false;
   shortsDescription.inert = !expanded;
   shortsDescription.setAttribute('aria-hidden', String(!expanded));
   shortsIdentity.setAttribute('aria-expanded', String(expanded));
@@ -2503,27 +2517,58 @@ function clearShortsDescriptionGesture() {
   if (!state) return;
   shortsDescriptionGesture = null;
   clearTimeout(state.timer);
+  shortsContext.classList.remove('is-description-dragging');
+  void shortsContext.offsetHeight;
+  shortsContext.style.transform = '';
   if (shortsContext.hasPointerCapture(state.id)) shortsContext.releasePointerCapture(state.id);
+}
+// Свайп вниз начинает закрытие только при прокрутке описания до верхнего края.
+function descriptionSwipeMode(open, insideText, scrollTop, dx, dy) {
+  if (Math.abs(dy) <= HOLD_TOLERANCE || Math.abs(dy) <= Math.abs(dx)) return 'pending';
+  if (open && dy > 0 && (!insideText || scrollTop <= 1)) return 'dismiss';
+  return open && insideText ? 'scroll' : 'cancel';
 }
 shortsContext.addEventListener('pointerdown', event => {
   if (!event.isPrimary || event.button !== 0 || shortsDescriptionGesture ||
       !screen.classList.contains('is-shorts') || shortsSeekPointer !== null ||
-      event.target.closest('.shorts-subscribe,.shorts-progress,.shorts-description')) return;
-  const state = {id:event.pointerId, x:event.clientX, y:event.clientY, timer:null};
+      event.target.closest('.shorts-subscribe,.shorts-progress,.shorts-description-close')) return;
+  const open = screen.classList.contains('is-shorts-description-open');
+  const insideText = Boolean(event.target.closest('.shorts-description'));
+  const state = {id:event.pointerId, x:event.clientX, y:event.clientY, lastY:event.clientY,
+    open, insideText, scrollTop:shortsDescription.scrollTop, mode:'pending', timer:null};
   shortsDescriptionGesture = state;
   shortsContext.setPointerCapture(state.id);
-  state.timer = setTimeout(() => {
-    if (shortsDescriptionGesture !== state) return;
+  if (!insideText) state.timer = setTimeout(() => {
+    if (shortsDescriptionGesture !== state || state.mode !== 'pending') return;
+    state.mode = 'held';
     toggleShortsDescription();
   }, SHORTS_DESCRIPTION_HOLD_MS);
 });
 shortsContext.addEventListener('pointermove', event => {
   const state = shortsDescriptionGesture;
-  if (state && state.id === event.pointerId &&
-      Math.hypot(event.clientX-state.x,event.clientY-state.y) > HOLD_TOLERANCE)
-    clearShortsDescriptionGesture();
+  if (!state || state.id !== event.pointerId || state.mode === 'held') return;
+  const dx = event.clientX-state.x, dy = event.clientY-state.y;
+  if (state.mode === 'pending' && Math.hypot(dx,dy) > HOLD_TOLERANCE) {
+    clearTimeout(state.timer);
+    state.mode = descriptionSwipeMode(state.open,state.insideText,state.scrollTop,dx,dy);
+    if (state.mode === 'pending') state.mode = 'cancel';
+  }
+  if (state.mode === 'dismiss') {
+    shortsContext.classList.add('is-description-dragging');
+    shortsContext.style.transform = 'translateY(' + Math.max(0, Math.min(dy*.7,screen.clientHeight*.16)) + 'px)';
+  } else if (state.mode === 'scroll') {
+    shortsDescription.scrollTop -= event.clientY-state.lastY;
+  }
+  state.lastY = event.clientY;
 });
-for (const name of ['pointerup','pointercancel','lostpointercapture']) {
+shortsContext.addEventListener('pointerup', event => {
+  const state = shortsDescriptionGesture;
+  if (!state || state.id !== event.pointerId) return;
+  const close = state.mode === 'dismiss' && event.clientY-state.y >= SHORTS_DESCRIPTION_SWIPE;
+  clearShortsDescriptionGesture();
+  if (close) setShortsDescription(false);
+});
+for (const name of ['pointercancel','lostpointercapture']) {
   shortsContext.addEventListener(name, event => {
     if (shortsDescriptionGesture?.id === event.pointerId) clearShortsDescriptionGesture();
   });
@@ -2541,7 +2586,7 @@ shortsDescriptionClose.addEventListener('click', () => setShortsDescription(fals
 // Один и тот же бар используется в свёрнутом и раскрытом положении.
 function setShortsNavigation(open) {
   const active = screen.classList.contains('is-shorts');
-  const expanded = active && open;
+  const expanded = active && open && !screen.classList.contains('is-shorts-description-open');
   screen.classList.toggle('is-shorts-nav-open', expanded);
   tabButtons.forEach(tab => {
     const invisible = active && !expanded && tab !== shortsTab;
@@ -2585,6 +2630,7 @@ function setShortsMode(active) {
   if (previous === active) return;
   // Смена класса возвращает контекст под навигацию; visibility скрывается только по окончании.
   clearShortsDescriptionGesture();
+  resetShortsFeedGesture();
   screen.classList.toggle('is-shorts', active);
   setShortsDescription(false);
   setShortsNavigation(false);
@@ -2671,9 +2717,11 @@ document.addEventListener('keydown', event => {
 // ===== РЕФЕРЕНСНЫЕ ВИДЕОКАДРЫ =====
 // Размеры SVG соответствуют исходным пропорциям, object-fit:contain сохраняет границы.
 const shortsFormats = {'9:16':[1080,1920],'9:19.5':[1080,2340],'3:4':[1080,1440],'4:5':[1080,1350],'1:1':[1080,1080],'16:9':[1920,1080]};
-const shortsFormatButtons = Array.from(document.querySelectorAll('[data-shorts-format]'));
-const shortsFormatStatus = document.querySelector('.shorts-format-status');
-const shortsTestFrame = shortsPlayer.querySelector('.shorts-test-frame');
+const shortsFeedTrack = shortsPlayer.querySelector('.shorts-feed-track');
+const shortsFormatOrder = Object.keys(shortsFormats);
+let shortsClipIndex = 0, shortsFeedGesture = null;
+let shortsWheelTimer = null, shortsWheelTravel = 0, shortsWheelLocked = false;
+const shortsClipStates = shortsFormatOrder.map(() => ({like:false,save:false}));
 function makeShortsTestFrame(format) {
   const [w,h] = shortsFormats[format];
   const unit = Math.min(w,h), line = unit*.006, pad = unit*.045, font = unit*.045;
@@ -2694,15 +2742,129 @@ function makeShortsTestFrame(format) {
     '<text x="'+w/2+'" y="'+(h/2+unit*.055)+'" text-anchor="middle" font-size="'+font*.65+'" fill="white">'+w+' × '+h+'</text></g></svg>';
   return 'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(image);
 }
-function selectShortsFormat(format, open = true) {
-  if (!shortsFormats[format]) return;
-  shortsTestFrame.src = makeShortsTestFrame(format);
-  shortsTestFrame.alt = 'Тестовый видеокадр '+format;
-  shortsFormatButtons.forEach(button => button.setAttribute('aria-pressed',String(button.dataset.shortsFormat === format)));
-  const [w,h] = shortsFormats[format];
-  shortsFormatStatus.textContent = format+' · '+w+' × '+h+' px · без обрезки';
-  if (open && !screen.classList.contains('is-shorts')) activateTab(shortsTab);
-  if (open) { clearShortsDescriptionGesture(); setShortsDescription(false); shortsElapsed = 0; shortsPreviousTime = 0; paintShortsProgress(); }
+// ===== ВЕРТИКАЛЬНАЯ ЛЕНТА SHORTS =====
+// Все шесть изображений сохраняют свои пропорции; двигаются полноэкранные
+// страницы, а не сами видеокадры. Навигация и контекст закреплены отдельно.
+function clampShortsIndex(index, count) {
+  return Math.max(0,Math.min(count-1,index));
 }
-shortsFormatButtons.forEach(button => button.addEventListener('click', () => selectShortsFormat(button.dataset.shortsFormat)));
-selectShortsFormat('9:16', false);
+function shortsSwipeStep(dx, dy, elapsed, height) {
+  if (Math.abs(dy) <= Math.abs(dx) || Math.abs(dy)<24) return 0;
+  const distance = Math.abs(dy);
+  return distance >= Math.min(100,height*.14) || distance/Math.max(1,elapsed) >= .5
+    ? (dy<0 ? 1 : -1) : 0;
+}
+function paintShortsFeed(offset = 0) {
+  shortsFeedTrack.style.transform = 'translate3d(0,calc(' + (-shortsClipIndex*100) + '% + ' + offset + 'px),0)';
+}
+function renderShortsClipActions(saveOld, target) {
+  for (const action of ['like','save']) {
+    const button = shortsPlayer.querySelector('[data-shorts-action="'+action+'"]');
+    if (saveOld) shortsClipStates[shortsClipIndex][action] = button.getAttribute('aria-pressed') === 'true';
+    const active = shortsClipStates[target][action];
+    button.setAttribute('aria-pressed',String(active));
+    button.querySelector('strong').textContent = String((action === 'like' ? 962 : 89) + Number(active));
+    button.setAttribute('aria-label',action === 'like' ? (active ? 'Убрать лайк' : 'Поставить лайк') : (active ? 'Убрать из сохранённых' : 'Сохранить'));
+  }
+}
+function changeShortsClip(step) {
+  const target = clampShortsIndex(shortsClipIndex+step, shortsFormatOrder.length);
+  if (target === shortsClipIndex) { paintShortsFeed(); return false; }
+  clearShortsDescriptionGesture();
+  setShortsDescription(false);
+  stopShortsSeek();
+  renderShortsClipActions(true,target);
+  shortsClipIndex = target;
+  for (const [i,slide] of Array.from(shortsFeedTrack.children).entries()) {
+    slide.setAttribute('aria-hidden',String(i !== target));
+  }
+  shortsElapsed = 0; shortsPreviousTime = 0; paintShortsProgress();
+  clearTimeout(shortsFeedbackTimer); shortsFeedback.hidden = true;
+  paintShortsFeed();
+  return true;
+}
+function resetShortsFeedGesture() {
+  const state = shortsFeedGesture;
+  shortsFeedGesture = null;
+  if (state && shortsPlayer.hasPointerCapture(state.id)) shortsPlayer.releasePointerCapture(state.id);
+  shortsFeedTrack.classList.remove('is-dragging');
+  paintShortsFeed();
+  clearTimeout(shortsWheelTimer);
+  shortsWheelTimer = null; shortsWheelTravel = 0; shortsWheelLocked = false;
+}
+shortsFormatOrder.forEach((format,i) => {
+  const slide = document.createElement('div');
+  slide.className = 'shorts-feed-slide';
+  slide.setAttribute('aria-hidden',String(i !== 0));
+  const image = document.createElement('img');
+  image.className = 'shorts-test-frame';
+  image.src = makeShortsTestFrame(format);
+  image.alt = 'Тестовый видеокадр '+format;
+  image.draggable = false;
+  slide.appendChild(image);
+  shortsFeedTrack.appendChild(slide);
+});
+paintShortsFeed();
+
+shortsPlayer.addEventListener('pointerdown', event => {
+  if (!event.isPrimary || event.button !== 0 || shortsFeedGesture ||
+      !screen.classList.contains('is-shorts') || event.target.closest('button,input') ||
+      shortsSeekPointer !== null || shortsDescriptionGesture) return;
+  shortsFeedGesture = {id:event.pointerId,x:event.clientX,y:event.clientY,start:performance.now(),dragging:false,
+    description:screen.classList.contains('is-shorts-description-open')};
+  shortsPlayer.setPointerCapture(event.pointerId);
+});
+shortsPlayer.addEventListener('pointermove', event => {
+  const s = shortsFeedGesture;
+  if (!s || s.id !== event.pointerId) return;
+  const dx=event.clientX-s.x,dy=event.clientY-s.y;
+  if (!s.dragging) {
+    if (Math.abs(dx)>10 && Math.abs(dx)>=Math.abs(dy)) { resetShortsFeedGesture(); return; }
+    if (Math.abs(dy)<8 || Math.abs(dy)<=Math.abs(dx)) return;
+    s.dragging = true;
+    if (!s.description) shortsFeedTrack.classList.add('is-dragging');
+  }
+  if (s.description) return;
+  const edge = (shortsClipIndex===0 && dy>0) || (shortsClipIndex===shortsFormatOrder.length-1 && dy<0);
+  const offset = Math.max(-screen.clientHeight,Math.min(screen.clientHeight,dy));
+  paintShortsFeed(edge ? offset*.23 : offset);
+});
+shortsPlayer.addEventListener('pointerup', event => {
+  const s=shortsFeedGesture;
+  if (!s || s.id!==event.pointerId) return;
+  const dx=event.clientX-s.x,dy=event.clientY-s.y;
+  const step=s.dragging ? shortsSwipeStep(dx,dy,performance.now()-s.start,screen.clientHeight) : 0;
+  shortsFeedGesture=null;
+  shortsFeedTrack.classList.remove('is-dragging');
+  // Сначала фиксируем последний кадр перетаскивания, затем доводим страницу.
+  void shortsFeedTrack.offsetHeight;
+  if (s.description) {
+    if (s.dragging && dy>=SHORTS_DESCRIPTION_SWIPE && dy>Math.abs(dx)) setShortsDescription(false);
+  } else changeShortsClip(step);
+  if (shortsPlayer.hasPointerCapture(s.id)) shortsPlayer.releasePointerCapture(s.id);
+});
+for (const name of ['pointercancel','lostpointercapture']) shortsPlayer.addEventListener(name,event => {
+  if (shortsFeedGesture?.id===event.pointerId) resetShortsFeedGesture();
+});
+// Колесо мыши и трекпад: одна страница за серию импульсов одного жеста.
+shortsPlayer.addEventListener('wheel',event => {
+  if (!screen.classList.contains('is-shorts')) return;
+  event.preventDefault();
+  if (shortsFeedGesture || screen.classList.contains('is-shorts-description-open')) return;
+  clearTimeout(shortsWheelTimer);
+  shortsWheelTimer=setTimeout(()=>{shortsWheelTravel=0;shortsWheelLocked=false;},180);
+  if (shortsWheelLocked || Math.abs(event.deltaX)>Math.abs(event.deltaY)) return;
+  const delta=event.deltaY*(event.deltaMode===1?16:event.deltaMode===2?screen.clientHeight:1);
+  shortsWheelTravel+=delta;
+  if (Math.abs(shortsWheelTravel)>=35) {
+    shortsWheelLocked=true;
+    changeShortsClip(Math.sign(shortsWheelTravel));
+  }
+},{passive:false});
+shortsPlayer.addEventListener('keydown',event=>{
+  if (event.target!==shortsPlayer || !['ArrowDown','ArrowUp','PageDown','PageUp'].includes(event.key)) return;
+  event.preventDefault();
+  if (!screen.classList.contains('is-shorts-description-open'))
+    changeShortsClip(['ArrowDown','PageDown'].includes(event.key)?1:-1);
+});
+window.addEventListener('blur',resetShortsFeedGesture);
