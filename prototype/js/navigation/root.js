@@ -1,73 +1,37 @@
-// ===== 08. НИЖНЯЯ НАВИГАЦИЯ: НАЖАТИЕ И УДЕРЖАНИЕ =====
-
-// Переключает корневой раздел и закрывает поиск при выборе вкладки.
-function activateTab(button, toggleCurrent = true) {
-  if(!button||navigation.shortsModalTransitioning)return;
-  if(navigation.shortsModal&&button!==shortsTab){closeShortsModal(()=>activateTab(button,toggleCurrent));return;}
-  if (navigation.videoOpen || navigation.videoClosing || navigation.notificationsOpen || closingNotifications || (navigation.searching && !navigation.resultsShown && searchKeyboardOpen)) return;
-  if (button === searchTab) {
-    if (!navigation.searching) setSearching(true);
-    else reopenSearchKeyboard();
-    return;
-  }
-  // Явный выбор вкладки из выдачи может менять раздел; выбор исходной
-  // вкладки равнозначен отмене и не сбрасывает её состояние.
-  const fromSearch = navigation.searching;
-  const sameAsOrigin = fromSearch && button === searchOriginTab;
-  if (fromSearch) setSearching(false);
-  if (sameAsOrigin) return;
-  cancelCategorySwipe();
-  const isHome = button.dataset.tab === 'home';
-  const isShorts = button.dataset.tab === 'shorts';
-  // Повторное нажатие на текущую кнопку раскрывает/сворачивает навигацию,
-  // но удержание на той же вкладке не закрывает только что раскрытый бар.
-  if (isShorts && screen.classList.contains('is-shorts')) {
-    if (toggleCurrent) setShortsNavigation(!screen.classList.contains('is-shorts-nav-open'));
-    return;
-  }
-
-  applyRootTab(button);
-}
-
-// Отрисовка корневой вкладки отделена от временного слоя поиска.
-function applyRootTab(button) {
-  const isHome = button.dataset.tab === 'home';
-  const isShorts = button.dataset.tab === 'shorts';
-  const splitSource = isShorts && !screen.classList.contains('is-shorts') ?
-    captureShortsSplitSource() : null;
-  const previousShorts=screen.classList.contains('is-shorts');
-  finishShortsToolbarTransition();
-  const toolbarSource=previousShorts!==isShorts?captureShortsToolbar(previousShorts):null;
-  // При явной смене раздела начинаем с полной навигации.
-  resetFeedNavigation();
-  tabButtons.forEach((tab) => tab.removeAttribute('aria-current'));
-  button.setAttribute('aria-current', 'page');
-
-  cancelGesture();
-  setExpanded(false);
-  picker.hidden = !isHome;
-  feed.hidden = !isHome;
-  sectionPanel.hidden = isHome || isShorts;
-  if (splitSource) screen.classList.add('is-shorts-splitting');
-  navigation.selectRoot(button.dataset.tab);
-  setShortsMode(isShorts,previousShorts);
-  if (splitSource) startShortsSplit(splitSource);
-  if (!isHome && !isShorts) {
-    settingsFeature.render(button);
-  }
-  renderScreenState();
-  if(toolbarSource)startShortsToolbarTransition(toolbarSource,isShorts);
-  syncTabIndicator();
-}
-
-// Возврат не создаёт страницу заново и не сбрасывает прокрутку или ролик.
-function restoreSearchOrigin() {
-  const origin = searchOriginTab;
-  searchOriginTab = null;
-  if (!origin) return;
-  // Исходный раздел оставался смонтированным, менялось лишь выделение.
-  tabButtons.forEach(tab=>tab.removeAttribute('aria-current'));
-  origin.setAttribute('aria-current','page');
-}
-
-
+// Compatibility facade, removed with the classical bootstrap in beta.2.
+const routeController=LiquidSnakeCore.createRouteController({
+  document, window, screen, tabButtons, shortsTab, searchTab, tabBar, picker, feed, sectionPanel, options, trigger, videoPip, notificationButton, notificationsBack, searchInput, searchResults, navigation, layoutState, settingsFeature, searchState:searchFeatureState, setTimeout:(fn,ms)=>setTimeout(fn,ms), clearTimeout:id=>clearTimeout(id),
+  closeShortsModal:(...args)=>closeShortsModal(...args),
+  closeVideo:(...args)=>closeVideo(...args),
+  setSearchFiltersOpen:(...args)=>setSearchFiltersOpen(...args),
+  cancelSearchEditing:(...args)=>cancelSearchEditing(...args),
+  cancelGesture:(...args)=>cancelGesture(...args),
+  setExpanded:(...args)=>setExpanded(...args),
+  reopenSearchKeyboard:(...args)=>reopenSearchKeyboard(...args),
+  cancelCategorySwipe:(...args)=>cancelCategorySwipe(...args),
+  setShortsNavigation:(...args)=>setShortsNavigation(...args),
+  captureShortsSplitSource:(...args)=>captureShortsSplitSource(...args),
+  finishShortsToolbarTransition:(...args)=>finishShortsToolbarTransition(...args),
+  captureShortsToolbar:(...args)=>captureShortsToolbar(...args),
+  resetFeedNavigation:(...args)=>resetFeedNavigation(...args),
+  setShortsMode:(...args)=>setShortsMode(...args),
+  startShortsSplit:(...args)=>startShortsSplit(...args),
+  renderScreenState:(...args)=>renderScreenState(...args),
+  startShortsToolbarTransition:(...args)=>startShortsToolbarTransition(...args),
+  syncTabIndicator:(...args)=>syncTabIndicator(...args),
+  captureToolbar:(...args)=>captureToolbar(...args),
+  syncPages:(...args)=>syncPages(...args),
+  animateToolbar:(...args)=>animateToolbar(...args),
+  settleControlTransitions:(...args)=>settleControlTransitions(...args),
+  resetShortsFeedGesture:(...args)=>resetShortsFeedGesture(...args),
+  stopShortsSeek:(...args)=>stopShortsSeek(...args),
+  syncShortsSearchAccess:(...args)=>syncShortsSearchAccess(...args),
+  animateSearchTransition:(...args)=>animateSearchTransition(...args),
+  rebaseSearchNavigation:(...args)=>rebaseSearchNavigation(...args)
+});
+function isClosingNotifications(){return routeController.closingNotifications;}
+function activateTab(...args){return routeController.activateTab(...args);}
+function applyRootTab(...args){return routeController.applyRootTab(...args);}
+function restoreSearchOrigin(...args){return routeController.restoreSearchOrigin(...args);}
+function setNotifications(...args){return routeController.setNotifications(...args);}
+function setSearching(...args){return routeController.setSearching(...args);}

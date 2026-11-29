@@ -15,8 +15,6 @@ export const legacyScripts=Object.freeze([
   "ui/watch-transitions.js",
   "ui/components.js",
   "navigation/root.js",
-  "navigation/hierarchical.js",
-  "navigation/temporary.js",
   "navigation/modal.js",
   "navigation/shorts-modal.js",
   "ui/gestures.js",

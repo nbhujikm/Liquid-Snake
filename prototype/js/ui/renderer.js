@@ -2,7 +2,7 @@
 const {renderScreen}=LiquidSnakeCore;
 function renderScreenState(){
   const route=navigation.snapshot();
-  const next=renderScreen({screen,controlLayer,searchFilterMenu,videoModal},route,{...layoutState,keyboardOpen:searchKeyboardOpen},{closingNotifications});
+  const next=renderScreen({screen,controlLayer,searchFilterMenu,videoModal},route,{...layoutState,keyboardOpen:searchKeyboardOpen},{closingNotifications:isClosingNotifications()});
   syncMediaPresentation(route);
   return next;
 }
@@ -10,7 +10,7 @@ function setLayoutState(patch){Object.assign(layoutState,patch);return renderScr
 
 // Обновляет CSS-классы экрана и блокирует фоновые интерактивные области.
 function syncPages() {
-  const covered = navigation.notificationsOpen || navigation.searching || closingNotifications;
+  const covered = navigation.notificationsOpen || navigation.searching || isClosingNotifications();
   if (covered) {
     cancelTabGesture();
     cancelCategorySwipe();
@@ -26,7 +26,7 @@ function syncPages() {
   notificationsBack.hidden = !navigation.notificationsOpen || navigation.searching;
   notificationsHeading.hidden = !navigation.notificationsOpen || navigation.searching;
   setSurfaceAccessible(notificationsLayer,navigation.notificationsOpen&&!navigation.searching);
-  notificationButton.inert = closingNotifications;
+  notificationButton.inert = isClosingNotifications();
   syncSortButton();
 }
 

@@ -19,7 +19,6 @@ let controlLayer=rootControlLayer;
 let submittedSearchQuery = '', searchEditOrigin = null;
 let searchBrowseScroll = 0;
 // Поиск — временный слой; корневая вкладка остаётся источником возврата.
-let searchOriginTab = null;
 let searchMorphProgress = 0, searchMorphTarget = 0, searchMorphFrame = 0;
 let searchMorphDrag = null, suppressSearchMorphClick = false;
 // Прогресс переключения режима поиска и появления клавиатуры.
@@ -32,8 +31,6 @@ const HOLD_TOLERANCE = GESTURE_TOKENS.tolerance;
 const SWIPE_DISTANCE = GESTURE_TOKENS.swipe;
 let categoryIndex = 0;
 let gesture = null;
-let closingNotifications = false;
-let closeTimer = null;
 const TOOLBAR_MS = CONTROL_MOTION.toolbar;
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 

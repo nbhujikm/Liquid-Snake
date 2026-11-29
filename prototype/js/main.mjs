@@ -2,6 +2,7 @@ import * as core from './core/index.mjs';
 import * as domModules from './dom/index.mjs';
 import * as engine from './engine/index.mjs';
 import * as features from './features/index.mjs';
+import {createRouteController} from './navigation/controller.mjs';
 import { legacyScripts } from './legacy-manifest.mjs';
 
 // Единственный временный мост: после загрузки адаптеров свойство удаляется.
@@ -28,7 +29,7 @@ async function loadLegacyScript(relativePath){
 async function start(){
   const status=document.documentElement.dataset;
   status.appStatus='loading';
-  Object.defineProperty(globalThis,'LiquidSnakeCore',{value:Object.freeze({...core,...domModules,...engine,...features}),configurable:true});
+  Object.defineProperty(globalThis,'LiquidSnakeCore',{value:Object.freeze({...core,...domModules,...engine,...features,createRouteController}),configurable:true});
   try{
     for(const file of legacyScripts)await loadLegacyScript(file);
     status.appStatus='ready';

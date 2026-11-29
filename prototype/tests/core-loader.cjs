@@ -4,6 +4,7 @@ async function runWithCore(source){
   const dom=await import('../js/dom/index.mjs');
   const engine=await import('../js/engine/index.mjs');
   const features=await import('../js/features/index.mjs');
-  return new Function('LiquidSnakeCore',source)({...core,...dom,...engine,...features});
+  const {createRouteController}=await import('../js/navigation/controller.mjs');
+  return new Function('LiquidSnakeCore',source)({...core,...dom,...engine,...features,createRouteController});
 }
 module.exports={runWithCore};

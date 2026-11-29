@@ -236,7 +236,7 @@ function initCategoryOptionGestures() {
 function initTabGestures() {
   tabBar.addEventListener('pointerdown', (event) => {
     if (!event.isPrimary || event.button !== 0 || tabGesture ||
-        navigation.shortsModalTransitioning || navigation.videoOpen || navigation.videoClosing || navigation.notificationsOpen || closingNotifications || (navigation.searching && !navigation.resultsShown && searchKeyboardOpen)) return;
+        navigation.shortsModalTransitioning || navigation.videoOpen || navigation.videoClosing || navigation.notificationsOpen || isClosingNotifications() || (navigation.searching && !navigation.resultsShown && searchKeyboardOpen)) return;
     const target = tabAt(event.clientX, event.clientY);
     if (!target) return;
     const state = {

@@ -19,7 +19,7 @@ const tabBar={scrollLeft:0,getBoundingClientRect:()=>({left:20}),querySelector:(
  addEventListener(k,fn){handlers[k]=fn;}};
 const screen={clientWidth:420,classList:{contains:k=>k==='is-shorts'||(k==='is-shorts-nav-open'&&expanded)}};
 const navigation={videoOpen:false,videoClosing:false,notificationsOpen:false,searching:false,resultsShown:false};
-const closingNotifications=false,searchKeyboardOpen=false,HOLD_TOLERANCE=10,TAB_HOLD_MS=50,TAB_TAP_MAX_MS=180,INDICATOR_PICKUP_MS=160;
+function isClosingNotifications(){return false;}\nconst searchKeyboardOpen=false,HOLD_TOLERANCE=10,TAB_HOLD_MS=50,TAB_TAP_MAX_MS=180,INDICATOR_PICKUP_MS=160;
 const document={elementFromPoint:()=>({closest:()=>tabButtons[1]}),addEventListener(){}},window={addEventListener(){}},performance={now:()=>clock};
 const reduceMotion={matches:false};
 function setTimeout(fn){heldTimer=fn;return 1;}function clearTimeout(){}
