@@ -2381,25 +2381,42 @@ feed.addEventListener('scroll', () => {
 
 // ===== SHORTS: КОНТЕКСТ РОЛИКА И ОБЩИЙ КОНТРОЛЛЕР НАВИГАЦИИ =====
 const shortsPlayer = screen.querySelector('.shorts-player');
+const shortsControls = screen.querySelector('.shorts-controls');
+const shortsSearch = screen.querySelector('.shorts-search');
 const shortsContext = screen.querySelector('.shorts-context');
 const shortsProgress = shortsContext.querySelector('.shorts-progress-hit');
 const shortsTrack = shortsContext.querySelector('.shorts-progress-track');
 const shortsFill = shortsContext.querySelector('.shorts-progress-fill');
 const shortsTab = Array.from(tabButtons).find(tab => tab.dataset.tab === 'shorts');
 const shortsHomeTab = Array.from(tabButtons).find(tab => tab.dataset.tab === 'home');
-const shortsFeedback = shortsPlayer.querySelector('.shorts-feedback');
+const shortsFeedback = shortsControls.querySelector('.shorts-feedback');
 let shortsElapsed = 0, shortsFrame = 0, shortsPreviousTime = 0, shortsSeekPointer = null, shortsFeedbackTimer = null;
+
+// Правая кнопка доступна только в компактном состоянии, когда
+// настоящая пятая вкладка скрыта. В расширенном баре поиск остаётся обычной вкладкой.
+function syncShortsSearchButton(covered = searching || notificationsOpen || closingNotifications) {
+  const visible = screen.classList.contains('is-shorts') &&
+    !screen.classList.contains('is-shorts-nav-open') && !covered;
+  if (!visible && shortsSearch === document.activeElement && !searching)
+    shortsTab.focus({preventScroll:true});
+  shortsSearch.inert = !visible;
+  shortsSearch.setAttribute('aria-hidden', String(!visible));
+}
+shortsSearch.addEventListener('click', () => {
+  if (!shortsSearch.inert) activateTab(searchTab);
+});
 
 // Поиск перекрывает Shorts, но не меняет текущий ролик и навигацию.
 // В поиске доступна общая навигация из пяти вкладок.
 function syncShortsSearchAccess(covered) {
   const active = screen.classList.contains('is-shorts');
   const expanded = screen.classList.contains('is-shorts-nav-open');
-  for (const element of [shortsPlayer, shortsContext]) {
+  for (const element of [shortsPlayer, shortsControls, shortsContext]) {
     element.inert = !active || covered;
     element.setAttribute('aria-hidden', String(!active || covered));
   }
   shortsProgress.disabled = !active || covered;
+  syncShortsSearchButton(covered);
   tabButtons.forEach(tab => {
     const invisible = active && !expanded && !searching && tab !== shortsTab;
     tab.inert = invisible;
@@ -2421,6 +2438,7 @@ function setShortsNavigation(open) {
   const active = screen.classList.contains('is-shorts');
   const expanded = active && open;
   screen.classList.toggle('is-shorts-nav-open', expanded);
+  syncShortsSearchButton();
   tabButtons.forEach(tab => {
     const invisible = active && !expanded && tab !== shortsTab;
     if (invisible && tab.contains(document.activeElement)) shortsTab.focus({preventScroll:true});
@@ -2465,7 +2483,7 @@ function setShortsMode(active) {
   resetShortsFeedGesture();
   screen.classList.toggle('is-shorts', active);
   setShortsNavigation(false);
-  for (const element of [shortsPlayer, shortsContext]) {
+  for (const element of [shortsPlayer, shortsControls, shortsContext]) {
     element.inert = !active;
     element.setAttribute('aria-hidden', String(!active));
   }
@@ -2513,13 +2531,13 @@ shortsSubscribe.addEventListener('click', () => {
   shortsSubscribe.setAttribute('aria-pressed',String(active));
   shortsSubscribe.textContent = active ? 'Вы подписаны' : 'Подписаться';
 });
-const shortsFilters = Array.from(shortsPlayer.querySelectorAll('.shorts-filter'));
+const shortsFilters = Array.from(shortsControls.querySelectorAll('.shorts-filter'));
 shortsFilters.forEach(button => button.addEventListener('click', () => {
   const active = button.getAttribute('aria-pressed') !== 'true';
   shortsFilters.forEach(item => item.setAttribute('aria-pressed',String(item === button && active)));
   showShortsFeedback(active ? button.textContent.trim() + ' — тестовая категория' : 'Все Shorts');
 }));
-shortsPlayer.querySelectorAll('[data-shorts-action]').forEach(button => button.addEventListener('click', () => {
+shortsControls.querySelectorAll('[data-shorts-action]').forEach(button => button.addEventListener('click', () => {
   const action = button.dataset.shortsAction;
   if (action === 'back') { activateTab(shortsHomeTab); return; }
   if (['like','save','sound'].includes(action)) {
@@ -2589,7 +2607,7 @@ function paintShortsFeed(offset = 0) {
 }
 function renderShortsClipActions(saveOld, target) {
   for (const action of ['like','save']) {
-    const button = shortsPlayer.querySelector('[data-shorts-action="'+action+'"]');
+    const button = shortsControls.querySelector('[data-shorts-action="'+action+'"]');
     if (saveOld) shortsClipStates[shortsClipIndex][action] = button.getAttribute('aria-pressed') === 'true';
     const active = shortsClipStates[target][action];
     button.setAttribute('aria-pressed',String(active));
@@ -2680,8 +2698,8 @@ for (const name of ['pointercancel','lostpointercapture']) shortsPlayer.addEvent
   if (shortsFeedGesture?.id===event.pointerId) resetShortsFeedGesture();
 });
 // Колесо мыши и трекпад: одна страница за серию импульсов одного жеста.
-shortsPlayer.addEventListener('wheel',event => {
-  if (!screen.classList.contains('is-shorts')) return;
+function onShortsWheel(event) {
+  if (!screen.classList.contains('is-shorts') || searching) return;
   event.preventDefault();
   if (shortsFeedGesture) return;
   clearTimeout(shortsWheelTimer);
@@ -2693,7 +2711,9 @@ shortsPlayer.addEventListener('wheel',event => {
     shortsWheelLocked=true;
     changeShortsClip(Math.sign(shortsWheelTravel));
   }
-},{passive:false});
+}
+shortsPlayer.addEventListener('wheel',onShortsWheel,{passive:false});
+shortsControls.addEventListener('wheel',onShortsWheel,{passive:false});
 shortsPlayer.addEventListener('keydown',event=>{
   if (event.target!==shortsPlayer || !['ArrowDown','ArrowUp','PageDown','PageUp'].includes(event.key)) return;
   event.preventDefault();

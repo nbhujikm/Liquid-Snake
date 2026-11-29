@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.99</title>
+  <title>Liquid Snake — Prototype 0.0.100</title>
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
@@ -16,6 +16,9 @@
     <section class="shorts-player" id="shorts-player" aria-label="Shorts — свайп вверх или вниз для смены ролика" tabindex="0" aria-hidden="true" inert>
       <!-- Вертикальная лента референсных кадров. Управление закреплено поверх неё. -->
       <div class="shorts-art"><div class="shorts-feed-track"></div></div>
+    </section>
+    <!-- Слой управления Shorts отделён от видеоленты. -->
+    <section class="shorts-controls" aria-label="Управление Shorts" aria-hidden="true" inert>
       <button class="shorts-tool shorts-tool--back" type="button" data-shorts-action="back" aria-label="Назад"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 5-7 7 7 7M5 12h14"/></svg></button>
 <button class="shorts-tool shorts-tool--sound" type="button" data-shorts-action="sound" aria-label="Выключить звук" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3zM16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12"/></svg></button>
 <button class="shorts-tool shorts-tool--settings" type="button" data-shorts-action="settings" aria-label="Настройки Shorts"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/></svg></button>
@@ -197,7 +200,11 @@
         </button>
       </nav>
     </div>
-    <!-- Страница видео: общий переход для главной и поиска. -->
+    <!-- Отдельная правая кнопка поиска в компактном состоянии Shorts. -->
+    <button class="tab-button shorts-search" type="button" aria-label="Поиск" aria-controls="search-panel search-layer search-results-page" aria-hidden="true" inert>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.2 15.2 5 5"/></svg>
+    </button>
+    <!-- Слой модального окна: общий переход видео для главной и поиска. -->
     <section class="video-modal" id="video-modal" role="region" tabindex="-1" aria-labelledby="video-modal-title" aria-hidden="true" inert>
       <!-- Макет плеера; свайп вниз переводит видео в PiP. -->
       <div class="video-player" aria-label="Область проигрывателя">
