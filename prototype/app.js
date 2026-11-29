@@ -275,19 +275,50 @@ function animateSearchTransition(before, opening) {
 // Захват указателя удерживает жест на исходной кнопке.
 // ===== 05. ГЕОМЕТРИЯ И ВЫБОР КАТЕГОРИЙ =====
 
-// Определяет категорию под указателем, включая зазоры.
-function categoryAt(x, y) {
-  if (options.hidden) return -1;
-  const hit = document.elementFromPoint(x, y);
-  if (!hit || !options.contains(hit)) return -1;
-  const target = hit.closest('.category-option');
-  if (target) return categoryButtons.indexOf(target);
-  // Зазор относится к ближайшей категории.
-  return categoryButtons.reduce((nearest, button, index) => {
+// Координаты кнопок внутри бара, включая его горизонтальную прокрутку.
+function indicatorButtonRects(buttons, container) {
+  const origin = container.getBoundingClientRect().left - container.scrollLeft;
+  return Array.from(buttons, button => {
     const rect = button.getBoundingClientRect();
-    const distance = Math.abs(x - (rect.left + rect.width / 2));
-    return distance < nearest.distance ? { index, distance } : nearest;
-  }, { index: -1, distance: Infinity }).index;
+    return { left: rect.left - origin, width: rect.width };
+  });
+}
+
+// Общая геометрия двух индикаторов. Указатель задаёт только смещение,
+// а целевой раздел определяется по центру получившейся капсулы.
+function indicatorDragGeometry(rects, desiredCenter) {
+  const centers = rects.map(rect => rect.left + rect.width / 2);
+  const last = rects.length - 1;
+  const center = Math.max(centers[0], Math.min(centers[last], desiredCenter));
+  let width = rects[0].width;
+  for (let i = 1; i <= last; i++) {
+    if (center >= centers[i]) {
+      width = rects[i].width;
+    } else {
+      const t = (center - centers[i - 1]) / Math.max(1e-6, centers[i] - centers[i - 1]);
+      width = rects[i - 1].width + (rects[i].width - rects[i - 1].width) * t;
+      break;
+    }
+  }
+  // Ограничиваем края индикатора рамками первого и последнего разделов.
+  const min = rects[0].left;
+  const max = Math.max(min, rects[last].left + rects[last].width - width);
+  const left = Math.max(min, Math.min(max, center - width / 2));
+  const actualCenter = left + width / 2;
+  let index = 0;
+  for (let i = 1; i <= last; i++) {
+    if (Math.abs(centers[i] - actualCenter) < Math.abs(centers[index] - actualCenter)) index = i;
+  }
+  return { left, width, index };
+}
+
+// Сохраняем точку захвата: удержание не переносит центр капсулы под курсор.
+// При изменении размеров начало движения остаётся привязано к исходной кнопке.
+function indicatorFromGesture(buttons, container, state, pointerX) {
+  const rects = indicatorButtonRects(buttons, container);
+  const initial = rects[state.indicatorStartIndex];
+  const startCenter = initial.left + initial.width * state.indicatorStartFraction;
+  return indicatorDragGeometry(rects, startCenter + pointerX - state.indicatorStartX);
 }
 
 // Устанавливает положение и ширину капсулы выбора.
@@ -304,42 +335,36 @@ function syncCategoryIndicator() {
   positionCategoryIndicator(rect.left - origin, rect.width);
 }
 
-// Плавно интерполирует ширину индикатора и его координату при перетаскивании.
-function followCategoryPointer(x) {
+// При удержании курсор перемещает капсулу относительно её исходной позиции.
+function followCategoryPointer(state, x) {
   if (options.hidden) return;
-  const origin = options.getBoundingClientRect().left - options.scrollLeft;
-  const rects = categoryButtons.map(button => button.getBoundingClientRect());
-  const centers = rects.map(rect => rect.left + rect.width / 2);
-  let width = rects[0].width;
-  // Интерполируем ширину между категориями разной длины.
-  for (let i = 1; i < centers.length; i++) {
-    if (x >= centers[i]) {
-      width = rects[i].width;
-    } else {
-      const t = Math.max(0, Math.min(1, (x - centers[i - 1]) / (centers[i] - centers[i - 1])));
-      width = rects[i - 1].width + (rects[i].width - rects[i - 1].width) * t;
-      break;
-    }
+  const slider = indicatorFromGesture(categoryButtons, options, state, x);
+  options.classList.add('is-selecting');
+  positionCategoryIndicator(slider.left, slider.width);
+  state.indicatorIndex = slider.index;
+  categoryButtons.forEach((button, i) => button.classList.toggle('is-target', i === slider.index));
+
+  // Если длинное меню не помещается, прокручиваем его вслед за индикатором.
+  const visibleLeft = options.scrollLeft;
+  const visibleRight = visibleLeft + options.clientWidth;
+  if (slider.left < visibleLeft) options.scrollLeft = slider.left;
+  else if (slider.left + slider.width > visibleRight) {
+    options.scrollLeft = slider.left + slider.width - options.clientWidth;
   }
-  const min = rects[0].left - origin;
-  const max = Math.max(min, rects[rects.length - 1].right - origin - width);
-  const left = Math.max(min, Math.min(max, x - origin - width / 2));
-  positionCategoryIndicator(left, width);
 }
 
-// Обновляет выделение при удержании либо завершённом выборе.
-function highlightCategory(index, pointerX = null) {
-  options.classList.toggle('is-selecting', pointerX !== null);
+// Снимает промежуточное выделение и возвращает капсулу к активной категории.
+function highlightCategory(index) {
+  options.classList.remove('is-selecting');
   categoryButtons.forEach((button, i) => button.classList.toggle('is-target', i === index));
-  if (pointerX !== null) followCategoryPointer(pointerX);
-  else syncCategoryIndicator();
+  syncCategoryIndicator();
 }
 
 // Пересчитывает индикатор при изменении размера или прокрутке меню.
 function refreshCategoryIndicator() {
   if (options.hidden) return;
-  if (gesture?.opened && gesture.moved) {
-    highlightCategory(categoryAt(gesture.currentX, gesture.currentY), gesture.currentX);
+  if (gesture?.opened && gesture.indicatorStartIndex !== undefined) {
+    followCategoryPointer(gesture, gesture.currentX);
   } else {
     syncCategoryIndicator();
   }
@@ -730,6 +755,11 @@ trigger.addEventListener('pointerdown', (event) => {
       if (gesture === state && !state.moved) {
         state.opened = true;
         setExpanded(true);
+        // После раскрытия захватываем активную капсулу, не кнопку под курсором.
+        state.indicatorStartIndex = categoryIndex;
+        state.indicatorStartFraction = .5;
+        state.indicatorStartX = state.currentX;
+        followCategoryPointer(state, state.currentX);
       }
     }, HOLD_MS);
   }
@@ -743,7 +773,7 @@ trigger.addEventListener('pointermove', (event) => {
   gesture.currentY = event.clientY;
   if (gesture.opened) {
     gesture.moved = true;
-    highlightCategory(categoryAt(event.clientX, event.clientY), event.clientX);
+    followCategoryPointer(gesture, event.clientX);
     return;
   }
   if (Math.hypot(dx, dy) > HOLD_TOLERANCE) {
@@ -761,8 +791,8 @@ trigger.addEventListener('pointerup', (event) => {
   if (state.opened) {
     // Отпускание без движения оставляет меню открытым для нажатий.
     if (state.moved || Math.hypot(dx, dy) > HOLD_TOLERANCE) {
-      const index = categoryAt(event.clientX, event.clientY);
-      if (index !== -1) selectCategory(index);
+      // Индекс сохранён в последнем кадре движения ДО сброса жеста.
+      if (state.indicatorIndex !== undefined) selectCategory(state.indicatorIndex);
     }
     return;
   }
@@ -778,6 +808,7 @@ trigger.addEventListener('pointerup', (event) => {
 trigger.addEventListener('pointercancel', cancelGesture);
 trigger.addEventListener('lostpointercapture', cancelGesture);
 trigger.addEventListener('contextmenu', (event) => event.preventDefault());
+window.addEventListener('blur', cancelGesture);
 trigger.addEventListener('click', (event) => {
   // Клавиатура и вспомогательные технологии используют click; жесты — pointerup.
   if (event.detail === 0) setExpanded(options.hidden);
@@ -868,16 +899,13 @@ function syncTabIndicator() {
   positionTabIndicator(rect.left - barRect.left, rect.width);
 }
 
-// Перемещает индикатор вслед за указателем, ограничивая его рамками бара.
-function followTabPointer(x) {
-  const barRect = tabBar.getBoundingClientRect();
-  const first = tabButtons[0].getBoundingClientRect();
-  const last = tabButtons[tabButtons.length - 1].getBoundingClientRect();
-  const width = first.width;
-  const min = first.left - barRect.left;
-  const max = Math.max(min, last.right - barRect.left - width);
-  const left = Math.max(min, Math.min(max, x - barRect.left - width / 2));
-  positionTabIndicator(left, width);
+// Обновляет геометрию и кандидат выбора из положения нижней капсулы.
+function followTabPointer(state, x) {
+  const slider = indicatorFromGesture(tabButtons, tabBar, state, x);
+  tabBar.classList.add('is-selecting');
+  positionTabIndicator(slider.left, slider.width);
+  state.indicatorIndex = slider.index;
+  tabButtons.forEach((button, i) => button.classList.toggle('is-target', i === slider.index));
 }
 
 // Определяет вкладку под указателем или ближайшую вкладку в зазоре.
@@ -894,13 +922,11 @@ function tabAt(x, y) {
   }, null)?.tab || null;
 }
 
-// Управляет промежуточным выделением вкладок при перетаскивании.
-function highlightTab(target, pointerX = null) {
-  const dragging = pointerX !== null;
-  tabBar.classList.toggle('is-selecting', dragging);
+// Сбрасывает промежуточное выделение, возвращая индикатор на выбранную вкладку.
+function highlightTab(target) {
+  tabBar.classList.remove('is-selecting');
   tabButtons.forEach(button => button.classList.toggle('is-target', button === target));
-  if (dragging) followTabPointer(pointerX);
-  else syncTabIndicator();
+  syncTabIndicator();
 }
 
 // Останавливает удержание и освобождает указатель нижнего бара.
@@ -934,7 +960,17 @@ tabBar.addEventListener('pointerdown', (event) => {
   state.timer = setTimeout(() => {
     if (tabGesture !== state || state.moved) return;
     state.holding = true;
-    highlightTab(tabAt(state.currentX, state.currentY), state.currentX);
+    const selected = tabBar.querySelector('[aria-current="page"]');
+    const buttons = Array.from(tabButtons);
+    state.indicatorStartIndex = Math.max(0, buttons.indexOf(selected));
+    // Если предыдущая анимация привязки ещё идёт, берём видимый центр,
+    // чтобы новый захват не вызвал скачок.
+    const rect = buttons[state.indicatorStartIndex].getBoundingClientRect();
+    const indicator = tabSelection.getBoundingClientRect();
+    state.indicatorStartFraction = indicator.width && rect.width
+      ? (indicator.left + indicator.width / 2 - rect.left) / rect.width : .5;
+    state.indicatorStartX = state.currentX;
+    followTabPointer(state, state.currentX);
   }, TAB_HOLD_MS);
 });
 
@@ -944,7 +980,7 @@ tabBar.addEventListener('pointermove', (event) => {
   state.currentX = event.clientX;
   state.currentY = event.clientY;
   if (state.holding) {
-    highlightTab(tabAt(state.currentX, state.currentY), state.currentX);
+    followTabPointer(state, state.currentX);
   } else if (Math.hypot(event.clientX - state.x, event.clientY - state.y) > HOLD_TOLERANCE) {
     state.moved = true;
     clearTimeout(state.timer);
@@ -954,7 +990,9 @@ tabBar.addEventListener('pointermove', (event) => {
 tabBar.addEventListener('pointerup', (event) => {
   if (!tabGesture || tabGesture.id !== event.pointerId) return;
   const state = tabGesture;
-  const target = tabAt(event.clientX, event.clientY);
+  // Удержание: берём раздел из геометрии капсулы, а не hit-test курсора.
+  // Короткое нажатие: сохраняем обычное попадание в кнопку.
+  const target = state.holding ? tabButtons[state.indicatorIndex] : tabAt(event.clientX, event.clientY);
   const isTap = !state.moved && target === state.initial &&
     Math.hypot(event.clientX - state.x, event.clientY - state.y) <= HOLD_TOLERANCE;
   cancelTabGesture();
@@ -983,7 +1021,7 @@ tabButtons.forEach(button => {
 syncTabIndicator();
 // Пересчитывает индикатор при изменении размеров экрана.
 function resizeTabIndicator() {
-  if (tabGesture?.holding) followTabPointer(tabGesture.currentX);
+  if (tabGesture?.holding) followTabPointer(tabGesture, tabGesture.currentX);
   else syncTabIndicator();
 }
 if (typeof ResizeObserver !== 'undefined') {
