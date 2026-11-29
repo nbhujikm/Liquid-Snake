@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.79</title>
+  <title>Liquid Snake — Prototype 0.0.80</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -1170,6 +1170,23 @@
       opacity: var(--watch-search-source-opacity, 1);
     }
 
+    /* Search PiP uses one shrinking page, with a separate full-screen backdrop. */
+    .watch-search-pip-backdrop {
+      display: none; position: absolute; inset: 0; z-index: 11;
+      pointer-events: none;
+      background: rgba(0,0,0,var(--watch-search-pip-dim,0));
+      -webkit-backdrop-filter: blur(var(--watch-search-pip-blur,0px));
+      backdrop-filter: blur(var(--watch-search-pip-blur,0px));
+    }
+    .screen.is-watch-search-pip .watch-search-pip-backdrop { display: block; }
+    .screen.is-watch-search-pip .video-modal { background: #fff; }
+    .screen.is-watch-search-pip .video-modal::before { display: none; }
+    .screen.is-watch-search-pip .video-player { position: relative; flex: 0 0 auto; }
+    .screen.is-watch-search-pip.is-watch-search-morph .video-modal-content {
+      position: relative; inset: auto; flex: 1; min-height: 0;
+      overflow: hidden; visibility: visible;
+    }
+
     .video-player-preview {
       position: relative;
       width: 100%;
@@ -1368,6 +1385,7 @@
         </button>
       </nav>
     </div>
+    <div class="watch-search-pip-backdrop" aria-hidden="true" inert></div>
     <section class="video-modal" id="video-modal" role="region" tabindex="-1" aria-labelledby="video-modal-title" aria-hidden="true" inert>
       <div class="video-player" aria-label="Область проигрывателя">
         <div class="video-player-preview">
@@ -2248,6 +2266,7 @@
     const videoPlayer = videoModal.querySelector('.video-player');
     const videoPreview = videoModal.querySelector('.video-player-preview');
     const videoDetails = videoModal.querySelector('.video-modal-content');
+    const searchPipBackdrop = document.querySelector('.watch-search-pip-backdrop');
     const videoPip = document.querySelector('.video-pip');
     const videoPipExpand = videoPip.querySelector('.video-pip-expand');
     const VIDEO_PUSH_MS = 320;
@@ -2321,7 +2340,7 @@
 
     function lockWatchSource() {
       videoUnderlying = Array.from(screen.children)
-        .filter(el => el !== videoModal && el !== videoPip && !el.matches('.system-home-indicator'))
+        .filter(el => el !== videoModal && el !== videoPip && el !== searchPipBackdrop && !el.matches('.system-home-indicator'))
         .map(el => [el, el.inert, el.style.translate]);
       videoUnderlying.forEach(([el]) => { el.inert = true; });
     }
@@ -2342,8 +2361,10 @@
     function resetWatchVisuals() {
       screen.classList.remove('is-watch-detaching', 'is-watch-under-toolbar',
         'is-watch-pip-flight', 'is-video-dragging', 'is-watch-bar-morph', 'is-watch-under-bottom', 'is-watch-no-bar',
-        'is-watch-search-morph');
+        'is-watch-search-morph', 'is-watch-search-pip');
       screen.style.removeProperty('--watch-search-source-opacity');
+      searchPipBackdrop.style.removeProperty('--watch-search-pip-dim');
+      searchPipBackdrop.style.removeProperty('--watch-search-pip-blur');
       for (const property of ['left', 'top', 'right', 'bottom', 'width', 'height',
         'border-radius', 'box-shadow', 'transform']) videoModal.style.removeProperty(property);
       videoDetails.style.opacity = '';
@@ -2736,6 +2757,30 @@
         searchFeed: searching && resultsShown };
     }
 
+    function paintSearchPipPage(r, g) {
+      // The same rectangle used for pointer tracking is now the whole page.
+      // At p=0 its height exactly equals the 16:9 preview: details are clipped.
+      screen.classList.add('is-watch-search-pip', 'is-watch-search-morph');
+      const blend = watchSearchBlend(r.p);
+      screen.style.setProperty('--watch-search-source-opacity', String(1 - blend));
+      searchPipBackdrop.style.setProperty('--watch-search-pip-dim', String(.42 * watchEase(r.p)));
+      searchPipBackdrop.style.setProperty('--watch-search-pip-blur', (18 * watchEase(r.p)) + 'px');
+      Object.assign(videoModal.style, {
+        left: r.x + 'px', top: r.y + 'px', right: 'auto', bottom: 'auto',
+        width: r.width + 'px', height: r.height + 'px', transform: 'none',
+        borderRadius: (12 * r.q) + 'px',
+        boxShadow: '0 4px 16px rgba(0,0,0,' + (.16 * r.q) + ')'
+      });
+      Object.assign(videoPlayer.style, {
+        left: '0px', top: '0px', width: '100%',
+        paddingTop: r.safe + 'px', borderRadius: '0px', boxShadow: 'none'
+      });
+      videoDetails.style.top = '';
+      videoDetails.style.padding = (g.w * .03 * r.p) + 'px ' +
+        (g.w * (16 / 420 + .01) * r.p) + 'px ' + ((12 + g.w * 20 / 420) * r.p) + 'px';
+      videoDetails.style.opacity = String(Math.min(1, r.p * 2));
+    }
+
     function paintWatchPip(progress, point = null) {
       watchMode = 'pip';
       watchProgress = Math.max(0, Math.min(1, progress));
@@ -2766,8 +2811,8 @@
       const morph = pipBarGeometry(g, r, watchProgress, watchBarProfile);
       paintWatchBar(morph, g);
       if (g.searchFeed) {
-        // Reverse the same in-place replacement when returning to results.
-        paintWatchSearch(g, watchSearchBlend(watchProgress));
+        // In search the player and context contract as a single clipped page.
+        paintSearchPipPage(r, g);
       } else if (!g.bar) {
         videoDetails.style.top = (g.safe + w * 9 / 16) + 'px';
         videoDetails.style.opacity = String(watchProgress);
