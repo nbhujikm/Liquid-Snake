@@ -53,7 +53,10 @@ function initCategoryIndicator() {
 // Подключается из app.js в исходном порядке инициализации.
 function initCategoryButtons() {
   categoryButtons.forEach((button, index) => {
-    button.addEventListener('click', () => {
+    button.addEventListener('click', (event) => {
+      // Pointer input is committed once by the shared gesture controller.
+      // Preserve keyboard and assistive-technology activation.
+      if(event.detail!==0||event.pointerType)return;
       selectCategory(index);
       trigger.focus({ preventScroll: true });
     });

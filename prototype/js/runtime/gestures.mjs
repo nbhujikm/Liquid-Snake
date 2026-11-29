@@ -115,7 +115,7 @@ function initCategoryTriggerGestures() {
     gestureState.gesture.currentX = event.clientX;
     gestureState.gesture.currentY = event.clientY;
     if (gestureState.gesture.opened) {
-      gestureState.gesture.moved = true;
+      if(Math.hypot(dx,dy)>HOLD_TOLERANCE)gestureState.gesture.moved=true;
       followCategoryPointer(gestureState.gesture, event.clientX);
       return;
     }
@@ -130,13 +130,15 @@ function initCategoryTriggerGestures() {
     const state = gestureState.gesture;
     const dx = event.clientX - state.x;
     const dy = event.clientY - state.y;
+    if(state.opened){
+      state.currentX=event.clientX;state.currentY=event.clientY;
+      if(Math.hypot(dx,dy)>HOLD_TOLERANCE)state.moved=true;
+      if(state.moved)followCategoryPointer(state,event.clientX);
+    }
     cancelGesture();
     if (state.opened) {
-      // Отпускание без движения оставляет меню открытым для нажатий.
-      if (state.moved || Math.hypot(dx, dy) > HOLD_TOLERANCE) {
-        // Индекс сохранён в последнем кадре движения ДО сброса жеста.
-        if (state.indicatorIndex !== undefined) selectCategory(state.indicatorIndex);
-      }
+      // Неподвижное удержание только раскрывает меню.
+      if(state.moved&&state.indicatorIndex!==undefined)selectCategory(state.indicatorIndex);
       return;
     }
     if (state.startedExpanded) {
@@ -145,6 +147,9 @@ function initCategoryTriggerGestures() {
     }
     if (Math.abs(dx) >= SWIPE_DISTANCE && Math.abs(dx) > Math.abs(dy) * 1.4) {
       selectCategory(gestureState.categoryIndex + (dx < 0 ? 1 : -1));
+    } else if(!state.moved&&Math.hypot(dx,dy)<=HOLD_TOLERANCE) {
+      // A tap can finish before the hold timer fires.
+      setExpanded(true);
     }
   });
 
@@ -156,15 +161,17 @@ function initCategoryTriggerGestures() {
 function initCategoryOptionGestures() {
   options.addEventListener('pointerdown', event => {
     if (!event.isPrimary || event.button !== 0 || gestureState.gesture || options.hidden) return;
-    if (!event.target.closest('.category-option')) return;
+    const initial=event.target.closest('.category-option');
+    if (!initial||!Array.from(categoryButtons).includes(initial)) return;
     gestureState.suppressCategoryOptionClick = false;
     const state = { id: event.pointerId, x: event.clientX, y: event.clientY,
-      currentX: event.clientX, currentY: event.clientY, opened: false, moved: false,
+      currentX: event.clientX, currentY: event.clientY, initial, startedAt:performance.now(),
+      opened:false, holding:false, moved:false, dragged:false,
       captureElement: options, scrollStart: options.scrollLeft, timer: null };
     gestureState.gesture = state;
     state.timer = setTimeout(() => {
       if (gestureState.gesture !== state || state.moved) return;
-      state.opened = true;
+      state.opened = state.holding = true;
       gestureState.suppressCategoryOptionClick = true;
       options.setPointerCapture(state.id);
       beginIndicatorPickup(categoryButtons, options, categorySelection, state,
@@ -178,6 +185,7 @@ function initCategoryOptionGestures() {
     state.currentY = event.clientY;
     const dx = state.currentX - state.x, dy = state.currentY - state.y;
     if (state.opened) {
+      if(Math.hypot(dx,dy)>HOLD_TOLERANCE)state.dragged=true;
       followCategoryPointer(state, state.currentX);
     } else if (Math.hypot(dx, dy) > HOLD_TOLERANCE || state.moved) {
       state.moved = true;
@@ -190,9 +198,23 @@ function initCategoryOptionGestures() {
   options.addEventListener('pointerup', event => {
     const state = gestureState.gesture;
     if (!state || state.captureElement !== options || state.id !== event.pointerId) return;
-    const index = state.opened ? state.indicatorIndex : undefined;
+    const distance=Math.hypot(event.clientX-state.x,event.clientY-state.y);
+    const elapsed=performance.now()-state.startedAt;
+    state.currentX=event.clientX;state.currentY=event.clientY;
+    if(state.holding){
+      if(distance>HOLD_TOLERANCE)state.dragged=true;
+      followCategoryPointer(state,state.currentX);
+    }
+    const released=document.elementFromPoint(event.clientX,event.clientY)?.closest('.category-option');
+    // As with the lower bar, an unmoved short tap wins even if visual
+    // pickup has already started. A hold commits the magnetic candidate.
+    const {target}=gestureMath.resolveTabGesture(state,released,distance,elapsed,categoryButtons,
+      {tolerance:HOLD_TOLERANCE,tapMax:TAB_TAP_MAX_MS});
     cancelGesture();
-    if (index !== undefined) selectCategory(index);
+    if(target){
+      selectCategory(Array.from(categoryButtons).indexOf(target));
+      trigger.focus({preventScroll:true});
+    }
   });
   options.addEventListener('pointercancel', event => {
     if (gestureState.gesture?.captureElement === options && gestureState.gesture.id === event.pointerId) cancelGesture();
