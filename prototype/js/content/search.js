@@ -211,8 +211,8 @@ function resetSearchNavigation(){
   rebaseSearchNavigation();setLayoutState({searchCompact:false});
 }
 function updateSearchNavigation(){
-  const enabled=navigation.searching&&navigation.resultsShown&&!navigation.snapshot().modal&&
-    !navigation.notificationsOpen&&!closingNotifications&&!tabGesture&&!layoutState.searchFiltersOpen;
+  const enabled=navigation.searching&&navigation.resultsShown&&!navigation.snapshot().modal&&!closingNotifications;
+  // Выдача остаётся прокручиваемой даже с открытым фильтром.
   const next=nextFeedNavState({compact:layoutState.searchCompact,lastY:searchNavLastY,travel:searchNavTravel},
     Math.max(0,searchResults.scrollTop),enabled);
   searchNavLastY=next.lastY;searchNavTravel=next.travel;

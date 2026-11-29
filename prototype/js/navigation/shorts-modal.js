@@ -90,9 +90,9 @@ function captureShortsReturnVisual(element){
   copy.classList.add('shorts-return-visual');return {rect,copy};
 }
 function clearShortsReturnControls(run){
-  if(run.returnMerge){
-    cancelAnimationFrame(run.returnMerge.frame);clearTimeout(run.returnMerge.timer);
-    run.returnMerge.pieces.forEach(el=>el.remove());run.returnMerge.disposeForeground?.();run.returnMerge=null;
+  if(run.returnSplit){
+    run.returnSplit.animations.forEach(animation=>animation.cancel());
+    run.returnSplit.pieces.forEach(el=>el.remove());run.returnSplit=null;
   }
   cancelAnimationFrame(run.returnFrame||0);run.returnFrame=0;
   run.returnPieces?.forEach(el=>el.remove());run.returnPieces=[];
@@ -101,12 +101,11 @@ function clearShortsReturnControls(run){
 function startShortsReturnControls(run,source,duration){
   if(reduceMotion.matches)return;
   const host=shortsModalControls,bar=controlRect(tabBar);
-  if(source.edges){
-    run.returnMerge=startControlMerge({source:source.edges,bar,finalElement:tabBar,host,duration,
-      edges:[{element:shortsTab,inset:4,background:'#eeeeef',iconHeight:'58%'},{element:shortsSearch,inset:0,background:'transparent',iconHeight:'48%'}],
-      finish:()=>{}});
+  if(source.split){
+    const target=captureShortsSplitSource();
+    run.returnSplit=buildShortsSplit(target,source.split,{host,reverse:true,duration});
   }
-  const context=source.context,expanded=source.expandedBar;
+  const context=run.returnSplit?null:source.context,expanded=run.returnSplit?null:source.expandedBar;
   run.returnPieces=[];
   if(context){host.append(context.copy);run.returnPieces.push(context.copy);}
   if(expanded){
@@ -140,13 +139,11 @@ function closeShortsModal(afterClose=null){
   finishShortsToolbarTransition();finishShortsSplit();finishShortsNavReveal();cancelTabGesture();resetShortsFeedGesture();stopShortsSeek();
   const source=reduceMotion.matches?{}:{
     toolbar:captureShortsToolbar(true),
-    edges:!layoutState.shortsExpanded?captureShortsNavReveal():null,
-    expandedBar:layoutState.shortsExpanded?captureShortsReturnVisual(tabBar):null,
+    split:!layoutState.shortsExpanded?captureShortsSplitTargets():null,
+    expandedBar:captureShortsReturnVisual(tabBar),
     context:captureShortsReturnVisual(shortsContext)
   };
-  // Если крайние капсулы недоступны для измерения, используем снимок бара.
-  if(!reduceMotion.matches&&!source.edges&&!source.expandedBar)source.expandedBar=captureShortsReturnVisual(tabBar);
-  const duration=CONTROL_MOTION.merge;
+  const duration=CONTROL_MOTION.layout;
   shortsModal.inert=true;screen.classList.add('is-shorts-card-closing','is-shorts-return-covered');
   unmountSharedShorts(run);
   tabButtons.forEach(tab=>tab.removeAttribute('aria-current'));run.selection?.setAttribute('aria-current','page');

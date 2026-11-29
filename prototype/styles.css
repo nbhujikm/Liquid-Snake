@@ -1101,8 +1101,8 @@ body {
   --shorts-ease: var(--control-ease);
   --shorts-rise: var(--nav-live-height);
 }
-.screen.is-shorts:not(.is-shorts-nav-open):not(.is-searching),
-.screen.is-feed-nav-compact:not(.is-shorts):not(.is-searching) { --nav-scale: var(--nav-compact-scale); }
+.screen.is-shorts:not(.is-shorts-nav-open):not(.is-searching) { --nav-scale: var(--nav-compact-scale); }
+.control-layer[data-bottom="compact-tabs"] {--nav-scale:var(--nav-compact-scale);--nav-live-height:calc(var(--nav-height) * var(--nav-scale));}
 .screen.is-shorts.is-shorts-nav-open { --shorts-rise: calc(var(--nav-live-height) + var(--shorts-gap) + var(--shorts-context-height)); }
 .bottom-navigation {
   right: auto; width: var(--shorts-span);
@@ -1120,10 +1120,7 @@ body {
   transition: color 100ms ease, opacity 160ms ease;
 }
 /* Уменьшение ленты: те же 90%, центр и нижняя граница остаются на месте. */
-.screen.is-feed-nav-compact:not(.is-shorts):not(.is-searching) .control-layer > .bottom-navigation {
-  width: calc(var(--shorts-span) * var(--nav-compact-scale));
-  left: calc(var(--shorts-side) + var(--shorts-span) * (1 - var(--nav-compact-scale)) / 2);
-}
+/* Общий размер компактного бара определяется data-bottom. */
 /* Круглая кнопка в Shorts использует тот же коэффициент, а при раскрытии
    общий бар возвращается к полной ширине и высоте. */
 .screen.is-shorts:not(.is-shorts-nav-open):not(.is-searching) .control-layer > .bottom-navigation { width: var(--nav-live-height); }
@@ -1287,14 +1284,15 @@ body {
 /* Поиск использует общий бар. В выдаче действует то же уменьшение,
    что и в главной ленте; редактирование запроса всегда использует полный бар. */
 .screen.is-searching { --nav-scale: 1; }
-.screen.is-searching .control-layer > .bottom-navigation { left: var(--shorts-side); width: var(--shorts-span); }
-.screen.is-searching.has-search-results.is-search-nav-compact {--nav-scale:var(--nav-compact-scale);}
-.screen.is-searching.has-search-results.is-search-nav-compact .control-layer > .bottom-navigation {
+.screen.is-searching .control-layer:not([data-bottom="compact-tabs"]) > .bottom-navigation { left: var(--shorts-side); width: var(--shorts-span); }
+/* Одна раскладка compact-tabs для главной ленты и результатов поиска. */
+.screen .control-layer[data-bottom="compact-tabs"] > .bottom-navigation {
   width:calc(var(--shorts-span) * var(--nav-compact-scale));
   left:calc(var(--shorts-side) + var(--shorts-span) * (1 - var(--nav-compact-scale)) / 2);
+  height:calc(var(--nav-height) * var(--nav-compact-scale));
 }
 .bottom-navigation .tab-button span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.screen.is-searching .control-layer > .bottom-navigation .tab-selection { transition: none; }
+.screen.is-searching:not(.has-search-results) .control-layer > .bottom-navigation .tab-selection { transition: none; }
 
 /* ===== 13. СЛОИ ===== */
 .screen > :is(.content-area,.section-panel,.shorts-player,.category-swipe-page) {z-index:var(--layer-content);}
@@ -1442,3 +1440,5 @@ body {
 /* Левая безопасная зона принимает возврат; нижний жест не моделируется. */
 .touch-shield--left {touch-action:none;}
 .screen.is-video-open > .touch-shield--left {z-index:calc(var(--layer-modal) + 2);}
+
+.screen.is-shorts-card-closing > .control-layer > .bottom-navigation .tab-button {transition:none!important;}

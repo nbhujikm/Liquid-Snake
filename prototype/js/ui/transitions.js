@@ -246,17 +246,18 @@ function finishShortsSplit() {
   screen.classList.remove('is-shorts-splitting');
   syncTabIndicator();
 }
-function startShortsSplit(source) {
-  // Класс is-shorts-splitting отключает обычные переходы реальных
-  // элементов. Читаем конечные размеры и строим единый переход.
+function captureShortsSplitTargets(){
   const targets=[controlRect(tabBar),controlRect(shortsContext),controlRect(shortsSearch)];
-  if(targets.some(r=>!r.width||!r.height)){
-    screen.classList.remove('is-shorts-splitting'); return;
-  }
-  const geometry=splitCapsuleGeometry(source.rect,targets);
+  if(targets.some(r=>!r.width||!r.height))return null;
+  return {targets,copies:[shortsTab,shortsContext,shortsSearch].map(cloneControlVisual)};
+}
+// Общие ключевые кадры. direction:reverse разворачивает также easing
+// и моменты появления контента, а не только геометрию.
+function buildShortsSplit(source,destination,{host=controlLayer,reverse=false,duration=CONTROL_MOTION.layout}={}){
+  if(!source||!destination)return null;
+  const geometry=splitCapsuleGeometry(source.rect,destination.targets);
   const run={pieces:[],animations:[],timer:null};
-  shortsSplitRun=run;
-  const timing=controlTiming(CONTROL_MOTION.layout,{fill:'both'});
+  const timing=controlTiming(duration,{fill:'both',direction:reverse?'reverse':'normal'});
   geometry.forEach(({start,target},i)=>{
     const piece=document.createElement('div');
     piece.className='shorts-split-piece';
@@ -269,34 +270,41 @@ function startShortsSplit(source) {
     Object.assign(piece.style,to);
     const old=cloneControlVisual(source.copy);
     old.classList.add('shorts-split-old');
-    Object.assign(old.style,{left:(source.rect.x-start.x)+'px',width:source.rect.width+'px',height:source.rect.height+'px',opacity:'1',transition:'none',borderRadius:'0'});
+    Object.assign(old.style,{left:(source.rect.x-start.x)+'px',width:source.rect.width+'px',height:source.rect.height+'px',opacity:'1',visibility:'visible',transition:'none',borderRadius:'0'});
     // Каждый сегмент несёт собственный фрагмент старого бара.
     piece.append(old);
     const next=document.createElement('div');
     next.className='shorts-split-new';
     Object.assign(next.style,{width:'100%',height:'100%',opacity:'0'});
     if(i===0){
-      const button=cloneControlVisual(shortsTab);
+      const button=cloneControlVisual(destination.copies[0]);
       button.inert=true;
       Object.assign(button.style,{position:'absolute',inset:'4px',width:'auto',height:'auto',background:'#eeeef0'});
       const label=button.querySelector('span');if(label)label.style.display='none';
       const svg=button.querySelector('svg');if(svg)svg.style.height='58%';
       next.append(button);
     }else{
-      const copy=cloneControlVisual(i===1?shortsContext:shortsSearch);
+      const copy=cloneControlVisual(destination.copies[i]);
       Object.assign(copy.style,{position:'absolute',inset:'0',width:'100%',height:'100%',
         opacity:'1',visibility:'visible',transform:'none',transition:'none',
         background:'transparent',boxShadow:'none',pointerEvents:'none'});
       next.append(copy);
     }
-    piece.append(next); controlLayer.append(piece); run.pieces.push(piece);
+    piece.append(next); host.append(piece); run.pieces.push(piece);
     run.animations.push(piece.animate([from,to],timing));
     run.animations.push(old.animate([{opacity:1,offset:0},{opacity:0,offset:.55},{opacity:0,offset:1}],timing));
     run.animations.push(next.animate([{opacity:0,offset:0},{opacity:0,offset:.25},{opacity:1,offset:.85},{opacity:1,offset:1}],timing));
   });
-  const main=run.animations[0];
-  main.onfinish=()=>{if(shortsSplitRun===run)finishShortsSplit();};
-  run.timer=setTimeout(()=>{if(shortsSplitRun===run)finishShortsSplit();},450);
+  const clock=document.timeline?.currentTime;
+  if(clock!=null)run.animations.forEach(animation=>{animation.startTime=clock;});
+  return run;
+}
+function startShortsSplit(source){
+  const run=buildShortsSplit(source,captureShortsSplitTargets());
+  if(!run){screen.classList.remove('is-shorts-splitting');return;}
+  shortsSplitRun=run;
+  run.animations[0].onfinish=()=>{if(shortsSplitRun===run)finishShortsSplit();};
+  run.timer=setTimeout(()=>{if(shortsSplitRun===run)finishShortsSplit();},CONTROL_MOTION.layout+90);
 }
 
 
