@@ -18,7 +18,6 @@ function presentWatchSheet(zoomSource=null){
 }
 function openVideo(video,origin){
   if(navigation.snapshot().modal||closingNotifications)return;
-  finishSearchResultZoom();
   if(searchMorphFrame&&searchMorphTarget===0){cancelAnimationFrame(searchMorphFrame);finishSearchMorph(0);}
   setSearchFiltersOpen(false);
   finishShortsToolbarTransition();finishShortsSplit();finishShortsNavReveal();cancelCategorySwipe();cancelGesture();cancelTabGesture();
@@ -53,7 +52,6 @@ function closeVideo(){
 }
 function expandVideoPip(){
   if(videoPip.hidden||videoPip.inert||navigation.snapshot().modal||closingNotifications||!mediaSession.snapshot().video)return;
-  finishSearchResultZoom();
   if(navigation.searching&&!navigation.resultsShown&&searchKeyboardOpen){
     searchKeyboardOpen=false;searchInput.blur();cancelAnimationFrame(searchMorphFrame);
     searchMorphTarget=1;searchKeyboardTarget=0;paintSearchMorph(1,0);finishSearchMorph(1,0);
