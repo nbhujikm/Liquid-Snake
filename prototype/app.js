@@ -720,6 +720,7 @@ function syncPages() {
 // Включает или выключает поиск и запускает переход верхних капсул.
 function setSearching(active) {
   if (closingNotifications || searching === active) return;
+  finishShortsSplit();
   const before = captureToolbar();
   cancelGesture();
   setExpanded(false, false);
@@ -1033,6 +1034,8 @@ function activateTab(button, toggleCurrent = true) {
 function applyRootTab(button) {
   const isHome = button.dataset.tab === 'home';
   const isShorts = button.dataset.tab === 'shorts';
+  const splitSource = isShorts && !screen.classList.contains('is-shorts') ?
+    captureShortsSplitSource() : null;
   // При явной смене раздела начинаем с полной навигации.
   resetFeedNavigation();
   tabButtons.forEach((tab) => tab.removeAttribute('aria-current'));
@@ -1043,7 +1046,9 @@ function applyRootTab(button) {
   picker.hidden = !isHome;
   feed.hidden = !isHome;
   sectionPanel.hidden = isHome || isShorts;
+  if (splitSource) screen.classList.add('is-shorts-splitting');
   setShortsMode(isShorts);
+  if (splitSource) startShortsSplit(splitSource);
   if (!isHome && !isShorts) {
     sectionTitle.textContent = button.getAttribute('aria-label') || button.textContent.trim();
   }
@@ -1275,6 +1280,8 @@ function clearSearchBackGesture() {
   if (!searchBackGesture) return;
   const id = searchBackGesture.id;
   searchBackGesture = null;
+  screen.classList.remove('is-search-back-dragging');
+  screen.style.removeProperty('--search-back-drag-x');
   if (searchBackEdge.hasPointerCapture(id)) searchBackEdge.releasePointerCapture(id);
 }
 
@@ -1299,7 +1306,9 @@ searchBackEdge.addEventListener('pointermove', event => {
     }
     if (dx < 8 || dx < Math.abs(dy)) return;
     state.dragging = true;
+    screen.classList.add('is-search-back-dragging');
   }
+  screen.style.setProperty('--search-back-drag-x', Math.max(0,Math.min(screen.clientWidth,dx))+'px');
 });
 
 searchBackEdge.addEventListener('pointerup', event => {
@@ -2435,6 +2444,7 @@ function syncShortsSearchAccess(covered) {
 
 // Один и тот же бар используется в свёрнутом и раскрытом положении.
 function setShortsNavigation(open) {
+  if (open) finishShortsSplit();
   const active = screen.classList.contains('is-shorts');
   const expanded = active && open;
   screen.classList.toggle('is-shorts-nav-open', expanded);
@@ -2455,6 +2465,119 @@ function setShortsNavigation(open) {
   }
   syncTabIndicator();
 }
+
+// ===== ПРОПОРЦИОНАЛЬНОЕ РАЗДЕЛЕНИЕ БАРА ПРИ ВХОДЕ В SHORTS =====
+// Сумма ширин сегментов в первом кадре равна исходной ширине бара.
+// Доли определены реальными конечными размерами, а не количеством вкладок.
+function shortsSplitGeometry(source, targets) {
+  const total = targets.reduce((sum,r)=>sum+r.width,0);
+  let x = source.x;
+  return targets.map((target,i)=>{
+    const width = i===targets.length-1 ? source.x+source.width-x : source.width*target.width/total;
+    const start = {x,y:source.y,width,height:source.height};
+    x += width;
+    return {start,target};
+  });
+}
+let shortsSplitRun = null;
+function splitRect(element) {
+  const r=element.getBoundingClientRect(), root=screen.getBoundingClientRect();
+  return {x:r.left-root.left,y:r.top-root.top,width:r.width,height:r.height};
+}
+// Декоративные копии не участвуют в обработке касаний и не дублируют ID.
+function cleanSplitClone(element) {
+  const copy=element.cloneNode(true);
+  copy.removeAttribute('id');
+  copy.querySelectorAll('[id]').forEach(node=>{
+    const old=node.id, fresh='split-'+old;
+    node.id=fresh;
+    copy.querySelectorAll('[fill]').forEach(child=>{
+      if(child.getAttribute('fill')==='url(#'+old+')')child.setAttribute('fill','url(#'+fresh+')');
+    });
+  });
+  copy.querySelectorAll('[aria-controls]').forEach(node=>node.removeAttribute('aria-controls'));
+  copy.removeAttribute('aria-controls');
+  copy.inert=true; copy.setAttribute('aria-hidden','true');
+  return copy;
+}
+function captureShortsSplitSource() {
+  if (reduceMotion.matches || typeof tabBar.animate !== 'function') return null;
+  const rect=splitRect(tabBar);
+  if (!rect.width || !rect.height) return null;
+  const copy=cleanSplitClone(tabBar);
+  const selection=copy.querySelector('.tab-selection');
+  if(selection){
+    const visible=tabSelection.getBoundingClientRect();
+    const bar=tabBar.getBoundingClientRect();
+    selection.style.width=visible.width+'px';
+    selection.style.transform='translateX('+(visible.left-bar.left)+'px)';
+    selection.style.transition='none';
+  }
+  return {rect,copy};
+}
+function finishShortsSplit() {
+  const run=shortsSplitRun;
+  if (!run) return;
+  shortsSplitRun=null;
+  clearTimeout(run.timer);
+  run.animations.forEach(animation=>animation.cancel());
+  run.pieces.forEach(piece=>piece.remove());
+  screen.classList.remove('is-shorts-splitting');
+  syncTabIndicator();
+}
+function startShortsSplit(source) {
+  // Класс is-shorts-splitting отключает обычные переходы реальных
+  // элементов. Читаем конечные размеры и строим единый переход.
+  const targets=[splitRect(tabBar),splitRect(shortsContext),splitRect(shortsSearch)];
+  if(targets.some(r=>!r.width||!r.height)){
+    screen.classList.remove('is-shorts-splitting'); return;
+  }
+  const geometry=shortsSplitGeometry(source.rect,targets);
+  const run={pieces:[],animations:[],timer:null};
+  shortsSplitRun=run;
+  const timing={duration:360,easing:'cubic-bezier(.4,0,.2,1)',fill:'both'};
+  geometry.forEach(({start,target},i)=>{
+    const piece=document.createElement('div');
+    piece.className='shorts-split-piece';
+    piece.setAttribute('aria-hidden','true'); piece.inert=true;
+    const radius=source.rect.height/2+'px';
+    const initialRadius=i===0?radius+' 0 0 '+radius:i===2?'0 '+radius+' '+radius+' 0':'0';
+    const frame=(r,borderRadius,shadow)=>({left:r.x+'px',top:r.y+'px',width:r.width+'px',height:r.height+'px',borderRadius,boxShadow:shadow});
+    const from=frame(start,initialRadius,'0 0 0 rgba(0,0,0,0)');
+    const to=frame(target,target.height/2+'px','0 4px 16px rgba(0,0,0,.12)');
+    Object.assign(piece.style,to);
+    const old=cleanSplitClone(source.copy);
+    old.classList.add('shorts-split-old');
+    Object.assign(old.style,{left:(source.rect.x-start.x)+'px',width:source.rect.width+'px',height:source.rect.height+'px',opacity:'1',transition:'none',borderRadius:'0'});
+    // Каждый сегмент несёт собственный фрагмент старого бара.
+    piece.append(old);
+    const next=document.createElement('div');
+    next.className='shorts-split-new';
+    Object.assign(next.style,{width:'100%',height:'100%',opacity:'0'});
+    if(i===0){
+      const button=cleanSplitClone(shortsTab);
+      button.inert=true;
+      Object.assign(button.style,{position:'absolute',inset:'4px',width:'auto',height:'auto',background:'#eeeef0'});
+      const label=button.querySelector('span');if(label)label.style.display='none';
+      const svg=button.querySelector('svg');if(svg)svg.style.height='58%';
+      next.append(button);
+    }else{
+      const copy=cleanSplitClone(i===1?shortsContext:shortsSearch);
+      Object.assign(copy.style,{position:'absolute',inset:'0',width:'100%',height:'100%',
+        opacity:'1',visibility:'visible',transform:'none',transition:'none',
+        background:'transparent',boxShadow:'none',pointerEvents:'none'});
+      next.append(copy);
+    }
+    piece.append(next); screen.append(piece); run.pieces.push(piece);
+    run.animations.push(piece.animate([from,to],timing));
+    run.animations.push(old.animate([{opacity:1,offset:0},{opacity:0,offset:.55},{opacity:0,offset:1}],timing));
+    run.animations.push(next.animate([{opacity:0,offset:0},{opacity:0,offset:.25},{opacity:1,offset:.85},{opacity:1,offset:1}],timing));
+  });
+  const main=run.animations[0];
+  main.onfinish=()=>{if(shortsSplitRun===run)finishShortsSplit();};
+  run.timer=setTimeout(()=>{if(shortsSplitRun===run)finishShortsSplit();},450);
+}
+window.addEventListener('resize',finishShortsSplit);
 
 // Прогресс не зависит от положения или ширины контекстной капсулы.
 function paintShortsProgress() {
@@ -2479,6 +2602,7 @@ function stopShortsSeek() {
 function setShortsMode(active) {
   const previous = screen.classList.contains('is-shorts');
   if (previous === active) return;
+  if (!active) finishShortsSplit();
   // Смена класса возвращает контекст под навигацию; visibility скрывается только по окончании.
   resetShortsFeedGesture();
   screen.classList.toggle('is-shorts', active);
