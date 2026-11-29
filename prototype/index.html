@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.80</title>
+  <title>Liquid Snake — Prototype 0.0.81</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -605,7 +605,14 @@
 
     .search-results::after {
       content: "";
-      flex: 0 0 calc(12px + 4.76190476cqw);
+      /* Leave room to scroll the last result above the shared floating tab bar. */
+      flex: 0 0 calc(7% + 12px + 4.76190476cqw);
+    }
+
+    /* The existing tab bar stays above the pushed results page, below the
+       search toolbar and the video transition. Suggestions still cover it. */
+    .screen.is-searching.has-search-results > .bottom-navigation {
+      z-index: 8;
     }
 
     .search-results::-webkit-scrollbar { display: none; }
@@ -1802,6 +1809,8 @@
       searchLayer.setAttribute('aria-hidden', String(!modalOpen));
       searchResultsPage.inert = !pageOpen;
       searchResultsPage.setAttribute('aria-hidden', String(!pageOpen));
+      if (!pageOpen && searching) cancelTabGesture();
+      bottomNavigation.inert = notificationsOpen || closingNotifications || modalOpen;
     }
 
     function syncPages() {
@@ -1817,7 +1826,7 @@
       searchBack.inert = !searching || !resultsShown;
       if (!searching) searchFilterPanel.hidden = true;
       syncSearchSurfaces();
-      [feed, sectionPanel, bottomNavigation, picker].forEach((element) => {
+      [feed, sectionPanel, picker].forEach((element) => {
         element.inert = covered;
       });
       // The toolbar is not part of the sliding surface.
@@ -2049,7 +2058,9 @@
     });
 
     function activateTab(button) {
-      if (!button || notificationsOpen || searching || closingNotifications) return;
+      if (!button || notificationsOpen || closingNotifications || (searching && !resultsShown)) return;
+      // Choosing a root tab from search results leaves the search hierarchy.
+      if (searching) setSearching(false);
       cancelCategorySwipe();
       const isHome = button.dataset.tab === 'home';
 
@@ -2128,7 +2139,7 @@
 
     tabBar.addEventListener('pointerdown', (event) => {
       if (!event.isPrimary || event.button !== 0 || tabGesture ||
-          notificationsOpen || searching || closingNotifications) return;
+          notificationsOpen || closingNotifications || (searching && !resultsShown)) return;
       const target = tabAt(event.clientX, event.clientY);
       if (!target) return;
       const state = {
@@ -2396,6 +2407,8 @@
     function measureWatchBarRect() {
       const rect = screen.getBoundingClientRect();
       const navRect = bottomNavigation.querySelector('.tab-bar').getBoundingClientRect();
+      // Search results display the shared bar but retain their separate
+      // watch-page transition and whole-page PiP contraction.
       // Visibility may be overridden by the morph itself; layout is still measurable.
       if (searching || bottomNavigation.hidden ||
           getComputedStyle(bottomNavigation).display === 'none' ||
