@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.58</title>
+  <title>Liquid Snake — Prototype 0.0.59</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -1110,6 +1110,11 @@
     }
     .video-modal-content { position: relative; background: #ffffff; }
     .screen.is-video-opening .video-modal { background: transparent; }
+    /* Keep the toolbar in front while the player emerges from underneath it. */
+    .screen.is-video-upper-clearance > :is(.category-picker, .notifications-button,
+      .search-button, .search-panel, .search-back, .notifications-back, .notifications-heading) {
+      z-index: 13;
+    }
     /* The detached player and rising sheet stay sharp above a live blurred backdrop. */
     .screen.is-video-opening .video-modal::before {
       content: "";
@@ -2317,10 +2322,28 @@
           clearance = Math.max(0, thumbnail.bottom - bar.top + 4);
         }
       }
-      // Move only the detached player. Neither the feed nor its scroll position changes.
-      const liftedBottom = sourceBottom - clearance;
+      // Measure visible toolbar capsules rather than relying on a card index.
+      let upperClearance = 0;
+      const toolbar = searching ? [searchBack, searchPanel, searchButton]
+        : [picker, notificationButton, searchButton];
+      for (const button of toolbar) {
+        const style = getComputedStyle(button);
+        const box = button.getBoundingClientRect();
+        if (button.hidden || style.display === 'none' || style.visibility === 'hidden' ||
+            Number(style.opacity) === 0 || !box.width || !box.height) continue;
+        if (thumbnail.left < box.right && thumbnail.right > box.left &&
+            thumbnail.top < box.bottom && thumbnail.bottom > box.top) {
+          upperClearance = Math.max(upperClearance, box.bottom - thumbnail.top + 4);
+        }
+      }
+      if (upperClearance > .5) {
+        upperClearance = Math.min(upperClearance, Math.max(0, h - sourceBottom));
+        if (upperClearance > .5) clearance = 0;
+      }
+      // Upper obstruction: move down. Lower obstruction: move up. Never scroll the feed.
+      const liftedBottom = sourceBottom - clearance + upperClearance;
       videoOpeningGeometry = {
-        sourceTop, sourceBottom, sourceHeight: thumbnail.height, clearance,
+        sourceTop, sourceBottom, sourceHeight: thumbnail.height, clearance, upperClearance,
         liftedBottom, screenWidth: w, screenHeight: h, safeHeight, targetBottom
       };
     }
@@ -2351,15 +2374,19 @@
       // more of the available time. Near the top the remaining player motion is small.
       const distance = Math.max(0, g.screenHeight - g.liftedBottom);
       const upperWeight = ease(clamp((distance / Math.max(1, g.screenHeight) - .30) / .35));
-      const pre = lerp(VIDEO_PICKUP_MS, VIDEO_MAX_PICKUP_MS, upperWeight);
+      const hasUpperClearance = g.upperClearance > .5;
+      const pre = hasUpperClearance ? 170 : lerp(VIDEO_PICKUP_MS, VIDEO_MAX_PICKUP_MS, upperWeight);
       const post = VIDEO_TOTAL_OPEN_MS - pre;
       const elapsed = t * VIDEO_TOTAL_OPEN_MS;
       const hasPrelift = g.clearance > .5;
+      screen.classList.toggle('is-video-upper-clearance', hasUpperClearance && elapsed < pre);
       const sheetStart = hasPrelift ? pre * .2 : 0;
       const approachDuration = pre - sheetStart;
       const travel = Math.max(0, g.liftedBottom - g.targetBottom);
       const approachDistance = Math.max(0, g.screenHeight - g.liftedBottom);
-      const velocity = Math.min(2 * g.clearance / pre, 2 * travel / post,
+      // An upper excursion reverses direction at pickup, so ease to zero
+      // velocity there without any extra stationary frame.
+      const velocity = hasUpperClearance ? 0 : Math.min(2 * g.clearance / pre, 2 * travel / post,
         2 * approachDistance / approachDuration);
       let sheetTop, previewBottom, lift, shape;
       if (elapsed < pre) {
@@ -2392,7 +2419,7 @@
     function finishVideoOpening() {
       videoOpening = false;
       videoMotionRunning = false;
-      screen.classList.remove('is-video-opening');
+      screen.classList.remove('is-video-opening', 'is-video-upper-clearance');
       videoPlayer.style.top = '';
       videoPlayer.style.paddingTop = '';
       videoDetails.style.top = '';
