@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.55</title>
+  <title>Liquid Snake — Prototype 0.0.56</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -1135,7 +1135,6 @@
       z-index: 1;
       overflow: hidden;
     }
-    .screen.is-video-prelift .video-modal-content { visibility: hidden; }
     .video-modal-content > * { opacity: var(--video-detail-opacity, 1); }
 
     .video-player {
@@ -2225,8 +2224,6 @@
     let videoOpeningGeometry = null;
     let videoOpeningSource = null;
     let videoOriginVisibility = '';
-    let videoPrelift = false;
-    let videoPreliftProgress = 0;
     const videoPip = document.querySelector('.video-pip');
     const videoPipExpand = videoPip.querySelector('.video-pip-expand');
     let videoPipMotion = false;
@@ -2336,16 +2333,13 @@
       videoModal.style.setProperty('--video-bg-blur', (10 * p) + 'px');
     }
 
-    function paintVideoPrelift(progress) {
-      videoPreliftProgress = Math.max(0, Math.min(1, progress));
-      const g = videoOpeningGeometry;
-      videoModal.style.transform = 'none';
-      videoPlayer.style.top = (g.sourceTop - g.clearance * videoPreliftProgress) + 'px';
-      videoPlayer.style.paddingTop = '0px';
-      videoPreview.style.height = g.sourceHeight + 'px';
-      videoDetails.style.top = g.screenHeight + 'px';
-      videoDetails.style.setProperty('--video-detail-opacity', '0');
-      paintVideoBackdrop(.5 * videoPreliftProgress);
+    // Cubic Hermite interpolation: match velocities at the pickup point,
+    // rather than finishing one easing curve and starting a new one at rest.
+    function videoMotionCurve(a, b, startTangent, endTangent, t) {
+      const u = Math.max(0, Math.min(1, t));
+      const u2 = u * u, u3 = u2 * u;
+      return (2 * u3 - 3 * u2 + 1) * a + (u3 - 2 * u2 + u) * startTangent +
+        (-2 * u3 + 3 * u2) * b + (u3 - u2) * endTangent;
     }
 
     function paintVideoOpening(progress) {
@@ -2355,35 +2349,61 @@
       const clamp = value => Math.max(0, Math.min(1, value));
       const lerp = (a, b, p) => a + (b - a) * p;
       const ease = p => p * p * (3 - 2 * p);
-      const approach = ease(clamp(t / g.contactTime));
-      const lift = ease(clamp((t - g.contactTime) / (1 - g.contactTime)));
-      const captured = t >= g.contactTime;
-      // The same player stays above the backdrop, then shares its lower edge with the sheet.
-      const sheetTop = captured ? lerp(g.contact, g.targetBottom, lift)
-        : lerp(g.screenHeight, g.contact, approach);
-      const previewHeight = lerp(g.sourceHeight, g.screenWidth * 9 / 16, lift);
-      const previewBottom = captured ? lerp(g.liftedBottom, g.targetBottom, lift) : g.liftedBottom;
-      const safe = g.safeHeight * lift;
+      let sheetTop, previewBottom, lift, shape;
+      if (g.clearance > .5) {
+        const pre = VIDEO_PRELIFT_MS;
+        const post = VIDEO_OPEN_MS;
+        const elapsed = t * (pre + post);
+        // The sheet starts rising while the player is still clearing the tab bar.
+        const sheetStart = pre * .2;
+        const approachDuration = pre - sheetStart;
+        const travel = Math.max(0, g.liftedBottom - g.targetBottom);
+        const approachDistance = Math.max(0, g.screenHeight - g.liftedBottom);
+        // A bounded, shared upward velocity makes contact continuous for both surfaces.
+        const velocity = Math.min(2 * g.clearance / pre, 2 * travel / post,
+          2 * approachDistance / approachDuration);
+        if (elapsed < pre) {
+          previewBottom = videoMotionCurve(g.sourceBottom, g.liftedBottom,
+            0, -velocity * pre, elapsed / pre);
+          sheetTop = videoMotionCurve(g.screenHeight, g.liftedBottom,
+            0, -velocity * approachDuration, (elapsed - sheetStart) / approachDuration);
+          sheetTop = Math.max(sheetTop, previewBottom);
+          lift = 0;
+          shape = 0;
+        } else {
+          const u = clamp((elapsed - pre) / post);
+          previewBottom = videoMotionCurve(g.liftedBottom, g.targetBottom,
+            -velocity * post, 0, u);
+          sheetTop = previewBottom;
+          lift = u;
+          // Dimensions also join continuously, without an abrupt change of height.
+          shape = ease(u);
+        }
+      } else {
+        // Unobstructed previews retain the existing direct sheet pickup.
+        const approach = ease(clamp(t / g.contactTime));
+        lift = ease(clamp((t - g.contactTime) / (1 - g.contactTime)));
+        shape = lift;
+        const captured = t >= g.contactTime;
+        sheetTop = captured ? lerp(g.contact, g.targetBottom, lift)
+          : lerp(g.screenHeight, g.contact, approach);
+        previewBottom = captured ? lerp(g.liftedBottom, g.targetBottom, lift) : g.liftedBottom;
+      }
+      const previewHeight = lerp(g.sourceHeight, g.screenWidth * 9 / 16, shape);
+      const safe = g.safeHeight * shape;
       videoModal.style.transform = 'none';
       videoPlayer.style.top = (previewBottom - previewHeight - safe) + 'px';
       videoPlayer.style.paddingTop = safe + 'px';
       videoPreview.style.height = previewHeight + 'px';
       videoDetails.style.top = sheetTop + 'px';
       videoDetails.style.setProperty('--video-detail-opacity', String(clamp((lift - .15) / .65)));
-      const startFocus = g.clearance > .5 ? .5 : 0;
-      paintVideoBackdrop(lerp(startFocus, 1, ease(t)));
-    }
-
-    function beginVideoPickup() {
-      videoPrelift = false;
-      screen.classList.remove('is-video-prelift');
-      paintVideoOpening(0);
+      paintVideoBackdrop(ease(t));
     }
 
     function finishVideoOpening() {
       videoOpening = false;
       videoMotionRunning = false;
-      screen.classList.remove('is-video-opening', 'is-video-prelift');
+      screen.classList.remove('is-video-opening');
       videoPlayer.style.top = '';
       videoPlayer.style.paddingTop = '';
       videoDetails.style.top = '';
@@ -2393,8 +2413,6 @@
       videoModal.style.removeProperty('--video-bg-blur');
       if (videoOpeningSource) videoOpeningSource.style.visibility = videoOriginVisibility;
       videoOpeningSource = null;
-      videoPrelift = false;
-      videoPreliftProgress = 0;
       setVideoPipMotion(true);
       paintVideoProgress(1);
       videoPlayer.focus({ preventScroll: true });
@@ -2408,36 +2426,20 @@
       cancelAnimationFrame(videoFrame);
       videoMotionRunning = true;
       if (reduceMotion.matches) {
-        beginVideoPickup();
         paintVideoOpening(1);
         finishVideoOpening();
         return;
       }
-      function runPickup() {
-        beginVideoPickup();
-        let start = null;
-        function step(now) {
-          if (start === null) start = now;
-          const t = Math.min(1, (now - start) / VIDEO_OPEN_MS);
-          paintVideoOpening(t);
-          if (t < 1) videoFrame = requestAnimationFrame(step);
-          else { videoFrame = 0; finishVideoOpening(); }
-        }
-        videoFrame = requestAnimationFrame(step);
+      // One clock and one RAF loop for the entire transition; no restart or idle frame.
+      const duration = VIDEO_OPEN_MS + (videoOpeningGeometry.clearance > .5 ? VIDEO_PRELIFT_MS : 0);
+      const start = performance.now();
+      function step(now) {
+        const t = Math.max(0, Math.min(1, (now - start) / duration));
+        paintVideoOpening(t);
+        if (t < 1) videoFrame = requestAnimationFrame(step);
+        else { videoFrame = 0; finishVideoOpening(); }
       }
-      if (!videoPrelift) {
-        runPickup();
-        return;
-      }
-      let start = null;
-      function preliftStep(now) {
-        if (start === null) start = now;
-        const t = Math.min(1, (now - start) / VIDEO_PRELIFT_MS);
-        paintVideoPrelift(1 - Math.pow(1 - t, 3));
-        if (t < 1) videoFrame = requestAnimationFrame(preliftStep);
-        else runPickup();
-      }
-      videoFrame = requestAnimationFrame(preliftStep);
+      videoFrame = requestAnimationFrame(step);
     }
 
     function paintVideoProgress(progress, dragPoint = null) {
@@ -2531,12 +2533,8 @@
       measureVideoOpening();
       videoOriginVisibility = videoOpeningSource.style.visibility;
       videoOpeningSource.style.visibility = 'hidden';
-      videoPrelift = videoOpeningGeometry.clearance > .5;
-      videoPreliftProgress = 0;
-      screen.classList.toggle('is-video-prelift', videoPrelift);
       // On the first rendered frame the actual player replaces the source thumbnail.
-      if (videoPrelift) paintVideoPrelift(0);
-      else paintVideoOpening(0);
+      paintVideoOpening(0);
     }
 
     function openVideo(video, origin) {
@@ -2688,8 +2686,7 @@
       if (!videoOpen && !videoClosing) return;
       if (videoOpening) {
         measureVideoOpening();
-        if (videoPrelift) paintVideoPrelift(videoPreliftProgress);
-        else paintVideoOpening(videoOpeningProgress);
+        paintVideoOpening(videoOpeningProgress);
       } else paintVideoProgress(videoProgress);
     });
     videoPlayer.addEventListener('keydown', event => {
