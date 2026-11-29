@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.57</title>
+  <title>Liquid Snake — Prototype 0.0.58</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -2215,6 +2215,7 @@
     const VIDEO_OPEN_MS = 160;
     const VIDEO_PICKUP_MS = 120;
     const VIDEO_TOTAL_OPEN_MS = VIDEO_PICKUP_MS + VIDEO_OPEN_MS;
+    const VIDEO_MAX_PICKUP_MS = 190;
     const VIDEO_PIP_MS = 240;
     let videoProgress = 0;
     let videoFrame = 0;
@@ -2346,9 +2347,12 @@
       const clamp = value => Math.max(0, Math.min(1, value));
       const lerp = (a, b, p) => a + (b - a) * p;
       const ease = p => p * p * (3 - 2 * p);
-      // All source positions share the same pickup time and final arrival time.
-      const pre = VIDEO_PICKUP_MS;
-      const post = VIDEO_OPEN_MS;
+      // Keep the final arrival time fixed, but give a long upward sheet journey
+      // more of the available time. Near the top the remaining player motion is small.
+      const distance = Math.max(0, g.screenHeight - g.liftedBottom);
+      const upperWeight = ease(clamp((distance / Math.max(1, g.screenHeight) - .30) / .35));
+      const pre = lerp(VIDEO_PICKUP_MS, VIDEO_MAX_PICKUP_MS, upperWeight);
+      const post = VIDEO_TOTAL_OPEN_MS - pre;
       const elapsed = t * VIDEO_TOTAL_OPEN_MS;
       const hasPrelift = g.clearance > .5;
       const sheetStart = hasPrelift ? pre * .2 : 0;
