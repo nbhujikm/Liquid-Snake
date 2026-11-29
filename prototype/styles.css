@@ -1304,13 +1304,9 @@ body {
   --shorts-span: calc(100% - 2 * var(--shorts-side));
   --shorts-gap: 2cqw;
   --shorts-context-height: calc(var(--nav-live-height) * .95); /* 95% фактической высоты навигации. */
-  --shorts-expanded-height: 48cqw;
   --shorts-control-top: calc((var(--shorts-context-height) - 10.25cqw) / 2);
   --shorts-bottom: calc(var(--safe-bottom) + var(--tab-bar-gap));
   --shorts-motion: 360ms;
-  /* Открытие описания: сначала слияние, затем рост по вертикали. */
-  --shorts-merge-duration: 180ms;
-  --shorts-description-duration: 220ms;
   --shorts-ease: cubic-bezier(.4,0,.2,1);
   --shorts-rise: var(--nav-live-height);
 }
@@ -1377,7 +1373,8 @@ body {
   bottom: calc(var(--shorts-bottom) + var(--nav-live-height) + var(--shorts-gap));
 }
 .shorts-channel { display: flex; flex: none; height: 6.7cqw; align-items: center; justify-content: space-between; min-width: 0; gap: 1.2cqw; }
-.shorts-channel-identity { flex: 1; min-width: 0; display: flex; align-items: center; gap: 1.5cqw; border: 0; background: none; color: inherit; padding: 0; text-align: left; cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.shorts-channel-identity { flex: 1; min-width: 0; display: flex; align-items: center; gap: 1.5cqw; user-select: none; -webkit-user-select: none; }
+.shorts-context .shorts-subscribe:focus-visible { outline: 2px solid #007aff; outline-offset: -2px; }
 .shorts-channel-avatar { flex: none; width: 6.7cqw; height: 6.7cqw; border-radius: 50%; overflow: hidden; display: block; }
 .shorts-channel-avatar svg { width: 100%; height: 100%; display: block; }
 .shorts-channel-name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 600 3.35cqw/1.2 Arial,sans-serif; }
@@ -1388,80 +1385,6 @@ body {
 .shorts-progress-hit { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; touch-action: none; cursor: pointer; }
 .screen.is-shorts-scrubbing .shorts-progress-track { height: 6px; }
 .shorts-progress:has(.shorts-progress-hit:focus-visible) { outline: 2px solid #007aff; border-radius: 999px; }
-
-/* Две последовательные фазы открытия описания.
-   1. Капсула расширяется влево на уровне навигации, поглощая кнопку.
-   2. После слияния меняются высота, скругление и внутренние отступы.
-   При закрытии сохраняется прежняя анимация возврата. */
-.screen.is-shorts.is-shorts-description-open {
-  --shorts-control-top: 3cqw;
-  --shorts-rise: var(--shorts-expanded-height);
-}
-.screen.is-shorts.is-shorts-description-open .shorts-context {
-  z-index: 3; left: var(--shorts-side); width: var(--shorts-span);
-  bottom: var(--shorts-bottom);
-  height: var(--shorts-expanded-height); border-radius: 7cqw;
-  background: rgba(255,255,255,.96);
-  transition:
-    left var(--shorts-merge-duration) var(--shorts-ease),
-    width var(--shorts-merge-duration) var(--shorts-ease),
-    bottom var(--shorts-merge-duration) var(--shorts-ease),
-    height var(--shorts-description-duration) var(--shorts-ease) var(--shorts-merge-duration),
-    border-radius var(--shorts-description-duration) var(--shorts-ease) var(--shorts-merge-duration),
-    padding-top var(--shorts-description-duration) var(--shorts-ease) var(--shorts-merge-duration),
-    background-color var(--shorts-merge-duration) var(--shorts-ease),
-    transform var(--shorts-motion) var(--shorts-ease),
-    opacity 100ms ease, visibility 0s;
-}
-.screen.is-shorts.is-shorts-description-open > .bottom-navigation {
-  transform: translateX(8cqw) scale(.72);
-  opacity: 0;
-  transition:
-    width var(--shorts-merge-duration) var(--shorts-ease),
-    height var(--shorts-merge-duration) var(--shorts-ease),
-    left var(--shorts-merge-duration) var(--shorts-ease),
-    transform var(--shorts-merge-duration) var(--shorts-ease),
-    opacity calc(var(--shorts-merge-duration) / 2) ease calc(var(--shorts-merge-duration) / 2);
-  pointer-events: none;
-}
-.screen.is-shorts.is-shorts-description-open > .bottom-navigation > .tab-bar {
-  transition-duration: var(--shorts-merge-duration);
-}
-/* Боковые действия и комментарий поднимаются только во второй фазе. */
-.screen.is-shorts.is-shorts-description-open :is(.shorts-actions,.shorts-comment) {
-  transition: bottom var(--shorts-description-duration) var(--shorts-ease) var(--shorts-merge-duration);
-}
-.screen.is-shorts.is-shorts-description-open > .bottom-navigation .tab-bar {
-  pointer-events: none;
-}
-.shorts-context { touch-action: none; }
-.screen.is-shorts .shorts-context.is-description-dragging { transition: none; }
-.shorts-description {
-  position: absolute; left: 3cqw; right: 3cqw;
-  top: calc(var(--shorts-control-top) + 12.25cqw); bottom: 2.6cqw;
-  overflow: auto; overscroll-behavior: contain; touch-action: none;
-  visibility: hidden; opacity: 0; pointer-events: none;
-  font: 400 3.35cqw/1.45 Arial,sans-serif; overflow-wrap: anywhere;
-  transition: top var(--shorts-motion) var(--shorts-ease), opacity 150ms ease,
-    visibility 0s linear 150ms;
-}
-.screen.is-shorts.is-shorts-description-open .shorts-description {
-  visibility: visible; opacity: 1; pointer-events: auto;
-  /* Текст появляется после горизонтального слияния, при росте панели. */
-  transition:
-    top var(--shorts-description-duration) var(--shorts-ease) var(--shorts-merge-duration),
-    opacity 150ms ease calc(var(--shorts-merge-duration) + var(--shorts-description-duration) * .45),
-    visibility 0s linear var(--shorts-merge-duration);
-}
-.shorts-description-header { display: flex; align-items: center; gap: 2cqw; justify-content: space-between; }
-.shorts-description h2 { margin: 0; font-size: 4.05cqw; line-height: 1.25; }
-.shorts-description-close { flex: none; width: 7cqw; height: 7cqw; border: 0; padding: 0; border-radius: 50%; display: grid; place-items: center; background: #34343a12; color: #34343a; cursor: pointer; }
-.shorts-description-close svg { width: 4.5cqw; height: 4.5cqw; }
-.shorts-description p { margin: 1.8cqw 0 0; }
-.shorts-description-tags { color: #426786; }
-.shorts-description-sound { color: #606068; font-size: 2.95cqw; }
-.shorts-context :is(.shorts-channel-identity,.shorts-subscribe,.shorts-description-close):focus-visible { outline: 2px solid #007aff; outline-offset: -2px; }
-@media (prefers-reduced-motion: reduce) { .shorts-description { transition: none; } }
 
 /* Полноэкранный плеер и элементы черновика №22. Изображение не растягивается. */
 .shorts-player { position: absolute; inset: 0; z-index: 0; background: #111317; color: #fff; overflow: hidden; visibility: hidden; opacity: 0; pointer-events: none; transition: opacity 200ms ease, visibility 0s linear 200ms; font-family: Arial,sans-serif; }
@@ -1500,10 +1423,6 @@ body {
 .shorts-feedback[hidden] { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
-  .screen { --shorts-motion: 0ms; --shorts-merge-duration: 0ms; --shorts-description-duration: 0ms; }
-  .screen.is-shorts.is-shorts-description-open .shorts-context,
-  .screen.is-shorts.is-shorts-description-open .shorts-description,
-  .screen.is-shorts.is-shorts-description-open > .bottom-navigation,
-  .screen.is-shorts.is-shorts-description-open :is(.shorts-actions,.shorts-comment) { transition: none; }
+  .screen { --shorts-motion: 0ms; }
   .shorts-context, .shorts-player, .shorts-feed-track, .bottom-navigation, .bottom-navigation > .tab-bar > .tab-button { transition: none; }
 }

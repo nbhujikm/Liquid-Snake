@@ -2476,117 +2476,12 @@ const shortsFill = shortsContext.querySelector('.shorts-progress-fill');
 const shortsTab = Array.from(tabButtons).find(tab => tab.dataset.tab === 'shorts');
 const shortsHomeTab = Array.from(tabButtons).find(tab => tab.dataset.tab === 'home');
 const shortsFeedback = shortsPlayer.querySelector('.shorts-feedback');
-const shortsDescription = shortsContext.querySelector('.shorts-description');
-const shortsIdentity = shortsContext.querySelector('.shorts-channel-identity');
-const shortsDescriptionClose = shortsContext.querySelector('.shorts-description-close');
-const SHORTS_DESCRIPTION_HOLD_MS = 350;
-let shortsDescriptionGesture = null;
-let shortsNavigationBeforeDescription = false;
-const SHORTS_DESCRIPTION_SWIPE = 44;
 let shortsElapsed = 0, shortsFrame = 0, shortsPreviousTime = 0, shortsSeekPointer = null, shortsFeedbackTimer = null;
-
-// Долгое касание контекстной панели переключает описание. Нажатия на
-// подписку, перемотка и прокрутка текста обрабатываются независимо.
-function setShortsDescription(open) {
-  const expanded = Boolean(open && screen.classList.contains('is-shorts'));
-  const wasOpen = screen.classList.contains('is-shorts-description-open');
-  if (expanded === wasOpen) return;
-  if (!expanded && shortsDescription.contains(document.activeElement))
-    shortsIdentity.focus({preventScroll:true});
-  if (expanded) {
-    shortsNavigationBeforeDescription = screen.classList.contains('is-shorts-nav-open');
-    // Объединение происходит с круглой кнопкой, а не с полным баром.
-    if (shortsNavigationBeforeDescription) setShortsNavigation(false);
-    if (bottomNavigation.contains(document.activeElement)) shortsIdentity.focus({preventScroll:true});
-  }
-  screen.classList.toggle('is-shorts-description-open', expanded);
-  bottomNavigation.inert = expanded || notificationsOpen || closingNotifications || (searching && !resultsShown);
-  if (!expanded && shortsNavigationBeforeDescription && screen.classList.contains('is-shorts'))
-    setShortsNavigation(true);
-  if (!expanded) shortsNavigationBeforeDescription = false;
-  shortsDescription.inert = !expanded;
-  shortsDescription.setAttribute('aria-hidden', String(!expanded));
-  shortsIdentity.setAttribute('aria-expanded', String(expanded));
-  if (expanded) shortsDescription.scrollTop = 0;
-}
-function toggleShortsDescription() {
-  setShortsDescription(!screen.classList.contains('is-shorts-description-open'));
-}
-function clearShortsDescriptionGesture() {
-  const state = shortsDescriptionGesture;
-  if (!state) return;
-  shortsDescriptionGesture = null;
-  clearTimeout(state.timer);
-  shortsContext.classList.remove('is-description-dragging');
-  void shortsContext.offsetHeight;
-  shortsContext.style.transform = '';
-  if (shortsContext.hasPointerCapture(state.id)) shortsContext.releasePointerCapture(state.id);
-}
-// Свайп вниз начинает закрытие только при прокрутке описания до верхнего края.
-function descriptionSwipeMode(open, insideText, scrollTop, dx, dy) {
-  if (Math.abs(dy) <= HOLD_TOLERANCE || Math.abs(dy) <= Math.abs(dx)) return 'pending';
-  if (open && dy > 0 && (!insideText || scrollTop <= 1)) return 'dismiss';
-  return open && insideText ? 'scroll' : 'cancel';
-}
-shortsContext.addEventListener('pointerdown', event => {
-  if (!event.isPrimary || event.button !== 0 || shortsDescriptionGesture ||
-      !screen.classList.contains('is-shorts') || shortsSeekPointer !== null ||
-      event.target.closest('.shorts-subscribe,.shorts-progress,.shorts-description-close')) return;
-  const open = screen.classList.contains('is-shorts-description-open');
-  const insideText = Boolean(event.target.closest('.shorts-description'));
-  const state = {id:event.pointerId, x:event.clientX, y:event.clientY, lastY:event.clientY,
-    open, insideText, scrollTop:shortsDescription.scrollTop, mode:'pending', timer:null};
-  shortsDescriptionGesture = state;
-  shortsContext.setPointerCapture(state.id);
-  if (!insideText) state.timer = setTimeout(() => {
-    if (shortsDescriptionGesture !== state || state.mode !== 'pending') return;
-    state.mode = 'held';
-    toggleShortsDescription();
-  }, SHORTS_DESCRIPTION_HOLD_MS);
-});
-shortsContext.addEventListener('pointermove', event => {
-  const state = shortsDescriptionGesture;
-  if (!state || state.id !== event.pointerId || state.mode === 'held') return;
-  const dx = event.clientX-state.x, dy = event.clientY-state.y;
-  if (state.mode === 'pending' && Math.hypot(dx,dy) > HOLD_TOLERANCE) {
-    clearTimeout(state.timer);
-    state.mode = descriptionSwipeMode(state.open,state.insideText,state.scrollTop,dx,dy);
-    if (state.mode === 'pending') state.mode = 'cancel';
-  }
-  if (state.mode === 'dismiss') {
-    shortsContext.classList.add('is-description-dragging');
-    shortsContext.style.transform = 'translateY(' + Math.max(0, Math.min(dy*.7,screen.clientHeight*.16)) + 'px)';
-  } else if (state.mode === 'scroll') {
-    shortsDescription.scrollTop -= event.clientY-state.lastY;
-  }
-  state.lastY = event.clientY;
-});
-shortsContext.addEventListener('pointerup', event => {
-  const state = shortsDescriptionGesture;
-  if (!state || state.id !== event.pointerId) return;
-  const close = state.mode === 'dismiss' && event.clientY-state.y >= SHORTS_DESCRIPTION_SWIPE;
-  clearShortsDescriptionGesture();
-  if (close) setShortsDescription(false);
-});
-for (const name of ['pointercancel','lostpointercapture']) {
-  shortsContext.addEventListener(name, event => {
-    if (shortsDescriptionGesture?.id === event.pointerId) clearShortsDescriptionGesture();
-  });
-}
-shortsContext.addEventListener('contextmenu', event => {
-  if (!event.target.closest('.shorts-description')) event.preventDefault();
-});
-window.addEventListener('blur', clearShortsDescriptionGesture);
-// Клавиатурная активация доступна без удержания указателя.
-shortsIdentity.addEventListener('click', event => {
-  if (event.detail === 0 && !event.pointerType) toggleShortsDescription();
-});
-shortsDescriptionClose.addEventListener('click', () => setShortsDescription(false));
 
 // Один и тот же бар используется в свёрнутом и раскрытом положении.
 function setShortsNavigation(open) {
   const active = screen.classList.contains('is-shorts');
-  const expanded = active && open && !screen.classList.contains('is-shorts-description-open');
+  const expanded = active && open;
   screen.classList.toggle('is-shorts-nav-open', expanded);
   tabButtons.forEach(tab => {
     const invisible = active && !expanded && tab !== shortsTab;
@@ -2629,10 +2524,8 @@ function setShortsMode(active) {
   const previous = screen.classList.contains('is-shorts');
   if (previous === active) return;
   // Смена класса возвращает контекст под навигацию; visibility скрывается только по окончании.
-  clearShortsDescriptionGesture();
   resetShortsFeedGesture();
   screen.classList.toggle('is-shorts', active);
-  setShortsDescription(false);
   setShortsNavigation(false);
   for (const element of [shortsPlayer, shortsContext]) {
     element.inert = !active;
@@ -2709,8 +2602,7 @@ shortsPlayer.querySelectorAll('[data-shorts-action]').forEach(button => button.a
 }));
 document.addEventListener('keydown', event => {
   if (event.key !== 'Escape' || event.defaultPrevented || !screen.classList.contains('is-shorts')) return;
-  if (screen.classList.contains('is-shorts-description-open')) setShortsDescription(false);
-  else if (screen.classList.contains('is-shorts-nav-open')) setShortsNavigation(false);
+  if (screen.classList.contains('is-shorts-nav-open')) setShortsNavigation(false);
   else activateTab(shortsHomeTab);
 });
 
@@ -2767,11 +2659,16 @@ function renderShortsClipActions(saveOld, target) {
     button.setAttribute('aria-label',action === 'like' ? (active ? 'Убрать лайк' : 'Поставить лайк') : (active ? 'Убрать из сохранённых' : 'Сохранить'));
   }
 }
+// При осознанной прокрутке возвращаем разделённую навигацию.
+// Не трогаем её при тапах, перемотке и горизонтальных жестах.
+function collapseShortsNavigationForScroll() {
+  if (screen.classList.contains('is-shorts') && screen.classList.contains('is-shorts-nav-open'))
+    setShortsNavigation(false);
+}
 function changeShortsClip(step) {
+  if (step) collapseShortsNavigationForScroll();
   const target = clampShortsIndex(shortsClipIndex+step, shortsFormatOrder.length);
   if (target === shortsClipIndex) { paintShortsFeed(); return false; }
-  clearShortsDescriptionGesture();
-  setShortsDescription(false);
   stopShortsSeek();
   renderShortsClipActions(true,target);
   shortsClipIndex = target;
@@ -2809,9 +2706,8 @@ paintShortsFeed();
 shortsPlayer.addEventListener('pointerdown', event => {
   if (!event.isPrimary || event.button !== 0 || shortsFeedGesture ||
       !screen.classList.contains('is-shorts') || event.target.closest('button,input') ||
-      shortsSeekPointer !== null || shortsDescriptionGesture) return;
-  shortsFeedGesture = {id:event.pointerId,x:event.clientX,y:event.clientY,start:performance.now(),dragging:false,
-    description:screen.classList.contains('is-shorts-description-open')};
+      shortsSeekPointer !== null) return;
+  shortsFeedGesture = {id:event.pointerId,x:event.clientX,y:event.clientY,start:performance.now(),dragging:false};
   shortsPlayer.setPointerCapture(event.pointerId);
 });
 shortsPlayer.addEventListener('pointermove', event => {
@@ -2822,9 +2718,10 @@ shortsPlayer.addEventListener('pointermove', event => {
     if (Math.abs(dx)>10 && Math.abs(dx)>=Math.abs(dy)) { resetShortsFeedGesture(); return; }
     if (Math.abs(dy)<8 || Math.abs(dy)<=Math.abs(dx)) return;
     s.dragging = true;
-    if (!s.description) shortsFeedTrack.classList.add('is-dragging');
+    shortsFeedTrack.classList.add('is-dragging');
+    // Сворачиваем уже в начале вертикального свайпа, пока кадр следует за пальцем.
+    collapseShortsNavigationForScroll();
   }
-  if (s.description) return;
   const edge = (shortsClipIndex===0 && dy>0) || (shortsClipIndex===shortsFormatOrder.length-1 && dy<0);
   const offset = Math.max(-screen.clientHeight,Math.min(screen.clientHeight,dy));
   paintShortsFeed(edge ? offset*.23 : offset);
@@ -2838,9 +2735,7 @@ shortsPlayer.addEventListener('pointerup', event => {
   shortsFeedTrack.classList.remove('is-dragging');
   // Сначала фиксируем последний кадр перетаскивания, затем доводим страницу.
   void shortsFeedTrack.offsetHeight;
-  if (s.description) {
-    if (s.dragging && dy>=SHORTS_DESCRIPTION_SWIPE && dy>Math.abs(dx)) setShortsDescription(false);
-  } else changeShortsClip(step);
+  changeShortsClip(step);
   if (shortsPlayer.hasPointerCapture(s.id)) shortsPlayer.releasePointerCapture(s.id);
 });
 for (const name of ['pointercancel','lostpointercapture']) shortsPlayer.addEventListener(name,event => {
@@ -2850,7 +2745,7 @@ for (const name of ['pointercancel','lostpointercapture']) shortsPlayer.addEvent
 shortsPlayer.addEventListener('wheel',event => {
   if (!screen.classList.contains('is-shorts')) return;
   event.preventDefault();
-  if (shortsFeedGesture || screen.classList.contains('is-shorts-description-open')) return;
+  if (shortsFeedGesture) return;
   clearTimeout(shortsWheelTimer);
   shortsWheelTimer=setTimeout(()=>{shortsWheelTravel=0;shortsWheelLocked=false;},180);
   if (shortsWheelLocked || Math.abs(event.deltaX)>Math.abs(event.deltaY)) return;
@@ -2864,7 +2759,6 @@ shortsPlayer.addEventListener('wheel',event => {
 shortsPlayer.addEventListener('keydown',event=>{
   if (event.target!==shortsPlayer || !['ArrowDown','ArrowUp','PageDown','PageUp'].includes(event.key)) return;
   event.preventDefault();
-  if (!screen.classList.contains('is-shorts-description-open'))
-    changeShortsClip(['ArrowDown','PageDown'].includes(event.key)?1:-1);
+  changeShortsClip(['ArrowDown','PageDown'].includes(event.key)?1:-1);
 });
 window.addEventListener('blur',resetShortsFeedGesture);
