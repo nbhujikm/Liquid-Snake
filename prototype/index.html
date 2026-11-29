@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.66</title>
+  <title>Liquid Snake — Prototype 0.0.67</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -2220,7 +2220,8 @@
     const VIDEO_OPEN_MS = 180;
     const VIDEO_PICKUP_MS = 140;
     const VIDEO_TOTAL_OPEN_MS = VIDEO_PICKUP_MS + VIDEO_OPEN_MS;
-    const VIDEO_PLAYER_ARRIVAL_MS = 225;
+    const VIDEO_SHARED_PICKUP_MS = 240;
+    const VIDEO_SHEET_HEADSTART_MS = 24;
     const VIDEO_PIP_MS = 280;
     let videoProgress = 0;
     let videoFrame = 0;
@@ -2382,36 +2383,59 @@
       return videoMotionCurve(0, 1, 0, 0, t);
     }
 
-    // Separate Bezier trajectories: the player arrives first and stays in
-    // place while the more slowly accelerating sheet closes the remaining gap.
-    function independentVideoOpening(g, elapsed) {
+    // Independent approaches join with equal position, velocity and acceleration.
+    // The shared final segment has no stop, impact or restart at pickup.
+    function joinedVideoOpening(g, elapsed) {
       const clamp = value => Math.max(0, Math.min(1, value));
-      const arrival = VIDEO_PLAYER_ARRIVAL_MS;
+      const meet = VIDEO_SHARED_PICKUP_MS;
       const duration = VIDEO_TOTAL_OPEN_MS;
-      const playerPhase = time => videoMotionCurve(0, 1, 0, 0, time / arrival, .90);
-      const playerAt = time => g.sourceBottom +
-        (g.targetBottom - g.sourceBottom) * playerPhase(time);
-      let sheetStart = 0;
+      const tail = duration - meet;
+      const travel = g.sourceBottom - g.targetBottom;
+      const contact = travel > 0
+        ? Math.min(g.targetBottom + travel * .18,
+          g.clearance > .5 ? g.liftedBottom : g.sourceBottom)
+        : g.targetBottom;
+      const approach = Math.max(0, g.sourceBottom - contact);
+      const remaining = Math.max(0, contact - g.targetBottom);
+      const sheetDistance = Math.max(0, g.screenHeight - contact);
+      // Bound the common upward velocity so every Bezier segment is monotone.
+      const speed = Math.min(.55 * approach / meet, 1.1 * remaining / tail,
+        .8 * sheetDistance / meet);
+      const playerAt = time => videoMotionCurve(g.sourceBottom, contact, 0,
+        -speed * meet, time / meet, .90);
+      let sheetStart = VIDEO_SHEET_HEADSTART_MS;
       if (g.clearance > .5) {
-        // Preserve the geometric lower-bar gate; no fixed delay.
-        let lo = 0, hi = arrival;
+        // Solve the actual bar-clearance crossing on the player's curve.
+        let lo = 0, hi = meet;
         for (let i = 0; i < 24; i++) {
           const mid = (lo + hi) / 2;
           if (playerAt(mid) <= g.liftedBottom) hi = mid;
           else lo = mid;
         }
-        sheetStart = hi;
+        sheetStart = Math.max(sheetStart, hi);
       }
-      const previewBottom = playerAt(elapsed);
-      const sheetPhase = clamp((elapsed - sheetStart) / Math.max(1, duration - sheetStart));
-      const sheetProgress = videoMotionCurve(0, 1, 0, 0, sheetPhase, .32);
-      const sheetTop = sheetPhase === 0 ? g.screenHeight : Math.max(previewBottom,
-        g.screenHeight + (g.targetBottom - g.screenHeight) * sheetProgress);
-      return {
-        previewBottom, sheetTop,
-        shape: playerPhase(elapsed),
-        lift: sheetProgress
-      };
+      let previewBottom, sheetTop;
+      if (elapsed < meet) {
+        previewBottom = playerAt(elapsed);
+        if (elapsed <= sheetStart ||
+            (g.clearance > .5 && previewBottom > g.liftedBottom)) {
+          sheetTop = g.screenHeight;
+        } else {
+          const sheetTime = Math.max(.001, meet - sheetStart);
+          sheetTop = videoMotionCurve(g.screenHeight, contact, 0,
+            -speed * sheetTime, (elapsed - sheetStart) / sheetTime, .32);
+        }
+      } else {
+        // One shared curve: both elements have the same velocity and acceleration.
+        previewBottom = videoMotionCurve(contact, g.targetBottom,
+          -speed * tail, 0, (elapsed - meet) / tail);
+        sheetTop = previewBottom;
+      }
+      // Size and safe-area interpolation use a continuous independent curve.
+      const shape = videoInertialEase(elapsed / duration);
+      const lift = clamp((g.screenHeight - sheetTop) /
+        Math.max(1, g.screenHeight - g.targetBottom));
+      return { previewBottom, sheetTop, shape, lift };
     }
 
     function paintVideoOpening(progress) {
@@ -2428,7 +2452,7 @@
       screen.classList.toggle('is-video-upper-clearance', hasUpperClearance && elapsed < pre);
       let sheetTop, previewBottom, lift, shape;
       if (!hasUpperClearance) {
-        ({ sheetTop, previewBottom, lift, shape } = independentVideoOpening(g, elapsed));
+        ({ sheetTop, previewBottom, lift, shape } = joinedVideoOpening(g, elapsed));
       } else if (elapsed < pre) {
         // Retain the existing downward escape from the upper toolbar.
         previewBottom = videoMotionCurve(g.sourceBottom, g.liftedBottom,
