@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.62</title>
+  <title>Liquid Snake — Prototype 0.0.63</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -2221,6 +2221,7 @@
     const VIDEO_PICKUP_MS = 140;
     const VIDEO_TOTAL_OPEN_MS = VIDEO_PICKUP_MS + VIDEO_OPEN_MS;
     const VIDEO_MAX_PICKUP_MS = 210;
+    const VIDEO_LOWER_PICKUP_MS = 165;
     const VIDEO_PIP_MS = 280;
     let videoProgress = 0;
     let videoFrame = 0;
@@ -2382,23 +2383,24 @@
       return videoMotionCurve(0, 1, 0, 0, t);
     }
 
-    // A subtle hop and continuous shared velocity replace the explicit impact.
+    // The lower player coasts toward the midpoint of its journey before pickup.
     function lowerVideoPickup(g, elapsed, pre, post) {
       const ease = videoInertialEase;
       const clamp = value => Math.max(0, Math.min(1, value));
-      const extraHop = Math.min(g.screenWidth * .02,
-        Math.max(0, g.liftedBottom - g.targetBottom) * .08);
-      const contact = g.liftedBottom - extraHop;
+      // Finish the free rise halfway to the final player position, or higher
+      // if necessary to clear the bottom bar.
+      const midpoint = (g.sourceBottom + g.targetBottom) / 2;
+      const contact = Math.min(g.liftedBottom, midpoint);
       const hopDistance = Math.max(0, g.sourceBottom - contact);
-      const sheetStart = pre * .12;
+      const sheetStart = pre * .08;
       const approachDuration = pre - sheetStart;
       const sheetOrigin = Math.max(g.screenHeight, g.sourceBottom);
       const sheetDistance = Math.max(0, sheetOrigin - contact);
       const remaining = Math.max(0, contact - g.targetBottom);
       // Both surfaces arrive with the same nonzero speed and acceleration.
       // The coupled curve then accelerates gently, without a separate impact phase.
-      const contactSpeed = Math.min(.8 * hopDistance / pre,
-        1.2 * sheetDistance / approachDuration, .8 * remaining / post);
+      const contactSpeed = Math.min(.35 * hopDistance / pre,
+        .35 * sheetDistance / approachDuration, .45 * remaining / post);
       let previewBottom, sheetTop;
       if (elapsed < pre) {
         previewBottom = videoMotionCurve(g.sourceBottom, contact, 0,
@@ -2428,10 +2430,11 @@
       const weight = clamp((distance / Math.max(1, g.screenHeight) - .30) / .35);
       const upperWeight = weight * weight * (3 - 2 * weight);
       const hasUpperClearance = g.upperClearance > .5;
-      const pre = hasUpperClearance ? 190 : lerp(VIDEO_PICKUP_MS, VIDEO_MAX_PICKUP_MS, upperWeight);
+      const hasPrelift = g.clearance > .5;
+      const pre = hasUpperClearance ? 190 :
+        (hasPrelift ? VIDEO_LOWER_PICKUP_MS : lerp(VIDEO_PICKUP_MS, VIDEO_MAX_PICKUP_MS, upperWeight));
       const post = VIDEO_TOTAL_OPEN_MS - pre;
       const elapsed = t * VIDEO_TOTAL_OPEN_MS;
-      const hasPrelift = g.clearance > .5;
       screen.classList.toggle('is-video-upper-clearance', hasUpperClearance && elapsed < pre);
       const sheetStart = hasPrelift ? pre * .2 : 0;
       const approachDuration = pre - sheetStart;
