@@ -852,6 +852,8 @@ body {
   gap: 2px;
   overflow-x: auto;
   scrollbar-width: none;
+  /* Горизонтальные жесты меню обрабатываются JavaScript, вертикальные — браузером. */
+  touch-action: pan-y;
 }
 
 .category-options::-webkit-scrollbar { display: none; }
