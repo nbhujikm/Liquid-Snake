@@ -58,7 +58,18 @@ function performBackAction(action){
 // Переключает корневой раздел и закрывает поиск при выборе вкладки.
 function activateTab(button, toggleCurrent = true) {
   if(!button||navigation.shortsModalTransitioning)return;
-  if(navigation.shortsModal&&button!==shortsTab){closeShortsModal(()=>activateTab(button,toggleCurrent));return;}
+  if(navigation.shortsModal){
+    if(button.dataset.tab==='home'&&!screen.classList.contains('is-shorts-nav-open')){
+      setShortsNavigation(true);return;
+    }
+    settleControlTransitions();
+    const source=captureShortsSplitTargets(layoutState.shortsExpanded);
+    closeShortsModal(()=>{
+      if(button===searchTab)setSearching(true,null,{fromModal:true,shortsSource:source});
+      else applyRootTab(button,{fromModal:true,shortsSource:source});
+    },{direct:true,preserveClip:button===shortsTab});
+    return;
+  }
   if (navigation.videoOpen || navigation.videoClosing || navigation.notificationsOpen || closingNotifications || (navigation.searching && !navigation.resultsShown && searchState.searchKeyboardOpen)) return;
   if (button === searchTab) {
     if (!navigation.searching) setSearching(true);
@@ -89,18 +100,25 @@ function activateTab(button, toggleCurrent = true) {
 }
 
 // Отрисовка корневой вкладки отделена от временного слоя поиска.
-function applyRootTab(button,{fromSearch=false}={}) {
+function startShortsDeparture(source){
+  if(!source)return;
+  syncTabIndicator();
+  startShortsSplit(captureShortsSplitSource(),{reverseTargets:source});
+}
+function applyRootTab(button,{fromSearch=false,fromModal=false,shortsSource=null}={}) {
   const isHome = button.dataset.tab === 'home';
   const isShorts = button.dataset.tab === 'shorts';
+  if(!fromSearch&&!fromModal)settleControlTransitions();
   const splitSource = isShorts && !screen.classList.contains('is-shorts') ?
     captureShortsSplitSource() : null;
-  const previousShorts=screen.classList.contains('is-shorts');
+  const previousShorts=fromModal||screen.classList.contains('is-shorts');
+  const departure=!isShorts&&(fromModal?shortsSource:(!fromSearch&&previousShorts?captureShortsSplitTargets(layoutState.shortsExpanded):null));
   finishShortsToolbarTransition();
   // Search has its own visible toolbar; the underlying Shorts toolbar
   // must never become an animation source when leaving search directly.
   const toolbarSource=!fromSearch&&previousShorts!==isShorts?captureShortsToolbar(previousShorts):null;
   // При явной смене раздела начинаем с полной навигации.
-  resetFeedNavigation();
+  if(departure)screen.classList.add('is-shorts-search-merging');
   tabButtons.forEach((tab) => tab.removeAttribute('aria-current'));
   button.setAttribute('aria-current', 'page');
 
@@ -111,14 +129,17 @@ function applyRootTab(button,{fromSearch=false}={}) {
   sectionPanel.hidden = isHome || isShorts;
   if (splitSource) screen.classList.add('is-shorts-splitting');
   navigation.selectRoot(button.dataset.tab);
+  resetFeedNavigation();
   setShortsMode(isShorts,previousShorts);
+  if(fromModal&&isShorts)setShortsNavigation(false);
   if (splitSource) startShortsSplit(splitSource);
   if (!isHome && !isShorts) {
     settingsFeature.render(button);
   }
-  renderScreenState();
+  if(fromModal)syncPages();else renderScreenState();
   if(toolbarSource)startShortsToolbarTransition(toolbarSource,isShorts);
   syncTabIndicator();
+  startShortsDeparture(departure);
 }
 
 // Возврат не создаёт страницу заново и не сбрасывает прокрутку или ролик.
@@ -161,17 +182,17 @@ function setNotifications(open) {
 
 // Поиск — временный маршрут. Первый вход всегда открывает сохранённую выдачу
 // (в том числе пустую), повторная активация переводит её в редактирование.
-function setSearching(active,destination=null) {
+function setSearching(active,destination=null,{fromModal=false,shortsSource=null}={}) {
   if (navigation.videoOpen || navigation.videoClosing || closingNotifications || navigation.searching === active) return;
   settleControlTransitions();
   const before=captureToolbar();
   // Snapshot the separated root Shorts controls before changing the route.
   // Modal Shorts keeps its own return-to-card transition.
-  const shortsSearchSource=active&&navigation.root==='shorts'&&!navigation.shortsModal
-    ?captureShortsSplitTargets(layoutState.shortsExpanded):null;
+  const shortsSearchSource=fromModal?shortsSource:(active&&navigation.root==='shorts'&&!navigation.shortsModal
+    ?captureShortsSplitTargets(layoutState.shortsExpanded):null);
   if(shortsSearchSource)screen.classList.add('is-shorts-search-merging');
   cancelGesture();setExpanded(false,false);
-  setSearchFiltersOpen(false);
+  if(!active)setSearchFiltersOpen(false);
   if (active) {
     searchOriginTab=Array.from(tabButtons).find(tab=>tab.getAttribute('aria-current')==='page')||null;
     if(screen.classList.contains('is-shorts')){resetShortsFeedGesture();stopShortsSeek();}
@@ -182,6 +203,8 @@ function setSearching(active,destination=null) {
     searchInput.blur();
     tabButtons.forEach(tab=>tab.removeAttribute('aria-current'));
     searchTab.setAttribute('aria-current','page');
+    if(fromModal)setShortsMode(false,true);
+    setSearchFiltersOpen(false);
     syncShortsSearchAccess(true);
   } else {
     // Не сохраняем черновик как отправленный запрос.
@@ -205,7 +228,7 @@ function setSearching(active,destination=null) {
   if(active){
     searchResults.scrollTop=searchState.searchBrowseScroll;rebaseSearchNavigation();
     // The real search bar is already laid out; reverse the shared split mesh.
-    if(shortsSearchSource)startShortsSplit(captureShortsSplitSource(),{reverseTargets:shortsSearchSource});
+    startShortsDeparture(shortsSearchSource);
     searchTab.focus({preventScroll:true});
   }
   else tabBar.querySelector('[aria-current="page"]')?.focus({preventScroll:true});

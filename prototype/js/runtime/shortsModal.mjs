@@ -60,7 +60,8 @@ function openShortsModal(index,card){
   preview.style.visibility='hidden';
   shortsModal.hidden=false;shortsModal.inert=false;shortsModal.setAttribute('aria-hidden','false');
   mountSharedShorts(run);
-  tabButtons.forEach(tab=>tab.removeAttribute('aria-current'));shortsTab.setAttribute('aria-current','page');
+  tabButtons.forEach(tab=>tab.removeAttribute('aria-current'));
+  Array.from(tabButtons).find(tab=>tab.dataset.tab==='home').setAttribute('aria-current','page');
   if(split)screen.classList.add('is-shorts-splitting');
   navigation.presentModal('shorts');
   // Общая лента начинает именно с выбранной карточки.
@@ -127,13 +128,34 @@ function startShortsReturnControls(run,source,duration){
   paint(0);runControlFrames({duration,paint,onFrame:id=>run.returnFrame=id});
   if(source.toolbar)startShortsToolbarTransition(source.toolbar,false,{host,duration});
 }
-function closeShortsModal(afterClose=null){
+function closeShortsModal(afterClose=null,{direct=false,preserveClip=false}={}){
   const run=shortsModalRun;if(!run||!navigation.shortsModal)return;
   if(navigation.shortsModalTransitioning){
     if(navigation.snapshot().modal.phase==='opening'){run.closeRequested=true;run.afterClose=afterClose;}
     return;
   }
   settleControlTransitions();cancelTabGesture();resetShortsFeedGesture();stopShortsSeek();
+  if(direct&&afterClose){
+    // Explicit section selection owns the next render, not the card flight.
+    releaseSurfaceFocus(shortsModal);
+    shortsModal.inert=true;
+    unmountSharedShorts(run);
+    tabButtons.forEach(tab=>tab.removeAttribute('aria-current'));
+    run.selection?.setAttribute('aria-current','page');
+    clearShortsReturnControls(run);stopShortsCardFlight(run);
+    shortsModal.hidden=true;shortsModal.setAttribute('aria-hidden','true');
+    shortsModalControls.inert=false;
+    if(!preserveClip){
+      changeShortsClip(run.rootClip-shortsState.shortsClipIndex,{collapseNavigation:false});
+      shortsState.shortsElapsed=run.rootElapsed;paintShortsProgress();
+    }
+    run.preview.style.visibility=run.previousVisibility;
+    restoreBackgroundLayers(run.background);
+    shortsModalRun=null;
+    navigation.dismissModal();
+    afterClose();
+    return;
+  }
   const source=reduceMotion.matches?{}:{
     toolbar:captureShortsToolbar(true),
     split:captureShortsSplitTargets(layoutState.shortsExpanded),

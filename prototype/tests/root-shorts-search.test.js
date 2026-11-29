@@ -27,7 +27,7 @@ function verify({createRouteController,createTransitionsController,createNavigat
         assert(classes.has('is-shorts-search-handoff')&&!classes.has('is-shorts-search-merging'),'live style resolves without fade');
         trace.push('flush:'+el.dataset.tab);return {opacity:'1',transform:'none'};
       },
-      navigation,layerController:{activeControls:host},controlRect,cloneControlVisual:el=>({from:el.dataset.tab,querySelector(){return null}}),
+      navigation,tabButtons,layerController:{activeControls:host},controlRect,cloneControlVisual:el=>({from:el.dataset.tab,querySelector(){return null}}),
       buildControlGroupMesh(single,targets,options){
         groups.push({single,targets,options});
         if(meshUnavailable)return null;
@@ -45,7 +45,7 @@ function verify({createRouteController,createTransitionsController,createNavigat
     const route=createRouteController({
       navigation,layoutState,searchState,searchResults,searchInput,screen,tabButtons,shortsTab,searchTab,
       tabBar:{querySelector:()=>tabButtons.find(t=>t.getAttribute('aria-current')==='page')},
-      closeShortsModal:cb=>{modalCallback=cb},captureToolbar:()=>({}),cancelGesture:noop,setExpanded:noop,setSearchFiltersOpen:noop,
+      closeShortsModal:(cb,opts)=>{assert(opts?.direct,'direct modal exit');modalCallback=cb;navigation.dismissModal();shortsTab.removeAttribute('aria-current');home.setAttribute('aria-current','page');cb()},captureToolbar:()=>({}),cancelGesture:noop,setExpanded:noop,setSearchFiltersOpen:noop,setShortsMode:noop,syncTabIndicator:noop,
       resetShortsFeedGesture:noop,stopShortsSeek:noop,syncShortsSearchAccess:noop,syncPages:()=>trace.push('render'),
       animateSearchTransition:noop,rebaseSearchNavigation:noop,
       settleControlTransitions:trans.settleControlTransitions,captureShortsSplitTargets:trans.captureShortsSplitTargets,
@@ -63,6 +63,7 @@ function verify({createRouteController,createTransitionsController,createNavigat
     assert(g.options.host===f.host&&g.options.axis===(expanded?'y':'x'),'correct physical layer and axis');
     assert(g.targets.length===(expanded?2:3)&&g.single.rect.width===380&&g.targets[0].rect.width===(expanded?380:51),'capture separated source and final bar');
     assert(f.frames[0]===0,'reverse starts at separated geometry');
+    if(!expanded)assert(g.targets[0].copy.from==='shorts','root split uses Shorts icon');
     assert(f.searchInput.value==='saved'&&f.searchResults.scrollTop===37&&f.layoutState.shortsExpanded===expanded,'saved search and Shorts layout retained');
     f.finish();assert(f.frames.at(-1)===1&&!f.classes.has('is-shorts-search-merging')&&!f.classes.has('is-shorts-search-handoff')&&f.removed.length===1,'atomic cleanup');
     assert(f.trace.indexOf('flush:bottom-navigation')<f.trace.indexOf('remove-mesh'),'live opacity committed first');
@@ -79,7 +80,8 @@ function verify({createRouteController,createTransitionsController,createNavigat
   assert(home.navigation.searching&&!home.groups.length,'ordinary search unchanged');
   const modal=fixture(false,false,'home');modal.navigation.presentModal('shorts');modal.navigation.setModalPhase('open');
   modal.route.activateTab(modal.searchTab);
-  assert(typeof modal.modalCallback==='function'&&!modal.navigation.searching&&!modal.groups.length,'modal retains close callback');
+  assert(typeof modal.modalCallback==='function'&&modal.navigation.searching&&!modal.navigation.shortsModal&&modal.groups.length===1,'modal goes directly to search');
+  assert(modal.groups[0].targets[0].copy.from==='home','modal split uses home icon');modal.finish();
 }
 
 (async()=>{

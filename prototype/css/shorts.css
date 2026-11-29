@@ -40,11 +40,14 @@
 .screen.is-shorts:not(.is-shorts-nav-open):not(.is-searching) .control-layer > .bottom-navigation > .tab-bar {
   grid-template-columns: minmax(0,0fr) minmax(0,1fr) minmax(0,0fr) minmax(0,0fr); gap: 0;
 }
-.screen.is-shorts:not(.is-shorts-nav-open):not(.is-searching) .control-layer > .bottom-navigation .tab-button:not([data-tab="shorts"]) {
+.screen.is-shorts.is-shorts-modal:not(.is-shorts-nav-open):not(.is-searching) .control-layer > .bottom-navigation > .tab-bar {
+  grid-template-columns: minmax(0,1fr) minmax(0,0fr) minmax(0,0fr) minmax(0,0fr);
+}
+.screen.is-shorts:not(.is-shorts-nav-open):not(.is-searching) .control-layer > .bottom-navigation .tab-button:not([aria-current="page"]) {
   opacity: 0; padding: 0; pointer-events: none;
 }
-.screen.is-shorts:not(.is-shorts-nav-open):not(.is-searching) .control-layer > .bottom-navigation [data-tab="shorts"] svg { height: 58%; }
-.screen.is-shorts:not(.is-shorts-nav-open):not(.is-searching) .control-layer > .bottom-navigation [data-tab="shorts"] span { display: none; }
+.screen.is-shorts:not(.is-shorts-nav-open):not(.is-searching) .control-layer > .bottom-navigation [aria-current="page"] svg { height: 58%; }
+.screen.is-shorts:not(.is-shorts-nav-open):not(.is-searching) .control-layer > .bottom-navigation [aria-current="page"] span { display: none; }
 .screen.is-shorts:not(.is-shorts-nav-open):not(.is-searching) .control-layer > .bottom-navigation .tab-selection { transition: none; }
 .shorts-context {
   position: absolute; z-index: 2; left: var(--shorts-side); width: var(--shorts-span);

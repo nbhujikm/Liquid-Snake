@@ -1,5 +1,5 @@
 // Presentation scenario. Dependencies and mutable domain ports are explicit.
-export function createTransitionsController({CONTROL_MOTION, SEARCH_MORPH_MS, TOOLBAR_MS, animateCapsule, bottomNavigation, buildControlGroupMesh, cancelAnimationFrame, capsuleMergeEase, captureCapsule, clearTimeout, cloneControlVisual, controlRect, controlTiming, followTabPointer, gestureState, getComputedStyle, isClosingNotifications, layerController, navigation, notificationButton, notificationsBack, notificationsHeading, picker, reduceMotion, renderScreenState, requestAnimationFrame, runControlFrames, screen, searchKeyboard, searchLayer, searchPanel, searchState, setSurfaceAccessible, setTimeout, shortsContext, shortsControls, shortsSearch, shortsTab, startControlMerge, syncTabIndicator, tabBar, tabSelection}){
+export function createTransitionsController({CONTROL_MOTION, SEARCH_MORPH_MS, TOOLBAR_MS, animateCapsule, bottomNavigation, buildControlGroupMesh, cancelAnimationFrame, capsuleMergeEase, captureCapsule, clearTimeout, cloneControlVisual, controlRect, controlTiming, followTabPointer, gestureState, getComputedStyle, isClosingNotifications, layerController, navigation, notificationButton, notificationsBack, notificationsHeading, picker, reduceMotion, renderScreenState, requestAnimationFrame, runControlFrames, screen, searchKeyboard, searchLayer, searchPanel, searchState, setSurfaceAccessible, setTimeout, shortsContext, shortsControls, shortsSearch, shortsTab, tabButtons, startControlMerge, syncTabIndicator, tabBar, tabSelection}){
 // SCENARIO_BEGIN
 let shortsSplitRun=null;
 // Liquid Snake — сценарии переходов общего слоя.
@@ -192,9 +192,12 @@ function finishShortsNavReveal() {
   }
 }
 
+function compactShortsTab(){
+  return navigation.shortsModal?Array.from(tabButtons||[]).find(tab=>tab.dataset.tab==='home')||shortsTab:shortsTab;
+}
 function startShortsNavReveal(source){
   shortsNavRevealRun=startControlMerge({source,bar:controlRect(tabBar),finalElement:tabBar,liveForeground:true,
-    edges:[{element:shortsTab,inset:4,background:'#eeeeef',iconHeight:'58%'},{element:shortsSearch,inset:0,background:'transparent',iconHeight:'48%'}],
+    edges:[{element:compactShortsTab(),inset:4,background:'#eeeeef',iconHeight:'58%'},{element:shortsSearch,inset:0,background:'transparent',iconHeight:'48%'}],
     finish:finishShortsNavReveal});
   if(!shortsNavRevealRun)finishShortsNavReveal();
 }
@@ -249,7 +252,7 @@ function finishShortsSplit() {
 function captureShortsSplitTargets(expanded=false){
   if(reduceMotion.matches)return null;
   const elements=expanded?[shortsContext,tabBar]:[tabBar,shortsContext,shortsSearch];
-  const copies=expanded?[shortsContext,tabBar]:[shortsTab,shortsContext,shortsSearch];
+  const copies=expanded?[shortsContext,tabBar]:[compactShortsTab(),shortsContext,shortsSearch];
   const targets=elements.map((element,i)=>({rect:controlRect(element),copy:expanded&&i===1?(captureShortsSplitSource()?.copy||cloneControlVisual(element)):cloneControlVisual(copies[i]),shortButton:!expanded&&i===0}));
   if(targets.some(t=>!t.rect.width||!t.rect.height))return null;
   return {targets,axis:expanded?'y':'x'};

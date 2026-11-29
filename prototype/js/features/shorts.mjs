@@ -7,13 +7,22 @@ const shortsClipStates=shortsFormatOrder.map(()=>({like:false,save:false}));
 // Liquid Snake — Вертикальная лента Shorts, управление и пропорциональное разделение бара.
 
 
+function compactTab(){return navigation.shortsModal?Array.from(tabButtons).find(tab=>tab.dataset.tab==='home'):shortsTab;}
+function syncCompactLabel(active,expanded){
+  const current=compactTab();
+  for(const tab of tabButtons){
+    if(tab===current&&active)tab.setAttribute('aria-expanded',String(expanded));
+    else tab.removeAttribute('aria-expanded');
+  }
+}
+
 // Правая кнопка доступна только в компактном состоянии, когда
 // настоящая пятая вкладка скрыта. В расширенном баре поиск остаётся обычной вкладкой.
 function syncShortsSearchButton(covered = navigation.searching || navigation.notificationsOpen || isClosingNotifications()) {
   const visible = screen.classList.contains('is-shorts') &&
     !screen.classList.contains('is-shorts-nav-open') && !covered;
   if (!visible && shortsSearch === document.activeElement && !navigation.searching)
-    shortsTab.focus({preventScroll:true});
+    compactTab().focus({preventScroll:true});
   setSurfaceAccessible(shortsSearch,visible);
 }
 
@@ -30,13 +39,7 @@ function syncShortsSearchAccess(covered) {
   shortsProgress.disabled = !active || covered;
   syncShortsSearchButton(covered);
   syncTabAccessibility(active&&!expanded&&!navigation.searching);
-  if (active && navigation.searching) {
-    shortsTab.removeAttribute('aria-expanded');
-    shortsTab.removeAttribute('aria-label');
-  } else if (active) {
-    shortsTab.setAttribute('aria-expanded', String(expanded));
-    shortsTab.setAttribute('aria-label', expanded ? 'Shorts — свернуть навигацию' : 'Shorts — раскрыть навигацию');
-  }
+  syncCompactLabel(active&&!navigation.searching,expanded);
   syncTabIndicator();
 }
 
@@ -52,13 +55,7 @@ function setShortsNavigation(open) {
   setLayoutState({shortsExpanded:expanded});
   syncShortsSearchButton();
   syncTabAccessibility(active&&!expanded);
-  if (active) {
-    shortsTab.setAttribute('aria-expanded', String(expanded));
-    shortsTab.setAttribute('aria-label', expanded ? 'Shorts — свернуть навигацию' : 'Shorts — раскрыть навигацию');
-  } else {
-    shortsTab.removeAttribute('aria-expanded');
-    shortsTab.removeAttribute('aria-label');
-  }
+  syncCompactLabel(active&&!navigation.searching,expanded);
   syncTabIndicator();
   if (source) startShortsNavReveal(source);
 }
@@ -150,8 +147,8 @@ function collapseShortsNavigationForScroll() {
   if (screen.classList.contains('is-shorts') && screen.classList.contains('is-shorts-nav-open'))
     setShortsNavigation(false);
 }
-function changeShortsClip(step) {
-  if (step) collapseShortsNavigationForScroll();
+function changeShortsClip(step,{collapseNavigation=true}={}) {
+  if (step&&collapseNavigation) collapseShortsNavigationForScroll();
   const target = clampShortsIndex(playbackState.shortsClipIndex+step, shortsFormatOrder.length);
   if (target === playbackState.shortsClipIndex) { paintShortsFeed(); return false; }
   stopShortsSeek();
@@ -333,7 +330,7 @@ function initShortsWheelAndKeys() {
   window.addEventListener('blur',resetShortsFeedGesture);
 }
 
-function syncTabAccessibility(compact){return syncShortsTabAccessibility({tabButtons,shortsTab,document},compact);}
+function syncTabAccessibility(compact){return syncShortsTabAccessibility({tabButtons,shortsTab:compactTab(),document},compact);}
   return Object.freeze({syncShortsSearchButton, syncShortsSearchAccess, setShortsNavigation, paintShortsProgress, tickShorts, stopShortsSeek, setShortsMode, seekShorts, showShortsFeedback, clampShortsIndex, shortsSwipeStep, paintShortsFeed, renderShortsClipActions, collapseShortsNavigationForScroll, changeShortsClip, resetShortsFeedGesture, onShortsWheel, initShortsSearch, initShortsSplitResize, initShortsProgress, initShortsSubscribe, initShortsActions, initShortsFramesAndSwipe, initShortsWheelAndKeys, syncTabAccessibility});
 }
 

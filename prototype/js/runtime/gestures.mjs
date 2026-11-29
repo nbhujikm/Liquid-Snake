@@ -324,7 +324,8 @@ function initTabGestures() {
     // Не сбрасываем капсулу к прежней вкладке перед анимацией закрепления.
     releaseTabGesture(!target);
     if (target) {
-      if (state.fromShortsCircle && kind === 'tap') setShortsNavigation(true);
+      if (state.fromShortsCircle && (kind === 'tap' ||
+          (navigation.shortsModal&&kind==='hold'&&!state.dragged&&distance<=HOLD_TOLERANCE))) setShortsNavigation(true);
       else {
         // A deliberate drag from the compact Shorts button back onto Shorts
         // confirms the current tab; stationary holding only reveals the bar.
