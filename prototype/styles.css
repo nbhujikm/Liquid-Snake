@@ -555,27 +555,14 @@ body {
   font-size: clamp(9px, 3.2cqw, 14px);
 }
 
-/* Иерархическая выдача: выезжает справа над страницей поиска.
-   Верхние элементы управления и нижний бар остаются в своём слое. */
+/* Поиск — состояние текущего раздела. Выдача заменяет подсказки без
+   горизонтального перехода; верхние и нижние кнопки не перемещаются. */
 .search-results-page {
   position: absolute; inset: 0; background: #fff;
   overflow: hidden; visibility: hidden; pointer-events: none;
-  transform: translateX(100%);
-  transition: transform var(--toolbar-duration) cubic-bezier(.4,0,.2,1),
-    visibility 0s linear var(--toolbar-duration);
 }
 .screen.is-searching.has-search-results .search-results-page {
-  visibility: visible; pointer-events: auto; transform: translateX(0);
-  transition-delay: 0s;
-}
-.screen.is-searching.has-search-results.is-search-back-dragging .search-results-page {
-  transform: translateX(var(--search-back-drag-x,0px)); transition: none;
-}
-.screen.is-searching.has-search-results .search-layer {
-  visibility: visible; pointer-events: none;
-}
-@media (prefers-reduced-motion: reduce) {
-  .search-results-page { transition: none; }
+  visibility: visible; pointer-events: auto;
 }
 .search-suggestions {
   position: absolute;
@@ -1363,10 +1350,26 @@ body {
 
 .screen > .search-results-page { z-index: calc(var(--layer-content) + 2); }
 
-.screen.is-searching.is-search-back-dragging > :is(.content-area,.section-panel,.shorts-player) {
-  visibility: visible;
+
+/* ===== 15. SHORTS: РАСКРЫТИЕ С ДВУХ КРАЁВ =====
+   Реальная навигация доступна жестам, но на время перехода её рисуют
+   две капсулы. Контекст плеера продолжает свой переход bottom/width. */
+.screen.is-shorts-nav-revealing > .bottom-navigation,
+.screen.is-shorts-nav-revealing > .bottom-navigation > .tab-bar,
+.screen.is-shorts-nav-revealing > .bottom-navigation .tab-selection {
+  transition: none !important;
 }
-.screen.is-shorts.is-searching.is-search-back-dragging > .shorts-player {
-  visibility: visible;
+.screen.is-shorts-nav-revealing > .bottom-navigation > .tab-bar { opacity: 0; }
+.screen.is-shorts-nav-revealing > .shorts-search {
+  opacity: 0; visibility: hidden; transition: none !important; pointer-events: none;
 }
-.screen.is-searching.is-search-back-dragging > .search-layer { visibility: hidden; }
+.shorts-nav-reveal-piece {
+  position: absolute; overflow: hidden; background: #fff;
+  pointer-events: none; z-index: calc(var(--layer-navigation) + 2);
+}
+.shorts-nav-reveal-piece .shorts-nav-reveal-old,
+.shorts-nav-reveal-piece .shorts-nav-reveal-next {
+  pointer-events: none; box-sizing: border-box;
+}
+.shorts-nav-reveal-piece .shorts-nav-reveal-next .tab-button { transition: none; }
+.shorts-nav-reveal-piece .shorts-nav-reveal-old { border-radius: 999px; }

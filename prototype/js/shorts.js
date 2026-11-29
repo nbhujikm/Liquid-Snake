@@ -39,11 +39,104 @@ function syncShortsSearchAccess(covered) {
   syncTabIndicator();
 }
 
+// ===== РАСКРЫТИЕ SHORTS: ДВЕ КАПСУЛЫ СХОДЯТСЯ В ЦЕНТРЕ =====
+// Декоративные копии не перехватывают касания. Реальный бар сразу получает
+// конечную геометрию, поэтому удержание и выбор вкладки работают и во время перехода.
+let shortsNavRevealRun = null;
+
+function shortsNavRevealGeometry(left, right, bar) {
+  const half = bar.width / 2;
+  return [
+    { start: left, target: { x: bar.x, y: bar.y, width: half + .5, height: bar.height } },
+    { start: right, target: { x: bar.x + half - .5, y: bar.y, width: half + .5, height: bar.height } }
+  ];
+}
+
+function captureShortsNavReveal() {
+  if (reduceMotion.matches || typeof tabBar.animate !== 'function') return null;
+  const left = splitRect(tabBar), right = splitRect(shortsSearch);
+  if (!left.width || !right.width || !left.height || !right.height) return null;
+  return { left, right };
+}
+
+function finishShortsNavReveal() {
+  const run = shortsNavRevealRun;
+  shortsNavRevealRun = null;
+  if (run) {
+    clearTimeout(run.timer);
+    run.animations.forEach(animation => animation.cancel());
+    run.pieces.forEach(piece => piece.remove());
+  }
+  if (screen.classList.contains('is-shorts-nav-revealing')) {
+    screen.classList.remove('is-shorts-nav-revealing');
+    syncTabIndicator();
+  }
+}
+
+function startShortsNavReveal(source) {
+  const bar = splitRect(tabBar);
+  if (!bar.width || !bar.height) { finishShortsNavReveal(); return; }
+  const geometry = shortsNavRevealGeometry(source.left, source.right, bar);
+  const run = { pieces: [], animations: [], timer: null };
+  shortsNavRevealRun = run;
+  const timing = { duration: 360, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'both' };
+  geometry.forEach(({start,target}, i) => {
+    const piece = document.createElement('div');
+    piece.className = 'shorts-nav-reveal-piece';
+    piece.inert = true;
+    piece.setAttribute('aria-hidden','true');
+    const radius = target.height / 2 + 'px';
+    const endRadius = i === 0 ? radius + ' 0 0 ' + radius : '0 ' + radius + ' ' + radius + ' 0';
+    const frame = (r, borderRadius) => ({
+      left:r.x+'px', top:r.y+'px', width:r.width+'px', height:r.height+'px', borderRadius
+    });
+    const from = frame(start, start.height / 2 + 'px');
+    const to = frame(target, endRadius);
+    Object.assign(piece.style,to);
+
+    // Сохраняем исходные иконки по краям, пока капсулы растут навстречу.
+    const old = cleanSplitClone(i === 0 ? shortsTab : shortsSearch);
+    old.classList.add('shorts-nav-reveal-old');
+    Object.assign(old.style,{
+      position:'absolute', top:'0', bottom:'0', left:i===0?'0':'auto', right:i===0?'auto':'0',
+      width:start.width+'px', height:'100%', opacity:'1', visibility:'visible',
+      transform:'none', transition:'none', background:'transparent', boxShadow:'none', padding:'4px'
+    });
+    const label=old.querySelector('span'); if(label) label.style.display='none';
+    const svg=old.querySelector('svg'); if(svg) svg.style.height=i===0?'58%':'48%';
+    if(i===0) old.style.background='#eeeeef';
+
+    // Две обрезанные копии конечного бара складываются в один непрерывный бар.
+    // Правая копия закреплена по правой границе, левая — по левой.
+    const next = cleanSplitClone(tabBar);
+    next.classList.add('shorts-nav-reveal-next');
+    Object.assign(next.style,{
+      position:'absolute',top:'0',left:i===0?'0':'auto',right:i===0?'auto':'0',
+      width:bar.width+'px',height:'100%',opacity:'0',transition:'none',
+      boxShadow:'none',background:'transparent'
+    });
+    const selection=next.querySelector('.tab-selection');
+    if(selection) selection.style.transition='none';
+    piece.append(old,next);
+    screen.append(piece);
+    run.pieces.push(piece);
+    run.animations.push(piece.animate([from,to],timing));
+    run.animations.push(old.animate([{opacity:1,offset:0},{opacity:1,offset:.18},{opacity:0,offset:.58},{opacity:0,offset:1}],timing));
+    run.animations.push(next.animate([{opacity:0,offset:0},{opacity:0,offset:.48},{opacity:1,offset:.9},{opacity:1,offset:1}],timing));
+  });
+  run.animations[0].onfinish=()=>{if(shortsNavRevealRun===run)finishShortsNavReveal();};
+  run.timer=setTimeout(()=>{if(shortsNavRevealRun===run)finishShortsNavReveal();},450);
+}
+
 // Один и тот же бар используется в свёрнутом и раскрытом положении.
 function setShortsNavigation(open) {
-  if (open) finishShortsSplit();
   const active = screen.classList.contains('is-shorts');
   const expanded = active && open;
+  const wasExpanded = screen.classList.contains('is-shorts-nav-open');
+  if (expanded && !wasExpanded) finishShortsSplit();
+  if (!expanded) finishShortsNavReveal();
+  const source = expanded && !wasExpanded && !searching ? captureShortsNavReveal() : null;
+  if (source) screen.classList.add('is-shorts-nav-revealing');
   screen.classList.toggle('is-shorts-nav-open', expanded);
   syncShortsSearchButton();
   tabButtons.forEach(tab => {
@@ -61,6 +154,7 @@ function setShortsNavigation(open) {
     shortsTab.removeAttribute('aria-label');
   }
   syncTabIndicator();
+  if (source) startShortsNavReveal(source);
 }
 
 // ===== ПРОПОРЦИОНАЛЬНОЕ РАЗДЕЛЕНИЕ БАРА ПРИ ВХОДЕ В SHORTS =====
@@ -199,7 +293,7 @@ function stopShortsSeek() {
 function setShortsMode(active) {
   const previous = screen.classList.contains('is-shorts');
   if (previous === active) return;
-  if (!active) finishShortsSplit();
+  if (!active) { finishShortsSplit(); finishShortsNavReveal(); }
   // Смена класса возвращает контекст под навигацию; visibility скрывается только по окончании.
   resetShortsFeedGesture();
   screen.classList.toggle('is-shorts', active);
@@ -316,7 +410,7 @@ function initShortsSearch() {
 
 // Подключается из app.js в исходном порядке инициализации.
 function initShortsSplitResize() {
-  window.addEventListener('resize',finishShortsSplit);
+  window.addEventListener('resize',()=>{ finishShortsSplit(); finishShortsNavReveal(); });
 }
 
 // Подключается из app.js в исходном порядке инициализации.

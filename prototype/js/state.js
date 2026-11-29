@@ -81,8 +81,6 @@ const TAB_TAP_MAX_MS = 180; // Неподвижный короткий тап, �
 let tabGesture = null;
 
 
-const searchBackEdge = screen.querySelector('.touch-shield--left');
-let searchBackGesture = null;
 
 
 // Исходная страница и её прокрутка сохраняются при открытии видео.

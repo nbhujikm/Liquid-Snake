@@ -291,7 +291,10 @@ function initTabGestures() {
     if (state.holding) {
       // Даже если палец вернулся в начальную точку, состоявшееся перетаскивание
       // остаётся удержанием и не превращается в короткий тап.
-      if (Math.hypot(event.clientX - state.x, event.clientY - state.y) > HOLD_TOLERANCE) state.dragged = true;
+      if (Math.hypot(event.clientX - state.x, event.clientY - state.y) > HOLD_TOLERANCE) {
+        state.dragged = true;
+        if (state.fromShortsCircle) finishShortsNavReveal();
+      }
       followTabPointer(state, state.currentX);
     } else if (Math.hypot(event.clientX - state.x, event.clientY - state.y) > HOLD_TOLERANCE) {
       state.moved = true;

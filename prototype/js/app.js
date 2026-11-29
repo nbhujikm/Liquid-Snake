@@ -1,7 +1,7 @@
 // Liquid Snake — точка входа.
 // Обычные скрипты сохраняют возможность запуска index.html напрямую с диска.
 // Сначала загружаются данные, состояние и функции; затем подключаются обработчики.
-// Порядок обработчиков и начальной отрисовки соответствует версии 0.0.101.
+// Точка входа сохраняет порядок инициализации независимых компонентов.
 
 initSearchInput();
 initCategoryIndicator();
@@ -14,7 +14,6 @@ initCategoryOptionGestures();
 initGlobalEscape();
 initTabGestures();
 initTabResize();
-initSearchBackGesture();
 initTouchShields();
 initVideoDrag();
 initVideoResize();

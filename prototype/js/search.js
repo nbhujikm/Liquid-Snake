@@ -1,4 +1,4 @@
-// Liquid Snake — Поиск, подсказки, выдача, клавиатура и иерархический возврат.
+// Liquid Snake — Поиск, подсказки, выдача и клавиатура.
 
 // ===== 02. ПОИСКОВЫЕ ПОДСКАЗКИ И ВЫДАЧА =====
 
@@ -215,10 +215,10 @@ function syncSearchSurfaces() {
 function setSearching(active) {
   if (closingNotifications || searching === active) return;
   finishShortsSplit();
+  finishShortsNavReveal();
   const before = captureToolbar();
   cancelGesture();
   setExpanded(false, false);
-  clearSearchBackGesture();
   if (active) {
     searchOriginTab = Array.from(tabButtons).find(tab => tab.getAttribute('aria-current') === 'page') || null;
     if (screen.classList.contains('is-shorts')) {
@@ -250,21 +250,6 @@ function setSearching(active) {
     searchInput.value = '';
     tabBar.querySelector('[aria-current="page"]')?.focus({ preventScroll: true });
   }
-}
-
-
-// Жест возврата в левой безопасной зоне результатов поиска.
-// ===== 09. ИЕРАРХИЧЕСКИЙ ВОЗВРАТ ИЗ РЕЗУЛЬТАТОВ ПОИСКА =====
-
-
-// Сбрасывает интерактивный горизонтальный возврат из результатов.
-function clearSearchBackGesture() {
-  if (!searchBackGesture) return;
-  const id = searchBackGesture.id;
-  searchBackGesture = null;
-  screen.classList.remove('is-search-back-dragging');
-  screen.style.removeProperty('--search-back-drag-x');
-  if (searchBackEdge.hasPointerCapture(id)) searchBackEdge.releasePointerCapture(id);
 }
 
 
@@ -411,44 +396,3 @@ function initSearchSwipeCleanup() {
 
 }
 
-// Подключается из app.js в исходном порядке инициализации.
-function initSearchBackGesture() {
-  searchBackEdge.addEventListener('pointerdown', event => {
-    if (!searching || !resultsShown ||
-        searchBackGesture || !event.isPrimary || event.button !== 0) return;
-    // Жест доступен после завершения иерархического перехода.
-    if (searchResultsPage.getAnimations().some(animation => animation.playState === 'running')) return;
-    searchBackGesture = { id: event.pointerId, x: event.clientX, y: event.clientY, dragging: false };
-    searchBackEdge.setPointerCapture(event.pointerId);
-  });
-
-  searchBackEdge.addEventListener('pointermove', event => {
-    const state = searchBackGesture;
-    if (!state || state.id !== event.pointerId) return;
-    const dx = event.clientX - state.x;
-    const dy = event.clientY - state.y;
-    if (!state.dragging) {
-      if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) {
-        clearSearchBackGesture();
-        return;
-      }
-      if (dx < 8 || dx < Math.abs(dy)) return;
-      state.dragging = true;
-      screen.classList.add('is-search-back-dragging');
-    }
-    screen.style.setProperty('--search-back-drag-x', Math.max(0,Math.min(screen.clientWidth,dx))+'px');
-  });
-
-  searchBackEdge.addEventListener('pointerup', event => {
-    const state = searchBackGesture;
-    if (!state || state.id !== event.pointerId) return;
-    const complete = state.dragging && event.clientX - state.x >= screen.clientWidth * .35;
-    if (complete) setSearching(false);
-    else clearSearchBackGesture();
-  });
-
-  searchBackEdge.addEventListener('pointercancel', clearSearchBackGesture);
-  searchBackEdge.addEventListener('lostpointercapture', clearSearchBackGesture);
-  window.addEventListener('blur', clearSearchBackGesture);
-
-}

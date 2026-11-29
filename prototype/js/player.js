@@ -388,7 +388,6 @@ function openVideo(video, origin) {
   watchBarProfile = null;
   cancelGesture();
   cancelTabGesture();
-  clearSearchBackGesture();
   setExpanded(false, false);
   videoOrigin = origin;
   videoModal.querySelector('.video-modal-title').textContent = video.title;
@@ -616,7 +615,6 @@ function expandVideoPip() {
   cancelCategorySwipe();
   cancelGesture();
   cancelTabGesture();
-  clearSearchBackGesture();
   const rect = screen.getBoundingClientRect();
   const current = videoPip.getBoundingClientRect();
   videoPip.classList.remove('is-snapping');
