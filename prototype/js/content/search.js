@@ -31,7 +31,7 @@ function showSuggestions() {
     setSearchFiltersOpen(false);
     // Запоминаем именно отправленный запрос, а не уже изменённое поле.
     searchEditOrigin = { query: submittedSearchQuery, scrollTop: searchResults.scrollTop };
-    screen.classList.add('is-editing-search-results');
+
     searchKeyboardOpen = true;
   }
   navigation.setSearchStage('suggestions');
@@ -50,7 +50,7 @@ function submitSearch(value) {
   searchInput.value = query;
   submittedSearchQuery = query;
   searchEditOrigin = null;
-  screen.classList.remove('is-editing-search-results');
+
   searchKeyboardOpen = false;
   searchInput.blur();
   // Тестовые заголовки основаны на запросе; сетевых запросов нет.
@@ -79,7 +79,7 @@ function cancelSearchEditing() {
   searchInput.blur();
   navigation.setSearchStage('results');
   renderScreenState();
-  screen.classList.remove('is-editing-search-results');
+
   syncSearchSurfaces();
   syncSortButton();
   searchResults.scrollTop = origin.scrollTop;
@@ -204,19 +204,11 @@ function selectSearchFilter(filter){
 
 // Подключается из app.js в исходном порядке инициализации.
 // Тот же порог, коэффициент и направление, что у главной ленты.
-function rebaseSearchNavigation(){
-  searchNavLastY=Math.max(0,searchResults.scrollTop);searchNavTravel=0;
-}
-function resetSearchNavigation(){
-  rebaseSearchNavigation();setLayoutState({searchCompact:false});
-}
+function rebaseSearchNavigation(){searchNavigation.rebase(searchResults.scrollTop);}
+function resetSearchNavigation(){searchNavigation.reset(searchResults.scrollTop);}
 function updateSearchNavigation(){
   const enabled=navigation.searching&&navigation.resultsShown&&!navigation.snapshot().modal&&!closingNotifications;
-  // Выдача остаётся прокручиваемой даже с открытым фильтром.
-  const next=nextFeedNavState({compact:layoutState.searchCompact,lastY:searchNavLastY,travel:searchNavTravel},
-    Math.max(0,searchResults.scrollTop),enabled);
-  searchNavLastY=next.lastY;searchNavTravel=next.travel;
-  if(enabled&&layoutState.searchCompact!==next.compact)setLayoutState({searchCompact:next.compact});
+  searchNavigation.update(searchResults.scrollTop,enabled);
 }
 function initSearchInput() {
   searchResults.addEventListener('scroll',updateSearchNavigation,{passive:true});

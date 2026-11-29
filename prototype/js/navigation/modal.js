@@ -1,9 +1,8 @@
 // Жизненный цикл модального маршрута. Фон сохраняет состояние.
 function lockWatchSource(){
-  videoUnderlying=Array.from(screen.children).filter(el=>el!==videoModal&&!el.matches('.system-home-indicator')).map(el=>[el,el.inert]);
-  videoUnderlying.forEach(([el])=>{el.inert=true;});
+  videoUnderlying=lockBackgroundLayers(screen,videoModal);
 }
-function unlockWatchSource(){videoUnderlying.forEach(([el,inert])=>{el.inert=inert;});videoUnderlying=[];}
+function unlockWatchSource(){restoreBackgroundLayers(videoUnderlying);videoUnderlying=[];}
 function finishWatchOpen(){
   resetWatchVisuals();watchProgress=1;navigation.setModalPhase('open');renderScreenState();
   screen.classList.remove('is-video-motion');videoModal.focus({preventScroll:true});
@@ -20,7 +19,7 @@ function openVideo(video,origin){
   if(navigation.snapshot().modal||closingNotifications)return;
   if(searchMorphFrame&&searchMorphTarget===0){cancelAnimationFrame(searchMorphFrame);finishSearchMorph(0);}
   setSearchFiltersOpen(false);
-  finishShortsToolbarTransition();finishShortsSplit();finishShortsNavReveal();cancelCategorySwipe();cancelGesture();cancelTabGesture();
+  settleControlTransitions();cancelCategorySwipe();cancelGesture();cancelTabGesture();
   playbackCoordinator.requestPip(false);syncMediaPresentation();resetWatchVisuals();videoOrigin=origin;
   setExpanded(false,false);
   watchBarProfile=null;
@@ -56,7 +55,7 @@ function expandVideoPip(){
     searchKeyboardOpen=false;searchInput.blur();cancelAnimationFrame(searchMorphFrame);
     searchMorphTarget=1;searchKeyboardTarget=0;paintSearchMorph(1,0);finishSearchMorph(1,0);
   }else if(searchMorphFrame&&searchMorphTarget===0){cancelAnimationFrame(searchMorphFrame);finishSearchMorph(0,0);}
-  finishShortsToolbarTransition();finishShortsSplit();finishShortsNavReveal();cancelCategorySwipe();cancelGesture();cancelTabGesture();
+  settleControlTransitions();cancelCategorySwipe();cancelGesture();cancelTabGesture();
   resetWatchVisuals();watchBarProfile=null;
   // Геометрия PiP и нижнего бара должна быть снята до скрытия PiP
   // и до смены модального маршрута. Медиасессия не загружается повторно.

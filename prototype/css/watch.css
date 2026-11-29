@@ -1,0 +1,174 @@
+/* ===== 10. СТРАНИЦА ВИДЕО И СОСТОЯНИЯ ПЕРЕХОДА ===== */
+.video-modal {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  background: #ffffff;
+  color: #1c1c1e;
+  overflow: hidden;
+  border-radius: 0;
+  transform: none;
+  visibility: hidden;
+  pointer-events: none;
+  /* Геометрию переходов рассчитывает requestAnimationFrame. */
+  transition: none;
+  font: 400 clamp(11px, 3.5cqw, 15px)/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+}
+
+.video-modal[hidden], .screen:not([data-modal="video"]) > .video-modal { display:none!important; }
+.screen[data-modal="video"].is-video-open > .video-modal:not([hidden]) {
+  visibility: visible;
+  pointer-events: auto;
+}
+
+
+.screen.is-video-motion .video-modal { transition: none; }
+.screen[data-modal="video"].is-video-closing > .video-modal:not([hidden]) { visibility: visible; pointer-events: none; }
+/* ===== 11. МИНИ-ПЛЕЕР И МАГНИТНОЕ ЗАКРЕПЛЕНИЕ ===== */
+.video-pip {
+  position: absolute;
+  z-index: 12;
+  right: calc(var(--safe-side) + 1%);
+  bottom: calc(var(--safe-bottom) + var(--tab-bar-gap) + var(--nav-height) + 8px);
+  width: 40%;
+  aspect-ratio: 16 / 9;
+  border-radius: 12px;
+  background: linear-gradient(135deg, var(--preview-bg, #dceeff), var(--preview-end, #a9cee9));
+  color: var(--preview-ink, #254f75);
+  box-shadow: 0 4px 16px rgba(0,0,0,.16);
+  overflow: hidden;
+}
+.video-pip[hidden] { display: none; }
+.video-pip.is-snapping {
+  transition: left var(--control-snap-duration) var(--control-ease),
+              top var(--control-snap-duration) var(--control-ease);
+}
+@media (prefers-reduced-motion: reduce) {
+  .video-pip.is-snapping { transition: none; }
+}
+.video-pip-expand {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  display: grid;
+  place-items: center;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.video-pip-expand:active { cursor: grabbing; }
+.video-pip-expand svg { width: 5.2cqw; height: 5.2cqw; }
+.video-pip-close {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6cqw;
+  height: 6cqw;
+  min-width: 20px;
+  min-height: 20px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(0,0,0,.65);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  padding: 4px;
+  cursor: pointer;
+}
+.video-pip-close svg { width: 100%; height: 100%; }
+.video-pip-duration {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  border-radius: 3px;
+  background: rgba(0,0,0,.75);
+  color: white;
+  padding: 2px 3px;
+  font: 500 clamp(7px, 1.9cqw, 9px)/1 Arial, sans-serif;
+}
+/* ===== 12. НЕЗАВИСИМОЕ МОДАЛЬНОЕ ОКНО И PIP ===== */
+.video-modal-content {position:relative;background:#fff;}
+.screen.is-watch-pip-flight .video-modal {background:transparent;}
+.screen.is-watch-pip-flight .video-player {background:transparent;}
+.screen.is-watch-pip-flight .video-player > .video-player-preview {visibility:hidden;}
+.screen.is-watch-pip-flight .video-modal > .video-modal-content {
+  transform:translateY(var(--watch-panel-y,0px));opacity:var(--watch-panel-opacity,1);pointer-events:none;
+}
+.video-modal > .watch-flight-preview {
+  position:absolute;z-index:2;aspect-ratio:auto;pointer-events:none;overflow:hidden;
+}
+
+.video-player {
+  position: relative;
+  flex: 0 0 auto;
+  padding-top: 14.04761905cqw;
+  background: #151518;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
+}
+.screen.is-video-dragging .video-player { cursor: grabbing; }
+
+.video-player-preview {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, var(--preview-bg, #dceeff), var(--preview-end, #a9cee9));
+  color: var(--preview-ink, #254f75);
+  overflow: hidden;
+}
+
+.video-player-preview > svg { width: 13cqw; height: 13cqw; }
+.video-player-duration {
+  position: absolute;
+  bottom: 8px;
+  right: 8px;
+  background: rgba(0,0,0,.75);
+  color: white;
+  border-radius: 5px;
+  padding: 3px 6px;
+  font-size: clamp(9px, 2.8cqw, 12px);
+}
+
+.video-modal-content {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 3cqw calc(var(--safe-side) + 1%) calc(12px + 4.76190476cqw);
+}
+/* ===== 13. КОНТЕКСТ ВИДЕО: КАНАЛ, КОММЕНТАРИИ, РЕКОМЕНДАЦИИ ===== */
+.video-modal-title { margin: 0 0 6px; font-size: clamp(14px, 4.5cqw, 19px); line-height: 1.25; }
+.video-modal-meta { margin: 0 0 12px; color: #727279; }
+.video-modal-channel { display: flex; align-items: center; gap: 2.5cqw; padding: 12px 0; border-block: 1px solid rgba(60,60,67,.18); }
+.video-modal-avatar { flex: 0 0 9cqw; aspect-ratio: 1; border-radius: 50%; display: grid; place-items: center; background: #f1f1f3; font-weight: 600; }
+.watch-section { padding: 3cqw 0; border-bottom: 1px solid rgba(60,60,67,.18); }
+.watch-section-heading { margin: 0 0 2.5cqw; font-size: clamp(13px, 3.8cqw, 16px); font-weight: 650; }
+.watch-count { color: #727279; font-size: .85em; font-weight: 400; margin-left: 1.5cqw; }
+.watch-comment { display: flex; gap: 2.5cqw; align-items: flex-start; margin-top: 2cqw; }
+.watch-comment-avatar { flex: 0 0 7cqw; aspect-ratio: 1; border-radius: 50%; display: grid; place-items: center; background: #e5e5ea; font-size: .75em; font-weight: 600; }
+.watch-comment-copy { flex: 1; min-width: 0; }
+.watch-comment-copy strong { font-size: .85em; }
+.watch-comment-copy p { margin: .5cqw 0 0; font-size: .95em; overflow-wrap: anywhere; }
+.watch-recommendations { margin-inline: calc(-1 * (var(--safe-side) + 1%)); }
+.watch-recommendations .watch-section-heading { margin-inline: calc(var(--safe-side) + 1%); }
+.watch-recommendations .video-card { flex: none; height: auto; cursor: default; }
+.watch-recommendations .home-thumbnail { flex: none; aspect-ratio: 16 / 9; }
+.watch-recommendations .home-video-info { min-height: 14cqw; }
+.video-card[role="button"] { cursor: pointer; }
+.video-player:focus-visible, .video-card:focus-visible { outline: 2px solid #85858a; outline-offset: -2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .video-modal, .screen.is-video-open .video-modal { transition: none; }
+}
+
+

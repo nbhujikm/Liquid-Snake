@@ -50,7 +50,7 @@ let searchDurationFilter = 'all';
 let searchOriginTab = null;
 let searchMorphProgress = 0, searchMorphTarget = 0, searchMorphFrame = 0;
 let searchMorphDrag = null, suppressSearchMorphClick = false;
-// Два независимых прогресса: раскрытие бара и появление клавиатуры.
+// Прогресс переключения режима поиска и появления клавиатуры.
 let searchKeyboardOpen = false, searchKeyboardProgress = 0, searchKeyboardTarget = 0;
 let keyboardLanguage = 'ru', keyboardSwipe = null, suppressKeyboardClick = false;
 
@@ -72,7 +72,7 @@ const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 const INDICATOR_PICKUP_MS = CONTROL_MOTION.indicator;
 
 
-// ===== 06. ПРЕОБРАЗОВАНИЕ НИЖНЕГО БАРА В ПОДСКАЗКИ =====
+// ===== КЛАВИАТУРА ПОИСКА =====
 
 const SEARCH_MORPH_MS = CONTROL_MOTION.toolbar;
 
@@ -110,9 +110,8 @@ let categorySwipe = null;
 let categorySwipeAnimations = [];
 let suppressCategoryClick = false;
 
-const FEED_NAV_THRESHOLD = 12;
-let feedNavLastY = 0, feedNavTravel = 0;
-let searchNavLastY=0,searchNavTravel=0;
+const feedNavigation=createAdaptiveNavigation(()=>layoutState.feedCompact,compact=>setLayoutState({feedCompact:compact}));
+const searchNavigation=createAdaptiveNavigation(()=>layoutState.searchCompact,compact=>setLayoutState({searchCompact:compact}));
 
 // ===== SHORTS: КОНТЕКСТ РОЛИКА И ОБЩИЙ КОНТРОЛЛЕР НАВИГАЦИИ =====
 const shortsPlayer = screen.querySelector('.shorts-player');
@@ -123,7 +122,6 @@ const shortsProgress = shortsContext.querySelector('.shorts-progress-hit');
 const shortsTrack = shortsContext.querySelector('.shorts-progress-track');
 const shortsFill = shortsContext.querySelector('.shorts-progress-fill');
 const shortsTab = Array.from(tabButtons).find(tab => tab.dataset.tab === 'shorts');
-const shortsHomeTab = Array.from(tabButtons).find(tab => tab.dataset.tab === 'home');
 const shortsFeedback = shortsControls.querySelector('.shorts-feedback');
 let shortsElapsed = 0, shortsFrame = 0, shortsPreviousTime = 0, shortsSeekPointer = null, shortsFeedbackTimer = null;
 

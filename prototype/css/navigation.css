@@ -1,0 +1,269 @@
+/* ===== 03. НИЖНЯЯ НАВИГАЦИЯ И ИНДИКАТОР ВКЛАДОК ===== */
+.bottom-navigation {
+  position: absolute;
+  z-index: 2;
+  left: calc(var(--safe-side) + 1%);
+  right: calc(var(--safe-side) + 1%);
+  bottom: calc(var(--safe-bottom) + var(--tab-bar-gap));
+  height: var(--nav-live-height);
+  display: flex;
+  pointer-events: none;
+}
+
+.tab-bar {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  pointer-events: auto;
+  gap: 2px;
+  padding: 4px;
+  background: #ffffff;
+  border-radius: 999px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+}
+
+.tab-button {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  border-radius: 999px;
+  min-width: 0;
+  min-height: 0;
+  padding: 2px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  color: #34343a;
+  font: 500 clamp(8px, 2.65cqw, 11px)/1.1 Arial, sans-serif;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.tab-button svg {
+  width: auto;
+  height: 48%;
+  max-width: 100%;
+  flex-shrink: 0;
+}
+
+.tab-button[aria-current="page"] {
+  background: #eeeeef;
+  color: #17171a;
+}
+
+/* Одна капсула выбора перемещается под подписями вкладок. */
+.tab-bar {
+  position: relative;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.tab-selection {
+  position: absolute;
+  z-index: 0;
+  left: 0;
+  top: 4px;
+  bottom: 4px;
+  width: 0;
+  border-radius: 999px;
+  background: #eeeeef;
+  pointer-events: none;
+  transition: transform var(--control-indicator-duration) var(--control-ease), width var(--control-indicator-duration) var(--control-ease),
+              background-color 100ms ease;
+}
+
+.tab-bar .tab-button {
+  position: relative;
+  z-index: 1;
+  transition: color 100ms ease;
+}
+
+.tab-bar .tab-button[aria-current="page"] {
+  background: transparent;
+}
+
+.tab-bar.is-selecting .tab-selection {
+  background: #d9d9de;
+  transition: none;
+}
+
+.tab-bar.is-selecting .tab-button.is-target {
+  color: #17171a;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tab-bar .tab-button,
+  .tab-selection { transition: none; }
+}
+
+/* ===== 04. ОБЩИЕ ВЕРХНИЕ КНОПКИ ===== */
+/* Текст и иконки обрезаются границами меняющейся капсулы. */
+.notifications-back,
+.notifications-heading,
+.notifications-button,
+.search-panel {
+  overflow: hidden;
+}
+
+.category-option {
+  transition: background-color 100ms ease, color 100ms ease;
+}
+/* Уведомления открываются иерархическим переходом; поиск — отдельным состоянием. */
+/* ===== 05. УВЕДОМЛЕНИЯ, СОРТИРОВКА И ЗАГОЛОВОК ===== */
+.notifications-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  background: #ffffff;
+  transform: translateX(100%);
+  visibility: hidden;
+  pointer-events: none;
+  transition: transform 280ms ease-in-out, visibility 0s linear 280ms;
+  overscroll-behavior: contain;
+}
+
+.screen.is-notifying .notifications-layer {
+  transform: translateX(0);
+  visibility: visible;
+  pointer-events: auto;
+  transition: transform 280ms ease-in-out, visibility 0s;
+}
+
+/* Прокрутка уведомлений ограничена страницей. */
+.notifications-list {
+  position: absolute;
+  inset: calc(var(--safe-top) + 4px + var(--top-button-size) + 12px)
+         calc(var(--safe-side) + 1%) 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  /* Последний элемент можно прокрутить выше системного индикатора.
+     20 / 420 of the reference screen width equals its bottom safe-area height. */
+  padding-bottom: calc(8px + 4.76190476cqw);
+}
+
+.notifications-list::-webkit-scrollbar { display: none; }
+
+.notification-card {
+  position: relative;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 3cqw;
+  min-height: 20cqw;
+  padding: 3cqw 0;
+  background: transparent;
+  color: #1c1c1e;
+  font: 400 clamp(10px, 3.4cqw, 14px)/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+}
+
+/* Разделитель начинается у текста, как в «Сообщениях». */
+.notification-card:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 13cqw;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: rgba(60, 60, 67, .18);
+  pointer-events: none;
+}
+
+.notification-avatar {
+  flex: 0 0 10cqw;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: #dedee3;
+  font-weight: 600;
+  font-size: clamp(10px, 3.3cqw, 14px);
+}
+
+.notification-copy { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.notification-copy h2 {
+  margin: 0 0 3px;
+  font-size: inherit;
+  font-weight: 600;
+}
+.notification-copy p { margin: 0 0 6px; }
+.notification-copy time {
+  color: #727279;
+  font-size: clamp(9px, 2.8cqw, 12px);
+}
+
+/* Один верхний элемент: колокольчик, крестик или сортировка уведомлений. */
+.notifications-button svg {
+  position: absolute; top: 50%; left: 50%; width: auto; height: 50%;
+  transform: translate(-50%,-50%); transition: opacity var(--control-category-duration) var(--control-ease), transform 220ms var(--control-ease);
+}
+.notifications-button :is(.cancel-icon,.sort-icon,.filter-icon) { opacity: 0; transform: translate(-50%,-50%) scale(.7); }
+.screen.is-searching .notifications-button .bell-icon,
+.screen.is-notifying .notifications-button .bell-icon { opacity: 0; transform: translate(-50%,-50%) scale(.7); }
+.screen.is-searching:not(.is-search-editing) .notifications-button .filter-icon,
+.screen.is-search-editing .notifications-button .cancel-icon,
+.screen.is-notifying:not(.is-searching) .notifications-button .sort-icon { opacity: 1; transform: translate(-50%,-50%); }
+.sort-icon .sort-arrow {
+  transform-origin: 18px 12px;
+  transition: transform var(--control-category-duration) var(--control-ease);
+}
+
+.screen.sort-oldest .sort-icon .sort-arrow { transform: rotate(180deg); }
+
+@media (prefers-reduced-motion: reduce) {
+  .sort-icon .sort-arrow { transition: none; }
+}
+
+/* Верхние кнопки неподвижны над движущейся страницей. */
+.notifications-back,
+.notifications-heading {
+  position: absolute;
+  z-index: 5;
+  top: calc(var(--safe-top) + 4px);
+  height: var(--top-button-size);
+  background: #f1f1f3;
+  border-radius: 999px;
+  color: #34343a;
+}
+
+.notifications-back {
+  left: calc(var(--safe-side) + 1%);
+  width: var(--top-button-size);
+}
+
+.notifications-back svg { height: 50%; }
+
+.notifications-back[hidden],
+.notifications-heading[hidden] { display: none; }
+
+.screen.is-notifying:not(.is-searching) .category-picker { display: none; }
+.screen.is-notifying:not(.is-searching) .notifications-button {
+  background: #f1f1f3;
+  box-shadow: none;
+}
+
+.notifications-heading {
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 2 * (var(--safe-side) + 1% + var(--top-button-size) + var(--top-button-gap)));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-inline: 4cqw;
+}
+
+.notifications-heading h1 {
+  margin: 0;
+  white-space: nowrap;
+  font: 600 clamp(10px, 3.8cqw, 16px)/1.2 Arial, sans-serif;
+}
+

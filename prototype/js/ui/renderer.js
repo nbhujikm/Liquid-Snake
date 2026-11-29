@@ -9,8 +9,6 @@ function renderScreenState(){
   screen.classList.toggle('is-shorts',shortsPresented);
   screen.classList.toggle('is-shorts-modal',navigation.shortsModal);
   screen.classList.toggle('is-shorts-nav-open',shortsPresented&&layoutState.shortsExpanded);
-  screen.classList.toggle('is-feed-nav-compact',layoutState.feedCompact);
-  screen.classList.toggle('is-search-nav-compact',navigation.resultsShown&&layoutState.searchCompact);
   screen.classList.toggle('is-searching',navigation.searching);
   screen.classList.toggle('has-search-results',navigation.resultsShown);
   screen.classList.toggle('is-search-editing',navigation.searching&&!navigation.resultsShown);

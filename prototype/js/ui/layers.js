@@ -1,0 +1,41 @@
+// Контракт слоёв. Только этот модуль перемещает общие поверхности между
+// корневым и модальным представлением и восстанавливает фон.
+function lockBackgroundLayers(root,activeModal){
+  const saved=Array.from(root.children).filter(el=>el!==activeModal&&
+    ['content','controls','modal'].includes(el.dataset.layer)).map(el=>[el,el.inert]);
+  saved.forEach(([el])=>{el.inert=true;});
+  return saved;
+}
+function restoreBackgroundLayers(saved){
+  saved.forEach(([el,inert])=>{el.inert=inert;});
+}
+function mountLayerElements(entries){
+  const mounts=entries.map(([element,host])=>{
+    const marker=document.createComment('layer-mount');element.before(marker);return {element,marker,host};
+  });
+  mounts.forEach(({element,host})=>host.append(element));
+  return mounts;
+}
+function restoreLayerElements(mounts){
+  mounts.forEach(({element,marker})=>{if(marker.parentNode)marker.replaceWith(element);});
+}
+function collectLayerErrors(root,modalMounted=false){
+  const errors=[],controls=root.querySelector(':scope > [data-layer="controls"]'),
+    modal=root.querySelector(':scope > .shorts-modal'),local=modal?.querySelector(':scope > [data-layer="modal-controls"]');
+  const check=(selector,expected,label=selector)=>{
+    const all=root.querySelectorAll(selector);
+    if(all.length!==1||all[0].parentElement!==expected)errors.push(label+' has incorrect owner or duplicate');
+  };
+  for(const selector of ['#home-feed','#section-panel','#search-layer','#search-results-page','#notifications-layer','.video-modal','.shorts-modal','.system-home-indicator'])check(selector,root);
+  check('#shorts-player',modalMounted?modal:root);
+  for(const selector of ['.bottom-navigation','.shorts-controls','.shorts-context','.shorts-search'])check(selector,modalMounted?local:controls);
+  for(const selector of ['#video-pip','.search-panel','.search-keyboard','.search-filter-menu','.category-picker','.notifications-button','.notifications-back','.notifications-heading'])check(selector,controls);
+  check('.shorts-modal-controls',modal);
+  for(const child of root.children)if(!['content','controls','modal','system'].includes(child.dataset.layer))errors.push('unclassified root child: '+child.className);
+  return errors;
+}
+function reportLayerErrors(){
+  const errors=collectLayerErrors(screen,controlLayer===shortsModalControls);
+  if(errors.length)console.warn('Liquid Snake layer contract:',errors);
+  return errors;
+}

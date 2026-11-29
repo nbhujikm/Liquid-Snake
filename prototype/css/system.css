@@ -1,0 +1,70 @@
+/* ===== 09. БЕЗОПАСНЫЕ ЗОНЫ И СИСТЕМНЫЙ ИНДИКАТОР ===== */
+.system-home-indicator {
+  position: absolute;
+  z-index: 3;
+  left: 50%;
+  bottom: calc(var(--safe-bottom) / 2);
+  transform: translate(-50%, 50%);
+  width: 32%;
+  height: min(1.19cqw, var(--safe-bottom));
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.8);
+  pointer-events: none;
+}
+
+/* Прозрачные защитные области, независимые от прокрутки. */
+.touch-shield {
+  position: absolute;
+  z-index: 1;
+  background: transparent;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+}
+
+.touch-shield--top {
+  inset: 0 0 auto;
+  height: var(--safe-top);
+}
+
+/* Размытие плавно переходит в чёткую ленту; вся верхняя зона блокирует касания. */
+.touch-shield--top::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: rgba(255, 255, 255, 0.24);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 20%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 20%, transparent 100%);
+}
+
+.touch-shield--left,
+.touch-shield--right {
+  top: var(--safe-top);
+  bottom: var(--safe-bottom);
+  width: var(--safe-side);
+}
+
+.touch-shield--left { left: 0; }
+.touch-shield--right { right: 0; }
+
+.touch-shield--bottom {
+  inset: auto 0 0;
+  height: var(--safe-bottom);
+}
+
+/* Зеркальный градиент размытия внизу; системный индикатор остаётся поверх. */
+.screen.has-overlay .touch-shield--bottom::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: rgba(255, 255, 255, 0.24);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  -webkit-mask-image: linear-gradient(to top, #000 0%, #000 20%, transparent 100%);
+  mask-image: linear-gradient(to top, #000 0%, #000 20%, transparent 100%);
+}
+/* Страница видео: отделение плеера и преобразование нижнего бара. */

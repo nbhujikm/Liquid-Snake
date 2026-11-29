@@ -2,7 +2,7 @@
 // (в том числе пустую), повторная активация переводит её в редактирование.
 function setSearching(active) {
   if (navigation.videoOpen || navigation.videoClosing || closingNotifications || navigation.searching === active) return;
-  finishShortsToolbarTransition();finishShortsSplit();finishShortsNavReveal();
+  settleControlTransitions();
   const before=captureToolbar();
   cancelGesture();setExpanded(false,false);
   setSearchFiltersOpen(false);
@@ -26,7 +26,7 @@ function setSearching(active) {
     searchInput.value=submittedSearchQuery;
     navigation.endSearch();
     restoreSearchOrigin();
-    screen.classList.remove('is-editing-search-results');
+
   }
   syncPages();
   animateSearchTransition(before,active);

@@ -244,3 +244,8 @@ function startShortsSplit(source){
   shortsSplitRun=run;
   run.timer=setTimeout(()=>{if(shortsSplitRun===run)finishShortsSplit();},CONTROL_MOTION.layout+90);
 }
+
+// Маршруты завершают временные визуальные копии через единый вход.
+function settleControlTransitions(){
+  finishShortsToolbarTransition();finishShortsSplit();finishShortsNavReveal();
+}

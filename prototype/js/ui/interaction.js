@@ -3,7 +3,7 @@ function initControlInteractions(){
   const pointers=new Map(),keys=new Map(),effects=new WeakMap();
   function eligible(target){
     const el=target.closest?.('button,input,[role="button"]');
-    return el&&(rootControlLayer.contains(el)||shortsModalControls.contains(el))&&!el.disabled&&!el.closest('[inert],[hidden]')?el:null;
+    return el&&(rootControlLayer.contains(el)||shortsModalControls.contains(el)||searchLayer.contains(el))&&!el.disabled&&!el.closest('[inert],[hidden]')?el:null;
   }
   function effect(el,pressed){
     const previous=effects.get(el);

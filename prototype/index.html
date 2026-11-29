@@ -3,32 +3,39 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.124</title>
+  <title>Liquid Snake — Prototype 0.0.125</title>
   <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./css/navigation.css">
+  <link rel="stylesheet" href="./css/search.css">
+  <link rel="stylesheet" href="./css/categories.css">
+  <link rel="stylesheet" href="./css/system.css">
+  <link rel="stylesheet" href="./css/watch.css">
+  <link rel="stylesheet" href="./css/shorts.css">
+  <link rel="stylesheet" href="./css/transitions.css">
   <link rel="stylesheet" href="./controls.css">
 </head>
 <body>
   <!-- HTML описывает структуру. styles.css отвечает за внешний вид, файлы js/ — за поведение. -->
   <main class="screen" aria-label="Liquid Snake">
     <!-- Главная лента: карточки создаются JavaScript и добавляются при прокрутке. -->
-    <div class="content-area" id="home-feed" role="region" aria-label="Лента роликов" tabindex="0">
+    <div class="content-area" data-layer="content" id="home-feed" role="region" aria-label="Лента роликов" tabindex="0">
     </div>
     <!-- Shorts: тестовые кадры без обрезки и собственные элементы управления. -->
-    <section class="shorts-player" id="shorts-player" aria-label="Shorts — свайп вверх или вниз для смены ролика" tabindex="0" aria-hidden="true" inert>
+    <section class="shorts-player" data-layer="content" id="shorts-player" aria-label="Shorts — свайп вверх или вниз для смены ролика" tabindex="0" aria-hidden="true" inert>
       <!-- Вертикальная лента референсных кадров. Управление закреплено поверх неё. -->
       <div class="shorts-art"><div class="shorts-feed-track"></div></div>
     </section>
     <!-- Раздел настроек (содержимое пока заглушка). -->
-    <section class="section-panel" id="section-panel" aria-labelledby="section-title" hidden>
+    <section class="section-panel" data-layer="content" id="section-panel" aria-labelledby="section-title" hidden>
       <h1 id="section-title"></h1>
       <p>Раздел пока в разработке</p>
     </section>
     <!-- Результаты поиска заменяют содержимое исходного раздела. -->
-    <section class="search-results-page" id="search-results-page" aria-label="Результаты поиска" aria-hidden="true" inert>
+    <section class="search-results-page" data-layer="content" id="search-results-page" aria-label="Результаты поиска" aria-hidden="true" inert>
       <div class="search-results" role="region" aria-label="Примеры результатов поиска" tabindex="0"></div>
     </section>
     <!-- Локальные примеры уведомлений; data-order определяет порядок сортировки. -->
-    <section class="notifications-layer" id="notifications-layer" aria-labelledby="notifications-heading" inert aria-hidden="true">
+    <section class="notifications-layer" data-layer="content" id="notifications-layer" aria-labelledby="notifications-heading" inert aria-hidden="true">
       <div class="notifications-list" id="notifications-list" role="region" aria-label="Список уведомлений" tabindex="0">
         <article class="notification-card" data-order="8">
           <div class="notification-avatar" aria-hidden="true">LS</div>
@@ -96,6 +103,10 @@
         </article>
       </div>
     </section>
+    <!-- Поисковые подсказки: самостоятельная страница вместо исходной ленты. -->
+    <div class="search-layer" data-layer="content" id="search-layer" aria-hidden="true" inert>
+      <div class="search-suggestions" role="group" aria-label="Поисковые подсказки"></div>
+    </div>
     <!-- Единый физический слой общих элементов управления. -->
     <div class="control-layer" data-layer="controls">
       <!-- Слой управления Shorts отделён от видеоленты. -->
@@ -137,10 +148,6 @@
         <svg class="cancel-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
         <svg class="sort-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h10M3 12h7M3 18h4"/><path class="sort-arrow" d="M18 5v14m-4-4 4 4 4-4"/></svg>
       </button>
-      <!-- Поисковые подсказки: самостоятельная страница вместо исходной ленты. -->
-      <div class="search-layer" id="search-layer" aria-hidden="true" inert>
-        <div class="search-suggestions" role="group" aria-label="Поисковые подсказки"></div>
-      </div>
       <!-- Рабочая имитация системной клавиатуры для прототипа на Windows.
            Кнопка со стрелкой скрывает клавиатуру, оставляя весь список подсказок. -->
       <div class="search-keyboard" aria-label="Экранная клавиатура" aria-hidden="true" inert>
@@ -222,16 +229,16 @@
       </div>
     </div>
     <!-- Модальное окно: независимое представление медиа-сессии. -->
-    <section class="video-modal" id="video-modal" role="dialog" aria-modal="true" tabindex="-1" aria-labelledby="video-modal-title" aria-hidden="true" hidden inert>
+    <section class="video-modal" data-layer="modal" id="video-modal" role="dialog" aria-modal="true" tabindex="-1" aria-labelledby="video-modal-title" aria-hidden="true" hidden inert>
       <!-- Макет плеера; свайп вниз переводит видео в PiP. -->
-      <div class="video-player" aria-label="Область проигрывателя">
+      <div class="video-player" data-layer="modal-content" aria-label="Область проигрывателя">
         <div class="video-player-preview">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m10 7 7 5-7 5z"/></svg>
           <span class="video-player-duration"></span>
         </div>
       </div>
       <!-- Контекст видео принадлежит модальному слою. -->
-      <div class="video-modal-content">
+      <div class="video-modal-content" data-layer="modal-content">
         <h1 class="video-modal-title" id="video-modal-title"></h1>
         <p class="video-modal-meta"></p>
         <!-- Данные канала выбранного видео. -->
@@ -253,16 +260,16 @@
       </div>
     </section>
     <!-- Модальная оболочка Shorts: монтирует общий плеер и его локальное управление. -->
-    <section class="shorts-modal" role="dialog" aria-modal="true" aria-label="Просмотр Shorts" aria-hidden="true" hidden inert>
+    <section class="shorts-modal" data-layer="modal" role="dialog" aria-modal="true" aria-label="Просмотр Shorts" aria-hidden="true" hidden inert>
       <div class="control-layer shorts-modal-controls" data-layer="modal-controls"></div>
     </section>
     <!-- Имитация системного индикатора iOS; не является кнопкой. -->
-    <div class="system-home-indicator" aria-hidden="true"></div>
+    <div class="system-home-indicator" data-layer="system" aria-hidden="true"></div>
     <!-- Безопасные зоны: блокируют нежелательные касания и создают градиентное размытие. -->
-    <div class="touch-shield touch-shield--top" aria-hidden="true"></div>
-    <div class="touch-shield touch-shield--left" aria-hidden="true"></div>
-    <div class="touch-shield touch-shield--right" aria-hidden="true"></div>
-    <div class="touch-shield touch-shield--bottom" aria-hidden="true"></div>
+    <div class="touch-shield touch-shield--top" data-layer="system" aria-hidden="true"></div>
+    <div class="touch-shield touch-shield--left" data-layer="system" aria-hidden="true"></div>
+    <div class="touch-shield touch-shield--right" data-layer="system" aria-hidden="true"></div>
+    <div class="touch-shield touch-shield--bottom" data-layer="system" aria-hidden="true"></div>
   </main>
   <!-- Порядок важен: данные и состояние, функции, затем точка входа. -->
   <script src="./js/data/mock-data.js"></script>
@@ -271,6 +278,8 @@
   <script src="./js/navigation/router.js"></script>
   <script src="./js/media/session.js"></script>
   <script src="./js/ui/layouts.js"></script>
+  <script src="./js/ui/layers.js"></script>
+  <script src="./js/ui/adaptive-navigation.js"></script>
   <script src="./js/state.js"></script>
   <script src="./js/ui/renderer.js"></script>
   <script src="./js/ui/indicators.js"></script>

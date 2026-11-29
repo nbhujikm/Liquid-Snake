@@ -99,6 +99,7 @@ function cancelCategorySwipe() {
 function buildCategorySwipePage(index) {
   const page = document.createElement('div');
   page.className = 'content-area category-swipe-page';
+  page.dataset.layer='content';
   page.setAttribute('aria-hidden', 'true');
   page.inert = true;
   const samples = index === 0 ? homeVideoSamples : homeVideoSamples.filter(video => video.category === index);
@@ -171,34 +172,12 @@ function abortCategoryPointer(event) {
 // Положительное изменение scrollTop означает движение контента вверх.
 // Небольшой накопительный порог не даёт бару дрожать от микропрокрутки.
 
-function resetFeedNavigation() {
-  setLayoutState({feedCompact:false});
-  feedNavLastY = Math.max(0, feed.scrollTop);
-  feedNavTravel = 0;
+function resetFeedNavigation(){feedNavigation.reset(feed.scrollTop);}
+function updateFeedNavigation(){
+  const enabled=!feed.hidden&&!navigation.searching&&!navigation.notificationsOpen&&!closingNotifications&&
+    !navigation.snapshot().modal&&!tabGesture&&!categorySwipe?.dragging;
+  feedNavigation.update(feed.scrollTop,enabled);
 }
-function nextFeedNavState(state, y, enabled) {
-  const delta = y - state.lastY;
-  if (!enabled) return { ...state, lastY: y, travel: 0 };
-  if (y <= 1) return { compact: false, lastY: y, travel: 0 };
-  if (!delta) return state;
-  const travel = Math.sign(delta) === Math.sign(state.travel) ? state.travel + delta : delta;
-  if (Math.abs(travel) < FEED_NAV_THRESHOLD)
-    return { ...state, lastY: y, travel };
-  return { compact: travel > 0, lastY: y, travel: 0 };
-}
-function updateFeedNavigation() {
-  const y = Math.max(0, feed.scrollTop);
-  const enabled = !feed.hidden && !navigation.searching && !navigation.notificationsOpen && !closingNotifications &&
-    !navigation.videoOpen && !navigation.videoClosing && !navigation.shortsModal && !tabGesture && !categorySwipe?.dragging;
-  const next = nextFeedNavState({
-    compact: screen.classList.contains('is-feed-nav-compact'),
-    lastY: feedNavLastY, travel: feedNavTravel
-  }, y, enabled);
-  feedNavLastY = next.lastY;
-  feedNavTravel = next.travel;
-  if (enabled&&layoutState.feedCompact!==next.compact) setLayoutState({feedCompact:next.compact});
-}
-
 
 // Подключается из app.js в исходном порядке инициализации.
 function initFeedSwipe() {

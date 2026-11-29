@@ -13,9 +13,8 @@
   .screen {--control-ease:linear(0.00000 0%, 0.04903 5%, 0.15695 10%, 0.28470 15%, 0.41117 20%, 0.52596 25%, 0.62494 30%, 0.70745 35%, 0.77457 40%, 0.82821 45%, 0.87046 50%, 0.90338 55%, 0.92880 60%, 0.94827 65%, 0.96309 70%, 0.97431 75%, 0.98276 80%, 0.98910 85%, 0.99385 90%, 0.99738 95%, 1.00000 100%);}
 }
 .screen > .control-layer, .shorts-modal > .control-layer {
-  position:absolute;inset:0;z-index:var(--layer-navigation);isolation:isolate;pointer-events:none;
+  position:absolute;inset:0;isolation:isolate;pointer-events:none;
 }
-.control-layer > .search-layer {z-index:0;}
 .control-layer > .shorts-controls {z-index:1;}
 /* PiP остаётся в общем слое, ниже глобальных панелей и выше содержимого. */
 .control-layer > .video-pip {z-index:2;}
@@ -57,3 +56,19 @@
 .screen.is-shorts-toolbar-transition .control-layer > .shorts-controls > .shorts-tool {
   visibility:hidden!important;pointer-events:none!important;
 }
+
+/* Контракт физических слоёв. Дочерние z-index локальны для своего контекста. */
+.screen > [data-layer="content"] {z-index:var(--layer-content);}
+.screen > .notifications-layer {z-index:calc(var(--layer-content) + 1);}
+.screen > :is(.search-results-page,.search-layer) {z-index:calc(var(--layer-content) + 2);}
+.screen > [data-layer="controls"] {z-index:var(--layer-navigation);}
+.screen > [data-layer="modal"] {z-index:var(--layer-modal);}
+.shorts-modal > [data-layer="content"] {z-index:0;}
+.shorts-modal > [data-layer="modal-controls"] {z-index:1;}
+.screen > [data-layer="system"].touch-shield {z-index:calc(var(--layer-navigation) + 5);}
+.screen > [data-layer="system"].system-home-indicator {z-index:calc(var(--layer-navigation) + 6);}
+.screen[data-modal]:not([data-modal=""]) > .system-home-indicator {z-index:calc(var(--layer-modal) + 1);}
+.screen.is-shorts-modal > .touch-shield,
+.screen.is-video-open > .touch-shield--left {z-index:calc(var(--layer-modal) + 2);}
+
+.search-layer [data-control-pressed] {filter:brightness(.92);}

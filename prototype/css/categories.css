@@ -1,0 +1,149 @@
+/* ===== 07. КАТЕГОРИИ, МЕНЮ И ВЫБОР ===== */
+.category-picker {
+  position: absolute;
+  z-index: 5;
+  top: calc(var(--safe-top) + 4px);
+  left: calc(var(--safe-side) + 1%);
+  width: max-content;
+  max-width: calc(100% - 2 * (var(--safe-side) + 1%) - var(--top-button-size) - var(--top-button-gap));
+  height: var(--top-button-size);
+  display: flex;
+  align-items: stretch;
+  padding: 3px;
+  background: #ffffff;
+  border-radius: 999px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+  overflow: hidden;
+}
+
+.category-picker[hidden],
+.category-options[hidden] {
+  display: none;
+}
+
+.category-trigger {
+  flex: 0 1 auto;
+  padding-inline: 3cqw;
+  white-space: nowrap;
+  flex-direction: row;
+  gap: 4px;
+  touch-action: none;
+  user-select: none;
+  font-size: clamp(8px, 3.1cqw, 13px);
+}
+
+.category-trigger svg {
+  width: 4.2cqw;
+  height: auto;
+}
+
+.category-trigger span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.category-picker.is-expanded .category-trigger {
+  flex: 0 0 auto;
+  padding-inline: 2cqw;
+}
+
+.category-picker.is-expanded .category-trigger span {
+  display: none;
+}
+
+.category-options {
+  position: relative;
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  /* Горизонтальные жесты меню обрабатываются JavaScript, вертикальные — браузером. */
+  touch-action: pan-y;
+}
+
+.category-options::-webkit-scrollbar { display: none; }
+
+.category-selection {
+  position: absolute;
+  z-index: 0;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 0;
+  border-radius: 999px;
+  background: #eeeeef;
+  pointer-events: none;
+  transition: transform var(--control-indicator-duration) var(--control-ease), width var(--control-indicator-duration) var(--control-ease),
+              background-color 100ms ease;
+}
+
+.category-options.is-selecting .category-selection {
+  background: #d9d9de;
+  transition: none;
+}
+
+.category-option {
+  position: relative;
+  z-index: 1;
+  flex: 0 0 auto;
+  padding-inline: 2.5cqw;
+  white-space: nowrap;
+}
+
+.category-option[aria-pressed="true"],
+.category-option.is-target {
+  color: #17171a;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .category-selection { transition: none; }
+}
+
+.notifications-button {
+  position: absolute;
+  z-index: 5;
+  top: calc(var(--safe-top) + 4px);
+  right: calc(var(--safe-side) + 1%);
+  width: var(--top-button-size);
+  height: var(--top-button-size);
+  aspect-ratio: 1;
+  background: #ffffff;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+}
+
+.notifications-button svg {
+  height: 50%;
+}
+
+.tab-button:focus-visible {
+  outline: 2px solid #007aff;
+  outline-offset: -2px;
+}
+
+/* ===== 08. ЗАГЛУШКИ РАЗДЕЛОВ ===== */
+.section-panel {
+  grid-row: 1;
+  display: grid;
+  place-content: center;
+  text-align: center;
+  color: #527a9b;
+  font: 14px Arial, sans-serif;
+  background: #f1f8ff;
+}
+
+.section-panel h1 {
+  font-size: 20px;
+  margin: 0 0 8px;
+}
+
+.section-panel p { margin: 0; }
+
+.content-area[hidden],
+.section-panel[hidden] {
+  display: none;
+}
+
+/* Визуальный системный индикатор iOS в нижней безопасной зоне. */

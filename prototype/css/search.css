@@ -1,0 +1,225 @@
+/* ===== 06. ПОИСК: ПОДСКАЗКИ, РЕЗУЛЬТАТЫ, ПОЛЕ ===== */
+.search-layer {
+  position: absolute; z-index: 4; inset: 0 0 calc(34% * var(--search-keyboard-progress,0));
+  background: #fff; overflow: hidden; overscroll-behavior: contain;
+  visibility: hidden; pointer-events: none; touch-action: none;
+}
+.screen.is-searching:not(.has-search-results) .search-layer { visibility: visible; pointer-events: auto; }
+.screen.is-searching:not(.has-search-results).is-search-keyboard-visible .control-layer > .bottom-navigation { visibility: hidden; }
+/* Экранная клавиатура: отдельная поверхность, выезжающая снизу.
+   Геометрию синхронизирует JavaScript с преобразованием поисковой панели. */
+.search-keyboard {
+  position: absolute;
+  z-index: 9;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 34%;
+  display: flex;
+  flex-direction: column;
+  gap: 1.5cqw;
+  padding: 1.5cqw 1.4cqw calc(4.76190476cqw + 2cqw);
+  border-radius: 4cqw 4cqw 0 0;
+  background: #d1d3d9;
+  visibility: hidden;
+  transform: translateY(100%);
+  pointer-events: none;
+  touch-action: none;
+  user-select: none;
+}
+.screen.is-search-keyboard-visible .search-keyboard { visibility: visible; }
+.screen.is-search-keyboard-visible .search-keyboard:not([inert]) { pointer-events: auto; }
+.keyboard-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  flex: 0 0 7cqw;
+  min-height: 0;
+}
+.keyboard-hide {
+  width: 11cqw;
+  border: 0;
+  border-radius: 2.5cqw;
+  color: #34343a;
+  background: #e9eaed;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+.keyboard-hide svg { width: 5.5cqw; height: 5.5cqw; }
+.keyboard-rows {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1.5cqw;
+}
+.keyboard-row {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  justify-content: center;
+  gap: 1cqw;
+}
+.keyboard-key {
+  flex: 1 1 0;
+  min-width: 0;
+  border: 0;
+  border-radius: 1.5cqw;
+  padding: 0;
+  background: #fff;
+  color: #1c1c1e;
+  box-shadow: 0 1px 1px #8e9096;
+  font: 400 clamp(11px, 4.4cqw, 19px)/1 -apple-system, BlinkMacSystemFont, Arial, sans-serif;
+  cursor: pointer;
+}
+.keyboard-key:active { background: #b8bbc2; }
+.keyboard-key.is-special {
+  flex: 1.35 1 0;
+  background: #b1b5bd;
+  font-size: clamp(9px, 3.2cqw, 14px);
+}
+.keyboard-key[data-key="space"] { flex: 5 1 0; font-size: clamp(9px, 3.2cqw, 14px); }
+.keyboard-key[data-key="submit"] {
+  flex: 2.4 1 0;
+  color: #fff;
+  background: #007aff;
+  font-size: clamp(9px, 3.2cqw, 14px);
+}
+
+/* Поиск — состояние текущего раздела. Выдача заменяет подсказки без
+   горизонтального перехода; верхние и нижние кнопки не перемещаются. */
+.search-results-page {
+  position: absolute; inset: 0; background: #fff;
+  overflow: hidden; visibility: hidden; pointer-events: none;
+}
+.screen.is-searching.has-search-results .search-results-page {
+  visibility: visible; pointer-events: auto;
+}
+.search-suggestions {
+  position: absolute;
+  inset: 0;
+  touch-action: none;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  padding: calc(14.04761905cqw + 4px + var(--top-button-size) + 12px)
+    calc(var(--safe-side) + 1%) calc(var(--nav-height) + 12px + 4.76190476cqw);
+}
+
+.search-suggestions::-webkit-scrollbar { display: none; }
+
+.search-suggestion {
+  flex: 0 0 auto;
+  min-height: 12cqw;
+  display: flex;
+  align-items: center;
+  gap: 3cqw;
+  padding: 10px 6px;
+  border: 0;
+  border-bottom: 1px solid #eeeeef;
+  background: transparent;
+  color: #34343a;
+  text-align: left;
+  font: 400 clamp(11px, 3.6cqw, 15px)/1.35 Arial, sans-serif;
+  cursor: pointer;
+}
+
+.search-suggestion:last-child { border-bottom: 0; }
+.search-suggestion:active { background: #f1f1f3; }
+.search-suggestion svg {
+  width: 4.5cqw;
+  height: 4.5cqw;
+  flex: none;
+  color: #77777d;
+}
+.search-suggestion span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+
+.screen.is-search-keyboard-visible .search-suggestions { padding-bottom: 12px; }
+
+/* Тестовая лента результатов поиска. */
+.search-results {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  background: #ffffff;
+}
+
+/* Начальный отступ под верхние кнопки прокручивается как в главной ленте. */
+.search-results::before {
+  content: "";
+  flex: 0 0 calc(14.04761905cqw + 4px + var(--top-button-size) + 12px);
+}
+
+.search-results::after {
+  content: "";
+  /* Последний результат можно прокрутить выше нижнего бара. */
+  flex: 0 0 calc(var(--nav-height) + 12px + 4.76190476cqw);
+}
+
+/* Общий бар расположен над результатами, под верхними кнопками и видеоплеером. */
+
+.search-results::-webkit-scrollbar { display: none; }
+
+.screen.is-searching .category-picker { display: none; }
+.screen.is-searching .notifications-button {
+  background: #f1f1f3; box-shadow: none;
+}
+.screen.is-searching { background: #fff; }
+.screen.is-searching > :is(.content-area,.section-panel,.shorts-player) { visibility: hidden; pointer-events: none; }
+
+
+.screen.has-overlay .touch-shield--top::before {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.search-panel {
+  position: absolute;
+  z-index: 9;
+  top: calc(var(--safe-top) + 4px);
+  left: calc(var(--safe-side) + 1%);
+  right: calc(var(--safe-side) + 1% + var(--top-button-size) + var(--top-button-gap));
+  height: var(--top-button-size);
+  display: flex;
+  align-items: center;
+  gap: 2cqw;
+  padding-inline: 3cqw;
+  background: #fff;
+  box-shadow: 0 4px 16px rgba(0,0,0,.12);
+  border-radius: 999px;
+  color: #34343a;
+}
+
+.search-panel[hidden] { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .notifications-layer, .screen.is-notifying .notifications-layer,
+  .notifications-button svg, .category-option { transition: none; }
+}
+
+.search-panel svg {
+  width: 5cqw;
+  flex: none;
+}
+
+.search-panel input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: 400 clamp(10px, 3.8cqw, 16px)/1.2 Arial, sans-serif;
+}
+
+.search-panel:focus-within {
+  outline: 1px solid #c7c7cc;
+}
+
+/* Раскрывающиеся категории главной ленты. */

@@ -3,17 +3,14 @@
 let shortsModalRun=null;
 const sharedShortsControls=[shortsControls,shortsContext,bottomNavigation,shortsSearch];
 function mountSharedShorts(run){
-  run.mounts=[shortsPlayer,...sharedShortsControls].map(element=>{
-    const marker=document.createComment('shorts-mount');
-    element.before(marker);return {element,marker};
-  });
-  shortsModal.prepend(shortsPlayer);
-  sharedShortsControls.forEach(element=>shortsModalControls.append(element));
+  run.mounts=mountLayerElements([[shortsPlayer,shortsModal],...sharedShortsControls.map(element=>[element,shortsModalControls])]);
   controlLayer=shortsModalControls;
+  reportLayerErrors();
 }
 function unmountSharedShorts(run){
-  run.mounts.forEach(({element,marker})=>marker.replaceWith(element));
+  restoreLayerElements(run.mounts);run.mounts=[];
   controlLayer=rootControlLayer;
+  reportLayerErrors();
 }
 function shortsCardRect(element){
   const a=element.getBoundingClientRect(),b=screen.getBoundingClientRect();
@@ -52,14 +49,16 @@ function openShortsModal(index,card){
   if(!Number.isInteger(index)||index<0||index>=shortsFormatOrder.length)return;
   const preview=card.querySelector('.feed-shorts-preview');if(!preview)return;
   const rect=shortsCardRect(preview);if(!rect.width||!rect.height)return;
-  finishShortsToolbarTransition();finishShortsSplit();finishShortsNavReveal();cancelCategorySwipe();cancelGesture();cancelTabGesture();
+  settleControlTransitions();cancelCategorySwipe();cancelGesture();cancelTabGesture();
   setExpanded(false,false);
   const split=captureShortsSplitSource(),toolbar=captureShortsToolbar(false);
   const run={card,cardIndex:index,preview,rect,frame:0,visual:null,previousVisibility:preview.style.visibility,
     rootClip:shortsClipIndex,rootElapsed:shortsElapsed,selection:tabBar.querySelector('[aria-current="page"]'),
-    background:[feed,sectionPanel,rootControlLayer].map(el=>[el,el.inert])};
+    background:[]};
   shortsModalRun=run;
-  run.background.forEach(([el])=>el.inert=true);
+  run.background=lockBackgroundLayers(screen,shortsModal);
+  // Общий плеер переезжает в активный модальный контейнер и не является фоном.
+  run.background=run.background.filter(([el])=>el!==shortsPlayer);
   preview.style.visibility='hidden';
   shortsModal.hidden=false;shortsModal.inert=false;shortsModal.setAttribute('aria-hidden','false');
   mountSharedShorts(run);
@@ -136,7 +135,7 @@ function closeShortsModal(afterClose=null){
     if(navigation.snapshot().modal.phase==='opening'){run.closeRequested=true;run.afterClose=afterClose;}
     return;
   }
-  finishShortsToolbarTransition();finishShortsSplit();finishShortsNavReveal();cancelTabGesture();resetShortsFeedGesture();stopShortsSeek();
+  settleControlTransitions();cancelTabGesture();resetShortsFeedGesture();stopShortsSeek();
   const source=reduceMotion.matches?{}:{
     toolbar:captureShortsToolbar(true),
     split:captureShortsSplitTargets(layoutState.shortsExpanded),
@@ -161,7 +160,7 @@ function closeShortsModal(afterClose=null){
     navigation.dismissModal();screen.classList.remove('is-shorts-card-closing');
     changeShortsClip(run.rootClip-shortsClipIndex);shortsElapsed=run.rootElapsed;paintShortsProgress();
     run.preview.style.visibility=run.previousVisibility;
-    run.background.forEach(([el,inert])=>el.inert=inert);
+    restoreBackgroundLayers(run.background);
     shortsModalRun=null;syncPages();
     if(afterClose)afterClose();else run.card.focus({preventScroll:true});
   };
