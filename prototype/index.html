@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.82</title>
+  <title>Liquid Snake — Prototype 0.0.83</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -488,30 +488,22 @@
     }
 
     /* Search sheet slides above the bottom bar and below the stationary toolbar. */
+    /* A single morph surface starts at the shared bottom tab bar rectangle. */
     .search-layer {
-      position: absolute;
-      /* The sheet always has full-screen dimensions. Move it without resizing. */
-      inset: 0;
-      z-index: 4;
-      background: #ffffff;
-      border-radius: 7cqw 7cqw 0 0;
-      overflow: hidden;
-      overscroll-behavior: contain;
-      transform: translateY(100%);
-      visibility: hidden;
-      pointer-events: none;
-      transition: transform var(--toolbar-duration) ease-in-out,
-                  border-radius var(--toolbar-duration) ease-in-out,
-                  visibility 0s linear var(--toolbar-duration);
+      position: absolute; z-index: 8; box-sizing: border-box;
+      background: #fff; overflow: hidden; overscroll-behavior: contain;
+      visibility: hidden; pointer-events: none; touch-action: none;
     }
-
-    .screen.is-searching:not(.has-search-results) .search-layer {
-      transform: translateY(var(--search-sheet-offset));
-      visibility: visible;
+    .screen.is-search-bar-morph .search-layer { visibility: visible; }
+    .screen.is-search-bar-morph.is-searching:not(.has-search-results) .search-layer {
       pointer-events: auto;
-      transition: transform var(--toolbar-duration) ease-in-out,
-                  border-radius var(--toolbar-duration) ease-in-out, visibility 0s;
     }
+    .screen.is-search-bar-morph > .bottom-navigation { visibility: hidden; }
+    .search-morph-tabs {
+      position: absolute; left: 0; right: 0; top: 0;
+      pointer-events: none; overflow: hidden; box-shadow: none;
+    }
+    .search-morph-tabs * { pointer-events: none !important; }
 
     /* Results are a separate hierarchical page, not an expanded modal sheet. */
     .search-results-page {
@@ -541,7 +533,8 @@
 
     .search-suggestions {
       position: absolute;
-      inset: 0 0 var(--search-sheet-offset);
+      inset: 0;
+      touch-action: none;
       display: flex;
       flex-direction: column;
       overflow-y: auto;
@@ -579,9 +572,8 @@
     .search-suggestion span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 
     .search-suggestions {
-      opacity: 1;
+      opacity: var(--search-morph-content-opacity, 0);
       visibility: visible;
-      transition: opacity 90ms ease-out, visibility 0s;
     }
 
     /* Static sample search results for evaluating the sheet layout. */
@@ -1435,6 +1427,8 @@
     const searchResultsPage = document.querySelector('.search-results-page');
     const searchResults = searchResultsPage.querySelector('.search-results');
     let resultsShown = false;
+    let searchMorphProgress = 0, searchMorphTarget = 0, searchMorphFrame = 0;
+    let searchMorphTabs = null, searchMorphDrag = null, suppressSearchMorphClick = false;
     const sampleQueries = ['iOS обзор', 'Liquid Glass', 'SwiftUI уроки', 'разработка приложений для iPhone',
       'дизайн мобильных приложений', 'анимации интерфейса', 'настройка iPhone', 'новые функции iOS'];
 
@@ -1772,15 +1766,164 @@
       if (trigger.hasPointerCapture(id)) trigger.releasePointerCapture(id);
     }
 
+    const SEARCH_MORPH_MS = 280;
+    function searchMorphGeometry(w, h, bar, progress) {
+      const p = Math.max(0, Math.min(1, progress));
+      const mix = (a, b) => a + (b - a) * p;
+      const top = w * 59 / 420 + 4 + w * .1143 + 20;
+      const y = mix(bar.y, top), bottom = mix(bar.y + bar.height, h);
+      return { x: mix(bar.x, 0), y, width: mix(bar.width, w),
+        height: Math.max(0, bottom - y), topRadius: mix(bar.height / 2, w * .07),
+        bottomRadius: mix(bar.height / 2, 0),
+        contentOpacity: Math.max(0, Math.min(1, (p - .16) / .68)),
+        tabsOpacity: Math.max(0, 1 - p * 3.5) };
+    }
+
+    function measureSearchMorphBar() {
+      const rect = screen.getBoundingClientRect();
+      const nav = bottomNavigation.querySelector('.tab-bar').getBoundingClientRect();
+      return { x: nav.left - rect.left, y: nav.top - rect.top, width: nav.width, height: nav.height };
+    }
+
+    function paintSearchMorph(progress) {
+      searchMorphProgress = Math.max(0, Math.min(1, progress));
+      const bar = measureSearchMorphBar();
+      const r = searchMorphGeometry(screen.clientWidth, screen.clientHeight, bar, searchMorphProgress);
+      if (!searchMorphTabs) {
+        searchMorphTabs = bottomNavigation.querySelector('.tab-bar').cloneNode(true);
+        searchMorphTabs.classList.add('search-morph-tabs');
+        searchMorphTabs.inert = true;
+        searchMorphTabs.setAttribute('aria-hidden', 'true');
+        searchLayer.appendChild(searchMorphTabs);
+      }
+      screen.classList.add('is-search-bar-morph');
+      Object.assign(searchLayer.style, {
+        left: r.x + 'px', top: r.y + 'px', width: r.width + 'px', height: r.height + 'px',
+        borderRadius: r.topRadius + 'px ' + r.topRadius + 'px ' + r.bottomRadius + 'px ' + r.bottomRadius + 'px',
+        boxShadow: '0 4px 16px rgba(0,0,0,' + (.12 * (1 - searchMorphProgress)) + ')'
+      });
+      searchLayer.style.setProperty('--search-morph-content-opacity', String(r.contentOpacity));
+      Object.assign(searchMorphTabs.style, { height: bar.height + 'px', opacity: String(r.tabsOpacity) });
+    }
+
+    function finishSearchMorph(target) {
+      searchMorphFrame = 0;
+      searchMorphProgress = target;
+      if (!target) {
+        screen.classList.remove('is-search-bar-morph');
+        searchMorphTabs?.remove();
+        searchMorphTabs = null;
+        searchLayer.style.cssText = '';
+      }
+      bottomNavigation.inert = notificationsOpen || closingNotifications ||
+        (searching && !resultsShown);
+    }
+
+    function releaseSearchMorphDrag() {
+      if (!searchMorphDrag) return;
+      const id = searchMorphDrag.id;
+      searchMorphDrag = null;
+      if (searchLayer.hasPointerCapture(id)) searchLayer.releasePointerCapture(id);
+    }
+
+    function animateSearchMorph(target, force = false) {
+      if (!force && target === searchMorphTarget &&
+          (searchMorphFrame || searchMorphProgress === target)) return;
+      releaseSearchMorphDrag();
+      cancelAnimationFrame(searchMorphFrame);
+      searchMorphFrame = 0;
+      searchMorphTarget = target;
+      const from = searchMorphProgress;
+      if (reduceMotion.matches || Math.abs(target - from) < .001) {
+        if (target) paintSearchMorph(target);
+        finishSearchMorph(target);
+        return;
+      }
+      bottomNavigation.inert = true;
+      paintSearchMorph(from);
+      const start = performance.now(), duration = Math.max(80, SEARCH_MORPH_MS * Math.abs(target - from));
+      function step(now) {
+        const t = Math.max(0, Math.min(1, (now - start) / duration));
+        paintSearchMorph(from + (target - from) * watchEase(t));
+        if (t < 1) searchMorphFrame = requestAnimationFrame(step);
+        else finishSearchMorph(target);
+      }
+      searchMorphFrame = requestAnimationFrame(step);
+    }
+
+    // Vertical pull at the top of the suggestions contracts the same surface.
+    // Other vertical drags scroll the list; clicks and wheel scrolling still work.
+    searchLayer.addEventListener('pointerdown', event => {
+      if (!searching || resultsShown || searchMorphFrame || searchMorphDrag ||
+          !event.isPrimary || event.button !== 0) return;
+      suppressSearchMorphClick = false;
+      searchMorphDrag = { id: event.pointerId, x: event.clientX, y: event.clientY,
+        scroll: searchSuggestions.scrollTop, mode: '', start: performance.now() };
+    });
+    searchLayer.addEventListener('pointermove', event => {
+      const state = searchMorphDrag;
+      if (!state || state.id !== event.pointerId) return;
+      const dx = event.clientX - state.x, dy = event.clientY - state.y;
+      if (!state.mode) {
+        if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy)) { releaseSearchMorphDrag(); return; }
+        if (Math.abs(dy) < 8 || Math.abs(dy) < Math.abs(dx)) return;
+        state.mode = dy > 0 && state.scroll <= 1 ? 'dismiss' : 'scroll';
+        suppressSearchMorphClick = true;
+        searchLayer.setPointerCapture(event.pointerId);
+      }
+      if (event.cancelable) event.preventDefault();
+      if (state.mode === 'scroll') {
+        searchSuggestions.scrollTop = state.scroll - dy;
+        return;
+      }
+      const bar = measureSearchMorphBar();
+      const full = searchMorphGeometry(screen.clientWidth, screen.clientHeight, bar, 1);
+      paintSearchMorph(1 - Math.max(0, dy) / Math.max(1, bar.y - full.y));
+    });
+    searchLayer.addEventListener('pointerup', event => {
+      const state = searchMorphDrag;
+      if (!state || state.id !== event.pointerId) return;
+      const dy = event.clientY - state.y;
+      const dismiss = state.mode === 'dismiss';
+      const complete = dismiss && (dy >= screen.clientHeight * .2 ||
+        (dy >= 40 && dy / Math.max(1, performance.now() - state.start) >= .55));
+      releaseSearchMorphDrag();
+      if (complete) setSearching(false);
+      else if (dismiss) animateSearchMorph(1, true);
+    });
+    function cancelSearchMorphDrag() {
+      if (!searchMorphDrag) return;
+      const dismiss = searchMorphDrag.mode === 'dismiss';
+      releaseSearchMorphDrag();
+      if (dismiss && searching && !resultsShown) animateSearchMorph(1, true);
+    }
+    searchLayer.addEventListener('pointercancel', cancelSearchMorphDrag);
+    searchLayer.addEventListener('lostpointercapture', cancelSearchMorphDrag);
+    searchLayer.addEventListener('pointerleave', () => {
+      if (searchMorphDrag && !searchMorphDrag.mode) releaseSearchMorphDrag();
+    });
+    searchLayer.addEventListener('click', event => {
+      if (suppressSearchMorphClick && event.detail !== 0) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        suppressSearchMorphClick = false;
+      }
+    }, true);
+    window.addEventListener('blur', cancelSearchMorphDrag);
+    window.addEventListener('resize', () => {
+      if (screen.classList.contains('is-search-bar-morph')) paintSearchMorph(searchMorphProgress);
+    });
+
     function syncSearchSurfaces() {
-      const modalOpen = searching && !resultsShown;
+      const suggestionsOpen = searching && !resultsShown;
       const pageOpen = searching && resultsShown;
-      searchLayer.inert = !modalOpen;
-      searchLayer.setAttribute('aria-hidden', String(!modalOpen));
+      searchLayer.inert = !suggestionsOpen;
+      searchLayer.setAttribute('aria-hidden', String(!suggestionsOpen));
       searchResultsPage.inert = !pageOpen;
       searchResultsPage.setAttribute('aria-hidden', String(!pageOpen));
       if (!pageOpen && searching) cancelTabGesture();
-      bottomNavigation.inert = notificationsOpen || closingNotifications || modalOpen;
+      bottomNavigation.inert = notificationsOpen || closingNotifications || suggestionsOpen || Boolean(searchMorphFrame);
+      animateSearchMorph(suggestionsOpen ? 1 : 0);
     }
 
     function syncPages() {
@@ -2620,6 +2763,10 @@
 
     function openVideo(video, origin) {
       if (videoOpen || videoClosing || closingNotifications) return;
+      if (searchMorphFrame && searchMorphTarget === 0) {
+        cancelAnimationFrame(searchMorphFrame);
+        finishSearchMorph(0);
+      }
       cancelCategorySwipe();
       videoPip.hidden = true;
       resetWatchVisuals();
