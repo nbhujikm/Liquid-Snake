@@ -72,7 +72,7 @@ function openShortsModal(index,card){
   setShortsMode(true,false);
   shortsModalControls.inert=true;shortsPlayer.inert=true;
   if(split)startShortsSplit(split);
-  if(toolbar)startShortsToolbarTransition(toolbar,true);
+  if(toolbar)startShortsToolbarTransition(toolbar,true,{duration:CONTROL_MOTION.layout});
   const finish=()=>{
     if(shortsModalRun!==run)return;
     navigation.setModalPhase('open');renderScreenState();
@@ -91,7 +91,7 @@ function captureShortsReturnVisual(element){
 }
 function clearShortsReturnControls(run){
   if(run.returnSplit){
-    run.returnSplit.animations.forEach(animation=>animation.cancel());
+    cancelAnimationFrame(run.returnSplit.frame||0);
     run.returnSplit.pieces.forEach(el=>el.remove());run.returnSplit=null;
   }
   cancelAnimationFrame(run.returnFrame||0);run.returnFrame=0;
@@ -139,7 +139,7 @@ function closeShortsModal(afterClose=null){
   finishShortsToolbarTransition();finishShortsSplit();finishShortsNavReveal();cancelTabGesture();resetShortsFeedGesture();stopShortsSeek();
   const source=reduceMotion.matches?{}:{
     toolbar:captureShortsToolbar(true),
-    split:!layoutState.shortsExpanded?captureShortsSplitTargets():null,
+    split:captureShortsSplitTargets(layoutState.shortsExpanded),
     expandedBar:captureShortsReturnVisual(tabBar),
     context:captureShortsReturnVisual(shortsContext)
   };

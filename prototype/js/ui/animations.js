@@ -204,3 +204,60 @@ function createLayerZoom({source,destination,host,sourceCopy=null}){
     dispose(){if(disposed)return;disposed=true;shell.remove();if(sourceHidden&&source)source.style.visibility=originalVisibility;}
   };
 }
+
+// Одна SVG-оболочка для группы кнопок, с независимым слоем иконок.
+// Маска исключает прямоугольные края фрагментов и просвечивание при стыке.
+let groupMeshSequence=0;
+function buildControlGroupMesh(single,targets,{host=controlLayer,duration=CONTROL_MOTION.layout,axis='x',toolbar=false}={}){
+  if(!single?.rect?.width||!single.rect.height||!targets.length||targets.some(t=>!t.rect.width||!t.rect.height))return null;
+  const timeline=createGroupMeshTimeline(single.rect,targets.map(t=>t.rect),duration,axis);
+  const ns='http://www.w3.org/2000/svg',id='group-mesh-mask-'+(++groupMeshSequence);
+  const svg=document.createElementNS(ns,'svg'),defs=document.createElementNS(ns,'defs');
+  const clip=document.createElementNS(ns,'clipPath'),mask=document.createElementNS(ns,'path'),shape=document.createElementNS(ns,'path');
+  svg.classList.add('control-group-mesh');
+  if(toolbar)svg.classList.add('control-group-mesh--toolbar');
+  svg.inert=true;svg.setAttribute('aria-hidden','true');
+  svg.setAttribute('viewBox','0 0 '+screen.clientWidth+' '+screen.clientHeight);
+  clip.setAttribute('id',id);clip.setAttribute('clipPathUnits','userSpaceOnUse');
+  if(axis==='y'){shape.setAttribute('transform','matrix(0 1 1 0 0 0)');mask.setAttribute('transform','matrix(0 1 1 0 0 0)');}
+  clip.append(mask);defs.append(clip);svg.append(defs,shape);
+  shape.setAttribute('fill',single.background||'#fff');
+  const foreground=document.createElement('div');foreground.className='control-group-foreground';
+  if(toolbar)foreground.classList.add('control-group-foreground--toolbar');
+  foreground.inert=true;foreground.setAttribute('aria-hidden','true');
+  foreground.style.clipPath='url(#'+id+')';
+  const old=cloneControlVisual(single.copy);
+  const place=(el,r)=>Object.assign(el.style,{left:r.x+'px',top:r.y+'px',width:r.width+'px',height:r.height+'px'});
+  function prepare(copy){
+    copy.classList.add('control-group-copy');
+    for(const [key,value] of Object.entries({position:'absolute',inset:'auto',visibility:'visible',transform:'none',transition:'none',animation:'none',background:'transparent',boxShadow:'none',borderRadius:'0',pointerEvents:'none'})){
+      copy.style[key]=value;
+    }
+    copy.style.setProperty('visibility','visible','important');
+    copy.style.setProperty('transform','none','important');
+    return copy;
+  }
+  prepare(old);place(old,single.rect);foreground.append(old);
+  const copies=targets.map(target=>{
+    const wrapper=document.createElement('div');wrapper.className='control-group-item';
+    const copy=prepare(cloneControlVisual(target.copy));
+    Object.assign(copy.style,{inset:'0',width:'100%',height:'100%',maxWidth:'none',minWidth:'0'});
+    if(target.shortButton){
+      Object.assign(copy.style,{inset:'4px',width:'auto',height:'auto',background:'#eeeef0',borderRadius:'999px'});
+      const label=copy.querySelector('span');if(label)label.style.display='none';
+      const icon=copy.querySelector('svg');if(icon)icon.style.height='58%';
+    }
+    wrapper.append(copy);foreground.append(wrapper);return wrapper;
+  });
+  host.append(svg,foreground);
+  function paint(mergeProgress){
+    const p=Math.max(0,Math.min(1,mergeProgress)),frame=timeline.sample(p);
+    shape.setAttribute('d',frame.path);mask.setAttribute('d',frame.path);
+    old.style.setProperty('opacity',String(capsuleMergeEase((p-.35)/.50)),'important');
+    copies.forEach((copy,i)=>{
+      place(copy,frame.displayRects[i]);
+      copy.style.opacity=String(1-capsuleMergeEase((p-.20)/.45));
+    });
+  }
+  return {pieces:[svg,foreground],paint,timeline};
+}

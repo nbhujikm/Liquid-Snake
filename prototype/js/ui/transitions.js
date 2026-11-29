@@ -130,59 +130,27 @@ function startShortsToolbarTransition(before,entering,{host=controlLayer,duratio
   if(!after)return;
   const normal=entering?before:after,shorts=entering?after:before;
   if(!normal.bell||!shorts.sound||!shorts.settings)return;
-  const groups=[];
-  if(normal.category&&shorts.back)groups.push({single:normal.category,targets:[shorts.back]});
-  else if(shorts.back)groups.push({single:null,targets:[shorts.back]});
-  groups.push({single:normal.bell,targets:[shorts.sound,shorts.settings]});
-  const run={pieces:[],frame:0,timer:null,headingAnimation:null};shortsToolbarRun=run;
-  groups.forEach(group=>{
-    group.pieces=group.targets.map(target=>{
-      const piece=document.createElement('div');piece.className='shorts-toolbar-piece';piece.inert=true;
-      piece.setAttribute('aria-hidden','true');
-      const outgoing=group.single?cloneControlVisual(group.single.copy):null;
-      const incoming=cloneControlVisual(target.copy);
-      if(outgoing)piece.append(outgoing);
-      piece.append(incoming);
-      host.append(piece);run.pieces.push(piece);
-      return {piece,outgoing,incoming,target};
-    });
-  });
+  const run={pieces:[],frame:0,timer:null,headingAnimation:null,groups:[]};shortsToolbarRun=run;
+  if(normal.category&&shorts.back)run.groups.push(buildControlGroupMesh(normal.category,[shorts.back],{host,duration,toolbar:true}));
+  else if(shorts.back){
+    const copy=cloneControlVisual(shorts.back.copy);copy.classList.add('shorts-toolbar-piece');
+    const r=shorts.back.rect;
+    Object.assign(copy.style,{left:r.x+'px',top:r.y+'px',width:r.width+'px',height:r.height+'px',borderRadius:r.height/2+'px',background:shorts.back.background});
+    host.append(copy);run.groups.push({pieces:[copy],paint:p=>copy.style.setProperty('opacity',String(1-p),'important')});
+  }
+  run.groups.push(buildControlGroupMesh(normal.bell,[shorts.sound,shorts.settings],{host,duration,toolbar:true}));
+  run.groups=run.groups.filter(Boolean);run.groups.forEach(g=>run.pieces.push(...g.pieces));
   screen.classList.add('is-shorts-toolbar-transition');
   const heading=shortsControls.querySelector('.shorts-heading');
   if(entering&&heading?.animate)run.headingAnimation=heading.animate([
     {opacity:0,transform:'translateX(-6px)',offset:0},
     {opacity:0,transform:'translateX(-6px)',offset:.22},
     {opacity:1,transform:'translateX(0)',offset:1}
-  ],controlTiming(CONTROL_MOTION.toolbar));
-  function paint(t){
-    const p=entering?t:1-t;
-    groups.forEach(group=>{
-      if(!group.single){
-        const {piece,incoming,target}=group.pieces[0],r=target.rect;
-        const size=.7+.3*p;
-        Object.assign(piece.style,{left:r.x+'px',top:r.y+'px',width:r.width+'px',height:r.height+'px',
-          borderRadius:r.height/2+'px',background:target.background,opacity:String(p),transform:'scale('+size+')'});
-        return;
-      }
-      const frames=capsuleGroupFrame(group.single.rect,group.targets.map(target=>target.rect),p);
-      frames.forEach((frame,i)=>{
-        const {piece,outgoing,incoming,target}=group.pieces[i],r=frame.rect;
-        Object.assign(piece.style,{left:r.x+'px',top:r.y+'px',width:r.width+'px',height:r.height+'px',
-          borderRadius:frame.radii.map(v=>v+'px').join(' '),background:group.single.background,
-          boxShadow:'0 4px 16px rgba(0,0,0,'+(.12*Math.min(1,p*2))+')'});
-        const oldOpacity=1-capsuleMergeEase(p/.6),newOpacity=capsuleMergeEase((p-.25)/.65);
-        Object.assign(outgoing.style,{left:(group.single.rect.x-frame.start.x)+'px',
-          top:(r.height-group.single.rect.height)/2+'px'});
-        outgoing.style.setProperty('opacity',String(oldOpacity),'important');
-        Object.assign(incoming.style,{left:(r.width-target.rect.width)/2+'px',top:(r.height-target.rect.height)/2+'px'});
-        incoming.style.setProperty('opacity',String(newOpacity),'important');
-      });
-    });
-  }
+  ],controlTiming(duration));
+  const paint=t=>run.groups.forEach(g=>g.paint(entering?1-t:t));
   paint(0);
-  runControlFrames({duration,paint,onFrame:id=>run.frame=id,
-    finish:()=>{if(shortsToolbarRun===run)finishShortsToolbarTransition();}});
-  run.timer=setTimeout(()=>{if(shortsToolbarRun===run)finishShortsToolbarTransition();},duration+100);
+  runControlFrames({duration,easing:t=>t,paint,onFrame:id=>run.frame=id,finish:()=>{if(shortsToolbarRun===run)finishShortsToolbarTransition();}});
+  if(shortsToolbarRun===run)run.timer=setTimeout(()=>{if(shortsToolbarRun===run)finishShortsToolbarTransition();},duration+100);
 }
 
 // ===== РАСКРЫТИЕ SHORTS: ДВЕ КАПСУЛЫ СХОДЯТСЯ В ЦЕНТРЕ =====
@@ -241,70 +209,30 @@ function finishShortsSplit() {
   if (!run) return;
   shortsSplitRun=null;
   clearTimeout(run.timer);
-  run.animations.forEach(animation=>animation.cancel());
+  cancelAnimationFrame(run.frame||0);
   run.pieces.forEach(piece=>piece.remove());
   screen.classList.remove('is-shorts-splitting');
   syncTabIndicator();
 }
-function captureShortsSplitTargets(){
-  const targets=[controlRect(tabBar),controlRect(shortsContext),controlRect(shortsSearch)];
-  if(targets.some(r=>!r.width||!r.height))return null;
-  return {targets,copies:[shortsTab,shortsContext,shortsSearch].map(cloneControlVisual)};
+function captureShortsSplitTargets(expanded=false){
+  const elements=expanded?[shortsContext,tabBar]:[tabBar,shortsContext,shortsSearch];
+  const copies=expanded?[shortsContext,tabBar]:[shortsTab,shortsContext,shortsSearch];
+  const targets=elements.map((element,i)=>({rect:controlRect(element),copy:expanded&&i===1?(captureShortsSplitSource()?.copy||cloneControlVisual(element)):cloneControlVisual(copies[i]),shortButton:!expanded&&i===0}));
+  if(targets.some(t=>!t.rect.width||!t.rect.height))return null;
+  return {targets,axis:expanded?'y':'x'};
 }
-// Общие ключевые кадры. direction:reverse разворачивает также easing
-// и моменты появления контента, а не только геометрию.
-function buildShortsSplit(source,destination,{host=controlLayer,reverse=false,duration=CONTROL_MOTION.layout}={}){
+function buildShortsSplit(source,destination,{host=controlLayer,reverse=false,duration=CONTROL_MOTION.layout,finish=()=>{}}={}){
   if(!source||!destination)return null;
-  const geometry=splitCapsuleGeometry(source.rect,destination.targets);
-  const run={pieces:[],animations:[],timer:null};
-  const timing=controlTiming(duration,{fill:'both',direction:reverse?'reverse':'normal'});
-  geometry.forEach(({start,target},i)=>{
-    const piece=document.createElement('div');
-    piece.className='shorts-split-piece';
-    piece.setAttribute('aria-hidden','true'); piece.inert=true;
-    const radius=source.rect.height/2+'px';
-    const initialRadius=i===0?radius+' 0 0 '+radius:i===2?'0 '+radius+' '+radius+' 0':'0';
-    const frame=(r,borderRadius,shadow)=>({left:r.x+'px',top:r.y+'px',width:r.width+'px',height:r.height+'px',borderRadius,boxShadow:shadow});
-    const from=frame(start,initialRadius,'0 0 0 rgba(0,0,0,0)');
-    const to=frame(target,target.height/2+'px','0 4px 16px rgba(0,0,0,.12)');
-    Object.assign(piece.style,to);
-    const old=cloneControlVisual(source.copy);
-    old.classList.add('shorts-split-old');
-    Object.assign(old.style,{left:(source.rect.x-start.x)+'px',width:source.rect.width+'px',height:source.rect.height+'px',opacity:'1',visibility:'visible',transition:'none',borderRadius:'0'});
-    // Каждый сегмент несёт собственный фрагмент старого бара.
-    piece.append(old);
-    const next=document.createElement('div');
-    next.className='shorts-split-new';
-    Object.assign(next.style,{width:'100%',height:'100%',opacity:'0'});
-    if(i===0){
-      const button=cloneControlVisual(destination.copies[0]);
-      button.inert=true;
-      Object.assign(button.style,{position:'absolute',inset:'4px',width:'auto',height:'auto',background:'#eeeef0'});
-      const label=button.querySelector('span');if(label)label.style.display='none';
-      const svg=button.querySelector('svg');if(svg)svg.style.height='58%';
-      next.append(button);
-    }else{
-      const copy=cloneControlVisual(destination.copies[i]);
-      Object.assign(copy.style,{position:'absolute',inset:'0',width:'100%',height:'100%',
-        opacity:'1',visibility:'visible',transform:'none',transition:'none',
-        background:'transparent',boxShadow:'none',pointerEvents:'none'});
-      next.append(copy);
-    }
-    piece.append(next); host.append(piece); run.pieces.push(piece);
-    run.animations.push(piece.animate([from,to],timing));
-    run.animations.push(old.animate([{opacity:1,offset:0},{opacity:0,offset:.55},{opacity:0,offset:1}],timing));
-    run.animations.push(next.animate([{opacity:0,offset:0},{opacity:0,offset:.25},{opacity:1,offset:.85},{opacity:1,offset:1}],timing));
-  });
-  const clock=document.timeline?.currentTime;
-  if(clock!=null)run.animations.forEach(animation=>{animation.startTime=clock;});
+  const group=buildControlGroupMesh(source,destination.targets,{host,duration,axis:destination.axis});
+  if(!group)return null;
+  const run={pieces:group.pieces,frame:0,timer:null,group};
+  const paint=t=>group.paint(reverse?t:1-t);
+  paint(0);runControlFrames({duration,easing:t=>t,paint,onFrame:id=>run.frame=id,finish});
   return run;
 }
 function startShortsSplit(source){
-  const run=buildShortsSplit(source,captureShortsSplitTargets());
+  const run=buildShortsSplit(source,captureShortsSplitTargets(),{finish:finishShortsSplit});
   if(!run){screen.classList.remove('is-shorts-splitting');return;}
   shortsSplitRun=run;
-  run.animations[0].onfinish=()=>{if(shortsSplitRun===run)finishShortsSplit();};
   run.timer=setTimeout(()=>{if(shortsSplitRun===run)finishShortsSplit();},CONTROL_MOTION.layout+90);
 }
-
-

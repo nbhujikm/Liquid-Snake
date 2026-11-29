@@ -98,25 +98,7 @@ function capsuleMergeFrame(source, bar, progress, mesh) {
     const rx=Math.max(right.x+right.height/2,mid+r*.12);
     // Привязка к центрам внутренних скруглений, плавный сплайн между
     // узлами. Внешние точки скрыты внутри самих капсул.
-    const nodes=mesh.map((node,i)=>{
-      const t=i/(mesh.length-1);
-      const edge=Math.pow(Math.abs(2*t-1),2);
-      const h=r*Math.min(1.025,Math.max(.002,node.height*contact+edge*(1-contact)*.30));
-      return {x:lerp(lx,rx,t),h};
-    });
-    const top=nodes.map(n=>({x:n.x,y:cy-n.h}));
-    const bottom=nodes.slice().reverse().map(n=>({x:n.x,y:cy+n.h}));
-    function curve(points){
-      let d='';
-      for(let i=0;i<points.length-1;i++){
-        const a=points[i],b=points[i+1];
-        const prev=points[Math.max(0,i-1)],next=points[Math.min(points.length-1,i+2)];
-        d+=' C '+(a.x+(b.x-prev.x)/6)+' '+(a.y+(b.y-prev.y)/6)+' '+
-          (b.x-(next.x-a.x)/6)+' '+(b.y-(next.y-a.y)/6)+' '+b.x+' '+b.y;
-      }
-      return d;
-    }
-    path+=' M '+top[0].x+' '+top[0].y+curve(top)+' L '+bottom[0].x+' '+bottom[0].y+curve(bottom)+' Z';
+    path+=capsuleMeshBridge(mesh,contact,lx,rx,cy,r);
   }
   // Последний кадр точно совпадает с реальным баром: без скачка размеров.
   if(progress>=1)path=capsulePath(bar);
@@ -244,4 +226,85 @@ function watchReturnBarGeometry(surface,player,progress,profile=null){
   const y=phase===1?panel.y:phase===0?bar.y:
     Math.min(bar.y,Math.max(desiredTop,overlaps?player.y+player.height:desiredTop));
   return {x,y,width,height:Math.max(0,bottom-y),radius:bar.height/2*(1-phase),p:phase};
+}
+
+function capsuleMeshBridge(mesh,contact,lx,rx,cy,r){
+  const lerp=(a,b,t)=>a+(b-a)*t;
+    const nodes=mesh.map((node,i)=>{
+      const t=i/(mesh.length-1);
+      const edge=Math.pow(Math.abs(2*t-1),2);
+      const h=r*Math.min(1.025,Math.max(.002,node.height*contact+edge*(1-contact)*.30));
+      return {x:lerp(lx,rx,t),h};
+    });
+    const top=nodes.map(n=>({x:n.x,y:cy-n.h}));
+    const bottom=nodes.slice().reverse().map(n=>({x:n.x,y:cy+n.h}));
+    function curve(points){
+      let d='';
+      for(let i=0;i<points.length-1;i++){
+        const a=points[i],b=points[i+1];
+        const prev=points[Math.max(0,i-1)],next=points[Math.min(points.length-1,i+2)];
+        d+=' C '+(a.x+(b.x-prev.x)/6)+' '+(a.y+(b.y-prev.y)/6)+' '+
+          (b.x-(next.x-a.x)/6)+' '+(b.y-(next.y-a.y)/6)+' '+b.x+' '+b.y;
+      }
+      return d;
+    }
+    return ' M '+top[0].x+' '+top[0].y+curve(top)+' L '+bottom[0].x+' '+bottom[0].y+curve(bottom)+' Z';
+}
+
+/* Один движок для группы капсул. Каждая соседняя пара имеет собственные
+   девять пружин. Кадры рассчитываются заранее, чтобы обратный ход был
+   точно той же траекторией, а не новой симуляцией с другой скоростью. */
+function meshCapsulePath(rect){
+  const {x,y,width:w,height:h}=rect,r=Math.min(w,h)/2;
+  return 'M '+(x+r)+' '+y+' H '+(x+w-r)+' A '+r+' '+r+' 0 0 1 '+(x+w)+' '+(y+r)+
+    ' V '+(y+h-r)+' A '+r+' '+r+' 0 0 1 '+(x+w-r)+' '+(y+h)+
+    ' H '+(x+r)+' A '+r+' '+r+' 0 0 1 '+x+' '+(y+h-r)+
+    ' V '+(y+r)+' A '+r+' '+r+' 0 0 1 '+(x+r)+' '+y+' Z';
+}
+function groupMeshGeometry(single,targets,progress,axis='x'){
+  const transpose=r=>axis==='y'?{x:r.y,y:r.x,width:r.height,height:r.width}:r;
+  const bar=transpose(single),pieces=targets.map(transpose);
+  const t=Math.max(0,Math.min(1,progress)),p=capsuleMergeEase(t/.72);
+  const mix=(a,b)=>a+(b-a)*p,r=Math.min(bar.width,bar.height)/2;
+  const rects=splitCapsuleGeometry(bar,pieces).map(({start,target})=>{
+    const x=Math.max(bar.x,start.x-r),right=Math.min(bar.x+bar.width,start.x+start.width+r);
+    return {x:mix(target.x,x),y:mix(target.y,bar.y),width:mix(target.width,right-x),height:mix(target.height,bar.height)};
+  });
+  const links=rects.slice(0,-1).map((a,i)=>{
+    const b=rects[i+1],gap=b.x-a.x-a.width,rad=Math.max(.01,Math.min(a.width,a.height,b.width,b.height,bar.width,bar.height)/2);
+    return {contact:capsuleMergeEase((rad*.42-gap)/(rad*1.65)),a,b,rad};
+  });
+  return {bar,rects,links,displayRects:rects.map(transpose)};
+}
+function groupMeshFrame(single,targets,progress,meshes,axis='x'){
+  const g=groupMeshGeometry(single,targets,progress,axis);
+  if(progress>=1)return {...g,path:meshCapsulePath(g.bar)};
+  let path=g.rects.map(meshCapsulePath).join(' ');
+  const settle=capsuleMergeEase((progress-.72)/.25);
+  g.links.forEach(({a,b,rad,contact},i)=>{
+    if(contact<=0)return;
+    const mid=(a.x+a.width+b.x)/2;
+    const lx=Math.min(a.x+a.width-Math.min(a.width,a.height)/2,mid-rad*.12);
+    const rx=Math.max(b.x+Math.min(b.width,b.height)/2,mid+rad*.12);
+    const cy=(a.y+a.height/2+b.y+b.height/2)/2;
+    // В конце перемычки точно заполняют промежутки общего контура.
+    const fullRadius=axis==='x'?g.bar.height/2:rad;
+    const radius=rad+(fullRadius-rad)*settle;
+    const nodes=meshes[i].map(n=>({height:n.height+(1-n.height)*settle,velocity:n.velocity}));
+    path+=capsuleMeshBridge(nodes,contact,lx,rx,cy,radius);
+  });
+  return {...g,path};
+}
+function createGroupMeshTimeline(single,targets,duration,axis='x'){
+  const count=100,meshes=targets.slice(1).map(()=>createCapsuleMergeMesh()),samples=[];
+  for(let i=0;i<=count;i++){
+    const p=i/count,g=groupMeshGeometry(single,targets,p,axis);
+    if(i)g.links.forEach((link,j)=>stepCapsuleMergeMesh(meshes[j],capsuleMergeEase((link.contact-.03)/.78),duration/count/1000));
+    samples.push(meshes.map(mesh=>mesh.map(node=>({...node}))));
+  }
+  return {sample(progress){
+    const p=Math.max(0,Math.min(1,progress)),v=p*count,i=Math.min(count-1,Math.floor(v)),t=v-i;
+    const nodes=samples[i].map((mesh,j)=>mesh.map((n,k)=>({height:n.height+(samples[i+1][j][k].height-n.height)*t,velocity:0})));
+    return groupMeshFrame(single,targets,p,nodes,axis);
+  },seams:meshes.length};
 }
