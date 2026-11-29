@@ -203,6 +203,7 @@ function renderShortsAudio(){
   const track=['Оригинальный звук','Ambient session','Soft rhythm','City sounds','Instrumental','Original mix'][shortsClipIndex]||'Оригинальный звук';
   shortsAudio.dataset.track=track;
   shortsAudio.title=track;
+  shortsAudio.querySelector('span').textContent=track;
   shortsAudio.setAttribute('aria-label','Звуковая дорожка: '+track);
 }
 function initShortsAudio(){
