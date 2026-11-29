@@ -3,6 +3,7 @@
 // Сначала загружаются данные, состояние и функции; затем подключаются обработчики.
 // Точка входа сохраняет порядок инициализации независимых компонентов.
 
+initControlInteractions();
 initSearchInput();
 initCategoryIndicator();
 initCategoryButtons();

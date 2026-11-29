@@ -20,6 +20,7 @@ const options = picker.querySelector('.category-options');
 const categoryButtons = Array.from(options.querySelectorAll('.category-option'));
 const categorySelection = options.querySelector('.category-selection');
 const screen = document.querySelector('.screen');
+const controlLayer = screen.querySelector('.control-layer');
 const searchTab = Array.from(tabButtons).find(tab => tab.dataset.tab === 'search');
 const searchLayer = document.querySelector('.search-layer');
 const notificationButton = document.querySelector('.notifications-button');
@@ -59,18 +60,18 @@ let notificationsOpen = false;
 let searching = false;
 let closingNotifications = false;
 let closeTimer = null;
-const TOOLBAR_MS = 280;
+const TOOLBAR_MS = CONTROL_MOTION.toolbar;
 const toolbarAnimations = new Map();
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
 
 // Подвод капсулы начинается после распознавания удержания, а не при коротком тапе.
-const INDICATOR_PICKUP_MS = 160;
+const INDICATOR_PICKUP_MS = CONTROL_MOTION.indicator;
 
 
 // ===== 06. ПРЕОБРАЗОВАНИЕ НИЖНЕГО БАРА В ПОДСКАЗКИ =====
 
-const SEARCH_MORPH_MS = 280;
+const SEARCH_MORPH_MS = CONTROL_MOTION.toolbar;
 
 let suppressCategoryOptionClick = false;
 

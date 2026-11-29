@@ -1,57 +1,5 @@
 // Liquid Snake — Корневые вкладки, категории, синхронизация страниц и индикаторов.
 
-function positionCategoryIndicator(left, width) {
-  categorySelection.style.width = width + 'px';
-  categorySelection.style.transform = 'translateX(' + left + 'px)';
-}
-
-// Выравнивает индикатор по активной категории.
-function syncCategoryIndicator() {
-  if (options.hidden) return;
-  const rect = categoryButtons[categoryIndex].getBoundingClientRect();
-  const origin = options.getBoundingClientRect().left - options.scrollLeft;
-  positionCategoryIndicator(rect.left - origin, rect.width);
-}
-
-// При удержании курсор перемещает капсулу относительно её исходной позиции.
-function followCategoryPointer(state, x) {
-  if (options.hidden) return;
-  const slider = indicatorFromGesture(categoryButtons, options, state, x);
-  options.classList.add('is-selecting');
-  positionCategoryIndicator(slider.left, slider.width);
-  state.indicatorIndex = slider.index;
-  categoryButtons.forEach((button, i) => button.classList.toggle('is-target', i === slider.index));
-
-  // Не прокручиваем список к старой крайней категории во время подвода:
-  // это сместило бы точку назначения под неподвижным пальцем.
-  if (state.indicatorAbsolutePickup && state.indicatorPickupProgress < 1) return;
-  // Если длинное меню не помещается, прокручиваем его вслед за индикатором.
-  const visibleLeft = options.scrollLeft;
-  const visibleRight = visibleLeft + options.clientWidth;
-  if (slider.left < visibleLeft) options.scrollLeft = slider.left;
-  else if (slider.left + slider.width > visibleRight) {
-    options.scrollLeft = slider.left + slider.width - options.clientWidth;
-  }
-}
-
-// Снимает промежуточное выделение и возвращает капсулу к активной категории.
-function highlightCategory(index) {
-  options.classList.remove('is-selecting');
-  categoryButtons.forEach((button, i) => button.classList.toggle('is-target', i === index));
-  syncCategoryIndicator();
-}
-
-// Пересчитывает индикатор при изменении размера или прокрутке меню.
-function refreshCategoryIndicator() {
-  if (options.hidden) return;
-  if (gesture?.opened && gesture.indicatorStartIndex !== undefined) {
-    followCategoryPointer(gesture, gesture.currentX);
-  } else {
-    syncCategoryIndicator();
-  }
-}
-
-
 // Раскрывает и сворачивает меню категорий, обновляет доступность.
 function setExpanded(expanded, animate = true) {
   const changed = expanded === options.hidden;
@@ -64,7 +12,7 @@ function setExpanded(expanded, animate = true) {
   if (expanded) {
     syncCategoryIndicator();
   }
-  if (before) animateCapsule(picker, before, 180, false);
+  if (before) animateCapsule(picker, before, CONTROL_MOTION.category, false);
 }
 
 // Выбирает категорию и заново наполняет главную ленту.
@@ -83,7 +31,7 @@ function selectCategory(index) {
     resetFeedNavigation();
   }
   setExpanded(false, false);
-  if (before) animateCapsule(picker, before, 180, false);
+  if (before) animateCapsule(picker, before, CONTROL_MOTION.category, false);
 }
 
 
@@ -179,32 +127,6 @@ function restoreSearchOrigin() {
 
 
 // Задаёт ширину и позицию нижнего индикатора.
-function positionTabIndicator(left, width) {
-  tabSelection.style.width = width + 'px';
-  tabSelection.style.transform = 'translateX(' + left + 'px)';
-}
-
-// Совмещает капсулу выбора с активной вкладкой.
-function syncTabIndicator() {
-  const selected = tabBar.querySelector('[aria-current="page"]');
-  if (!selected) return;
-  const barRect = tabBar.getBoundingClientRect();
-  const rect = selected.getBoundingClientRect();
-  positionTabIndicator(rect.left - barRect.left, rect.width);
-}
-
-
-// Пересчитывает индикатор при изменении размеров экрана.
-function resizeTabIndicator() {
-  // При изменении размеров бара индикатор повторяет фактическую геометрию
-  // каждый кадр, без дополнительного запаздывающего CSS-перехода.
-  const resizing = bottomNavigation.getAnimations().some(a =>
-    a.playState === 'running' && ['width','height','left'].includes(a.transitionProperty));
-  bottomNavigation.classList.toggle('is-nav-resizing', resizing);
-  if (tabGesture?.holding) followTabPointer(tabGesture, tabGesture.currentX);
-  else syncTabIndicator();
-}
-
 // Подключается из app.js в исходном порядке инициализации.
 function initCategoryIndicator() {
   options.addEventListener('scroll', refreshCategoryIndicator, { passive: true });

@@ -1,0 +1,171 @@
+// Liquid Snake — общие параметры, кадровый цикл и геометрия.
+const CONTROL_MOTION=Object.freeze({toolbar:280,layout:360,merge:440,indicator:160,press:100,release:160,snap:200,category:180});
+const CONTROL_SPRING="linear(0.00000 0%, 0.04903 5%, 0.15695 10%, 0.28470 15%, 0.41117 20%, 0.52596 25%, 0.62494 30%, 0.70745 35%, 0.77457 40%, 0.82821 45%, 0.87046 50%, 0.90338 55%, 0.92880 60%, 0.94827 65%, 0.96309 70%, 0.97431 75%, 0.98276 80%, 0.98910 85%, 0.99385 90%, 0.99738 95%, 1.00000 100%)";
+function controlTiming(duration=CONTROL_MOTION.toolbar,extra={}){
+  const supported=typeof CSS!=='undefined' && CSS.supports('animation-timing-function',CONTROL_SPRING);
+  return {duration,easing:supported?CONTROL_SPRING:'cubic-bezier(.4,0,.2,1)',...extra};
+}
+function runControlFrames({duration,paint,finish=()=>{},onFrame=()=>{},easing=controlEase}){
+  if(reduceMotion.matches||duration<=0){paint(1,0,1);onFrame(0);finish();return 0;}
+  let start=null,last=null;
+  function tick(now){
+    if(start===null){start=now;last=now;}
+    const t=Math.max(0,Math.min(1,(now-start)/duration));
+    const dt=Math.min(.05,Math.max(0,(now-last)/1000));last=now;
+    paint(easing(t),dt,t);
+    if(t<1)onFrame(requestAnimationFrame(tick));else{onFrame(0);finish();}
+  }
+  const frame=requestAnimationFrame(tick);onFrame(frame);return frame;
+}
+function controlRect(element){
+  const r=element.getBoundingClientRect(),root=controlLayer.getBoundingClientRect();
+  return {x:r.left-root.left,y:r.top-root.top,width:r.width,height:r.height};
+}
+let controlCloneSequence=0;
+function cloneControlVisual(element){
+  const copy=element.cloneNode(true),prefix='control-copy-'+(++controlCloneSequence)+'-';
+  copy.removeAttribute('id');
+  copy.querySelectorAll('[id]').forEach(node=>{
+    const old=node.id,fresh=prefix+old;node.id=fresh;
+    copy.querySelectorAll('[fill],[stroke],[clip-path],[mask],[filter]').forEach(child=>{
+      for(const attr of ['fill','stroke','clip-path','mask','filter'])
+        if(child.getAttribute(attr)==='url(#'+old+')')child.setAttribute(attr,'url(#'+fresh+')');
+    });
+  });
+  copy.querySelectorAll('[aria-controls],[data-control-pressed]').forEach(node=>{
+    node.removeAttribute('aria-controls');node.removeAttribute('data-control-pressed');
+  });
+  copy.removeAttribute('aria-controls');copy.removeAttribute('data-control-pressed');
+  copy.inert=true;copy.setAttribute('aria-hidden','true');return copy;
+}
+
+// Liquid Snake — Общая геометрия капсул и индикаторов, анимации верхнего тулбара.
+
+// Перед сменой состояния снимаем фактическую геометрию видимых капсул.
+// ===== 04. ПРЕОБРАЗОВАНИЯ ВЕРХНИХ КАПСУЛ =====
+
+// Снимает текущие координаты, ширину, цвет и тень видимой капсулы перед переходом.
+function captureCapsule(element) {
+  if (!element || !element.getClientRects().length) return null;
+  const rect = element.getBoundingClientRect();
+  if (!rect.width || !rect.height) return null;
+  const style = getComputedStyle(element);
+  return { left: rect.left, width: rect.width, backgroundColor: style.backgroundColor, boxShadow: style.boxShadow };
+}
+
+// Останавливает предыдущие анимации капсулы перед новым переходом.
+function stopCapsule(element) {
+  const running = toolbarAnimations.get(element);
+  if (!running) return;
+  running.forEach(animation => animation.cancel());
+  toolbarAnimations.delete(element);
+}
+
+// Анимирует реальные размеры и положение капсулы через Web Animations API.
+function animateCapsule(element, from, duration = TOOLBAR_MS, fadeContent = true) {
+  stopCapsule(element);
+  const to = captureCapsule(element);
+  if (!to || reduceMotion.matches || !element.animate) return;
+  const origin = controlLayer.getBoundingClientRect().left;
+  // Абсолютные координаты не растягивают текст и не сдвигают весь тулбар.
+  const start = from || { ...to, left: to.left + to.width / 2 - to.width * .4, width: to.width * .8 };
+  const keyframe = (state) => ({
+    left: (state.left - origin) + 'px',
+    right: 'auto',
+    width: state.width + 'px',
+    transform: 'none',
+    backgroundColor: state.backgroundColor,
+    boxShadow: state.boxShadow
+  });
+  const timing = controlTiming(duration);
+  const shell = element.animate([keyframe(start), keyframe(to)], timing);
+  const animations = [shell];
+  if (fadeContent) {
+    Array.from(element.children).forEach(child => {
+      if (!child.getClientRects().length || !child.animate) return;
+      animations.push(child.animate([
+        { opacity: 0, offset: 0 },
+        { opacity: .25, offset: .28 },
+        { opacity: 1, offset: 1 }
+      ], timing));
+    });
+  }
+  toolbarAnimations.set(element, animations);
+  shell.onfinish = () => {
+    if (toolbarAnimations.get(element) === animations) toolbarAnimations.delete(element);
+  };
+}
+
+// Измеряет общий бар относительно экрана для перехода обычного видео.
+function measureBottomBar() {
+  const rect = screen.getBoundingClientRect();
+  const nav = bottomNavigation.querySelector('.tab-bar').getBoundingClientRect();
+  return { x: nav.left - rect.left, y: nav.top - rect.top, width: nav.width, height: nav.height };
+}
+
+
+
+// Универсальное слияние; раздел передаёт элементы и геометрию.
+function startControlMerge({source,bar,edges,finalElement,finish,duration=CONTROL_MOTION.merge}) {
+  if (!bar.width || !bar.height) return null;
+  const run={pieces:[],frame:0,timer:null};
+  const mesh=createCapsuleMergeMesh();
+  const ns='http://www.w3.org/2000/svg';
+  const svg=document.createElementNS(ns,'svg');
+  svg.classList.add('control-merge-mesh');
+  svg.setAttribute('aria-hidden','true');
+  svg.setAttribute('viewBox','0 0 '+screen.clientWidth+' '+screen.clientHeight);
+  svg.inert=true;
+  const shape=document.createElementNS(ns,'path');
+  shape.setAttribute('fill','#fff');
+  svg.append(shape);
+  controlLayer.append(svg);
+  run.pieces.push(svg);
+
+  const icons=edges.map(({element,inset,background,iconHeight})=>{
+    const copy=cloneControlVisual(element);
+    copy.classList.add('control-merge-icon');
+    Object.assign(copy.style,{
+      position:'absolute',opacity:'1',visibility:'visible',transform:'none',
+      transition:'none',background,
+      boxShadow:'none',padding:'4px',pointerEvents:'none'
+    });
+    const label=copy.querySelector('span');if(label)label.style.display='none';
+    const icon=copy.querySelector('svg');if(icon)icon.style.height=iconHeight;
+    controlLayer.append(copy);run.pieces.push(copy);
+    return copy;
+  });
+  const next=cloneControlVisual(finalElement);
+  next.classList.add('control-merge-final');
+  Object.assign(next.style,{
+    position:'absolute',left:bar.x+'px',top:bar.y+'px',
+    width:bar.width+'px',height:bar.height+'px',opacity:'0',
+    transition:'none',boxShadow:'none',background:'transparent',pointerEvents:'none'
+  });
+  const selection=next.querySelector('.tab-selection');
+  if(selection)selection.style.transition='none';
+  controlLayer.append(next);run.pieces.push(next);
+
+  function draw(p,dt){
+    const geometry=capsuleMergeFrame(source,bar,p,mesh);
+    // Возбуждаем пружины только в зоне контакта, затем даём затухнуть.
+    const target=capsuleMergeEase((geometry.contact-.03)/.78);
+    stepCapsuleMergeMesh(mesh,target,dt);
+    const frame=capsuleMergeFrame(source,bar,p,mesh);
+    shape.setAttribute('d',frame.path);
+    const fade=1-capsuleMergeEase((p-.28)/.28);
+    [frame.left,frame.right].forEach((rect,i)=>{
+      const old=icons[i], inset=edges[i].inset, size=rect.height-2*inset;
+      Object.assign(old.style,{
+        left:(i===0?rect.x+inset:rect.x+rect.width-size-inset)+'px',
+        top:(rect.y+inset)+'px',width:size+'px',height:size+'px',opacity:String(fade)
+      });
+    });
+    next.style.opacity=String(capsuleMergeEase((p-.63)/.26));
+  }
+  draw(0,0);
+  runControlFrames({duration,easing:t=>t,paint:draw,onFrame:id=>{run.frame=id;},finish});
+  run.timer=setTimeout(finish,duration+120);
+  return run;
+}
+

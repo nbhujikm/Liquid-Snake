@@ -3,8 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.104</title>
+  <title>Liquid Snake — Prototype 0.0.105</title>
   <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./controls.css">
 </head>
 <body>
   <!-- HTML описывает структуру. styles.css отвечает за внешний вид, файлы js/ — за поведение. -->
@@ -17,72 +18,15 @@
       <!-- Вертикальная лента референсных кадров. Управление закреплено поверх неё. -->
       <div class="shorts-art"><div class="shorts-feed-track"></div></div>
     </section>
-    <!-- Слой управления Shorts отделён от видеоленты. -->
-    <section class="shorts-controls" aria-label="Управление Shorts" aria-hidden="true" inert>
-      <button class="shorts-tool shorts-tool--back" type="button" data-shorts-action="back" aria-label="Назад"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 5-7 7 7 7M5 12h14"/></svg></button>
-<button class="shorts-tool shorts-tool--sound" type="button" data-shorts-action="sound" aria-label="Выключить звук" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3zM16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12"/></svg></button>
-<button class="shorts-tool shorts-tool--settings" type="button" data-shorts-action="settings" aria-label="Настройки Shorts"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/></svg></button>
-      <h1 class="shorts-heading">Shorts</h1>
-      <div class="shorts-filters" role="group" aria-label="Категории Shorts"><button type="button" class="shorts-filter" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="18" height="14" rx="3"/><path d="M6 3h12m-8 8 5 3-5 3z"/></svg><span>Подписки</span></button>
-<button type="button" class="shorts-filter" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2"/><path d="M7 7a7 7 0 0 0 0 10m10-10a7 7 0 0 1 0 10M4 4a11 11 0 0 0 0 16M20 4a11 11 0 0 1 0 16"/></svg><span>В эфире</span></button>
-<button type="button" class="shorts-filter" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3c1 5 6 6 6 12a6 6 0 0 1-12 0c0-3 2-5 4-7 0 3 1 4 2 4 1-2 1-5 0-9Z"/></svg><span>Тренды</span></button></div>
-      <div class="shorts-actions" role="group" aria-label="Действия с роликом"><button type="button" class="shorts-action" data-shorts-action="like" aria-label="Поставить лайк" aria-pressed="false"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z"/></svg></span><strong>962</strong></button>
-<button type="button" class="shorts-action" data-shorts-action="comments" aria-label="Открыть комментарии"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M7 8h10M7 12h7"/></svg></span><strong>17</strong></button>
-<button type="button" class="shorts-action" data-shorts-action="save" aria-label="Сохранить" aria-pressed="false"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg></span><strong>89</strong></button>
-<button type="button" class="shorts-action" data-shorts-action="share" aria-label="Поделиться"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 3 8 8-8 8v-5C8 14 5 16 2 20c0-9 4-13 12-13z"/></svg></span><strong>Поделиться</strong></button>
-<button type="button" class="shorts-action" data-shorts-action="remix" aria-label="Ремикс"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7A9 9 0 0 0 4 6l-2 4M2 4v6h6M4 17a9 9 0 0 0 16 1l2-4m0 6v-6h-6M12 9v6M9 12h6"/></svg></span><strong>810 тыс.</strong></button></div>
-      <button type="button" class="shorts-comment" data-shorts-action="comments" aria-label="Открыть комментарии"><span aria-hidden="true">D</span>Интересно, как будет выглядеть этот интерфейс на iPhone.</button>
-      <div class="shorts-feedback" role="status" hidden></div>
-    </section>
     <!-- Заглушки подписок и профиля. -->
     <section class="section-panel" id="section-panel" aria-labelledby="section-title" hidden>
       <h1 id="section-title"></h1>
       <p>Раздел пока в разработке</p>
     </section>
-    <!-- Верхний выбор категорий: удержание, перетаскивание и быстрый свайп. -->
-    <div class="category-picker">
-      <button class="tab-button category-trigger" type="button" aria-label="Разделы: Все" aria-expanded="false" aria-controls="category-options">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h12M4 18h8"/></svg>
-        <span>Все</span>
-      </button>
-      <!-- Раскрытый список категорий и подвижный индикатор выбора. -->
-      <div class="category-options" id="category-options" role="group" aria-label="Разделы ленты" hidden>
-        <div class="category-selection" aria-hidden="true"></div>
-        <button class="tab-button category-option" type="button" aria-pressed="true">Все</button>
-        <button class="tab-button category-option" type="button" aria-pressed="false">Музыка</button>
-        <button class="tab-button category-option" type="button" aria-pressed="false">Игры</button>
-        <button class="tab-button category-option" type="button" aria-pressed="false">Новости</button>
-      </div>
-    </div>
-    <!-- Колокольчик: в поиске крестик, в уведомлениях сортировка. -->
-    <button class="tab-button notifications-button" type="button" aria-label="Уведомления" aria-expanded="false" aria-controls="notifications-layer notifications-heading">
-      <svg class="bell-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg>
-      <svg class="cancel-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
-      <svg class="sort-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h10M3 12h7M3 18h4"/><path class="sort-arrow" d="M18 5v14m-4-4 4 4 4-4"/></svg>
-    </button>
-    <!-- Поисковые подсказки: самостоятельная страница вместо исходной ленты. -->
-    <div class="search-layer" id="search-layer" aria-hidden="true" inert>
-      <div class="search-suggestions" role="group" aria-label="Поисковые подсказки"></div>
-    </div>
-    <!-- Рабочая имитация системной клавиатуры для прототипа на Windows.
-         Кнопка со стрелкой скрывает клавиатуру, оставляя весь список подсказок. -->
-    <div class="search-keyboard" aria-label="Экранная клавиатура" aria-hidden="true" inert>
-      <div class="keyboard-toolbar">
-        <button type="button" class="keyboard-hide" aria-label="Скрыть клавиатуру и раскрыть подсказки">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 9 5 5 5-5"/></svg>
-        </button>
-      </div>
-      <div class="keyboard-rows"></div>
-    </div>
     <!-- Результаты поиска заменяют содержимое исходного раздела. -->
     <section class="search-results-page" id="search-results-page" aria-label="Результаты поиска" aria-hidden="true" inert>
       <div class="search-results" role="region" aria-label="Примеры результатов поиска" tabindex="0"></div>
     </section>
-    <!-- Поле запроса заменяет верхний выбор категорий. -->
-    <div class="search-panel" id="search-panel" role="search" hidden>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.2 15.2 5 5"/></svg>
-      <input type="text" inputmode="none" enterkeyhint="search" aria-label="Поисковый запрос" placeholder="Поиск" autocomplete="off">
-    </div>
     <!-- Локальные примеры уведомлений; data-order определяет порядок сортировки. -->
     <section class="notifications-layer" id="notifications-layer" aria-labelledby="notifications-heading" inert aria-hidden="true">
       <div class="notifications-list" id="notifications-list" role="region" aria-label="Список уведомлений" tabindex="0">
@@ -152,58 +96,128 @@
         </article>
       </div>
     </section>
-    <!-- Кнопка возврата со страницы уведомлений. -->
-    <button class="tab-button notifications-back" type="button" aria-label="Назад" hidden>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 5-7 7 7 7M5 12h14"/></svg>
-    </button>
-    <!-- Заголовок уведомлений, образующийся из кнопки колокольчика. -->
-    <div class="notifications-heading" hidden>
-      <h1 id="notifications-heading">Уведомления</h1>
-    </div>
-    <!-- Контекстная капсула Shorts. При выходе уходит под общую навигацию. -->
-    <section class="shorts-context" aria-label="Управление воспроизведением Shorts" aria-hidden="true" inert>
-      <!-- Аватар и название канала. Описание будет вынесено в отдельное модальное окно. -->
-      <div class="shorts-channel">
-        <div class="shorts-channel-identity">
-          <span class="shorts-channel-avatar" aria-hidden="true">
-            <svg viewBox="0 0 40 40" aria-hidden="true"><defs><linearGradient id="shorts-avatar-gradient" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#456b8e"/><stop offset="1" stop-color="#233b4c"/></linearGradient></defs><rect width="40" height="40" fill="url(#shorts-avatar-gradient)"/><path d="M9 14Q15 6 23 12T30 22Q25 28 17 23T10 30" fill="none" stroke="#e5f3f6" stroke-width="3.5" stroke-linecap="round"/><circle cx="24.5" cy="13.5" r="1.2" fill="#fff"/></svg>
-          </span>
-          <strong class="shorts-channel-name">Liquid Snake Studio</strong>
+    <!-- Единый физический слой общих элементов управления. -->
+    <div class="control-layer" data-layer="controls">
+      <!-- Слой управления Shorts отделён от видеоленты. -->
+      <section class="shorts-controls" aria-label="Управление Shorts" aria-hidden="true" inert>
+        <button class="shorts-tool shorts-tool--back" type="button" data-shorts-action="back" aria-label="Назад"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 5-7 7 7 7M5 12h14"/></svg></button>
+  <button class="shorts-tool shorts-tool--sound" type="button" data-shorts-action="sound" aria-label="Выключить звук" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3zM16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12"/></svg></button>
+  <button class="shorts-tool shorts-tool--settings" type="button" data-shorts-action="settings" aria-label="Настройки Shorts"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/></svg></button>
+        <h1 class="shorts-heading">Shorts</h1>
+        <div class="shorts-filters" role="group" aria-label="Категории Shorts"><button type="button" class="shorts-filter" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="18" height="14" rx="3"/><path d="M6 3h12m-8 8 5 3-5 3z"/></svg><span>Подписки</span></button>
+  <button type="button" class="shorts-filter" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2"/><path d="M7 7a7 7 0 0 0 0 10m10-10a7 7 0 0 1 0 10M4 4a11 11 0 0 0 0 16M20 4a11 11 0 0 1 0 16"/></svg><span>В эфире</span></button>
+  <button type="button" class="shorts-filter" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3c1 5 6 6 6 12a6 6 0 0 1-12 0c0-3 2-5 4-7 0 3 1 4 2 4 1-2 1-5 0-9Z"/></svg><span>Тренды</span></button></div>
+        <div class="shorts-actions" role="group" aria-label="Действия с роликом"><button type="button" class="shorts-action" data-shorts-action="like" aria-label="Поставить лайк" aria-pressed="false"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z"/></svg></span><strong>962</strong></button>
+  <button type="button" class="shorts-action" data-shorts-action="comments" aria-label="Открыть комментарии"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M7 8h10M7 12h7"/></svg></span><strong>17</strong></button>
+  <button type="button" class="shorts-action" data-shorts-action="save" aria-label="Сохранить" aria-pressed="false"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg></span><strong>89</strong></button>
+  <button type="button" class="shorts-action" data-shorts-action="share" aria-label="Поделиться"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 3 8 8-8 8v-5C8 14 5 16 2 20c0-9 4-13 12-13z"/></svg></span><strong>Поделиться</strong></button>
+  <button type="button" class="shorts-action" data-shorts-action="remix" aria-label="Ремикс"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7A9 9 0 0 0 4 6l-2 4M2 4v6h6M4 17a9 9 0 0 0 16 1l2-4m0 6v-6h-6M12 9v6M9 12h6"/></svg></span><strong>810 тыс.</strong></button></div>
+        <button type="button" class="shorts-comment" data-shorts-action="comments" aria-label="Открыть комментарии"><span aria-hidden="true">D</span>Интересно, как будет выглядеть этот интерфейс на iPhone.</button>
+        <div class="shorts-feedback" role="status" hidden></div>
+      </section>
+      <!-- Верхний выбор категорий: удержание, перетаскивание и быстрый свайп. -->
+      <div class="category-picker">
+        <button class="tab-button category-trigger" type="button" aria-label="Разделы: Все" aria-expanded="false" aria-controls="category-options">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h12M4 18h8"/></svg>
+          <span>Все</span>
+        </button>
+        <!-- Раскрытый список категорий и подвижный индикатор выбора. -->
+        <div class="category-options" id="category-options" role="group" aria-label="Разделы ленты" hidden>
+          <div class="category-selection" aria-hidden="true"></div>
+          <button class="tab-button category-option" type="button" aria-pressed="true">Все</button>
+          <button class="tab-button category-option" type="button" aria-pressed="false">Музыка</button>
+          <button class="tab-button category-option" type="button" aria-pressed="false">Игры</button>
+          <button class="tab-button category-option" type="button" aria-pressed="false">Новости</button>
         </div>
-        <button class="shorts-subscribe" type="button" aria-pressed="false">Подписаться</button>
       </div>
-      <div class="shorts-progress"><div class="shorts-progress-track" aria-hidden="true"><div class="shorts-progress-fill"></div></div><input class="shorts-progress-hit" type="range" min="0" max="30" step="0.1" value="0" aria-label="Прогресс демонстрационного ролика" disabled></div>
-    </section>
-    <!-- Общий плавающий бар: пять вкладок и движущийся индикатор. -->
-    <div class="bottom-navigation">
-      <nav class="tab-bar" aria-label="Основная навигация">
-        <div class="tab-selection" aria-hidden="true"></div>
-        <button class="tab-button" type="button" data-tab="home" aria-controls="home-feed" aria-current="page">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></svg>
-          <span>Главная</span>
+      <!-- Колокольчик: в поиске крестик, в уведомлениях сортировка. -->
+      <button class="tab-button notifications-button" type="button" aria-label="Уведомления" aria-expanded="false" aria-controls="notifications-layer notifications-heading">
+        <svg class="bell-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg>
+        <svg class="cancel-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        <svg class="sort-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h10M3 12h7M3 18h4"/><path class="sort-arrow" d="M18 5v14m-4-4 4 4 4-4"/></svg>
+      </button>
+      <!-- Поисковые подсказки: самостоятельная страница вместо исходной ленты. -->
+      <div class="search-layer" id="search-layer" aria-hidden="true" inert>
+        <div class="search-suggestions" role="group" aria-label="Поисковые подсказки"></div>
+      </div>
+      <!-- Рабочая имитация системной клавиатуры для прототипа на Windows.
+           Кнопка со стрелкой скрывает клавиатуру, оставляя весь список подсказок. -->
+      <div class="search-keyboard" aria-label="Экранная клавиатура" aria-hidden="true" inert>
+        <div class="keyboard-toolbar">
+          <button type="button" class="keyboard-hide" aria-label="Скрыть клавиатуру и раскрыть подсказки">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 9 5 5 5-5"/></svg>
+          </button>
+        </div>
+        <div class="keyboard-rows"></div>
+      </div>
+      <!-- Поле запроса заменяет верхний выбор категорий. -->
+      <div class="search-panel" id="search-panel" role="search" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.2 15.2 5 5"/></svg>
+        <input type="text" inputmode="none" enterkeyhint="search" aria-label="Поисковый запрос" placeholder="Поиск" autocomplete="off">
+      </div>
+      <!-- Кнопка возврата со страницы уведомлений. -->
+      <button class="tab-button notifications-back" type="button" aria-label="Назад" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 5-7 7 7 7M5 12h14"/></svg>
+      </button>
+      <!-- Заголовок уведомлений, образующийся из кнопки колокольчика. -->
+      <div class="notifications-heading" hidden>
+        <h1 id="notifications-heading">Уведомления</h1>
+      </div>
+      <!-- Контекстная капсула Shorts. При выходе уходит под общую навигацию. -->
+      <section class="shorts-context" aria-label="Управление воспроизведением Shorts" aria-hidden="true" inert>
+        <!-- Аватар и название канала. Описание будет вынесено в отдельное модальное окно. -->
+        <div class="shorts-channel">
+          <div class="shorts-channel-identity">
+            <span class="shorts-channel-avatar" aria-hidden="true">
+              <svg viewBox="0 0 40 40" aria-hidden="true"><defs><linearGradient id="shorts-avatar-gradient" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#456b8e"/><stop offset="1" stop-color="#233b4c"/></linearGradient></defs><rect width="40" height="40" fill="url(#shorts-avatar-gradient)"/><path d="M9 14Q15 6 23 12T30 22Q25 28 17 23T10 30" fill="none" stroke="#e5f3f6" stroke-width="3.5" stroke-linecap="round"/><circle cx="24.5" cy="13.5" r="1.2" fill="#fff"/></svg>
+            </span>
+            <strong class="shorts-channel-name">Liquid Snake Studio</strong>
+          </div>
+          <button class="shorts-subscribe" type="button" aria-pressed="false">Подписаться</button>
+        </div>
+        <div class="shorts-progress"><div class="shorts-progress-track" aria-hidden="true"><div class="shorts-progress-fill"></div></div><input class="shorts-progress-hit" type="range" min="0" max="30" step="0.1" value="0" aria-label="Прогресс демонстрационного ролика" disabled></div>
+      </section>
+      <!-- Общий плавающий бар: пять вкладок и движущийся индикатор. -->
+      <div class="bottom-navigation">
+        <nav class="tab-bar" aria-label="Основная навигация">
+          <div class="tab-selection" aria-hidden="true"></div>
+          <button class="tab-button" type="button" data-tab="home" aria-controls="home-feed" aria-current="page">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></svg>
+            <span>Главная</span>
+          </button>
+          <button class="tab-button" type="button" data-tab="shorts" aria-controls="shorts-player">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="4"/><path d="m10 8 5 4-5 4z"/></svg>
+            <span>Shorts</span>
+          </button>
+          <button class="tab-button" type="button" data-tab="subscriptions" aria-controls="section-panel">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12M4 6h16"/><rect x="2.5" y="9" width="19" height="12" rx="3"/><path d="m10 12 5 3-5 3z"/></svg>
+            <span>Подписки</span>
+          </button>
+          <button class="tab-button" type="button" data-tab="profile" aria-controls="section-panel">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 21v-2a7.5 7.5 0 0 1 15 0v2"/></svg>
+            <span>Профиль</span>
+          </button>
+          <button class="tab-button" type="button" data-tab="search" aria-controls="search-panel search-results-page search-layer">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.2 15.2 5 5"/></svg>
+            <span>Поиск</span>
+          </button>
+        </nav>
+      </div>
+      <!-- Отдельная правая кнопка поиска в компактном состоянии Shorts. -->
+      <button class="tab-button shorts-search" type="button" aria-label="Поиск" aria-controls="search-panel search-layer search-results-page" aria-hidden="true" inert>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.2 15.2 5 5"/></svg>
+      </button>
+      <!-- Мини-плеер: раскрытие, перетаскивание между углами и закрытие. -->
+      <div class="video-pip" id="video-pip" hidden>
+        <button class="video-pip-expand" type="button" aria-label="Развернуть мини-плеер">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m10 7 7 5-7 5z"/></svg>
+          <span class="video-pip-duration"></span>
         </button>
-        <button class="tab-button" type="button" data-tab="shorts" aria-controls="shorts-player">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="4"/><path d="m10 8 5 4-5 4z"/></svg>
-          <span>Shorts</span>
+        <button class="video-pip-close" type="button" aria-label="Закрыть мини-плеер">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
         </button>
-        <button class="tab-button" type="button" data-tab="subscriptions" aria-controls="section-panel">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12M4 6h16"/><rect x="2.5" y="9" width="19" height="12" rx="3"/><path d="m10 12 5 3-5 3z"/></svg>
-          <span>Подписки</span>
-        </button>
-        <button class="tab-button" type="button" data-tab="profile" aria-controls="section-panel">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 21v-2a7.5 7.5 0 0 1 15 0v2"/></svg>
-          <span>Профиль</span>
-        </button>
-        <button class="tab-button" type="button" data-tab="search" aria-controls="search-panel search-results-page search-layer">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.2 15.2 5 5"/></svg>
-          <span>Поиск</span>
-        </button>
-      </nav>
+      </div>
     </div>
-    <!-- Отдельная правая кнопка поиска в компактном состоянии Shorts. -->
-    <button class="tab-button shorts-search" type="button" aria-label="Поиск" aria-controls="search-panel search-layer search-results-page" aria-hidden="true" inert>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.2 15.2 5 5"/></svg>
-    </button>
     <!-- Слой модального окна: общий переход видео для главной и поиска. -->
     <section class="video-modal" id="video-modal" role="region" tabindex="-1" aria-labelledby="video-modal-title" aria-hidden="true" inert>
       <!-- Макет плеера; свайп вниз переводит видео в PiP. -->
@@ -235,16 +249,6 @@
         </section>
       </div>
     </section>
-    <!-- Мини-плеер: раскрытие, перетаскивание между углами и закрытие. -->
-    <div class="video-pip" id="video-pip" hidden>
-      <button class="video-pip-expand" type="button" aria-label="Развернуть мини-плеер">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m10 7 7 5-7 5z"/></svg>
-        <span class="video-pip-duration"></span>
-      </button>
-      <button class="video-pip-close" type="button" aria-label="Закрыть мини-плеер">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
-      </button>
-    </div>
     <!-- Имитация системного индикатора iOS; не является кнопкой. -->
     <div class="system-home-indicator" aria-hidden="true"></div>
     <!-- Безопасные зоны: блокируют нежелательные касания и создают градиентное размытие. -->
@@ -255,15 +259,19 @@
   </main>
   <!-- Порядок важен: данные и состояние, функции, затем точка входа. -->
   <script src="./js/mock-data.js"></script>
+  <script src="./js/core/physics.js"></script>
+  <script src="./js/core/animations.js"></script>
   <script src="./js/state.js"></script>
-  <script src="./js/animations.js"></script>
-  <script src="./js/navigation.js"></script>
-  <script src="./js/gestures.js"></script>
-  <script src="./js/search.js"></script>
-  <script src="./js/notifications.js"></script>
-  <script src="./js/player.js"></script>
-  <script src="./js/feed.js"></script>
-  <script src="./js/shorts.js"></script>
+  <script src="./js/controls/indicators.js"></script>
+  <script src="./js/controls/transitions.js"></script>
+  <script src="./js/controls/navigation.js"></script>
+  <script src="./js/core/gestures.js"></script>
+  <script src="./js/controls/interaction.js"></script>
+  <script src="./js/features/search.js"></script>
+  <script src="./js/features/notifications.js"></script>
+  <script src="./js/features/player.js"></script>
+  <script src="./js/features/feed.js"></script>
+  <script src="./js/features/shorts.js"></script>
   <script src="./js/app.js"></script>
 </body>
 </html>

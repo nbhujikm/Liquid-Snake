@@ -85,61 +85,6 @@ function cancelSearchEditing() {
 }
 
 
-// Подсказки больше не превращаются из нижнего бара. Сохраняем только
-// плавный выезд клавиатуры и соответствующий отступ списка.
-function paintSearchMorph(progress, keyboardProgress = searchKeyboardProgress) {
-  searchMorphProgress = Math.max(0,Math.min(1,progress));
-  searchKeyboardProgress = Math.max(0,Math.min(1,keyboardProgress));
-  screen.style.setProperty('--search-keyboard-progress',String(searchKeyboardProgress));
-  screen.classList.toggle('is-search-keyboard-visible',searchKeyboardProgress>0);
-  searchKeyboard.style.transform = 'translateY(' + ((1-searchKeyboardProgress)*100) + '%)';
-  searchKeyboard.inert = !searchKeyboardOpen || !searching || resultsShown;
-  searchKeyboard.setAttribute('aria-hidden',String(searchKeyboard.inert));
-}
-function finishSearchMorph(target, keyboardTarget = searchKeyboardTarget) {
-  searchMorphFrame = 0;
-  paintSearchMorph(target, keyboardTarget);
-  bottomNavigation.inert = notificationsOpen || closingNotifications ||
-    (searching && !resultsShown && searchKeyboardOpen);
-}
-
-// Освобождает захваченный указатель и очищает состояние свайпа.
-function releaseSearchMorphDrag() {
-  if (!searchMorphDrag) return;
-  const id = searchMorphDrag.id;
-  searchMorphDrag = null;
-  if (searchLayer.hasPointerCapture(id)) searchLayer.releasePointerCapture(id);
-}
-
-// Продолжает анимацию от текущего прогресса до нужного состояния.
-function animateSearchMorph(target, force = false) {
-  const keyboardTarget = target && searchKeyboardOpen ? 1 : 0;
-  if (!force && target === searchMorphTarget && keyboardTarget === searchKeyboardTarget &&
-      (searchMorphFrame || (searchMorphProgress === target && searchKeyboardProgress === keyboardTarget))) return;
-  releaseSearchMorphDrag();
-  cancelAnimationFrame(searchMorphFrame);
-  searchMorphFrame = 0;
-  searchMorphTarget = target;
-  searchKeyboardTarget = keyboardTarget;
-  const from = searchMorphProgress, keyboardFrom = searchKeyboardProgress;
-  const distance = Math.max(Math.abs(target - from), Math.abs(keyboardTarget - keyboardFrom));
-  if (reduceMotion.matches || distance < .001) {
-    finishSearchMorph(target, keyboardTarget);
-    return;
-  }
-  bottomNavigation.inert = notificationsOpen || closingNotifications || (searching && !resultsShown && searchKeyboardOpen);
-  paintSearchMorph(from, keyboardFrom);
-  const start = performance.now(), duration = Math.max(80, SEARCH_MORPH_MS * distance);
-  function step(now) {
-    const t = Math.max(0, Math.min(1, (now - start) / duration));
-    const p = watchEase(t);
-    paintSearchMorph(from + (target - from) * p, keyboardFrom + (keyboardTarget - keyboardFrom) * p);
-    if (t < 1) searchMorphFrame = requestAnimationFrame(step);
-    else finishSearchMorph(target, keyboardTarget);
-  }
-  searchMorphFrame = requestAnimationFrame(step);
-}
-
 // Клавиатура скрывается, но запрос и список подсказок остаются на месте.
 function hideSearchKeyboard() {
   if (!searching || resultsShown || !searchKeyboardOpen) return;

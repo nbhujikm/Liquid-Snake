@@ -66,7 +66,7 @@ function watchEase(t) {
 
 // Запоминает состояния фоновых элементов и временно блокирует ввод.
 function lockWatchSource() {
-  videoUnderlying = Array.from(screen.children)
+  videoUnderlying = Array.from(screen.children).flatMap(el=>el===controlLayer?Array.from(controlLayer.children):[el])
     .filter(el => el !== videoModal && el !== videoPip && !el.matches('.system-home-indicator'))
     .map(el => [el, el.inert, el.style.translate]);
   videoUnderlying.forEach(([el]) => { el.inert = true; });
@@ -269,7 +269,7 @@ function paintWatchBar(r, g) {
     return;
   }
   if (!watchMorphTabs) {
-    watchMorphTabs = bottomNavigation.querySelector('.tab-bar').cloneNode(true);
+    watchMorphTabs = cloneControlVisual(bottomNavigation.querySelector('.tab-bar'));
     watchMorphTabs.classList.add('watch-morph-tabs');
     watchMorphTabs.inert = true;
     watchMorphTabs.setAttribute('aria-hidden', 'true');
@@ -382,6 +382,7 @@ function openVideo(video, origin) {
     cancelAnimationFrame(searchMorphFrame);
     finishSearchMorph(0);
   }
+  finishShortsSplit(); finishShortsNavReveal();
   cancelCategorySwipe();
   videoPip.hidden = true;
   resetWatchVisuals();
@@ -612,6 +613,7 @@ function expandVideoPip() {
     cancelAnimationFrame(searchMorphFrame);
     finishSearchMorph(0, 0);
   }
+  finishShortsSplit(); finishShortsNavReveal();
   cancelCategorySwipe();
   cancelGesture();
   cancelTabGesture();
