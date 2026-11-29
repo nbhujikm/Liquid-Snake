@@ -197,7 +197,7 @@ function paintWatchPip(progress,point=null){
   }
 }
 function animateWatchPip(target,finish){
-  const offset={...pipFlightOffset},from=watchState.watchProgress;
+  const offset={...watchState.pipFlightOffset},from=watchState.watchProgress;
   animateWatch(p=>{const fraction=Math.abs(target-from)<.001?1:Math.max(0,Math.min(1,(p-from)/(target-from)));
     watchState.pipFlightOffset={x:offset.x*(1-fraction),y:offset.y*(1-fraction)};paintWatchPip(p);},target,VIDEO_PIP_MS,finish);
 }
