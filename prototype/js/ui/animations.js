@@ -160,3 +160,28 @@ function startControlMerge({source,bar,edges,finalElement,finish,duration=CONTRO
   return run;
 }
 
+
+/* Межслойный Zoom Transition: геометрия источника переносится только
+   на временное представление. Исходный и конечный DOM не перемещаются. */
+function createLayerZoom({source,destination,host,sourceCopy=null}){
+  const originalVisibility=source?.style.visibility??'';
+  const shell=document.createElement('div');shell.className='layer-zoom-shell';
+  shell.inert=true;shell.setAttribute('aria-hidden','true');
+  const content=cloneControlVisual(destination);content.classList.add('layer-zoom-content');
+  shell.append(content);
+  const visual=sourceCopy||(source?cloneControlVisual(source):null);
+  if(visual){visual.classList.add('layer-zoom-source');shell.append(visual);}
+  host.append(shell);
+  let disposed=false,sourceHidden=false;
+  return {
+    shell,content,visual,
+    paint(rect,{sourceOpacity=0,contentOpacity=1,sourceHeight=rect.height,shadow='none'}={}){
+      if(disposed)return;
+      if(!sourceHidden&&source){source.style.visibility='hidden';sourceHidden=true;}
+      Object.assign(shell.style,{left:rect.x+'px',top:rect.y+'px',width:rect.width+'px',height:rect.height+'px',borderRadius:rect.radius+'px',boxShadow:shadow});
+      content.style.opacity=String(contentOpacity);
+      if(visual){visual.style.height=sourceHeight+'px';visual.style.opacity=String(sourceOpacity);}
+    },
+    dispose(){if(disposed)return;disposed=true;shell.remove();if(sourceHidden&&source)source.style.visibility=originalVisibility;}
+  };
+}

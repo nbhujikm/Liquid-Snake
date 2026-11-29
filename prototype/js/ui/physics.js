@@ -143,3 +143,87 @@ function capsuleGroupFrame(single,targets,progress){
     return {start,target,rect,radii:startRadii.map(radius=>mix(radius,finalRadius))};
   });
 }
+
+// Геометрия исходного открытия видео (0.0.105): без изменения кривых.
+const VIDEO_ASCENT_MIN_MS=180,VIDEO_ASCENT_EXTRA_MS=140;
+function watchDetachTiming(g) {
+  const clamp = value => Math.max(0, Math.min(1, value));
+  const start = g.underToolbar ? g.escapeY : g.y;
+  const distance = Math.abs(start - g.safe);
+  const range = Math.max(1, g.h * .8);
+  const fraction = clamp(distance / range);
+  const ascent = VIDEO_ASCENT_MIN_MS + VIDEO_ASCENT_EXTRA_MS * fraction;
+  const escape = g.underToolbar
+    ? 90 + 65 * clamp(Math.abs(g.escapeY - g.y) / Math.max(1, g.h * .3))
+    : 0;
+  return { duration: ascent + escape, split: escape / (ascent + escape),
+    bias: .60 + .18 * fraction };
+}
+
+// Кривая Безье шестой степени: нулевая скорость и ускорение на концах.
+// Вычисляет кривую Безье шестой степени с нулевой скоростью на концах.
+function watchFlightEase(t, bias) {
+  const u = Math.max(0, Math.min(1, t)), v = 1 - u;
+  return 20 * v**3 * u**3 * bias + 15 * v**2 * u**4 + 6 * v * u**5 + u**6;
+}
+
+// Возвращает прямоугольник плеера; при перекрытии сначала освобождает верхние кнопки.
+function watchDetachGeometry(g, progress, timing = watchDetachTiming(g)) {
+  const t = Math.max(0, Math.min(1, progress));
+  const split = timing.split;
+  const lerp = (a, b, p) => a + (b - a) * p;
+  if (split && t < split) {
+    return { x: g.x, y: lerp(g.y, g.escapeY, watchFlightEase(t / split, .58)),
+      width: g.width, height: g.height, safe: 0, under: true };
+  }
+  const p = watchFlightEase((t - split) / (1 - split), timing.bias);
+  return { x: lerp(g.x, 0, p), y: lerp(g.underToolbar ? g.escapeY : g.y, g.safe, p),
+    width: lerp(g.width, g.w, p), height: lerp(g.height, g.w * 9 / 16, p),
+    safe: g.safe * p, under: false };
+}
+
+// Бар начинает расширяться после освобождения его верхнего края.
+// Однократно находит момент освобождения бара двоичным поиском и рассчитывает длительность.
+function watchBarTiming(g) {
+  const flight = watchDetachTiming(g);
+  if (!g.bar) return { flight: flight.duration, flightTiming: flight, start: 0, duration: 0, total: flight.duration, bias: .56 };
+  const clamp = v => Math.max(0, Math.min(1, v));
+  const top = g.bar.y, startBottom = g.y + g.height;
+  let start = g.underToolbar ? flight.duration * flight.split : 0;
+  const bottomAt = ms => {
+    const r = watchDetachGeometry(g, ms / flight.duration, flight);
+    return r.y + r.height;
+  };
+  if (bottomAt(start) > top - 4) {
+    let lo = start, hi = flight.duration;
+    for (let i = 0; i < 24; i++) {
+      const mid = (lo + hi) / 2;
+      if (bottomAt(mid) <= top - 4) hi = mid; else lo = mid;
+    }
+    start = hi;
+  }
+  const gap = Math.max(0, top - startBottom);
+  const fraction = clamp(gap / Math.max(1, g.h * .65));
+  // Чем дальше плеер, тем быстрее расширение; время самого плеера сохраняется.
+  const duration = Math.max(flight.duration - start, 310 - 120 * fraction);
+  return { flight: flight.duration, flightTiming: flight, start, duration, total: start + duration,
+    bias: .48 + .30 * fraction };
+}
+
+// Вычисляет положение плеера и расширяемой контекстной области без пересечения.
+function watchBarGeometry(g, elapsed, timing = watchBarTiming(g)) {
+  const player = watchDetachGeometry(g, elapsed / timing.flight, timing.flightTiming);
+  if (!g.bar) return { player, active: false, underBottom: false, timing };
+  const bar = g.bar, clamp = v => Math.max(0, Math.min(1, v));
+  const p = watchFlightEase(clamp((elapsed - timing.start) / timing.duration), timing.bias);
+  const active = elapsed >= timing.start;
+  const targetTop = g.safe + g.w * 9 / 16;
+  // Движущаяся граница не позволяет контекстной области пересечь плеер.
+  const boundary = Math.max(targetTop, player.y + player.height);
+  const y = bar.y + (boundary - bar.y) * p;
+  const bottom = bar.y + bar.height + (g.h - bar.y - bar.height) * p;
+  return { player, active, underBottom: !active && player.y + player.height > bar.y - 4,
+    p, x: bar.x * (1 - p), y, width: bar.width + (g.w - bar.width) * p,
+    height: Math.max(0, bottom - y), radius: bar.height / 2 * (1 - p), timing };
+}
+

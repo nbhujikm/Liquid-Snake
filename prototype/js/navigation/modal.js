@@ -9,10 +9,12 @@ function finishWatchOpen(){
   screen.classList.remove('is-video-motion');videoModal.focus({preventScroll:true});
   if(videoCloseRequested){videoCloseRequested=false;closeVideo();}
 }
-function presentWatchSheet(){
+function presentWatchSheet(zoomSource=null){
   lockWatchSource();navigation.presentModal('video');renderScreenState();
   videoModal.inert=false;videoModal.setAttribute('aria-hidden','false');
-  screen.classList.add('is-video-motion');paintWatchSheet(0);animateWatch(paintWatchSheet,1,VIDEO_SHEET_MS,finishWatchOpen);
+  screen.classList.add('is-video-motion');
+  watchProgress=0;
+  if(!startWatchZoom(zoomSource)){paintWatchSheet(0);animateWatch(paintWatchSheet,1,VIDEO_SHEET_MS,finishWatchOpen);}
 }
 function openVideo(video,origin){
   if(navigation.videoOpen||navigation.videoClosing||closingNotifications)return;
@@ -20,7 +22,9 @@ function openVideo(video,origin){
   setSearchFiltersOpen(false);
   finishShortsToolbarTransition();finishShortsSplit();finishShortsNavReveal();cancelCategorySwipe();cancelGesture();cancelTabGesture();
   playbackCoordinator.requestPip(false);syncMediaPresentation();resetWatchVisuals();videoOrigin=origin;
-  mediaSession.load(video);renderWatchContent(mediaSession.snapshot().video);presentWatchSheet();
+  setExpanded(false,false);
+  const zoomSource=measureWatchZoom(origin);
+  mediaSession.load(video);renderWatchContent(mediaSession.snapshot().video);presentWatchSheet(zoomSource);
 }
 function minimizeVideoPip(dockX=1){
   if(!navigation.videoOpen||navigation.videoClosing||navigation.videoOpening)return;
