@@ -18,7 +18,7 @@ const options = picker.querySelector('.category-options');
 const categoryButtons = Array.from(options.querySelectorAll('.category-option'));
 const categorySelection = options.querySelector('.category-selection');
 const screen = document.querySelector('.screen');
-const searchButton = document.querySelector('.search-button');
+const searchTab = Array.from(tabButtons).find(tab => tab.dataset.tab === 'search');
 const searchLayer = document.querySelector('.search-layer');
 const notificationButton = document.querySelector('.notifications-button');
 const notificationsLayer = document.querySelector('.notifications-layer');
@@ -29,8 +29,6 @@ const notificationsHeading = document.querySelector('.notifications-heading');
 const bottomNavigation = document.querySelector('.bottom-navigation');
 const searchPanel = document.querySelector('.search-panel');
 const searchInput = searchPanel.querySelector('input');
-const searchBack = document.querySelector('.search-back');
-const searchFilterPanel = document.querySelector('.search-filter-panel');
 const searchSuggestions = searchLayer.querySelector('.search-suggestions');
 const searchKeyboard = document.querySelector('.search-keyboard');
 const keyboardRows = searchKeyboard.querySelector('.keyboard-rows');
@@ -43,8 +41,7 @@ let submittedSearchQuery = '', searchEditOrigin = null;
 // Поиск — временный слой; корневая вкладка остаётся источником возврата.
 let searchOriginTab = null;
 let searchMorphProgress = 0, searchMorphTarget = 0, searchMorphFrame = 0;
-let searchMorphTabs = null, searchMorphDrag = null, suppressSearchMorphClick = false;
-let searchMorphBarRect = null;
+let searchMorphDrag = null, suppressSearchMorphClick = false;
 // Два независимых прогресса: раскрытие бара и появление клавиатуры.
 let searchKeyboardOpen = false, searchKeyboardProgress = 0, searchKeyboardTarget = 0;
 let keyboardLanguage = 'ru', keyboardSwipe = null, suppressKeyboardClick = false;
@@ -86,8 +83,6 @@ function showSuggestions() {
   }
   resultsShown = false;
   screen.classList.remove('has-search-results');
-  searchBack.inert = true;
-  searchFilterPanel.hidden = true;
   if (before) animateCapsule(searchPanel, before, TOOLBAR_MS, false);
   syncSortButton();
   syncSearchSurfaces();
@@ -110,8 +105,6 @@ function submitSearch(value) {
   resultsShown = true;
   screen.classList.add('has-search-results');
   syncSearchSurfaces();
-  searchBack.inert = false;
-  searchFilterPanel.hidden = true;
   if (before) animateCapsule(searchPanel, before, TOOLBAR_MS, false);
   syncSortButton();
   searchResults.scrollTop = 0;
@@ -132,13 +125,11 @@ function cancelSearchEditing() {
   resultsShown = true;
   screen.classList.add('has-search-results');
   screen.classList.remove('is-editing-search-results');
-  searchBack.inert = false;
-  searchFilterPanel.hidden = true;
   syncSearchSurfaces();
   syncSortButton();
   searchResults.scrollTop = origin.scrollTop;
   if (before) animateCapsule(searchPanel, before, TOOLBAR_MS, false);
-  searchButton.focus({preventScroll:true});
+  notificationButton.focus({preventScroll:true});
 }
 
 searchInput.addEventListener('input', showSuggestions);
@@ -228,9 +219,7 @@ function captureToolbar() {
     bell: captureCapsule(notificationButton),
     back: captureCapsule(notificationsBack),
     heading: captureCapsule(notificationsHeading),
-    search: captureCapsule(searchButton),
-    field: captureCapsule(searchPanel),
-    resultsBack: searching && resultsShown ? captureCapsule(searchBack) : null
+    field: captureCapsule(searchPanel)
   };
 }
 
@@ -245,79 +234,11 @@ function animateToolbar(before) {
   }
 }
 
-let mergeGhost = null;
-
-// Удаляет временную декоративную копию капсулы и её анимации.
-function clearMergeGhost() {
-  if (!mergeGhost) return;
-  mergeGhost.getAnimations().forEach(animation => animation.cancel());
-  mergeGhost.remove();
-  mergeGhost = null;
-}
-
-// Перекрытие двух половин сохраняет общую форму поля при разделении.
-// Делит прямоугольник поля на две перекрывающиеся капсулы.
-function fieldHalves(field) {
-  const overlap = Math.min(field.width * .3, screen.clientWidth * .05715);
-  const half = (field.width + overlap) / 2;
-  return [
-    { ...field, width: half },
-    { ...field, left: field.left + field.width - half, width: half }
-  ];
-}
-
-// Рисует временную вторую половину при объединении двух верхних кнопок.
-function animateMergeGhost(source, from, field) {
-  if (!source || !from || !field || reduceMotion.matches || !searchPanel.animate) return;
-  const ghost = document.createElement('div');
-  ghost.className = 'search-merge-ghost';
-  ghost.setAttribute('aria-hidden', 'true');
-  if (source.firstElementChild) ghost.appendChild(source.firstElementChild.cloneNode(true));
-  screen.appendChild(ghost);
-  mergeGhost = ghost;
-  const origin = screen.getBoundingClientRect().left;
-  const target = fieldHalves(field)[1];
-  const frame = (state, opacity, offset) => ({
-    left: (state.left - origin) + 'px',
-    width: state.width + 'px',
-    backgroundColor: state.backgroundColor,
-    boxShadow: state.boxShadow,
-    opacity, offset
-  });
-  const timing = { duration: TOOLBAR_MS, easing: 'cubic-bezier(.4, 0, .2, 1)' };
-  const shell = ghost.animate([
-    frame(from, 1, 0),
-    frame(target, 1, .7),
-    frame(target, 0, 1)
-  ], timing);
-  if (ghost.firstElementChild) {
-    ghost.firstElementChild.animate([{ opacity: 1 }, { opacity: 0 }], { duration: TOOLBAR_MS * .55, fill: 'forwards' });
-  }
-  shell.onfinish = () => {
-    if (mergeGhost === ghost) mergeGhost = null;
-    ghost.remove();
-  };
-}
-
-// Объединяет верхние кнопки в поле поиска или разделяет поле обратно.
+// Поле поиска занимает место верхнего меню, колокольчик меняет иконку
+// внутри того же DOM-элемента. Две капсулы больше не объединяются.
 function animateSearchTransition(before, opening) {
-  clearMergeGhost();
-  if (opening) {
-    const left = before.category || before.back;
-    const right = before.bell || before.heading;
-    const field = captureCapsule(searchPanel);
-    animateCapsule(searchPanel, left || right);
-    if (left && right) {
-      animateMergeGhost(notificationsOpen ? notificationsHeading : notificationButton, right, field);
-    }
-  } else if (before.field) {
-    const leftElement = notificationsOpen ? notificationsBack : picker;
-    const rightElement = notificationsOpen ? notificationsHeading : notificationButton;
-    const leftVisible = captureCapsule(leftElement);
-    const [left, right] = fieldHalves(before.field);
-    if (leftVisible) animateCapsule(leftElement, before.resultsBack || left);
-    animateCapsule(rightElement, before.resultsBack ? before.field : (leftVisible ? right : before.field));
-  }
+  if (opening) animateCapsule(searchPanel, before.category, TOOLBAR_MS, false);
+  else if (!picker.hidden) animateCapsule(picker, before.field, TOOLBAR_MS, false);
 }
 
 // Захват указателя удерживает жест на исходной кнопке.
@@ -537,91 +458,29 @@ function cancelGesture() {
 // ===== 06. ПРЕОБРАЗОВАНИЕ НИЖНЕГО БАРА В ПОДСКАЗКИ =====
 
 const SEARCH_MORPH_MS = 280;
-// Чистый расчёт прямоугольника, скругления и прозрачности поисковой поверхности.
-function searchMorphGeometry(w, h, bar, progress, keyboardProgress = 0) {
-  const p = Math.max(0, Math.min(1, progress));
-  const k = Math.max(0, Math.min(1, keyboardProgress));
-  const mix = (a, b) => a + (b - a) * p;
-  const top = w * 59 / 420 + 4 + w * .1143 + 20;
-  const inset = w * .025;
-  const radius = w * .055;
-  const keyboardHeight = h * .34;
-  const bottomGap = h * 20 / 910 + 4;
-  const gapAboveKeyboard = w * .02;
-  // Нижняя граница панели следует за верхней границей выезжающей клавиатуры.
-  // При скрытой клавиатуре остаётся отступ от края экрана.
-  const bottom = mix(bar.y + bar.height, h - bottomGap) -
-    (keyboardHeight + gapAboveKeyboard - bottomGap) * k;
-  const y = mix(bar.y, top) - (keyboardHeight + gapAboveKeyboard - bottomGap) * Math.max(0, k - p);
-  return { x: mix(bar.x, inset), y, width: mix(bar.width, w - 2 * inset),
-    height: Math.max(0, bottom - y), topRadius: mix(bar.height / 2, radius),
-    bottomRadius: mix(bar.height / 2, radius),
-    contentOpacity: Math.max(0, Math.min(1, (p - .16) / .68)),
-    tabsOpacity: Math.max(0, 1 - p * 3.5), keyboardProgress: k };
-}
-
-// Измеряет общий бар относительно экрана; используется обоими морфингами.
+// Измеряет общий бар относительно экрана для перехода обычного видео.
 function measureBottomBar() {
   const rect = screen.getBoundingClientRect();
   const nav = bottomNavigation.querySelector('.tab-bar').getBoundingClientRect();
   return { x: nav.left - rect.left, y: nav.top - rect.top, width: nav.width, height: nav.height };
 }
 
-// Применяет рассчитанную геометрию к подсказкам и декоративной копии вкладок.
+// Подсказки больше не превращаются из нижнего бара. Сохраняем только
+// плавный выезд клавиатуры и соответствующий отступ списка.
 function paintSearchMorph(progress, keyboardProgress = searchKeyboardProgress) {
-  searchMorphProgress = Math.max(0, Math.min(1, progress));
-  searchKeyboardProgress = Math.max(0, Math.min(1, keyboardProgress));
-  const bar = searchMorphBarRect ??= measureBottomBar();
-  const r = searchMorphGeometry(screen.clientWidth, screen.clientHeight, bar,
-    searchMorphProgress, searchKeyboardProgress);
-  // Оба элемента отрисовываются в одном кадре, поэтому не пересекаются.
-  screen.classList.toggle('is-search-keyboard-visible', searchKeyboardProgress > 0);
-  searchKeyboard.style.transform = 'translateY(' + ((1 - searchKeyboardProgress) * 100) + '%)';
+  searchMorphProgress = Math.max(0,Math.min(1,progress));
+  searchKeyboardProgress = Math.max(0,Math.min(1,keyboardProgress));
+  screen.style.setProperty('--search-keyboard-progress',String(searchKeyboardProgress));
+  screen.classList.toggle('is-search-keyboard-visible',searchKeyboardProgress>0);
+  searchKeyboard.style.transform = 'translateY(' + ((1-searchKeyboardProgress)*100) + '%)';
   searchKeyboard.inert = !searchKeyboardOpen || !searching || resultsShown;
-  searchKeyboard.setAttribute('aria-hidden', String(searchKeyboard.inert));
-  if (!searchMorphTabs) {
-    searchMorphTabs = bottomNavigation.querySelector('.tab-bar').cloneNode(true);
-    searchMorphTabs.classList.add('search-morph-tabs');
-    searchMorphTabs.inert = true;
-    searchMorphTabs.setAttribute('aria-hidden', 'true');
-    searchLayer.appendChild(searchMorphTabs);
-  }
-  screen.classList.add('is-search-bar-morph');
-  Object.assign(searchLayer.style, {
-    left: r.x + 'px', top: r.y + 'px', width: r.width + 'px', height: r.height + 'px',
-    borderRadius: r.topRadius + 'px ' + r.topRadius + 'px ' + r.bottomRadius + 'px ' + r.bottomRadius + 'px',
-    boxShadow: '0 4px 16px rgba(0,0,0,' + (.12) + ')'
-  });
-  searchLayer.style.setProperty('--search-morph-content-opacity', String(r.contentOpacity));
-  Object.assign(searchMorphTabs.style, { height: bar.height + 'px', opacity: String(r.tabsOpacity) });
+  searchKeyboard.setAttribute('aria-hidden',String(searchKeyboard.inert));
 }
-
-// Завершает переход, удаляет временную копию и возвращает доступность навигации.
 function finishSearchMorph(target, keyboardTarget = searchKeyboardTarget) {
   searchMorphFrame = 0;
-  searchMorphProgress = target;
-  searchKeyboardProgress = keyboardTarget;
-  if (!keyboardTarget) {
-    screen.classList.remove('is-search-keyboard-visible');
-    searchKeyboard.style.transform = '';
-    searchKeyboard.inert = true;
-    searchKeyboard.setAttribute('aria-hidden', 'true');
-  }
-  if (!target) {
-    searchKeyboardProgress = 0;
-    searchKeyboardTarget = 0;
-    screen.classList.remove('is-search-keyboard-visible');
-    searchKeyboard.style.transform = '';
-    searchKeyboard.inert = true;
-    searchKeyboard.setAttribute('aria-hidden', 'true');
-    screen.classList.remove('is-search-bar-morph');
-    searchMorphTabs?.remove();
-    searchMorphTabs = null;
-    searchMorphBarRect = null;
-    searchLayer.style.cssText = '';
-  }
+  paintSearchMorph(target, keyboardTarget);
   bottomNavigation.inert = notificationsOpen || closingNotifications ||
-    (searching && !resultsShown);
+    (searching && !resultsShown && searchKeyboardOpen);
 }
 
 // Освобождает захваченный указатель и очищает состояние свайпа.
@@ -645,11 +504,10 @@ function animateSearchMorph(target, force = false) {
   const from = searchMorphProgress, keyboardFrom = searchKeyboardProgress;
   const distance = Math.max(Math.abs(target - from), Math.abs(keyboardTarget - keyboardFrom));
   if (reduceMotion.matches || distance < .001) {
-    if (target) paintSearchMorph(target, keyboardTarget);
     finishSearchMorph(target, keyboardTarget);
     return;
   }
-  bottomNavigation.inert = true;
+  bottomNavigation.inert = notificationsOpen || closingNotifications || (searching && !resultsShown && searchKeyboardOpen);
   paintSearchMorph(from, keyboardFrom);
   const start = performance.now(), duration = Math.max(80, SEARCH_MORPH_MS * distance);
   function step(now) {
@@ -784,10 +642,7 @@ searchLayer.addEventListener('pointermove', event => {
     searchSuggestions.scrollTop = state.scroll - dy;
     return;
   }
-  const bar = searchMorphBarRect ??= measureBottomBar();
-  const full = searchMorphGeometry(screen.clientWidth, screen.clientHeight, bar, 1, state.keyboardStart);
-  const progress = Math.max(0, 1 - Math.max(0, dy) / Math.max(1, bar.y - full.y));
-  paintSearchMorph(progress, state.keyboardStart * progress);
+  // Смахивание отменяет редактирование по порогу, не двигая саму страницу.
 });
 searchLayer.addEventListener('pointerup', event => {
   const state = searchMorphDrag;
@@ -820,10 +675,7 @@ searchLayer.addEventListener('click', event => {
   }
 }, true);
 window.addEventListener('blur', cancelSearchMorphDrag);
-window.addEventListener('resize', () => {
-  searchMorphBarRect = null;
-  if (screen.classList.contains('is-search-bar-morph')) paintSearchMorph(searchMorphProgress);
-});
+
 
 // ===== 07. СОСТОЯНИЯ СТРАНИЦ, ПОИСК И УВЕДОМЛЕНИЯ =====
 
@@ -835,8 +687,8 @@ function syncSearchSurfaces() {
   searchLayer.setAttribute('aria-hidden', String(!suggestionsOpen));
   searchResultsPage.inert = !pageOpen;
   searchResultsPage.setAttribute('aria-hidden', String(!pageOpen));
-  if (!pageOpen && searching) cancelTabGesture();
-  bottomNavigation.inert = notificationsOpen || closingNotifications || suggestionsOpen || Boolean(searchMorphFrame);
+  if (suggestionsOpen && searchKeyboardOpen) cancelTabGesture();
+  bottomNavigation.inert = notificationsOpen || closingNotifications || (suggestionsOpen && searchKeyboardOpen);
   animateSearchMorph(suggestionsOpen ? 1 : 0);
 }
 
@@ -851,8 +703,6 @@ function syncPages() {
   screen.classList.toggle('is-searching', searching);
   screen.classList.toggle('is-notifying', notificationsOpen);
   searchPanel.hidden = !searching;
-  searchBack.inert = !searching || !resultsShown;
-  if (!searching) searchFilterPanel.hidden = true;
   syncSearchSurfaces();
   [feed, sectionPanel, picker].forEach((element) => {
     element.inert = covered;
@@ -861,12 +711,9 @@ function syncPages() {
   // Верхние кнопки независимы от сдвига страницы.
   notificationsBack.hidden = !notificationsOpen || searching;
   notificationsHeading.hidden = !notificationsOpen || searching;
-  searchButton.inert = closingNotifications;
   notificationsLayer.inert = !notificationsOpen || searching;
   notificationsLayer.setAttribute('aria-hidden', String(!notificationsOpen || searching));
-  notificationButton.inert = covered;
-  notificationButton.setAttribute('aria-expanded', String(notificationsOpen));
-  searchButton.setAttribute('aria-expanded', String(searching));
+  notificationButton.inert = closingNotifications;
   syncSortButton();
 }
 
@@ -886,9 +733,11 @@ function setSearching(active) {
   }
   searching = active;
   searchKeyboardOpen = active;
-  // До измерения морфинга применяем полную геометрию навигации поиска.
+  // Поиск временно выделяет пятую вкладку, не меняя корневую страницу.
   screen.classList.toggle('is-searching', searching);
   if (active) {
+    tabButtons.forEach(tab=>tab.removeAttribute('aria-current'));
+    searchTab.setAttribute('aria-current','page');
     syncShortsSearchAccess(true);
     showSuggestions();
   } else {
@@ -904,14 +753,13 @@ function setSearching(active) {
     searchInput.focus({ preventScroll: true });
   } else {
     searchInput.value = '';
-    searchButton.focus({ preventScroll: true });
+    tabBar.querySelector('[aria-current="page"]')?.focus({ preventScroll: true });
   }
 }
 
 // Управляет открытием, закрытием и завершением перехода уведомлений.
 function setNotifications(open) {
   if (searching || closingNotifications || notificationsOpen === open) return;
-  clearMergeGhost();
   const before = captureToolbar();
   cancelGesture();
   setExpanded(false, false);
@@ -936,28 +784,21 @@ function setNotifications(open) {
   }
 }
 
-// Назначает правой верхней кнопке соответствующую роль и ARIA-атрибуты.
+// Колокольчик сохраняет свою роль вне поиска, в поиске становится крестиком,
+// а на странице уведомлений управляет сортировкой.
 function syncSortButton() {
   const sorting = notificationsOpen && !searching;
-  const filtering = searching && resultsShown;
   screen.classList.toggle('sort-oldest', !newestFirst);
-  if (filtering) {
-    searchButton.setAttribute('aria-label', 'Фильтры');
-    searchButton.setAttribute('aria-controls', 'search-filter-panel');
-    searchButton.setAttribute('aria-expanded', String(!searchFilterPanel.hidden));
-    searchButton.removeAttribute('title');
-    return;
-  }
-  searchButton.setAttribute('aria-label', sorting
+  notificationButton.setAttribute('aria-label', sorting
     ? (newestFirst ? 'Сортировка: сначала новые. Показать старые первыми' : 'Сортировка: сначала старые. Показать новые первыми')
-    : (searching ? (searchEditOrigin ? 'Отменить изменение запроса' : 'Отменить поиск') : 'Поиск'));
-  searchButton.setAttribute('aria-controls', sorting ? 'notifications-list' : 'search-layer search-panel');
+    : searching ? (searchEditOrigin ? 'Отменить изменение запроса' : 'Закрыть поиск') : 'Уведомления');
+  notificationButton.setAttribute('aria-controls', sorting ? 'notifications-list' : searching ? 'search-panel search-layer search-results-page' : 'notifications-layer notifications-heading');
   if (sorting) {
-    searchButton.removeAttribute('aria-expanded');
-    searchButton.title = newestFirst ? 'Сначала новые' : 'Сначала старые';
+    notificationButton.removeAttribute('aria-expanded');
+    notificationButton.title = newestFirst ? 'Сначала новые' : 'Сначала старые';
   } else {
-    searchButton.setAttribute('aria-expanded', String(searching));
-    searchButton.removeAttribute('title');
+    notificationButton.setAttribute('aria-expanded',String(searching || notificationsOpen));
+    notificationButton.removeAttribute('title');
   }
 }
 
@@ -974,26 +815,11 @@ function toggleNotificationSort() {
   syncSortButton();
 }
 
-searchButton.addEventListener('click', () => {
-  if (notificationsOpen && !searching) toggleNotificationSort();
-  else if (searching && resultsShown) {
-    searchFilterPanel.hidden = !searchFilterPanel.hidden;
-    syncSortButton();
-  } else if (searching) cancelSearchEditing();
-  else setSearching(true);
+notificationButton.addEventListener('click', () => {
+  if (searching) cancelSearchEditing();
+  else if (notificationsOpen) toggleNotificationSort();
+  else setNotifications(true);
 });
-searchBack.addEventListener('click', () => {
-  if (!searching || !resultsShown) return;
-  setSearching(false);
-});
-document.addEventListener('pointerdown', event => {
-  if (!searchFilterPanel.hidden && !searchFilterPanel.contains(event.target) &&
-      !searchButton.contains(event.target)) {
-    searchFilterPanel.hidden = true;
-    syncSortButton();
-  }
-});
-notificationButton.addEventListener('click', () => setNotifications(true));
 notificationsBack.addEventListener('click', () => setNotifications(false));
 
 trigger.addEventListener('pointerdown', (event) => {
@@ -1162,11 +988,7 @@ document.addEventListener('keydown', (event) => {
   }
   if (event.key === 'Escape' && (searching || notificationsOpen)) {
     event.preventDefault();
-    if (searching && !searchFilterPanel.hidden) {
-      searchFilterPanel.hidden = true;
-      syncSortButton();
-      searchButton.focus({ preventScroll: true });
-    } else if (searching && !resultsShown) cancelSearchEditing();
+    if (searching && !resultsShown) cancelSearchEditing();
     else if (searching) setSearching(false);
     else setNotifications(false);
     return;
@@ -1182,7 +1004,12 @@ document.addEventListener('keydown', (event) => {
 
 // Переключает корневой раздел и закрывает поиск при выборе вкладки.
 function activateTab(button, toggleCurrent = true) {
-  if (!button || notificationsOpen || closingNotifications || (searching && !resultsShown)) return;
+  if (!button || notificationsOpen || closingNotifications || (searching && !resultsShown && searchKeyboardOpen)) return;
+  if (button === searchTab) {
+    if (!searching) setSearching(true);
+    else { searchInput.focus({preventScroll:true}); reopenSearchKeyboard(); }
+    return;
+  }
   // Явный выбор вкладки из выдачи может менять раздел; выбор исходной
   // вкладки равнозначен отмене и не сбрасывает её состояние.
   const fromSearch = searching;
@@ -1228,8 +1055,9 @@ function restoreSearchOrigin() {
   const origin = searchOriginTab;
   searchOriginTab = null;
   if (!origin) return;
-  const current = Array.from(tabButtons).find(tab => tab.getAttribute('aria-current') === 'page');
-  if (current !== origin) applyRootTab(origin);
+  // Исходный раздел оставался смонтированным, менялось лишь выделение.
+  tabButtons.forEach(tab=>tab.removeAttribute('aria-current'));
+  origin.setAttribute('aria-current','page');
 }
 
 const tabBar = bottomNavigation.querySelector('.tab-bar');
@@ -1321,7 +1149,7 @@ function resolveTabGesture(state, releasedTab, distance, elapsed) {
 
 tabBar.addEventListener('pointerdown', (event) => {
   if (!event.isPrimary || event.button !== 0 || tabGesture ||
-      notificationsOpen || closingNotifications || (searching && !resultsShown)) return;
+      notificationsOpen || closingNotifications || (searching && !resultsShown && searchKeyboardOpen)) return;
   const target = tabAt(event.clientX, event.clientY);
   if (!target) return;
   const state = {
@@ -1392,7 +1220,7 @@ tabBar.addEventListener('pointerup', (event) => {
   if (target) {
     if (state.fromShortsCircle && kind === 'tap') setShortsNavigation(true);
     else activateTab(target, kind === 'tap' && !state.fromShortsCircle);
-    target.focus({ preventScroll: true });
+    if (target !== searchTab) target.focus({ preventScroll: true });
   }
 });
 
@@ -1447,13 +1275,11 @@ function clearSearchBackGesture() {
   if (!searchBackGesture) return;
   const id = searchBackGesture.id;
   searchBackGesture = null;
-  screen.classList.remove('is-search-back-dragging');
-  screen.style.removeProperty('--search-back-drag-x');
   if (searchBackEdge.hasPointerCapture(id)) searchBackEdge.releasePointerCapture(id);
 }
 
 searchBackEdge.addEventListener('pointerdown', event => {
-  if (!searching || !resultsShown || !searchFilterPanel.hidden ||
+  if (!searching || !resultsShown ||
       searchBackGesture || !event.isPrimary || event.button !== 0) return;
   // Жест доступен после завершения иерархического перехода.
   if (searchResultsPage.getAnimations().some(animation => animation.playState === 'running')) return;
@@ -1473,9 +1299,7 @@ searchBackEdge.addEventListener('pointermove', event => {
     }
     if (dx < 8 || dx < Math.abs(dy)) return;
     state.dragging = true;
-    screen.classList.add('is-search-back-dragging');
   }
-  screen.style.setProperty('--search-back-drag-x', Math.max(0, Math.min(screen.clientWidth, dx)) + 'px');
 });
 
 searchBackEdge.addEventListener('pointerup', event => {
@@ -1659,8 +1483,8 @@ function measureWatchDetach() {
   const rect = screen.getBoundingClientRect();
   const thumb = watchOpeningSource.getBoundingClientRect();
   const w = screen.clientWidth;
-  const buttons = searching ? [searchBack, searchPanel, searchButton] :
-    [picker, notificationButton, searchButton];
+  const buttons = searching ? [searchPanel, notificationButton] :
+    [picker, notificationButton];
   let escapeY = thumb.top - rect.top;
   let underToolbar = false;
   for (const button of buttons) {
@@ -1907,10 +1731,6 @@ function openVideo(video, origin) {
   cancelTabGesture();
   clearSearchBackGesture();
   setExpanded(false, false);
-  if (searching) {
-    searchFilterPanel.hidden = true;
-    syncSortButton();
-  }
   videoOrigin = origin;
   videoModal.querySelector('.video-modal-title').textContent = video.title;
   videoModal.querySelector('.video-modal-meta').textContent = video.meta;
@@ -2183,10 +2003,6 @@ function expandVideoPip() {
   cancelGesture();
   cancelTabGesture();
   clearSearchBackGesture();
-  if (searching) {
-    searchFilterPanel.hidden = true;
-    syncSortButton();
-  }
   const rect = screen.getBoundingClientRect();
   const current = videoPip.getBoundingClientRect();
   videoPip.classList.remove('is-snapping');
@@ -2252,7 +2068,7 @@ videoPip.querySelector('.video-pip-close').addEventListener('click', () => {
   videoOrigin = null;
   if (origin?.isConnected && !origin.closest('[inert], [hidden]')) {
     origin.focus({ preventScroll: true });
-  } else searchButton.focus({ preventScroll: true });
+  } else tabBar.querySelector('[aria-current="page"]')?.focus({ preventScroll: true });
 });
 
 // ===== 19. ОБЩИЙ КОНСТРУКТОР КАРТОЧЕК И ЛОКАЛЬНЫЕ ДАННЫЕ =====
@@ -2575,7 +2391,7 @@ const shortsFeedback = shortsPlayer.querySelector('.shorts-feedback');
 let shortsElapsed = 0, shortsFrame = 0, shortsPreviousTime = 0, shortsSeekPointer = null, shortsFeedbackTimer = null;
 
 // Поиск перекрывает Shorts, но не меняет текущий ролик и навигацию.
-// В выдаче доступна обычная четырёхсекционная навигация.
+// В поиске доступна общая навигация из пяти вкладок.
 function syncShortsSearchAccess(covered) {
   const active = screen.classList.contains('is-shorts');
   const expanded = screen.classList.contains('is-shorts-nav-open');
