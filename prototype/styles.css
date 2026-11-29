@@ -18,6 +18,9 @@ body {
   /* Эталонный экран: 420 × 910 CSS-пикселей. */
   --safe-top: 6.48351648%;    /* 59 / 910 */
   --safe-bottom: calc(20 * 100% / 910); /* Высота нижней безопасной зоны в эталонных пикселях. */
+  --nav-compact-scale: .9;   /* Единый коэффициент уменьшения для ленты и Shorts. */
+  --nav-scale: 1;
+  --nav-live-height: calc(var(--nav-height) * var(--nav-scale));
   --nav-height: 13.65cqw;    /* 57,33 px при ширине 420: на 10% меньше исходных 7% высоты. */
   --tab-bar-gap: 4px;       /* Отступ над нижней безопасной зоной. */
   --top-button-size: 11.43cqw;
@@ -196,7 +199,7 @@ body {
   left: calc(var(--safe-side) + 1%);
   right: calc(var(--safe-side) + 1%);
   bottom: calc(var(--safe-bottom) + var(--tab-bar-gap));
-  height: var(--nav-height);
+  height: var(--nav-live-height);
   display: flex;
   pointer-events: none;
 }
@@ -1300,16 +1303,20 @@ body {
   --shorts-side: calc(var(--safe-side) + 1%);
   --shorts-span: calc(100% - 2 * var(--shorts-side));
   --shorts-gap: 2cqw;
-  --shorts-context-height: 12.9675cqw; /* 95% высоты навигации. */
+  --shorts-context-height: calc(var(--nav-live-height) * .95); /* 95% фактической высоты навигации. */
   --shorts-bottom: calc(var(--safe-bottom) + var(--tab-bar-gap));
   --shorts-motion: 360ms;
   --shorts-ease: cubic-bezier(.4,0,.2,1);
-  --shorts-rise: var(--nav-height);
+  --shorts-rise: var(--nav-live-height);
 }
-.screen.is-shorts.is-shorts-nav-open { --shorts-rise: calc(var(--nav-height) + var(--shorts-gap) + var(--shorts-context-height)); }
+.screen.is-shorts:not(.is-shorts-nav-open),
+.screen.is-feed-nav-compact:not(.is-shorts) { --nav-scale: var(--nav-compact-scale); }
+.screen.is-shorts.is-shorts-nav-open { --shorts-rise: calc(var(--nav-live-height) + var(--shorts-gap) + var(--shorts-context-height)); }
 .bottom-navigation {
   right: auto; width: var(--shorts-span);
-  transition: width var(--shorts-motion) var(--shorts-ease);
+  transition: width var(--shorts-motion) var(--shorts-ease),
+    height var(--shorts-motion) var(--shorts-ease),
+    left var(--shorts-motion) var(--shorts-ease);
 }
 .bottom-navigation > .tab-bar {
   grid-template-columns: minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr);
@@ -1319,7 +1326,15 @@ body {
   overflow: hidden; white-space: nowrap;
   transition: color 100ms ease, opacity 160ms ease;
 }
-.screen.is-shorts:not(.is-shorts-nav-open) > .bottom-navigation { width: var(--nav-height); }
+/* Уменьшение ленты: те же 90%, центр и нижняя граница остаются на месте. */
+.screen.is-feed-nav-compact:not(.is-shorts) > .bottom-navigation {
+  width: calc(var(--shorts-span) * var(--nav-compact-scale));
+  left: calc(var(--shorts-side) + var(--shorts-span) * (1 - var(--nav-compact-scale)) / 2);
+}
+/* Круглая кнопка в Shorts использует тот же коэффициент, а при раскрытии
+   общий бар возвращается к полной ширине и высоте. */
+.screen.is-shorts:not(.is-shorts-nav-open) > .bottom-navigation { width: var(--nav-live-height); }
+.bottom-navigation.is-nav-resizing .tab-selection { transition: none; }
 .screen.is-shorts:not(.is-shorts-nav-open) > .bottom-navigation > .tab-bar {
   grid-template-columns: minmax(0,0fr) minmax(0,1fr) minmax(0,0fr) minmax(0,0fr); gap: 0;
 }
@@ -1331,26 +1346,27 @@ body {
 .screen.is-shorts:not(.is-shorts-nav-open) > .bottom-navigation .tab-selection { transition: none; }
 .shorts-context {
   position: absolute; z-index: 2; left: var(--shorts-side); width: var(--shorts-span);
-  bottom: calc(var(--shorts-bottom) + (var(--nav-height) - var(--shorts-context-height)) / 2);
+  bottom: calc(var(--shorts-bottom) + (var(--nav-live-height) - var(--shorts-context-height)) / 2);
   height: var(--shorts-context-height); border-radius: 999px; overflow: hidden;
   background: rgba(255,255,255,.9); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
   box-shadow: 0 4px 16px #00000020;
   display: flex; flex-direction: column; justify-content: center; gap: .35cqw;
-  padding: .9cqw 3cqw; color: #34343a;
+  padding: .55cqw 3cqw; color: #34343a;
   opacity: 0; visibility: hidden; pointer-events: none;
   transition: left var(--shorts-motion) var(--shorts-ease), width var(--shorts-motion) var(--shorts-ease),
-    bottom var(--shorts-motion) var(--shorts-ease), opacity 100ms ease 260ms, visibility 0s linear var(--shorts-motion);
+    bottom var(--shorts-motion) var(--shorts-ease), height var(--shorts-motion) var(--shorts-ease),
+    opacity 100ms ease 260ms, visibility 0s linear var(--shorts-motion);
 }
 .screen.is-shorts .shorts-context {
   opacity: 1; visibility: visible; pointer-events: auto;
-  transition-delay: 0s,0s,0s,60ms,0s;
+  transition-delay: 0s,0s,0s,0s,60ms,0s;
 }
 .screen.is-shorts:not(.is-shorts-nav-open) .shorts-context {
-  left: calc(var(--shorts-side) + var(--nav-height) + var(--shorts-gap));
-  width: calc(var(--shorts-span) - var(--nav-height) - var(--shorts-gap));
+  left: calc(var(--shorts-side) + var(--nav-live-height) + var(--shorts-gap));
+  width: calc(var(--shorts-span) - var(--nav-live-height) - var(--shorts-gap));
 }
 .screen.is-shorts.is-shorts-nav-open .shorts-context {
-  bottom: calc(var(--shorts-bottom) + var(--nav-height) + var(--shorts-gap));
+  bottom: calc(var(--shorts-bottom) + var(--nav-live-height) + var(--shorts-gap));
 }
 .shorts-channel { display: flex; align-items: center; justify-content: space-between; min-width: 0; gap: 1.2cqw; }
 .shorts-channel-name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 600 3.35cqw/1.2 Arial,sans-serif; }

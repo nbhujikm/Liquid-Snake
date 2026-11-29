@@ -456,6 +456,7 @@ function selectCategory(index) {
     nextVideoNumber = 1;
     appendVideos(6);
     feed.scrollTop = 0;
+    resetFeedNavigation();
   }
   setExpanded(false, false);
   if (before) animateCapsule(picker, before, 180, false);
@@ -1118,6 +1119,8 @@ function activateTab(button, toggleCurrent = true) {
     return;
   }
 
+  // При явной смене раздела начинаем с полной навигации.
+  resetFeedNavigation();
   tabButtons.forEach((tab) => tab.removeAttribute('aria-current'));
   button.setAttribute('aria-current', 'page');
 
@@ -1316,9 +1319,20 @@ tabButtons.forEach(button => {
 syncTabIndicator();
 // Пересчитывает индикатор при изменении размеров экрана.
 function resizeTabIndicator() {
+  // При изменении размеров бара индикатор повторяет фактическую геометрию
+  // каждый кадр, без дополнительного запаздывающего CSS-перехода.
+  const resizing = bottomNavigation.getAnimations().some(a =>
+    a.playState === 'running' && ['width','height','left'].includes(a.transitionProperty));
+  bottomNavigation.classList.toggle('is-nav-resizing', resizing);
   if (tabGesture?.holding) followTabPointer(tabGesture, tabGesture.currentX);
   else syncTabIndicator();
 }
+bottomNavigation.addEventListener('transitionend', event => {
+  if (event.target === bottomNavigation && ['width','height','left'].includes(event.propertyName)) resizeTabIndicator();
+});
+bottomNavigation.addEventListener('transitioncancel', event => {
+  if (event.target === bottomNavigation && ['width','height','left'].includes(event.propertyName)) resizeTabIndicator();
+});
 if (typeof ResizeObserver !== 'undefined') {
   const tabResizeObserver = new ResizeObserver(resizeTabIndicator);
   tabResizeObserver.observe(tabBar);
@@ -2408,7 +2422,41 @@ document.addEventListener('keydown', event => {
 // Начальная лента и подгрузка используют общий конструктор.
 appendVideos(6);
 
+// ===== АДАПТИВНЫЙ НИЖНИЙ БАР ГЛАВНОЙ ЛЕНТЫ =====
+// Положительное изменение scrollTop означает движение контента вверх.
+// Небольшой накопительный порог не даёт бару дрожать от микропрокрутки.
+const FEED_NAV_THRESHOLD = 12;
+let feedNavLastY = Math.max(0, feed.scrollTop), feedNavTravel = 0;
+function resetFeedNavigation() {
+  screen.classList.remove('is-feed-nav-compact');
+  feedNavLastY = Math.max(0, feed.scrollTop);
+  feedNavTravel = 0;
+}
+function nextFeedNavState(state, y, enabled) {
+  const delta = y - state.lastY;
+  if (!enabled) return { ...state, lastY: y, travel: 0 };
+  if (y <= 1) return { compact: false, lastY: y, travel: 0 };
+  if (!delta) return state;
+  const travel = Math.sign(delta) === Math.sign(state.travel) ? state.travel + delta : delta;
+  if (Math.abs(travel) < FEED_NAV_THRESHOLD)
+    return { ...state, lastY: y, travel };
+  return { compact: travel > 0, lastY: y, travel: 0 };
+}
+function updateFeedNavigation() {
+  const y = Math.max(0, feed.scrollTop);
+  const enabled = !feed.hidden && !searching && !notificationsOpen && !closingNotifications &&
+    !videoOpen && !videoClosing && !tabGesture && !categorySwipe?.dragging;
+  const next = nextFeedNavState({
+    compact: screen.classList.contains('is-feed-nav-compact'),
+    lastY: feedNavLastY, travel: feedNavTravel
+  }, y, enabled);
+  feedNavLastY = next.lastY;
+  feedNavTravel = next.travel;
+  if (enabled) screen.classList.toggle('is-feed-nav-compact', next.compact);
+}
+
 feed.addEventListener('scroll', () => {
+  updateFeedNavigation();
   if (feed.hidden || categorySwipe?.dragging) return;
   const remaining = feed.scrollHeight - feed.scrollTop - feed.clientHeight;
 
