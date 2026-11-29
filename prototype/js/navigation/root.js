@@ -2,12 +2,18 @@
 
 // Переключает корневой раздел и закрывает поиск при выборе вкладки.
 function activateTab(button, toggleCurrent = true) {
-  if (!button || navigation.notificationsOpen || closingNotifications || (navigation.searching && !navigation.resultsShown && searchKeyboardOpen)) return;
-  // Поиск не является вкладкой: исходная вкладка сохраняет выделение.
-  const sameAsOrigin=navigation.searching&&button.dataset.tab===navigation.root;
-  if(navigation.searching)setSearching(false);
-  if(sameAsOrigin)return;
-
+  if (!button || navigation.videoOpen || navigation.videoClosing || navigation.notificationsOpen || closingNotifications || (navigation.searching && !navigation.resultsShown && searchKeyboardOpen)) return;
+  if (button === searchTab) {
+    if (!navigation.searching) setSearching(true);
+    else reopenSearchKeyboard();
+    return;
+  }
+  // Явный выбор вкладки из выдачи может менять раздел; выбор исходной
+  // вкладки равнозначен отмене и не сбрасывает её состояние.
+  const fromSearch = navigation.searching;
+  const sameAsOrigin = fromSearch && button === searchOriginTab;
+  if (fromSearch) setSearching(false);
+  if (sameAsOrigin) return;
   cancelCategorySwipe();
   const isHome = button.dataset.tab === 'home';
   const isShorts = button.dataset.tab === 'shorts';
@@ -48,4 +54,15 @@ function applyRootTab(button) {
   renderScreenState();
   syncTabIndicator();
 }
+
+// Возврат не создаёт страницу заново и не сбрасывает прокрутку или ролик.
+function restoreSearchOrigin() {
+  const origin = searchOriginTab;
+  searchOriginTab = null;
+  if (!origin) return;
+  // Исходный раздел оставался смонтированным, менялось лишь выделение.
+  tabButtons.forEach(tab=>tab.removeAttribute('aria-current'));
+  origin.setAttribute('aria-current','page');
+}
+
 

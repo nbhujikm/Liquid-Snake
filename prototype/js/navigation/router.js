@@ -6,8 +6,8 @@ function createNavigation(){
   return Object.freeze({
     snapshot(){return {root,hierarchy:[...stacks[root]],temporary:temporary&&{...temporary},modal:modal&&{...modal}};},
     get root(){return root;},
-    get searching(){return temporary?.id==='search'||stacks[root].at(-1)==='search-results';},
-    get resultsShown(){return !temporary&&stacks[root].at(-1)==='search-results';},
+    get searching(){return temporary?.id==='search';},
+    get resultsShown(){return temporary?.stage==='results';},
     get notificationsOpen(){return stacks[root].at(-1)==='notifications';},
     get videoOpen(){return modal?.id==='video'&&modal.phase!=='closing';},
     get videoOpening(){return modal?.phase==='opening';},
@@ -15,12 +15,9 @@ function createNavigation(){
     selectRoot(id){if(!roots.includes(id))throw Error('Unknown root '+id);root=id;temporary=null;},
     push(id){if(stacks[root].at(-1)!==id)stacks[root].push(id);},
     pop(id){if(stacks[root].at(-1)===id)stacks[root].pop();},
-    beginSearch(){temporary={id:'search',stage:'suggestions'};},
-    setSearchStage(stage){
-      if(stage==='suggestions'&&(temporary||stacks[root].at(-1)==='search-results'))temporary={id:'search',stage};
-      if(stage==='results'&&temporary?.id==='search'){if(stacks[root].at(-1)!=='search-results')stacks[root].push('search-results');temporary=null;}
-    },
-    endSearch(){temporary=null;if(stacks[root].at(-1)==='search-results')stacks[root].pop();},
+    beginSearch(){temporary={id:'search',stage:'results'};},
+    setSearchStage(stage){if(temporary&&['suggestions','results'].includes(stage))temporary={id:'search',stage};},
+    endSearch(){temporary=null;},
     presentModal(id){if(modal)throw Error('Modal already active');modal={id,phase:'opening'};},
     setModalPhase(phase){if(!modal||!['opening','open','closing'].includes(phase))throw Error('Invalid modal phase');modal={...modal,phase};},
     dismissModal(){modal=null;}
@@ -44,7 +41,8 @@ function initGlobalEscape() {
     }
     if (event.key === 'Escape' && (navigation.searching || navigation.notificationsOpen)) {
       event.preventDefault();
-      if (navigation.searching && !navigation.resultsShown) cancelSearchEditing();
+      if (navigation.searching && layoutState.searchFiltersOpen) setSearchFiltersOpen(false);
+      else if (navigation.searching && !navigation.resultsShown) cancelSearchEditing();
       else if (navigation.searching) setSearching(false);
       else setNotifications(false);
       return;

@@ -16,9 +16,11 @@
   position:absolute;inset:0;z-index:var(--layer-navigation);isolation:isolate;pointer-events:none;
 }
 .control-layer > .search-layer {z-index:0;}
-.control-layer > :is(.shorts-controls,.video-pip) {z-index:1;}
+.control-layer > .shorts-controls {z-index:1;}
+/* PiP остаётся в общем слое, ниже глобальных панелей и выше содержимого. */
+.control-layer > .video-pip {z-index:2;}
 .control-layer > .shorts-context {z-index:2;}
-.control-layer > :is(.bottom-navigation,.shorts-audio) {z-index:var(--control-bar-z);}
+.control-layer > :is(.bottom-navigation,.shorts-search) {z-index:var(--control-bar-z);}
 .control-layer > :is(.category-picker,.notifications-button,.notifications-back,.notifications-heading,.search-panel) {z-index:4;}
 .control-layer > .search-keyboard {z-index:5;}
 .control-layer > :is(.category-picker,.notifications-button,.notifications-back,.notifications-heading,.search-panel,.video-pip) {pointer-events:auto;}
@@ -29,36 +31,18 @@
   .screen {--control-toolbar-duration:0ms;--control-layout-duration:0ms;--control-merge-duration:0ms;--control-indicator-duration:0ms;--control-category-duration:0ms;--control-snap-duration:0ms;}
 }
 
-
-/* Верхняя панель: разделы, уведомления, отдельный поиск. */
-.control-layer > .top-search-button {
-  position:absolute;z-index:6;top:calc(var(--safe-top) + 4px);right:calc(var(--safe-side) + 1%);
-  width:var(--top-button-size);height:var(--top-button-size);border-radius:50%;
-  background:#fff;box-shadow:0 4px 16px #0002;pointer-events:auto;
+/* Фильтры — компактная панель внутри общего control-layer. */
+.control-layer > .search-filter-menu {
+  position:absolute;z-index:5;top:calc(var(--safe-top) + 4px + var(--top-button-size) + 8px);
+  right:calc(var(--safe-side) + 1%);width:min(62%,240px);
+  display:flex;flex-direction:column;gap:3px;padding:8px;
+  border-radius:18px;background:#fff;color:#29292d;box-shadow:0 4px 18px #0003;
+  font:400 clamp(11px,3.5cqw,15px)/1.4 Arial,sans-serif;pointer-events:auto;
 }
-.top-search-button svg {
-  position:absolute;top:50%;left:50%;height:50%;width:auto;
-  transform:translate(-50%,-50%);
-  transition:opacity var(--control-category-duration) var(--control-ease),transform var(--control-category-duration) var(--control-ease);
+.search-filter-menu[hidden] {display:none;}
+.search-filter-menu strong {padding:6px 9px;font-weight:600;}
+.search-filter-menu button {
+  border:0;border-radius:12px;background:transparent;color:inherit;text-align:left;
+  font:inherit;padding:9px;min-height:36px;cursor:pointer;
 }
-.top-search-button .cancel-icon {opacity:0;transform:translate(-50%,-50%) scale(.7);}
-.screen.is-searching .top-search-button .magnifier-icon {opacity:0;transform:translate(-50%,-50%) scale(.7);}
-.screen.is-searching .top-search-button .cancel-icon {opacity:1;transform:translate(-50%,-50%);}
-.screen.is-notifying .top-search-button {visibility:hidden;pointer-events:none;}
-.screen:not(.is-notifying) .control-layer > .notifications-button {
-  right:calc(var(--safe-side) + 1% + var(--top-button-size) + var(--top-button-gap));
-}
-.control-layer > .category-picker {max-width:calc(100% - 2 * (var(--safe-side) + 1%) - 2 * (var(--top-button-size) + var(--top-button-gap)));}
-.screen.is-shorts:not(.is-searching) .shorts-tool--settings {right:calc(var(--shorts-side) + var(--top-button-size) + var(--top-button-gap));}
-.screen.is-shorts:not(.is-searching) .shorts-tool--sound {right:calc(var(--shorts-side) + 2 * (var(--top-button-size) + var(--top-button-gap)));}
-.screen.is-shorts:not(.is-searching) .shorts-heading {max-width:calc(100% - 2 * var(--shorts-side) - 4 * var(--top-button-size) - 4 * var(--top-button-gap));font-size:4.2cqw;overflow:hidden;white-space:nowrap;}
-.control-layer > .shorts-audio {gap:1px;}
-.shorts-audio > svg {height:43%;width:43%;}
-.shorts-audio > span {font-size:2cqw;line-height:1;max-width:85%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-/* Меш полностью заменяет поле до окончания перехода; сохраняем геометрию input. */
-.search-toolbar-mesh {position:absolute;inset:0;width:100%;height:100%;z-index:5;pointer-events:none;}
-.search-toolbar-mesh path {filter:drop-shadow(0 4px 8px #0002);}
-.control-layer > .search-toolbar-copy {z-index:5;pointer-events:none;}
-.screen.is-search-toolbar-merging > .control-layer > .search-panel {visibility:hidden;pointer-events:none;}
-.screen.is-search-toolbar-splitting > .control-layer > :is(.category-picker,.notifications-button):not(.search-toolbar-copy) {opacity:0;}
-@media(prefers-reduced-motion:reduce){.top-search-button svg,.search-results-page {transition:none!important;}}
+.search-filter-menu button[aria-pressed="true"] {background:#eeeef0;font-weight:600;}

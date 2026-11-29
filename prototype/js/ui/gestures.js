@@ -243,7 +243,7 @@ function initCategoryOptionGestures() {
 function initTabGestures() {
   tabBar.addEventListener('pointerdown', (event) => {
     if (!event.isPrimary || event.button !== 0 || tabGesture ||
-        navigation.notificationsOpen || closingNotifications || (navigation.searching && !navigation.resultsShown && searchKeyboardOpen)) return;
+        navigation.videoOpen || navigation.videoClosing || navigation.notificationsOpen || closingNotifications || (navigation.searching && !navigation.resultsShown && searchKeyboardOpen)) return;
     const target = tabAt(event.clientX, event.clientY);
     if (!target) return;
     const state = {
@@ -317,7 +317,7 @@ function initTabGestures() {
     if (target) {
       if (state.fromShortsCircle && kind === 'tap') setShortsNavigation(true);
       else activateTab(target, kind === 'tap' && !state.fromShortsCircle);
-      target.focus({ preventScroll: true });
+      if (target !== searchTab) target.focus({ preventScroll: true });
     }
   });
 

@@ -11,15 +11,14 @@ function renderScreenState(){
   screen.classList.toggle('is-searching',navigation.searching);
   screen.classList.toggle('has-search-results',navigation.resultsShown);
   screen.classList.toggle('is-search-editing',navigation.searching&&!navigation.resultsShown);
-  screen.classList.toggle('has-search-result-route',route.hierarchy.at(-1)==='search-results');
-  searchButton.setAttribute('aria-label',navigation.searching?'Закрыть поиск':'Поиск');
-  searchButton.setAttribute('aria-expanded',String(navigation.searching));
-  searchButton.inert=navigation.notificationsOpen||closingNotifications;
-
+  const filtersOpen=navigation.searching&&navigation.resultsShown&&layoutState.searchFiltersOpen;
+  screen.classList.toggle('is-search-filters-open',filtersOpen);
+  searchFilterMenu.hidden=!filtersOpen;searchFilterMenu.inert=!filtersOpen;
   screen.classList.toggle('is-notifying',navigation.notificationsOpen);
   screen.classList.toggle('has-overlay',navigation.searching||navigation.notificationsOpen||closingNotifications);
   screen.classList.toggle('is-video-open',navigation.videoOpen);
   screen.classList.toggle('is-video-closing',navigation.videoClosing);
+  syncMediaPresentation(route);
   return next;
 }
 function setLayoutState(patch){Object.assign(layoutState,patch);return renderScreenState();}
@@ -37,13 +36,13 @@ function syncPages() {
   [feed, sectionPanel, picker].forEach((element) => {
     element.inert = covered;
   });
-  syncShortsOverlayAccess(covered);
+  syncShortsSearchAccess(covered);
   // Верхние кнопки независимы от сдвига страницы.
   notificationsBack.hidden = !navigation.notificationsOpen || navigation.searching;
   notificationsHeading.hidden = !navigation.notificationsOpen || navigation.searching;
   notificationsLayer.inert = !navigation.notificationsOpen || navigation.searching;
   notificationsLayer.setAttribute('aria-hidden', String(!navigation.notificationsOpen || navigation.searching));
-  notificationButton.inert = closingNotifications||navigation.searching;
+  notificationButton.inert = closingNotifications;
   syncSortButton();
 }
 

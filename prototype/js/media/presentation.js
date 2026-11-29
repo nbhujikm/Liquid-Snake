@@ -1,6 +1,24 @@
 // Liquid Snake — Страница видео, геометрия переходов, жесты и мини-плеер (PiP).
 
 
+// Отображение PiP определяется медиакоординатором.
+function syncMediaPresentation(route=navigation.snapshot()){
+  const next=playbackCoordinator.resolve(route,{
+    keyboardVisible:searchKeyboardOpen||searchKeyboardProgress>0,
+    covered:navigation.notificationsOpen||closingNotifications
+  });
+  screen.dataset.mediaOwner=next.owner;
+  const focused=videoPip.contains(document.activeElement);
+  if(!next.pipVisible&&pipDrag)finishPipDrag();
+  videoPip.hidden=!next.pipVisible;
+  videoPip.inert=!next.pipVisible;
+  videoPip.setAttribute('aria-hidden',String(!next.pipVisible));
+  if(next.pipVisible)layoutVideoPip();
+  if(!next.pipVisible&&focused&&!route.modal&&!searchKeyboardOpen)
+    tabBar.querySelector('[aria-current="page"]')?.focus({preventScroll:true});
+  return next;
+}
+
 // ===== 11. ГРАНИЦЫ И ПРИВЯЗКА МИНИ-ПЛЕЕРА =====
 
 // Рассчитывает допустимые границы PiP, не перекрывающие плавающие панели.
@@ -136,7 +154,7 @@ function initVideoDrag() {
 // Подключается из app.js в исходном порядке инициализации.
 function initPipDrag() {
   videoPipExpand.addEventListener('pointerdown', event => {
-    if (videoPip.hidden || pipDrag || !event.isPrimary || event.button !== 0) return;
+    if (videoPip.hidden || videoPip.inert || pipDrag || !event.isPrimary || event.button !== 0) return;
     // Новое перетаскивание прерывает закрепление без скачка координат.
     const rect = screen.getBoundingClientRect();
     const current = videoPip.getBoundingClientRect();
@@ -173,8 +191,10 @@ function initPipActions() {
     expandVideoPip();
   });
   videoPip.querySelector('.video-pip-close').addEventListener('click', () => {
-    videoPip.hidden = true;
+    if(videoPip.hidden||videoPip.inert)return;
+    playbackCoordinator.requestPip(false);
     mediaSession.stop();
+    syncMediaPresentation();
     const origin = videoOrigin;
     videoOrigin = null;
     if (origin?.isConnected && !origin.closest('[inert], [hidden]')) {
