@@ -1363,13 +1363,19 @@ body {
 .screen.is-shorts-nav-revealing > .shorts-search {
   opacity: 0; visibility: hidden; transition: none !important; pointer-events: none;
 }
-.shorts-nav-reveal-piece {
-  position: absolute; overflow: hidden; background: #fff;
-  pointer-events: none; z-index: calc(var(--layer-navigation) + 2);
+.shorts-nav-merge-mesh {
+  position:absolute; inset:0; width:100%; height:100%;
+  pointer-events:none; overflow:visible;
+  z-index:calc(var(--layer-navigation) + 2);
 }
-.shorts-nav-reveal-piece .shorts-nav-reveal-old,
-.shorts-nav-reveal-piece .shorts-nav-reveal-next {
-  pointer-events: none; box-sizing: border-box;
+.shorts-nav-merge-mesh path { filter:drop-shadow(0 4px 8px #0000001f); }
+.shorts-nav-merge-icon,
+.shorts-nav-merge-final {
+  z-index:calc(var(--layer-navigation) + 2);
+  pointer-events:none; box-sizing:border-box;
 }
-.shorts-nav-reveal-piece .shorts-nav-reveal-next .tab-button { transition: none; }
-.shorts-nav-reveal-piece .shorts-nav-reveal-old { border-radius: 999px; }
+.shorts-nav-merge-final .tab-button { transition:none; pointer-events:none; }
+.shorts-nav-merge-icon { border-radius:999px; }
+.screen.is-shorts-nav-revealing > .shorts-context {
+  --shorts-motion:440ms;
+}
