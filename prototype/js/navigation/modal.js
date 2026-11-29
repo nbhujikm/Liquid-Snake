@@ -23,6 +23,7 @@ function openVideo(video,origin){
   finishShortsToolbarTransition();finishShortsSplit();finishShortsNavReveal();cancelCategorySwipe();cancelGesture();cancelTabGesture();
   playbackCoordinator.requestPip(false);syncMediaPresentation();resetWatchVisuals();videoOrigin=origin;
   setExpanded(false,false);
+  watchBarProfile=null;
   const zoomSource=measureWatchZoom(origin);
   mediaSession.load(video);renderWatchContent(mediaSession.snapshot().video);presentWatchSheet(zoomSource);
 }

@@ -227,3 +227,21 @@ function watchBarGeometry(g, elapsed, timing = watchBarTiming(g)) {
     height: Math.max(0, bottom - y), radius: bar.height / 2 * (1 - p), timing };
 }
 
+
+/* Обратная геометрия Zoom: контекст и видеокадр имеют независимые траектории.
+   Прогресс 1 = полное окно, 0 = точный прямоугольник нижней навигации. */
+function watchReturnBarGeometry(surface,player,progress,profile=null){
+  const {bar,panel}=surface;
+  if(!bar)return null;
+  const p=Math.max(0,Math.min(1,progress)),start=profile?.start??0,bias=profile?.bias??.56;
+  const phase=watchFlightEase((p-start)/Math.max(.001,1-start),bias);
+  const mix=(a,b)=>a+(b-a)*phase;
+  const x=mix(bar.x,panel.x),width=mix(bar.width,panel.width);
+  const desiredTop=mix(bar.y,panel.y),bottom=mix(bar.y+bar.height,panel.y+panel.height);
+  const overlaps=player.x<x+width&&player.x+player.width>x;
+  // При уходе плеера вниз не позволяем верхней границе контекста
+  // подниматься сквозь него; у самого бара приоритет остаётся у PiP.
+  const y=phase===1?panel.y:phase===0?bar.y:
+    Math.min(bar.y,Math.max(desiredTop,overlaps?player.y+player.height:desiredTop));
+  return {x,y,width,height:Math.max(0,bottom-y),radius:bar.height/2*(1-phase),p:phase};
+}

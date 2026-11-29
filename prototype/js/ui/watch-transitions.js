@@ -1,5 +1,11 @@
 // Межслойный переход из исходного превью и нижнего бара в модальное окно.
-let watchZoom=null;
+let watchZoom=null,watchReturnZoom=null,watchBarProfile=null;
+function measureVisibleWatchBar(){
+  const style=getComputedStyle(bottomNavigation),barStyle=getComputedStyle(tabBar),r=controlRect(tabBar);
+  return (!navigation.searching||navigation.resultsShown)&&!navigation.notificationsOpen&&!closingNotifications&&
+    !bottomNavigation.hidden&&style.display!=='none'&&style.visibility!=='hidden'&&
+    barStyle.visibility!=='hidden'&&r.width&&r.height?r:null;
+}
 function measureWatchZoom(origin){
   const thumb=origin?.querySelector('.home-thumbnail');
   if(!thumb||!thumb.getClientRects().length)return null;
@@ -15,10 +21,7 @@ function measureWatchZoom(origin){
     underToolbar=true;escapeY=Math.max(escapeY,b.bottom-rect.top+4);
   }
   if(underToolbar)for(const b of visible)if(box.left<b.right&&box.right>b.left)escapeY=Math.max(escapeY,b.bottom-rect.top+4);
-  const style=getComputedStyle(bottomNavigation),barStyle=getComputedStyle(tabBar);
-  const barRect=controlRect(tabBar);
-  const bar=(!navigation.searching||navigation.resultsShown)&&!navigation.notificationsOpen&&!closingNotifications&&
-    !bottomNavigation.hidden&&style.display!=='none'&&style.visibility!=='hidden'&&barStyle.visibility!=='hidden'&&barRect.width&&barRect.height?barRect:null;
+  const bar=measureVisibleWatchBar();
   const g={x:box.left-rect.left,y:box.top-rect.top,width:box.width,height:box.height,w,h,safe:w*59/420,escapeY,underToolbar,bar};
   g.timing=watchBarTiming(g);
   return {g,thumb,sourceVisibility:thumb.style.visibility,barCopy:bar?cloneControlVisual(tabBar):null};
@@ -66,13 +69,56 @@ function paintWatchZoom(progress){
 // Точная прежняя временная шкала: исходные кривые уже встроены в геометрию.
 function startWatchZoom(source){
   if(reduceMotion.matches||!prepareWatchZoom(source))return false;
-  animateWatch(paintWatchZoom,1,source.g.timing.total,finishWatchOpen,t=>t);
+  const timing=source.g.timing;
+  watchBarProfile={start:Math.min(.999,timing.start/timing.total),bias:timing.bias};
+  animateWatch(paintWatchZoom,1,timing.total,finishWatchOpen,t=>t);
+  return true;
+}
+
+// Обратный Zoom использует тот же временный объект, что и открытие.
+// Окно остаётся в modal, настоящий бар — в control-layer.
+function measureWatchReturnPanel(){
+  const root=screen.getBoundingClientRect(),r=videoDetails.getBoundingClientRect();
+  return {x:r.left-root.left,y:r.top-root.top,width:r.width,height:r.height};
+}
+function prepareWatchReturnZoom(){
+  if(watchReturnZoom)return;
+  const bar=measureVisibleWatchBar();
+  if(!bar)return;
+  const panel=measureWatchReturnPanel();
+  if(!panel.width||!panel.height)return;
+  const scrollTop=videoDetails.scrollTop;
+  const zoom=createLayerZoom({source:bottomNavigation,destination:videoDetails,host:videoModal,sourceCopy:cloneControlVisual(tabBar)});
+  watchReturnZoom={bar,panel,zoom,scrollTop};
+  screen.classList.add('is-watch-return-zoom');
+}
+function disposeWatchReturnZoom(){
+  const run=watchReturnZoom;watchReturnZoom=null;
+  run?.zoom.dispose();
+  screen.classList.remove('is-watch-return-zoom');
+  videoModal.style.removeProperty('--watch-dim');
+  videoModal.style.removeProperty('--watch-blur');
+}
+function paintWatchReturnZoom(player,progress){
+  const run=watchReturnZoom;if(!run)return false;
+  const r=watchReturnBarGeometry(run,player,progress,watchBarProfile);
+  run.zoom.paint(r,{
+    sourceHeight:run.bar.height,
+    sourceOpacity:Math.max(0,1-r.p*3.5),
+    contentOpacity:Math.max(0,Math.min(1,(r.p-.18)/.65)),
+    shadow:'0 4px 16px rgba(0,0,0,'+(.12*(1-r.p))+')'
+  });
+  run.zoom.content.scrollTop=run.scrollTop;
+  const p=watchFlightEase(progress,.56);
+  videoModal.style.setProperty('--watch-dim',String(.42*p));
+  videoModal.style.setProperty('--watch-blur',(18*p)+'px');
   return true;
 }
 
 // Независимый модальный переход и визуальная передача видео в мини-плеер.
 function resetWatchVisuals(){
   disposeWatchZoom();
+  disposeWatchReturnZoom();
   screen.classList.remove('is-watch-pip-flight','is-video-dragging');
   videoModal.style.removeProperty('transform');
   videoModal.style.removeProperty('--watch-panel-y');
@@ -98,7 +144,10 @@ function measureWatchPreview(){
 }
 function preparePipFlight(){
   if(pipFlightVisual)return;
-  pipFlightSource=measureWatchPreview();pipFlightVisual=cloneControlVisual(videoPreview);
+  pipFlightSource=measureWatchPreview();
+  // Измерение до изменения CSS окна — точное исходное положение контекста.
+  prepareWatchReturnZoom();
+  pipFlightVisual=cloneControlVisual(videoPreview);
   pipFlightVisual.classList.add('watch-flight-preview');
   videoModal.append(pipFlightVisual);screen.classList.add('is-watch-pip-flight');
 }
@@ -113,8 +162,11 @@ function paintWatchPip(progress,point=null){
   Object.assign(pipFlightVisual.querySelector('.video-player-duration').style,{right:(4+4*r.p)+'px',bottom:(4+4*r.p)+'px',
     borderRadius:(3+2*r.p)+'px',padding:(2+r.p)+'px '+(3+3*r.p)+'px',
     fontSize:(Math.max(7,Math.min(9,w*.019))*r.q+Math.max(9,Math.min(12,w*.028))*r.p)+'px',lineHeight:String(1+.4*r.p)});
-  videoModal.style.setProperty('--watch-panel-y',(r.q*screen.clientHeight)+'px');
-  videoModal.style.setProperty('--watch-panel-opacity',String(Math.max(0,1-r.q*1.45)));
+  // Без видимого бара сохраняется резервный вертикальный переход.
+  if(!paintWatchReturnZoom(r,watchProgress)){
+    videoModal.style.setProperty('--watch-panel-y',(r.q*screen.clientHeight)+'px');
+    videoModal.style.setProperty('--watch-panel-opacity',String(Math.max(0,1-r.q*1.45)));
+  }
 }
 function animateWatchPip(target,finish){
   const offset={...pipFlightOffset},from=watchProgress;
@@ -127,6 +179,14 @@ function initVideoResize(){
       // При смене размеров завершаем старую геометрию атомарно.
       cancelAnimationFrame(videoFrame);videoFrame=0;videoMotionRunning=false;finishWatchOpen();
     }else if(watchMode==='sheet')paintWatchSheet(watchProgress);
-    else if(watchMode==='pip'){pipFlightSource=measureWatchPreview();paintWatchPip(watchProgress);}
+    else if(watchMode==='pip'){
+      pipFlightSource=measureWatchPreview();
+      if(watchReturnZoom){
+        // Реальный бар скрыт, но остаётся в раскладке и измеряется без копии.
+        const bar=controlRect(tabBar),panel=measureWatchReturnPanel();
+        if(bar.width&&bar.height&&panel.width&&panel.height){watchReturnZoom.bar=bar;watchReturnZoom.panel=panel;}
+      }
+      paintWatchPip(watchProgress);
+    }
   });
 }

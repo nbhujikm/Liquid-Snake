@@ -1010,7 +1010,7 @@ body {
 .screen.is-watch-pip-flight .video-modal {background:transparent;}
 .screen.is-watch-pip-flight .video-player {background:transparent;}
 .screen.is-watch-pip-flight .video-player > .video-player-preview {visibility:hidden;}
-.screen.is-watch-pip-flight .video-modal-content {
+.screen.is-watch-pip-flight .video-modal > .video-modal-content {
   transform:translateY(var(--watch-panel-y,0px));opacity:var(--watch-panel-opacity,1);pointer-events:none;
 }
 .video-modal > .watch-flight-preview {
@@ -1379,3 +1379,15 @@ body {
   border-radius:0;overflow:hidden;pointer-events:none;
 }
 .layer-zoom-shell * {pointer-events:none!important;}
+
+/* Обратный межслойный Zoom: живое окно сохраняет размеры и scrollTop,
+   оболочка на модальном слое сжимается в визуальную копию нижнего бара. */
+.screen.is-watch-return-zoom .video-modal > .video-modal-content {
+  visibility:hidden;transform:none;opacity:1;pointer-events:none;
+}
+.screen.is-watch-return-zoom .video-modal::before {
+  content:"";position:absolute;inset:0;z-index:0;pointer-events:none;
+  background:rgba(0,0,0,var(--watch-dim,0));
+  -webkit-backdrop-filter:blur(var(--watch-blur,0px));backdrop-filter:blur(var(--watch-blur,0px));
+}
+.screen.is-watch-return-zoom .video-modal > .watch-flight-preview {z-index:3;}
