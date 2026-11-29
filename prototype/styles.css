@@ -1235,6 +1235,9 @@ body {
 .shorts-tool { position: absolute; top: calc(var(--safe-top) + 4px); width: var(--top-button-size); height: var(--top-button-size); display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: #fff; color: #34343a; cursor: pointer; box-shadow: 0 4px 16px #0002; }
 .shorts-tool svg { width: 5.7cqw; height: 5.7cqw; }
 .shorts-tool--back { left: var(--shorts-side); }
+/* Кнопка возврата принадлежит только модальному представлению. */
+.screen:not(.is-shorts-modal) .shorts-controls > .shorts-tool--back {display:none;}
+.screen:not(.is-shorts-modal) .shorts-controls > .shorts-heading {left:var(--shorts-side);}
 .shorts-tool--sound { right: calc(var(--shorts-side) + var(--top-button-size) + var(--top-button-gap)); }
 .shorts-tool--settings { right: var(--shorts-side); }
 .shorts-heading { position: absolute; top: calc(var(--safe-top) + 4px); left: calc(var(--shorts-side) + var(--top-button-size) + 2.5cqw); height: var(--top-button-size); display: flex; align-items: center; margin: 0; font-size: 5.4cqw; text-shadow: 0 1px 6px #0007; }

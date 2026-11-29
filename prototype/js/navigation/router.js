@@ -62,17 +62,17 @@ function initGlobalEscape() {
 
 
 // Системный возврат внутри прототипа: верхний уровень не покидает приложение.
-function resolveBackAction(route,{filtersOpen=false,categoryOpen=false,shortsExpanded=false}={}){
+function resolveBackAction(route,{filtersOpen=false,categoryOpen=false}={}){
   if(route.modal)return route.modal.phase==='closing'?null:route.modal.id==='shorts'?'shorts-modal':route.modal.id==='video'?'video':null;
   if(route.temporary?.id==='search')return filtersOpen?'search-filters':route.temporary.stage==='suggestions'?'search-edit':'search';
   if(route.hierarchy.at(-1)==='notifications')return 'notifications';
   if(categoryOpen)return 'category';
-  if(route.root==='shorts')return shortsExpanded?'shorts-collapse':'shorts-root';
+  // Корневые разделы равноправны: жест назад не переключает вкладки.
   return null;
 }
 function currentBackAction(){
   if(closingNotifications)return null;
-  return resolveBackAction(navigation.snapshot(),{filtersOpen:layoutState.searchFiltersOpen,categoryOpen:!options.hidden,shortsExpanded:layoutState.shortsExpanded});
+  return resolveBackAction(navigation.snapshot(),{filtersOpen:layoutState.searchFiltersOpen,categoryOpen:!options.hidden});
 }
 function performBackAction(action){
   switch(action){
@@ -83,7 +83,5 @@ function performBackAction(action){
     case 'search':setSearching(false);break;
     case 'notifications':setNotifications(false);break;
     case 'category':cancelGesture();setExpanded(false);trigger.focus({preventScroll:true});break;
-    case 'shorts-collapse':setShortsNavigation(false);break;
-    case 'shorts-root':activateTab(shortsHomeTab);break;
   }
 }

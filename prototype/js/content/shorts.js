@@ -246,7 +246,7 @@ function initShortsActions() {
   }));
   shortsControls.querySelectorAll('[data-shorts-action]').forEach(button => button.addEventListener('click', () => {
     const action = button.dataset.shortsAction;
-    if (action === 'back') { if(navigation.shortsModal)closeShortsModal();else activateTab(shortsHomeTab); return; }
+    if (action === 'back') { if(navigation.shortsModal)closeShortsModal(); return; }
     if (['like','save','sound'].includes(action)) {
       const active = button.getAttribute('aria-pressed') !== 'true';
       button.setAttribute('aria-pressed',String(active));
@@ -265,8 +265,8 @@ function initShortsActions() {
   }));
   document.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || event.defaultPrevented || navigation.shortsModal || !screen.classList.contains('is-shorts')) return;
-    if (screen.classList.contains('is-shorts-nav-open')) setShortsNavigation(false);
-    else activateTab(shortsHomeTab);
+    // Escape может свернуть раскрытый бар, но не меняет корневой раздел.
+    if (!navigation.searching && screen.classList.contains('is-shorts-nav-open')) setShortsNavigation(false);
   });
 
 }

@@ -118,7 +118,7 @@ function captureShortsToolbarItem(element){
 function captureShortsToolbar(shorts){
   if(reduceMotion.matches)return null;
   if(shorts)return {
-    back:captureShortsToolbarItem(shortsControls.querySelector('.shorts-tool--back')),
+    back:navigation.shortsModal?captureShortsToolbarItem(shortsControls.querySelector('.shorts-tool--back')):null,
     sound:captureShortsToolbarItem(shortsControls.querySelector('.shorts-tool--sound')),
     settings:captureShortsToolbarItem(shortsControls.querySelector('.shorts-tool--settings'))
   };
@@ -132,6 +132,14 @@ function startShortsToolbarTransition(before,entering,{host=controlLayer,duratio
   if(!normal.bell||!shorts.sound||!shorts.settings)return;
   const run={pieces:[],frame:0,timer:null,headingAnimation:null,groups:[]};shortsToolbarRun=run;
   if(normal.category&&shorts.back)run.groups.push(buildControlGroupMesh(normal.category,[shorts.back],{host,duration,toolbar:true}));
+  else if(normal.category&&!shorts.back){
+    // Корневой Shorts не имеет кнопки назад даже в анимационной копии.
+    // Старая категория исчезает, а при обратном переходе возвращается.
+    const copy=cloneControlVisual(normal.category.copy),r=normal.category.rect;
+    copy.classList.add('shorts-toolbar-piece');
+    Object.assign(copy.style,{left:r.x+'px',top:r.y+'px',width:r.width+'px',height:r.height+'px',borderRadius:r.height/2+'px',background:normal.category.background});
+    host.append(copy);run.groups.push({pieces:[copy],paint:p=>copy.style.setProperty('opacity',String(capsuleMergeEase(p)),'important')});
+  }
   else if(shorts.back){
     const copy=cloneControlVisual(shorts.back.copy);copy.classList.add('shorts-toolbar-piece');
     const r=shorts.back.rect;
