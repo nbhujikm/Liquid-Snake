@@ -1,6 +1,6 @@
 // Run: node prototype/tests/tab-gesture.test.js
 const fs=require('node:fs'),path=require('node:path');
-const load=file=>fs.readFileSync(path.join(__dirname,'..','js',file),'utf8');
+const {loadScenario:load}=require('./scenario-source.cjs');
 const source=[load('ui/indicators.js'),load('ui/gestures.js')].join('\n');
 const scenario=`
 const assert=(ok,label)=>{if(!ok)throw Error(label);};

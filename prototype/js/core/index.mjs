@@ -1,4 +1,4 @@
-// Временная точка импорта для адаптера. Новые компоненты импортируют нужный модуль напрямую.
+// Public exports of the independent application core.
 export { createNavigation, resolveBackAction } from './navigation.mjs';
 export { controlEase, splitCapsuleGeometry, createCapsuleMergeMesh, stepCapsuleMergeMesh, capsulePath, capsuleMergeEase, capsuleMergeFrame, pipFlightGeometry, capsuleGroupFrame, watchDetachTiming, watchFlightEase, watchDetachGeometry, watchBarTiming, watchBarGeometry, watchReturnBarGeometry, capsuleMeshBridge, meshCapsulePath, groupMeshGeometry, groupMeshFrame, createGroupMeshTimeline } from './physics.mjs';
 export { SCREEN_LAYOUTS, createLayoutState, resolveScreenLayout } from './layouts.mjs';

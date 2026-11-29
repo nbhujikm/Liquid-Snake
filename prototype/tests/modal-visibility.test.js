@@ -1,6 +1,6 @@
 // Run: node prototype/tests/modal-visibility.test.js
 const fs=require('node:fs'),path=require('node:path');
-const load=file=>fs.readFileSync(path.join(__dirname,'..','js',file),'utf8');
+const {loadScenario:load}=require('./scenario-source.cjs');
 const source=['navigation/router.js','ui/layouts.js','ui/layers.js','ui/renderer.js'].map(load).join('\n');
 const {runWithCore}=require('./core-loader.cjs');
 (async()=>{

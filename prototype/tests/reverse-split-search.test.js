@@ -1,6 +1,6 @@
 // Run: node prototype/tests/reverse-split-search.test.js
 const fs=require('node:fs'),path=require('node:path');
-const load=p=>fs.readFileSync(path.join(__dirname,'..','js',p),'utf8');
+const {loadScenario:load}=require('./scenario-source.cjs');
 const tr=load('ui/transitions.js'),search='function updateSearchNavigation(){return LiquidSnakeCore.updateSearchNavigationForList({navigation,searchResults,searchNavigation,closingNotifications});} function initSearchInput(){}';
 const {runWithCore}=require('./core-loader.cjs');
 (async()=>{

@@ -1,2 +1,0 @@
-// Временный адаптер классических скриптов. Реализация: core/physics.mjs.
-const { controlEase, splitCapsuleGeometry, createCapsuleMergeMesh, stepCapsuleMergeMesh, capsulePath, capsuleMergeEase, capsuleMergeFrame, pipFlightGeometry, capsuleGroupFrame, watchDetachTiming, watchFlightEase, watchDetachGeometry, watchBarTiming, watchBarGeometry, watchReturnBarGeometry, capsuleMeshBridge, meshCapsulePath, groupMeshGeometry, groupMeshFrame, createGroupMeshTimeline }=LiquidSnakeCore;

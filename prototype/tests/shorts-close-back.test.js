@@ -1,6 +1,6 @@
 // Run: node prototype/tests/shorts-close-back.test.js
 const fs=require('node:fs'),path=require('node:path');
-const load=p=>fs.readFileSync(path.join(__dirname,'..','js',p),'utf8');
+const {loadScenario:load}=require('./scenario-source.cjs');
 const modal=load('navigation/shorts-modal.js'),gest=load('ui/gestures.js');
 const source=modal.slice(modal.indexOf('function closeShortsModal('))+'\n'+gest.slice(gest.indexOf('function edgeBackCompletes('),gest.indexOf('function initEdgeBackGesture('));
 const {runWithCore}=require('./core-loader.cjs');
