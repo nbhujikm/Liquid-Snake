@@ -1,5 +1,5 @@
 // Presentation scenario. Dependencies and mutable domain ports are explicit.
-export function createShortsModalController({CONTROL_MOTION, buildShortsSplit, cancelAnimationFrame, cancelCategorySwipe, cancelGesture, cancelTabGesture, capsuleMergeEase, captureShortsSplitSource, captureShortsSplitTargets, captureShortsToolbar, changeShortsClip, cloneControlVisual, controlRect, document, finishShortsToolbarTransition, getComputedStyle, isClosingNotifications, layerController, layoutState, lockBackgroundLayers, makeShortsTestFrame, navigation, paintShortsFeed, paintShortsProgress, reduceMotion, releaseSurfaceFocus, renderScreenState, resetShortsFeedGesture, restoreBackgroundLayers, runControlFrames, screen, setExpanded, setShortsMode, settleControlTransitions, shortsContext, shortsFeedTrack, shortsFormatOrder, shortsModal, shortsModalControls, shortsPlayer, shortsState, shortsTab, startShortsSplit, startShortsToolbarTransition, stopShortsSeek, syncPages, syncTabIndicator, tabBar, tabButtons}){
+export function createShortsModalController({CONTROL_MOTION, buildShortsSplit, cancelAnimationFrame, cancelCategorySwipe, cancelGesture, cancelTabGesture, capsuleMergeEase, captureShortsSplitSource, captureShortsSplitTargets, captureShortsToolbar, changeShortsClip, cloneControlVisual, controlRect, document, finishShortsToolbarTransition, getComputedStyle, isClosingNotifications, layerController, layoutState, searchState, searchResults, lockBackgroundLayers, makeShortsTestFrame, navigation, paintShortsFeed, paintShortsProgress, reduceMotion, releaseSurfaceFocus, renderScreenState, resetShortsFeedGesture, restoreBackgroundLayers, runControlFrames, screen, setExpanded, setShortsMode, settleControlTransitions, shortsContext, shortsFeedTrack, shortsFormatOrder, shortsModal, shortsModalControls, shortsPlayer, shortsState, shortsTab, startShortsSplit, startShortsToolbarTransition, stopShortsSeek, syncPages, syncTabIndicator, tabBar, tabButtons}){
 // SCENARIO_BEGIN
 // Модальное представление использует тот же DOM Shorts и те же обработчики.
 // Корневой маршрут, состояние прокрутки и обычная медиасессия не заменяются.
@@ -43,13 +43,14 @@ function playShortsCardFlight(run,opening,finish,duration=CONTROL_MOTION.layout)
     onFrame:id=>run.frame=id,finish:()=>{stopShortsCardFlight(run);finish();}});
 }
 function openShortsModal(index,card){
-  if(shortsModalRun||navigation.snapshot().modal||navigation.searching||navigation.notificationsOpen||isClosingNotifications()||navigation.root!=='home')return;
+  if(shortsModalRun||navigation.snapshot().modal||navigation.notificationsOpen||isClosingNotifications()||(navigation.searching&&!navigation.resultsShown)||(!navigation.searching&&navigation.root!=='home'))return;
   if(!Number.isInteger(index)||index<0||index>=shortsFormatOrder.length)return;
   const preview=card.querySelector('.feed-shorts-preview');if(!preview)return;
   const rect=shortsCardRect(preview);if(!rect.width||!rect.height)return;
   settleControlTransitions();cancelCategorySwipe();cancelGesture();cancelTabGesture();
   setExpanded(false,false);
   const split=captureShortsSplitSource(),toolbar=captureShortsToolbar(false);
+  if(navigation.searching&&searchState&&searchResults)searchState.searchBrowseScroll=searchResults.scrollTop;
   const run={card,cardIndex:index,preview,rect,frame:0,visual:null,previousVisibility:preview.style.visibility,
     rootClip:shortsState.shortsClipIndex,rootElapsed:shortsState.shortsElapsed,selection:tabBar.querySelector('[aria-current="page"]'),
     background:[]};
@@ -61,7 +62,7 @@ function openShortsModal(index,card){
   shortsModal.hidden=false;shortsModal.inert=false;shortsModal.setAttribute('aria-hidden','false');
   mountSharedShorts(run);
   tabButtons.forEach(tab=>tab.removeAttribute('aria-current'));
-  Array.from(tabButtons).find(tab=>tab.dataset.tab==='home').setAttribute('aria-current','page');
+  Array.from(tabButtons).find(tab=>tab.dataset.tab===navigation.root).setAttribute('aria-current','page');
   if(split)screen.classList.add('is-shorts-splitting');
   navigation.presentModal('shorts');
   // Общая лента начинает именно с выбранной карточки.
@@ -152,7 +153,9 @@ function closeShortsModal(afterClose=null,{direct=false,preserveClip=false}={}){
     run.preview.style.visibility=run.previousVisibility;
     restoreBackgroundLayers(run.background);
     shortsModalRun=null;
-    navigation.dismissModal();
+    navigation.dismissModal({restoreSearch:false});
+    tabButtons.forEach(tab=>tab.removeAttribute('aria-current'));
+    Array.from(tabButtons).find(tab=>tab.dataset.tab===navigation.root)?.setAttribute('aria-current','page');
     afterClose();
     return;
   }

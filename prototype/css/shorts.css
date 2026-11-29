@@ -40,8 +40,18 @@
 .screen.is-shorts:not(.is-shorts-nav-open):not(.is-searching) .control-layer > .bottom-navigation > .tab-bar {
   grid-template-columns: minmax(0,0fr) minmax(0,1fr) minmax(0,0fr) minmax(0,0fr); gap: 0;
 }
-.screen.is-shorts.is-shorts-modal:not(.is-shorts-nav-open):not(.is-searching) .control-layer > .bottom-navigation > .tab-bar {
+.screen.is-shorts[data-shorts-origin="home"]:not(.is-shorts-nav-open):not(.is-searching) .control-layer > .bottom-navigation > .tab-bar {
   grid-template-columns: minmax(0,1fr) minmax(0,0fr) minmax(0,0fr) minmax(0,0fr);
+}
+.screen.is-shorts[data-shorts-origin="settings"]:not(.is-shorts-nav-open):not(.is-searching) .control-layer > .bottom-navigation > .tab-bar {
+  grid-template-columns: minmax(0,0fr) minmax(0,0fr) minmax(0,1fr) minmax(0,0fr);
+}
+/* The selected origin owns the accent; search is never a Shorts origin. */
+.screen.is-shorts:not(.is-searching) .tab-bar:not(.is-selecting) .tab-selection {
+  background:#b9defe;
+}
+.screen.is-shorts:not(.is-searching) .tab-button[aria-current="page"] {
+  color:#075fa9;
 }
 .screen.is-shorts:not(.is-shorts-nav-open):not(.is-searching) .control-layer > .bottom-navigation .tab-button:not([aria-current="page"]) {
   opacity: 0; padding: 0; pointer-events: none;
@@ -74,6 +84,10 @@
 }
 .screen.is-shorts.is-shorts-nav-open .shorts-context {
   bottom: calc(var(--shorts-bottom) + var(--nav-live-height) + var(--shorts-gap));
+}
+/* On departure, the accessory fades independently of the live tab slider. */
+.screen:not(.is-shorts) .shorts-context {
+  transition:opacity 140ms ease,visibility 0s linear 140ms;
 }
 /* Поиск отделяется справа от общего бара. При раскрытии общего
    бара эта кнопка уступает место его пятой вкладке. */

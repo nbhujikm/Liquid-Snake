@@ -1,11 +1,13 @@
 // Liquid Snake — маршруты и состояние навигации, независимо от DOM.
 function createNavigation(){
   const roots=['home','shorts','settings'];
-  let root='home',temporary=null,modal=null;
+  let root='home',temporary=null,modal=null,suspendedSearch=null;
   const stacks=Object.fromEntries(roots.map(id=>[id,[]]));
   return Object.freeze({
     snapshot(){return {root,hierarchy:[...stacks[root]],temporary:temporary&&{...temporary},modal:modal&&{...modal}};},
     get root(){return root;},
+    // Search never owns a root; its origin remains the selected root.
+    get shortsOrigin(){return modal?.id==='shorts'?root:'shorts';},
     get searching(){return temporary?.id==='search';},
     get resultsShown(){return temporary?.stage==='results';},
     get notificationsOpen(){return stacks[root].at(-1)==='notifications';},
@@ -17,15 +19,15 @@ function createNavigation(){
     get videoClosing(){return modal?.id==='video'&&modal.phase==='closing';},
     // Explicit destination: commit the root and discard the temporary route atomically.
     // Never restore an origin as an intermediate step of root selection.
-    selectRoot(id){if(!roots.includes(id))throw Error('Unknown root '+id);root=id;temporary=null;},
+    selectRoot(id){if(!roots.includes(id))throw Error('Unknown root '+id);root=id;temporary=null;suspendedSearch=null;},
     push(id){if(stacks[root].at(-1)!==id)stacks[root].push(id);},
     pop(id){if(stacks[root].at(-1)===id)stacks[root].pop();},
     beginSearch(){temporary={id:'search',stage:'results'};},
     setSearchStage(stage){if(temporary&&['suggestions','results'].includes(stage))temporary={id:'search',stage};},
     endSearch(){temporary=null;},
-    presentModal(id){if(modal)throw Error('Modal already active');modal={id,phase:'opening'};},
-    setModalPhase(phase){if(!modal||!['opening','open','closing'].includes(phase))throw Error('Invalid modal phase');modal={...modal,phase};},
-    dismissModal(){modal=null;}
+    presentModal(id){if(modal)throw Error('Modal already active');if(id==='shorts'){suspendedSearch=temporary;temporary=null;}modal={id,phase:'opening'};},
+    setModalPhase(phase){if(!modal||!['opening','open','closing'].includes(phase))throw Error('Invalid modal phase');modal={...modal,phase};if(modal.id==='shorts'&&phase==='closing'&&suspendedSearch){temporary=suspendedSearch;suspendedSearch=null;}},
+    dismissModal({restoreSearch=true}={}){if(restoreSearch&&suspendedSearch)temporary=suspendedSearch;suspendedSearch=null;modal=null;}
   });
 }
 function resolveBackAction(route,{filtersOpen=false,categoryOpen=false}={}){

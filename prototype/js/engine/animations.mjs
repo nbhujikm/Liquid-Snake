@@ -116,7 +116,7 @@ function startControlMerge({source,bar,edges,finalElement,finish,duration=CONTRO
   host.append(svg);
   run.pieces.push(svg);
 
-  const icons=edges.map(({element,inset,background,iconHeight})=>{
+  const icons=edges.map(({element,inset,background,iconHeight,color})=>{
     const copy=cloneControlVisual(element);
     copy.classList.add('control-merge-icon');
     Object.assign(copy.style,{
@@ -124,6 +124,7 @@ function startControlMerge({source,bar,edges,finalElement,finish,duration=CONTRO
       transition:'none',background,
       boxShadow:'none',padding:'4px',pointerEvents:'none'
     });
+    if(color)copy.style.color=color;
     const label=copy.querySelector('span');if(label)label.style.display='none';
     const icon=copy.querySelector('svg');if(icon)icon.style.height=iconHeight;
     host.append(copy);run.pieces.push(copy);
@@ -245,7 +246,8 @@ function buildControlGroupMesh(single,targets,{host=getControlLayer(),duration=C
     const copy=prepare(cloneControlVisual(target.copy));
     Object.assign(copy.style,{inset:'0',width:'100%',height:'100%',maxWidth:'none',minWidth:'0'});
     if(target.shortButton){
-      Object.assign(copy.style,{inset:'4px',width:'auto',height:'auto',background:'#eeeef0',borderRadius:'999px'});
+      Object.assign(copy.style,{inset:'4px',width:'auto',height:'auto',background:target.accent?'#b9defe':'#eeeef0',borderRadius:'999px'});
+      if(target.accent)copy.style.color='#075fa9';
       const label=copy.querySelector('span');if(label)label.style.display='none';
       const icon=copy.querySelector('svg');if(icon)icon.style.height='58%';
     }

@@ -59,14 +59,15 @@ function performBackAction(action){
 function activateTab(button, toggleCurrent = true) {
   if(!button||navigation.shortsModalTransitioning)return;
   if(navigation.shortsModal){
-    if(button.dataset.tab==='home'&&!screen.classList.contains('is-shorts-nav-open')){
+    if(button.dataset.tab===navigation.shortsOrigin&&!screen.classList.contains('is-shorts-nav-open')){
       setShortsNavigation(true);return;
     }
     settleControlTransitions();
-    const source=captureShortsSplitTargets(layoutState.shortsExpanded);
+    // The expanded bar is already whole: keep the live magnetic indicator.
+    const source=layoutState.shortsExpanded?null:captureShortsSplitTargets(false);
     closeShortsModal(()=>{
       if(button===searchTab)setSearching(true,null,{fromModal:true,shortsSource:source});
-      else applyRootTab(button,{fromModal:true,shortsSource:source});
+      else {searchOriginTab=null;applyRootTab(button,{fromModal:true,shortsSource:source});}
     },{direct:true,preserveClip:button===shortsTab});
     return;
   }
@@ -112,7 +113,7 @@ function applyRootTab(button,{fromSearch=false,fromModal=false,shortsSource=null
   const splitSource = isShorts && !screen.classList.contains('is-shorts') ?
     captureShortsSplitSource() : null;
   const previousShorts=fromModal||screen.classList.contains('is-shorts');
-  const departure=!isShorts&&(fromModal?shortsSource:(!fromSearch&&previousShorts?captureShortsSplitTargets(layoutState.shortsExpanded):null));
+  const departure=!isShorts&&(fromModal?shortsSource:(!fromSearch&&previousShorts&&!layoutState.shortsExpanded?captureShortsSplitTargets(false):null));
   finishShortsToolbarTransition();
   // Search has its own visible toolbar; the underlying Shorts toolbar
   // must never become an animation source when leaving search directly.
@@ -188,8 +189,8 @@ function setSearching(active,destination=null,{fromModal=false,shortsSource=null
   const before=captureToolbar();
   // Snapshot the separated root Shorts controls before changing the route.
   // Modal Shorts keeps its own return-to-card transition.
-  const shortsSearchSource=fromModal?shortsSource:(active&&navigation.root==='shorts'&&!navigation.shortsModal
-    ?captureShortsSplitTargets(layoutState.shortsExpanded):null);
+  const shortsSearchSource=fromModal?shortsSource:(active&&navigation.root==='shorts'&&!navigation.shortsModal&&!layoutState.shortsExpanded
+    ?captureShortsSplitTargets(false):null);
   if(shortsSearchSource)screen.classList.add('is-shorts-search-merging');
   cancelGesture();setExpanded(false,false);
   if(!active)setSearchFiltersOpen(false);

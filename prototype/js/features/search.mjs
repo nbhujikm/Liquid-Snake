@@ -1,7 +1,7 @@
 import {setSurfaceAccessible} from '../dom/layers.mjs';
 
 // Each instance owns its local state; other systems are supplied as ports.
-export function createSearchFeature({document,window,performance,screen,searchInput,searchSuggestions,searchResults,searchLayer,searchResultsPage,searchPanel,searchTab,searchKeyboard,keyboardRows,searchFilterMenu,bottomNavigation,notificationButton,navigation,layoutState,searchNavigation,isClosingNotifications,captureCapsule,animateCapsule,renderScreenState,syncSortButton,setLayoutState,animateSearchMorph,releaseSearchMorphDrag,cancelTabGesture,createVideoCard,sampleQueries,searchVideoSamples,TOOLBAR_MS,state:searchState}){
+export function createSearchFeature({document,window,performance,screen,searchInput,searchSuggestions,searchResults,searchLayer,searchResultsPage,searchPanel,searchTab,searchKeyboard,keyboardRows,searchFilterMenu,bottomNavigation,notificationButton,navigation,layoutState,searchNavigation,isClosingNotifications,captureCapsule,animateCapsule,renderScreenState,syncSortButton,setLayoutState,animateSearchMorph,releaseSearchMorphDrag,cancelTabGesture,createVideoCard,createShortsShelf,sampleQueries,searchVideoSamples,TOOLBAR_MS,state:searchState}){
 let searchDurationFilter='all',keyboardLanguage='ru',keyboardSwipe=null,suppressKeyboardClick=false;
 // Liquid Snake — Поиск, подсказки, выдача и клавиатура.
 
@@ -184,6 +184,8 @@ function renderSearchVideos(query) {
   if(query)filterSearchSamples(searchVideoSamples,searchDurationFilter).forEach(({sample,index})=>{
     batch.appendChild(createVideoCard({...sample,title:query+' — '+titles[index],label:titles[index]}));
   });
+  // Reuse the existing prototype shelf to exercise Shorts from search.
+  if(query&&searchDurationFilter!=='long'&&createShortsShelf)batch.appendChild(createShortsShelf());
   searchResults.replaceChildren(batch);
 }
 function selectSearchFilter(filter){

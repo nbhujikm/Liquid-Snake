@@ -8,6 +8,7 @@ export function renderScreen({screen,controlLayer,searchFilterMenu,videoModal},r
   const notificationsOpen=route.hierarchy.at(-1)==='notifications';
   const shortsModal=route.modal?.id==='shorts',videoOpen=route.modal?.id==='video'&&route.modal.phase!=='closing',videoClosing=route.modal?.id==='video'&&route.modal.phase==='closing';
   screen.dataset.screen=next.key;screen.dataset.root=route.root;
+  screen.dataset.shortsOrigin=shortsModal?route.root:'shorts';
   screen.dataset.modal=route.modal?.id||'';screen.dataset.modalPhase=route.modal?.phase||'';
   controlLayer.dataset.layout=next.key;controlLayer.dataset.top=next.layout.top;controlLayer.dataset.bottom=next.layout.bottom;
   const shortsPresented=route.root==='shorts'||(route.modal?.id==='shorts'&&route.modal.phase!=='closing');

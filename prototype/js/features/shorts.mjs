@@ -7,7 +7,7 @@ const shortsClipStates=shortsFormatOrder.map(()=>({like:false,save:false}));
 // Liquid Snake — Вертикальная лента Shorts, управление и пропорциональное разделение бара.
 
 
-function compactTab(){return navigation.shortsModal?Array.from(tabButtons).find(tab=>tab.dataset.tab==='home'):shortsTab;}
+function compactTab(){return Array.from(tabButtons).find(tab=>tab.dataset.tab===navigation.shortsOrigin)||shortsTab;}
 function syncCompactLabel(active,expanded){
   const current=compactTab();
   for(const tab of tabButtons){

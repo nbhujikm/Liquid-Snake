@@ -45,7 +45,7 @@ function verify({createRouteController,createTransitionsController,createNavigat
     const route=createRouteController({
       navigation,layoutState,searchState,searchResults,searchInput,screen,tabButtons,shortsTab,searchTab,
       tabBar:{querySelector:()=>tabButtons.find(t=>t.getAttribute('aria-current')==='page')},
-      closeShortsModal:(cb,opts)=>{assert(opts?.direct,'direct modal exit');modalCallback=cb;navigation.dismissModal();shortsTab.removeAttribute('aria-current');home.setAttribute('aria-current','page');cb()},captureToolbar:()=>({}),cancelGesture:noop,setExpanded:noop,setSearchFiltersOpen:noop,setShortsMode:noop,syncTabIndicator:noop,
+      closeShortsModal:(cb,opts)=>{assert(opts?.direct,'direct modal exit');modalCallback=cb;navigation.dismissModal({restoreSearch:false});tabButtons.forEach(t=>t.removeAttribute('aria-current'));tabButtons.find(t=>t.dataset.tab===navigation.root).setAttribute('aria-current','page');cb()},captureToolbar:()=>({}),cancelGesture:noop,setExpanded:noop,setSearchFiltersOpen:noop,setShortsMode:noop,syncTabIndicator:noop,
       resetShortsFeedGesture:noop,stopShortsSeek:noop,syncShortsSearchAccess:noop,syncPages:()=>trace.push('render'),
       animateSearchTransition:noop,rebaseSearchNavigation:noop,
       settleControlTransitions:trans.settleControlTransitions,captureShortsSplitTargets:trans.captureShortsSplitTargets,
@@ -58,7 +58,14 @@ function verify({createRouteController,createTransitionsController,createNavigat
     const f=fixture(expanded);
     f.route.activateTab(f.searchTab);
     assert(f.navigation.root==='shorts'&&f.navigation.searching&&f.navigation.resultsShown,'temporary search retains root');
-    assert(f.groups.length===1&&f.classes.has('is-shorts-search-merging'),'root search starts shared mesh');
+    if(expanded){
+      assert(!f.groups.length&&!f.classes.has('is-shorts-search-merging'),'expanded bar remains live; no accessory merge');
+      assert(f.searchInput.value==='saved'&&f.searchResults.scrollTop===37,'search retained');
+      f.route.setSearching(false);
+      assert(!f.navigation.searching&&f.navigation.root==='shorts','expanded return retains root');
+      continue;
+    }
+    assert(f.groups.length===1&&f.classes.has('is-shorts-search-merging'),'compact root search starts shared mesh');
     const g=f.groups[0];
     assert(g.options.host===f.host&&g.options.axis===(expanded?'y':'x'),'correct physical layer and axis');
     assert(g.targets.length===(expanded?2:3)&&g.single.rect.width===380&&g.targets[0].rect.width===(expanded?380:51),'capture separated source and final bar');
@@ -82,6 +89,18 @@ function verify({createRouteController,createTransitionsController,createNavigat
   modal.route.activateTab(modal.searchTab);
   assert(typeof modal.modalCallback==='function'&&modal.navigation.searching&&!modal.navigation.shortsModal&&modal.groups.length===1,'modal goes directly to search');
   assert(modal.groups[0].targets[0].copy.from==='home','modal split uses home icon');modal.finish();
+  for(const origin of ['home','shorts','settings']){
+    const n=createNavigation();n.selectRoot(origin);n.beginSearch();n.presentModal('shorts');n.setModalPhase('open');
+    assert(n.shortsOrigin===origin&&!n.searching,'modal remembers underlying root, suspends search');
+    n.setModalPhase('closing');assert(n.searching&&n.resultsShown,'Back restores search destination');n.dismissModal();
+    assert(n.root===origin&&n.searching,'search restored on close');
+    n.presentModal('shorts');n.setModalPhase('open');n.dismissModal({restoreSearch:false});
+    assert(!n.searching&&n.root===origin,'explicit choice discards suspended search');
+    const f=fixture(false,false,origin);f.navigation.presentModal('shorts');f.navigation.setModalPhase('open');f.route.activateTab(f.searchTab);
+    assert(f.groups[0].targets[0].copy.from===origin,'compact animation uses actual origin');f.finish();
+    const expanded=fixture(true,false,origin);expanded.navigation.presentModal('shorts');expanded.navigation.setModalPhase('open');expanded.route.activateTab(expanded.searchTab);
+    assert(expanded.navigation.searching&&!expanded.groups.length,'expanded modal departure keeps live slider');
+  }
 }
 
 (async()=>{

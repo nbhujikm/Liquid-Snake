@@ -193,11 +193,11 @@ function finishShortsNavReveal() {
 }
 
 function compactShortsTab(){
-  return navigation.shortsModal?Array.from(tabButtons||[]).find(tab=>tab.dataset.tab==='home')||shortsTab:shortsTab;
+  return Array.from(tabButtons||[]).find(tab=>tab.dataset.tab===navigation.shortsOrigin)||shortsTab;
 }
 function startShortsNavReveal(source){
   shortsNavRevealRun=startControlMerge({source,bar:controlRect(tabBar),finalElement:tabBar,liveForeground:true,
-    edges:[{element:compactShortsTab(),inset:4,background:'#eeeeef',iconHeight:'58%'},{element:shortsSearch,inset:0,background:'transparent',iconHeight:'48%'}],
+    edges:[{element:compactShortsTab(),inset:4,background:'#b9defe',iconHeight:'58%',color:'#075fa9'},{element:shortsSearch,inset:0,background:'transparent',iconHeight:'48%'}],
     finish:finishShortsNavReveal});
   if(!shortsNavRevealRun)finishShortsNavReveal();
 }
@@ -253,7 +253,7 @@ function captureShortsSplitTargets(expanded=false){
   if(reduceMotion.matches)return null;
   const elements=expanded?[shortsContext,tabBar]:[tabBar,shortsContext,shortsSearch];
   const copies=expanded?[shortsContext,tabBar]:[compactShortsTab(),shortsContext,shortsSearch];
-  const targets=elements.map((element,i)=>({rect:controlRect(element),copy:expanded&&i===1?(captureShortsSplitSource()?.copy||cloneControlVisual(element)):cloneControlVisual(copies[i]),shortButton:!expanded&&i===0}));
+  const targets=elements.map((element,i)=>({rect:controlRect(element),copy:expanded&&i===1?(captureShortsSplitSource()?.copy||cloneControlVisual(element)):cloneControlVisual(copies[i]),shortButton:!expanded&&i===0,accent:!expanded&&i===0}));
   if(targets.some(t=>!t.rect.width||!t.rect.height))return null;
   return {targets,axis:expanded?'y':'x'};
 }
