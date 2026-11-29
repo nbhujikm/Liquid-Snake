@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.78</title>
+  <title>Liquid Snake — Prototype 0.0.79</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -1156,6 +1156,18 @@
     }
     .screen.is-watch-pip-flight.is-watch-no-bar .video-modal-content {
       position: absolute; z-index: 1; left: 0; right: 0; bottom: 0;
+    }
+    /* Search already has a full-width page: replace its contents in place.
+       No bottom-bar clone, moving sheet or horizontal page push. */
+    .screen.is-watch-search-morph .video-modal-content {
+      position: absolute; z-index: 1; left: 0; right: 0; bottom: 0;
+      visibility: visible; overflow: hidden; pointer-events: none;
+    }
+    .screen.is-watch-search-morph .search-results {
+      opacity: var(--watch-search-source-opacity, 1);
+    }
+    .screen.is-watch-search-morph > :is(.search-panel, .search-back, .search-button) {
+      opacity: var(--watch-search-source-opacity, 1);
     }
 
     .video-player-preview {
@@ -2329,7 +2341,9 @@
 
     function resetWatchVisuals() {
       screen.classList.remove('is-watch-detaching', 'is-watch-under-toolbar',
-        'is-watch-pip-flight', 'is-video-dragging', 'is-watch-bar-morph', 'is-watch-under-bottom', 'is-watch-no-bar');
+        'is-watch-pip-flight', 'is-video-dragging', 'is-watch-bar-morph', 'is-watch-under-bottom', 'is-watch-no-bar',
+        'is-watch-search-morph');
+      screen.style.removeProperty('--watch-search-source-opacity');
       for (const property of ['left', 'top', 'right', 'bottom', 'width', 'height',
         'border-radius', 'box-shadow', 'transform']) videoModal.style.removeProperty(property);
       videoDetails.style.opacity = '';
@@ -2408,7 +2422,8 @@
       watchOpeningGeometry = {
         x: thumb.left - rect.left, y: thumb.top - rect.top,
         width: thumb.width, height: thumb.height, w, h: screen.clientHeight,
-        safe: w * 59 / 420, escapeY, underToolbar, bar
+        safe: w * 59 / 420, escapeY, underToolbar, bar,
+        searchFeed: searching && resultsShown && searchResultsPage.contains(watchOpeningSource)
       };
     }
 
@@ -2524,6 +2539,21 @@
       });
     }
 
+    function watchSearchBlend(progress, delay = 0) {
+      // Hold search controls and content intact while a covered player exits.
+      return watchFlightEase((progress - delay) / Math.max(.001, 1 - delay), .56);
+    }
+
+    function paintWatchSearch(g, blend) {
+      const p = Math.max(0, Math.min(1, blend));
+      screen.classList.add('is-watch-search-morph');
+      screen.style.setProperty('--watch-search-source-opacity', String(1 - p));
+      // The context has its final rectangle from the first frame: only its
+      // contents and opacity change as the selected player travels above it.
+      videoDetails.style.top = (g.safe + g.w * 9 / 16) + 'px';
+      videoDetails.style.opacity = String(p);
+    }
+
     function paintWatchDetach(progress) {
       watchMode = 'detach';
       watchProgress = Math.max(0, Math.min(1, progress));
@@ -2539,6 +2569,10 @@
       });
       videoPreview.style.height = r.height + 'px';
       paintWatchBar(morph, g);
+      if (g.searchFeed) {
+        const delay = watchDetachTiming(g).split;
+        paintWatchSearch(g, watchSearchBlend(watchProgress, delay));
+      }
       paintWatchBackdrop(watchEase(watchProgress));
     }
 
@@ -2698,7 +2732,8 @@
 
     function measurePipSurface() {
       const w = screen.clientWidth, h = screen.clientHeight;
-      pipSurface = { w, h, safe: w * 59 / 420, bar: measureWatchBarRect() };
+      pipSurface = { w, h, safe: w * 59 / 420, bar: measureWatchBarRect(),
+        searchFeed: searching && resultsShown };
     }
 
     function paintWatchPip(progress, point = null) {
@@ -2730,8 +2765,10 @@
       });
       const morph = pipBarGeometry(g, r, watchProgress, watchBarProfile);
       paintWatchBar(morph, g);
-      if (!g.bar) {
-        // Search has no bottom bar; fade its context in place instead.
+      if (g.searchFeed) {
+        // Reverse the same in-place replacement when returning to results.
+        paintWatchSearch(g, watchSearchBlend(watchProgress));
+      } else if (!g.bar) {
         videoDetails.style.top = (g.safe + w * 9 / 16) + 'px';
         videoDetails.style.opacity = String(watchProgress);
       }
