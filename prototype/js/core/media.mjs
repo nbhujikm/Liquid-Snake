@@ -12,15 +12,15 @@ function createMediaSession(){
   });
 }
 // Единственный приоритет воспроизведения, независимо от CSS.
-// Модальный просмотр имеет приоритет, пока открыт; корневой Shorts
-// резервирует воспроизведение, даже если над ним открыт временный поиск.
+// Модальный Shorts сохраняет приоритет до закрытия. Корневой Shorts
+// получает его только тогда, когда не перекрыт временным поиском или окном.
 function createPlaybackCoordinator(session){
   let pipRequested=false;
   return Object.freeze({
     requestPip(active){pipRequested=!!active;},
     resolve(route,{keyboardVisible=false,covered=false}={}){
       const modalShorts=route.modal?.id==='shorts';
-      const shortsPriority=modalShorts||(route.root==='shorts'&&!route.modal);
+      const shortsPriority=modalShorts||(route.root==='shorts'&&!route.modal&&!route.temporary);
       session.setSuspended(shortsPriority);
       const watch=session.snapshot();
       const pipVisible=pipRequested&&!!watch.video&&!route.modal&&!shortsPriority&&!keyboardVisible;
