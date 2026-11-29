@@ -312,13 +312,53 @@ function indicatorDragGeometry(rects, desiredCenter) {
   return { left, width, index };
 }
 
-// Сохраняем точку захвата: удержание не переносит центр капсулы под курсор.
-// При изменении размеров начало движения остаётся привязано к исходной кнопке.
+// Подвод капсулы начинается после распознавания удержания, а не при коротком тапе.
+const INDICATOR_PICKUP_MS = 160;
+
+// Если касание внутри индикатора, сохраняем точку захвата. Если снаружи,
+// центр капсулы плавно приближается к точке касания с учётом границ бара.
+function indicatorPickupOffset(center, width, touchX) {
+  return Math.abs(touchX - center) <= width / 2 ? 0 : touchX - center;
+}
+
+// Общий расчёт позиции: смещение пальца плюс постепенно нарастающий подвод.
 function indicatorFromGesture(buttons, container, state, pointerX) {
   const rects = indicatorButtonRects(buttons, container);
   const initial = rects[state.indicatorStartIndex];
   const startCenter = initial.left + initial.width * state.indicatorStartFraction;
-  return indicatorDragGeometry(rects, startCenter + pointerX - state.indicatorStartX);
+  return indicatorDragGeometry(rects, startCenter + pointerX - state.indicatorStartX +
+    state.indicatorPickupOffset * state.indicatorPickupProgress);
+}
+
+// Начинает захват с видимого положения капсулы. Для кнопки раскрытия
+// категорий подвод не нужен: она находится вне списка разделов.
+function beginIndicatorPickup(buttons, container, indicator, state, index, paint, approach = true) {
+  const button = buttons[index].getBoundingClientRect();
+  const visible = indicator.getBoundingClientRect();
+  const center = visible.width ? visible.left + visible.width / 2 : button.left + button.width / 2;
+  state.indicatorStartIndex = index;
+  state.indicatorStartFraction = button.width ? (center - button.left) / button.width : .5;
+  state.indicatorStartX = state.currentX;
+  state.indicatorPickupOffset = approach ? indicatorPickupOffset(center, visible.width || button.width, state.currentX) : 0;
+  state.indicatorPickupProgress = state.indicatorPickupOffset && !reduceMotion.matches ? 0 : 1;
+  state.indicatorPickupFrame = 0;
+  paint(state, state.currentX);
+  if (state.indicatorPickupProgress === 1) return;
+  const start = performance.now();
+  function step(now) {
+    const t = Math.max(0, Math.min(1, (now - start) / INDICATOR_PICKUP_MS));
+    // Плавный разгон и торможение без скачка, даже если палец уже движется.
+    state.indicatorPickupProgress = watchEase(t);
+    paint(state, state.currentX);
+    state.indicatorPickupFrame = t < 1 ? requestAnimationFrame(step) : 0;
+  }
+  state.indicatorPickupFrame = requestAnimationFrame(step);
+}
+
+// При отпускании или отмене жеста останавливаем подвод на текущем кадре.
+function stopIndicatorPickup(state) {
+  cancelAnimationFrame(state.indicatorPickupFrame || 0);
+  state.indicatorPickupFrame = 0;
 }
 
 // Устанавливает положение и ширину капсулы выбора.
@@ -422,9 +462,11 @@ function cancelGesture() {
   if (!gesture) return;
   const id = gesture.id;
   clearTimeout(gesture.timer);
+  stopIndicatorPickup(gesture);
+  const capture = gesture.captureElement || trigger;
   gesture = null;
   highlightCategory(-1);
-  if (trigger.hasPointerCapture(id)) trigger.releasePointerCapture(id);
+  if (capture.hasPointerCapture(id)) capture.releasePointerCapture(id);
 }
 
 // ===== 06. ПРЕОБРАЗОВАНИЕ НИЖНЕГО БАРА В ПОДСКАЗКИ =====
@@ -755,11 +797,9 @@ trigger.addEventListener('pointerdown', (event) => {
       if (gesture === state && !state.moved) {
         state.opened = true;
         setExpanded(true);
-        // После раскрытия захватываем активную капсулу, не кнопку под курсором.
-        state.indicatorStartIndex = categoryIndex;
-        state.indicatorStartFraction = .5;
-        state.indicatorStartX = state.currentX;
-        followCategoryPointer(state, state.currentX);
+        // После раскрытия захватываем текущую категорию без подвода к кнопке меню.
+        beginIndicatorPickup(categoryButtons, options, categorySelection, state,
+          categoryIndex, followCategoryPointer, false);
       }
     }, HOLD_MS);
   }
@@ -804,6 +844,67 @@ trigger.addEventListener('pointerup', (event) => {
     selectCategory(categoryIndex + (dx < 0 ? 1 : -1));
   }
 });
+
+// В уже раскрытом меню короткий тап выбирает кнопку, а удержание
+// захватывает капсулу. Свайп до распознавания удержания прокручивает список.
+let suppressCategoryOptionClick = false;
+options.addEventListener('pointerdown', event => {
+  if (!event.isPrimary || event.button !== 0 || gesture || options.hidden) return;
+  if (!event.target.closest('.category-option')) return;
+  suppressCategoryOptionClick = false;
+  const state = { id: event.pointerId, x: event.clientX, y: event.clientY,
+    currentX: event.clientX, currentY: event.clientY, opened: false, moved: false,
+    captureElement: options, scrollStart: options.scrollLeft, timer: null };
+  gesture = state;
+  state.timer = setTimeout(() => {
+    if (gesture !== state || state.moved) return;
+    state.opened = true;
+    suppressCategoryOptionClick = true;
+    options.setPointerCapture(state.id);
+    beginIndicatorPickup(categoryButtons, options, categorySelection, state,
+      categoryIndex, followCategoryPointer);
+  }, HOLD_MS);
+});
+options.addEventListener('pointermove', event => {
+  const state = gesture;
+  if (!state || state.captureElement !== options || state.id !== event.pointerId) return;
+  state.currentX = event.clientX;
+  state.currentY = event.clientY;
+  const dx = state.currentX - state.x, dy = state.currentY - state.y;
+  if (state.opened) {
+    followCategoryPointer(state, state.currentX);
+  } else if (Math.hypot(dx, dy) > HOLD_TOLERANCE || state.moved) {
+    state.moved = true;
+    clearTimeout(state.timer);
+    suppressCategoryOptionClick = true;
+    if (!options.hasPointerCapture(state.id)) options.setPointerCapture(state.id);
+    options.scrollLeft = state.scrollStart - dx;
+  }
+});
+options.addEventListener('pointerup', event => {
+  const state = gesture;
+  if (!state || state.captureElement !== options || state.id !== event.pointerId) return;
+  const index = state.opened ? state.indicatorIndex : undefined;
+  cancelGesture();
+  if (index !== undefined) selectCategory(index);
+});
+options.addEventListener('pointercancel', event => {
+  if (gesture?.captureElement === options && gesture.id === event.pointerId) cancelGesture();
+});
+options.addEventListener('lostpointercapture', event => {
+  if (gesture?.captureElement === options && gesture.id === event.pointerId) cancelGesture();
+});
+options.addEventListener('pointerleave', () => {
+  if (gesture?.captureElement === options && !gesture.opened && !gesture.moved) cancelGesture();
+});
+options.addEventListener('contextmenu', event => event.preventDefault());
+options.addEventListener('click', event => {
+  if (suppressCategoryOptionClick && event.detail !== 0) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    suppressCategoryOptionClick = false;
+  }
+}, true);
 
 trigger.addEventListener('pointercancel', cancelGesture);
 trigger.addEventListener('lostpointercapture', cancelGesture);
@@ -934,6 +1035,7 @@ function cancelTabGesture() {
   if (!tabGesture) return;
   const id = tabGesture.id;
   clearTimeout(tabGesture.timer);
+  stopIndicatorPickup(tabGesture);
   tabGesture = null;
   highlightTab(null);
   if (tabBar.hasPointerCapture(id)) tabBar.releasePointerCapture(id);
@@ -961,16 +1063,8 @@ tabBar.addEventListener('pointerdown', (event) => {
     if (tabGesture !== state || state.moved) return;
     state.holding = true;
     const selected = tabBar.querySelector('[aria-current="page"]');
-    const buttons = Array.from(tabButtons);
-    state.indicatorStartIndex = Math.max(0, buttons.indexOf(selected));
-    // Если предыдущая анимация привязки ещё идёт, берём видимый центр,
-    // чтобы новый захват не вызвал скачок.
-    const rect = buttons[state.indicatorStartIndex].getBoundingClientRect();
-    const indicator = tabSelection.getBoundingClientRect();
-    state.indicatorStartFraction = indicator.width && rect.width
-      ? (indicator.left + indicator.width / 2 - rect.left) / rect.width : .5;
-    state.indicatorStartX = state.currentX;
-    followTabPointer(state, state.currentX);
+    const index = Math.max(0, Array.from(tabButtons).indexOf(selected));
+    beginIndicatorPickup(tabButtons, tabBar, tabSelection, state, index, followTabPointer);
   }, TAB_HOLD_MS);
 });
 
