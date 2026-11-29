@@ -1127,7 +1127,8 @@ function activateTab(button) {
 
 const tabBar = bottomNavigation.querySelector('.tab-bar');
 const tabSelection = tabBar.querySelector('.tab-selection');
-const TAB_HOLD_MS = HOLD_MS; // Единая задержка удержания для обоих баров.
+const TAB_HOLD_MS = HOLD_MS; // Визуальная активация слайдера через 50 мс.
+const TAB_TAP_MAX_MS = 180; // Неподвижный короткий тап, даже если подвод уже начался.
 let tabGesture = null;
 
 // Задаёт ширину и позицию нижнего индикатора.
@@ -1168,22 +1169,33 @@ function tabAt(x, y) {
   }, null)?.tab || null;
 }
 
-// Сбрасывает промежуточное выделение, возвращая индикатор на выбранную вкладку.
-function highlightTab(target) {
-  tabBar.classList.remove('is-selecting');
-  tabButtons.forEach(button => button.classList.toggle('is-target', button === target));
-  syncTabIndicator();
-}
-
-// Останавливает удержание и освобождает указатель нижнего бара.
-function cancelTabGesture() {
+// Завершает жест без возврата к старой вкладке при подтверждённом выборе.
+function releaseTabGesture(restoreIndicator) {
   if (!tabGesture) return;
   const id = tabGesture.id;
   clearTimeout(tabGesture.timer);
   stopIndicatorPickup(tabGesture);
   tabGesture = null;
-  highlightTab(null);
+  tabBar.classList.remove('is-selecting');
+  tabButtons.forEach(button => button.classList.remove('is-target'));
+  if (restoreIndicator) syncTabIndicator();
   if (tabBar.hasPointerCapture(id)) tabBar.releasePointerCapture(id);
+}
+
+// Отмена жеста не меняет активный раздел и возвращает капсулу на место.
+function cancelTabGesture() {
+  releaseTabGesture(true);
+}
+
+// Различает тап и удержание независимо от момента запуска визуального подвода.
+// При тапе выбирается нажатая кнопка; при удержании — раздел под центром капсулы.
+function resolveTabGesture(state, releasedTab, distance, elapsed) {
+  const isTap = !state.moved && !state.dragged &&
+    distance <= HOLD_TOLERANCE && elapsed < TAB_TAP_MAX_MS &&
+    releasedTab === state.initial;
+  if (isTap) return { kind: 'tap', target: state.initial };
+  if (state.holding) return { kind: 'hold', target: tabButtons[state.indicatorIndex] };
+  return { kind: 'cancel', target: null };
 }
 
 tabBar.addEventListener('pointerdown', (event) => {
@@ -1198,14 +1210,17 @@ tabBar.addEventListener('pointerdown', (event) => {
     currentX: event.clientX,
     currentY: event.clientY,
     initial: target,
+    startedAt: performance.now(),
     holding: false,
     moved: false,
+    dragged: false,
     timer: null
   };
   tabGesture = state;
   tabBar.setPointerCapture(event.pointerId);
   state.timer = setTimeout(() => {
     if (tabGesture !== state || state.moved) return;
+    // Удержание меняет только визуальный индикатор, а не текущую страницу.
     state.holding = true;
     const selected = tabBar.querySelector('[aria-current="page"]');
     const index = Math.max(0, Array.from(tabButtons).indexOf(selected));
@@ -1219,6 +1234,9 @@ tabBar.addEventListener('pointermove', (event) => {
   state.currentX = event.clientX;
   state.currentY = event.clientY;
   if (state.holding) {
+    // Даже если палец вернулся в начальную точку, состоявшееся перетаскивание
+    // остаётся удержанием и не превращается в короткий тап.
+    if (Math.hypot(event.clientX - state.x, event.clientY - state.y) > HOLD_TOLERANCE) state.dragged = true;
     followTabPointer(state, state.currentX);
   } else if (Math.hypot(event.clientX - state.x, event.clientY - state.y) > HOLD_TOLERANCE) {
     state.moved = true;
@@ -1229,13 +1247,13 @@ tabBar.addEventListener('pointermove', (event) => {
 tabBar.addEventListener('pointerup', (event) => {
   if (!tabGesture || tabGesture.id !== event.pointerId) return;
   const state = tabGesture;
-  // Удержание: берём раздел из геометрии капсулы, а не hit-test курсора.
-  // Короткое нажатие: сохраняем обычное попадание в кнопку.
-  const target = state.holding ? tabButtons[state.indicatorIndex] : tabAt(event.clientX, event.clientY);
-  const isTap = !state.moved && target === state.initial &&
-    Math.hypot(event.clientX - state.x, event.clientY - state.y) <= HOLD_TOLERANCE;
-  cancelTabGesture();
-  if (target && (state.holding || isTap)) {
+  const distance = Math.hypot(event.clientX - state.x, event.clientY - state.y);
+  const elapsed = performance.now() - state.startedAt;
+  const { target } = resolveTabGesture(state, tabAt(event.clientX, event.clientY), distance, elapsed);
+  // Единственная точка переключения страницы для указателя — отпускание.
+  // Не сбрасываем капсулу к прежней вкладке перед анимацией закрепления.
+  releaseTabGesture(!target);
+  if (target) {
     activateTab(target);
     target.focus({ preventScroll: true });
   }
