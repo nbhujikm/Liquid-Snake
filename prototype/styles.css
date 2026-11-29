@@ -507,6 +507,86 @@ body {
 }
 .search-morph-tabs * { pointer-events: none !important; }
 
+/* Экранная клавиатура: отдельная поверхность, выезжающая снизу.
+   Геометрию синхронизирует JavaScript с преобразованием поисковой панели. */
+.search-keyboard {
+  position: absolute;
+  z-index: 9;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 34%;
+  display: flex;
+  flex-direction: column;
+  gap: 1.5cqw;
+  padding: 1.5cqw 1.4cqw calc(4.76190476cqw + 2cqw);
+  border-radius: 4cqw 4cqw 0 0;
+  background: #d1d3d9;
+  visibility: hidden;
+  transform: translateY(100%);
+  pointer-events: none;
+  touch-action: none;
+  user-select: none;
+}
+.screen.is-search-keyboard-visible .search-keyboard { visibility: visible; }
+.screen.is-search-keyboard-visible .search-keyboard:not([inert]) { pointer-events: auto; }
+.keyboard-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  flex: 0 0 7cqw;
+  min-height: 0;
+}
+.keyboard-hide {
+  width: 11cqw;
+  border: 0;
+  border-radius: 2.5cqw;
+  color: #34343a;
+  background: #e9eaed;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+.keyboard-hide svg { width: 5.5cqw; height: 5.5cqw; }
+.keyboard-rows {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1.5cqw;
+}
+.keyboard-row {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  justify-content: center;
+  gap: 1cqw;
+}
+.keyboard-key {
+  flex: 1 1 0;
+  min-width: 0;
+  border: 0;
+  border-radius: 1.5cqw;
+  padding: 0;
+  background: #fff;
+  color: #1c1c1e;
+  box-shadow: 0 1px 1px #8e9096;
+  font: 400 clamp(11px, 4.4cqw, 19px)/1 -apple-system, BlinkMacSystemFont, Arial, sans-serif;
+  cursor: pointer;
+}
+.keyboard-key:active { background: #b8bbc2; }
+.keyboard-key.is-special {
+  flex: 1.35 1 0;
+  background: #b1b5bd;
+  font-size: clamp(9px, 3.2cqw, 14px);
+}
+.keyboard-key[data-key="space"] { flex: 5 1 0; font-size: clamp(9px, 3.2cqw, 14px); }
+.keyboard-key[data-key="submit"] {
+  flex: 2.4 1 0;
+  color: #fff;
+  background: #007aff;
+  font-size: clamp(9px, 3.2cqw, 14px);
+}
+
 /* Результаты поиска — отдельная иерархическая страница. */
 .search-results-page {
   position: absolute;
