@@ -2,7 +2,6 @@ const assert=require('node:assert/strict');
 (async()=>{
  const {createApplication}=await import('../js/application.mjs');
  const {createApplicationState}=await import('../js/runtime/state.mjs');
- const {collectDomReferences}=await import('../js/dom/references.mjs');
  const a=createApplicationState(),b=createApplicationState();
  a.searchState.searchKeyboardOpen=true;a.gestureState.categoryIndex=3;a.watchState.pipFlightOffset.x=99;a.shortsState.shortsElapsed=12;
  assert.equal(b.searchState.searchKeyboardOpen,false);
@@ -19,7 +18,7 @@ const assert=require('node:assert/strict');
        setAttribute(k,v){attrs.set(k,v)},getAttribute:k=>attrs.get(k)||null,removeAttribute(k){attrs.delete(k)},
        addEventListener(k,fn){(this.handlers[k]??=[]).push(fn)},querySelector(k){if(!queries.has(k))queries.set(k,node());return queries.get(k)},querySelectorAll(){return []},
        append(...els){for(const x of els){this.children.push(x);x.parentElement=this;}},appendChild(x){this.append(x);return x;},replaceChildren(...els){this.children=[];this.append(...els);},
-       getBoundingClientRect(){return {left:20,top:20,width:80,height:48,right:100,bottom:68}},getAnimations(){return []},
+       getClientRects(){return [];},getBoundingClientRect(){return {left:20,top:20,width:80,height:48,right:100,bottom:68}},getAnimations(){return []},
        hasPointerCapture(){return false},setPointerCapture(){},releasePointerCapture(){},focus(){document.activeElement=this},blur(){if(document.activeElement===this)document.activeElement=null},
        contains(x){return x===this||this.children.some(n=>n.contains?.(x))},remove(){},toggleAttribute(){}};
      return el;
@@ -51,6 +50,18 @@ const assert=require('node:assert/strict');
  app.start();assert.equal(first.domReferences.feed.children.length,before,'start is idempotent');
  other.start();assert.equal(second.domReferences.feed.children.length,before);
  assert.equal(first.domReferences.screen.dataset.mediaOwner,'none');
+ // Real controllers wired through composition; synthetic keyboard clicks, reduced motion.
+ const click=node=>node.handlers.click.forEach(fn=>fn({detail:0}));
+ const [home,shorts,settings,search]=first.domReferences.tabButtons;
+ click(settings);assert.equal(app.snapshot().route.root,'settings');assert.equal(other.snapshot().route.root,'home');
+ click(search);assert.equal(app.snapshot().route.temporary.id,'search');
+ click(settings);assert.equal(app.snapshot().route.temporary,null);assert.equal(app.snapshot().route.root,'settings');
+ click(home);assert.equal(app.snapshot().route.root,'home');
+ click(first.domReferences.notificationButton);assert.equal(app.snapshot().route.hierarchy.at(-1),'notifications');
+ click(first.domReferences.notificationsBack);assert.equal(app.snapshot().route.hierarchy.length,0);
+ click(shorts);assert.equal(app.snapshot().route.root,'shorts');assert.equal(first.domReferences.screen.dataset.mediaOwner,'shorts');
+ click(home);assert.equal(app.snapshot().route.root,'home');assert.equal(first.domReferences.screen.dataset.mediaOwner,'none');
+
  assert.equal(globalThis.LiquidSnakeCore,undefined);
  console.log('native application composition, isolated state and startup passed');
 })().catch(error=>{console.error(error);process.exitCode=1;});
