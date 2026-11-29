@@ -32,12 +32,18 @@ const searchInput = searchPanel.querySelector('input');
 const searchBack = document.querySelector('.search-back');
 const searchFilterPanel = document.querySelector('.search-filter-panel');
 const searchSuggestions = searchLayer.querySelector('.search-suggestions');
+const searchKeyboard = document.querySelector('.search-keyboard');
+const keyboardRows = searchKeyboard.querySelector('.keyboard-rows');
+const keyboardHide = searchKeyboard.querySelector('.keyboard-hide');
 const searchResultsPage = document.querySelector('.search-results-page');
 const searchResults = searchResultsPage.querySelector('.search-results');
 let resultsShown = false;
 let searchMorphProgress = 0, searchMorphTarget = 0, searchMorphFrame = 0;
 let searchMorphTabs = null, searchMorphDrag = null, suppressSearchMorphClick = false;
 let searchMorphBarRect = null;
+// Два независимых прогресса: раскрытие бара и появление клавиатуры.
+let searchKeyboardOpen = false, searchKeyboardProgress = 0, searchKeyboardTarget = 0;
+let keyboardLanguage = 'ru', keyboardSwipe = null, suppressKeyboardClick = false;
 const sampleQueries = ['iOS обзор', 'Liquid Glass', 'SwiftUI уроки', 'разработка приложений для iPhone',
   'дизайн мобильных приложений', 'анимации интерфейса', 'настройка iPhone', 'новые функции iOS'];
 
@@ -67,6 +73,7 @@ function renderSuggestions() {
 // Возвращает поиск к списку подсказок и обновляет содержимое.
 function showSuggestions() {
   const before = resultsShown && searching ? captureCapsule(searchPanel) : null;
+  if (resultsShown && searching) searchKeyboardOpen = true;
   resultsShown = false;
   screen.classList.remove('has-search-results');
   searchBack.inert = true;
@@ -83,6 +90,7 @@ function submitSearch(value) {
   if (!searching || !query) return;
   const before = !resultsShown ? captureCapsule(searchPanel) : null;
   searchInput.value = query;
+  searchKeyboardOpen = false;
   searchInput.blur();
   // Тестовые заголовки основаны на запросе; сетевых запросов нет.
   renderSearchVideos(query);
@@ -97,6 +105,9 @@ function submitSearch(value) {
 }
 
 searchInput.addEventListener('input', showSuggestions);
+// Повторное касание поля после скрытия клавиатуры возвращает компактный список.
+searchInput.addEventListener('focus', reopenSearchKeyboard);
+searchInput.addEventListener('click', reopenSearchKeyboard);
 searchInput.addEventListener('keydown', event => {
   if (event.key === 'Enter' && !event.isComposing) {
     event.preventDefault();
@@ -473,16 +484,26 @@ function cancelGesture() {
 
 const SEARCH_MORPH_MS = 280;
 // Чистый расчёт прямоугольника, скругления и прозрачности поисковой поверхности.
-function searchMorphGeometry(w, h, bar, progress) {
+function searchMorphGeometry(w, h, bar, progress, keyboardProgress = 0) {
   const p = Math.max(0, Math.min(1, progress));
+  const k = Math.max(0, Math.min(1, keyboardProgress));
   const mix = (a, b) => a + (b - a) * p;
   const top = w * 59 / 420 + 4 + w * .1143 + 20;
-  const y = mix(bar.y, top), bottom = mix(bar.y + bar.height, h);
-  return { x: mix(bar.x, 0), y, width: mix(bar.width, w),
-    height: Math.max(0, bottom - y), topRadius: mix(bar.height / 2, w * .07),
-    bottomRadius: mix(bar.height / 2, 0),
+  const inset = w * .025;
+  const radius = w * .055;
+  const keyboardHeight = h * .34;
+  const bottomGap = h * 20 / 910 + 4;
+  const gapAboveKeyboard = w * .02;
+  // Нижняя граница панели следует за верхней границей выезжающей клавиатуры.
+  // При скрытой клавиатуре остаётся отступ от края экрана.
+  const bottom = mix(bar.y + bar.height, h - bottomGap) -
+    (keyboardHeight + gapAboveKeyboard - bottomGap) * k;
+  const y = mix(bar.y, top) - (keyboardHeight + gapAboveKeyboard - bottomGap) * Math.max(0, k - p);
+  return { x: mix(bar.x, inset), y, width: mix(bar.width, w - 2 * inset),
+    height: Math.max(0, bottom - y), topRadius: mix(bar.height / 2, radius),
+    bottomRadius: mix(bar.height / 2, radius),
     contentOpacity: Math.max(0, Math.min(1, (p - .16) / .68)),
-    tabsOpacity: Math.max(0, 1 - p * 3.5) };
+    tabsOpacity: Math.max(0, 1 - p * 3.5), keyboardProgress: k };
 }
 
 // Измеряет общий бар относительно экрана; используется обоими морфингами.
@@ -493,10 +514,17 @@ function measureBottomBar() {
 }
 
 // Применяет рассчитанную геометрию к подсказкам и декоративной копии вкладок.
-function paintSearchMorph(progress) {
+function paintSearchMorph(progress, keyboardProgress = searchKeyboardProgress) {
   searchMorphProgress = Math.max(0, Math.min(1, progress));
+  searchKeyboardProgress = Math.max(0, Math.min(1, keyboardProgress));
   const bar = searchMorphBarRect ??= measureBottomBar();
-  const r = searchMorphGeometry(screen.clientWidth, screen.clientHeight, bar, searchMorphProgress);
+  const r = searchMorphGeometry(screen.clientWidth, screen.clientHeight, bar,
+    searchMorphProgress, searchKeyboardProgress);
+  // Оба элемента отрисовываются в одном кадре, поэтому не пересекаются.
+  screen.classList.toggle('is-search-keyboard-visible', searchKeyboardProgress > 0);
+  searchKeyboard.style.transform = 'translateY(' + ((1 - searchKeyboardProgress) * 100) + '%)';
+  searchKeyboard.inert = !searchKeyboardOpen || !searching || resultsShown;
+  searchKeyboard.setAttribute('aria-hidden', String(searchKeyboard.inert));
   if (!searchMorphTabs) {
     searchMorphTabs = bottomNavigation.querySelector('.tab-bar').cloneNode(true);
     searchMorphTabs.classList.add('search-morph-tabs');
@@ -508,17 +536,30 @@ function paintSearchMorph(progress) {
   Object.assign(searchLayer.style, {
     left: r.x + 'px', top: r.y + 'px', width: r.width + 'px', height: r.height + 'px',
     borderRadius: r.topRadius + 'px ' + r.topRadius + 'px ' + r.bottomRadius + 'px ' + r.bottomRadius + 'px',
-    boxShadow: '0 4px 16px rgba(0,0,0,' + (.12 * (1 - searchMorphProgress)) + ')'
+    boxShadow: '0 4px 16px rgba(0,0,0,' + (.12) + ')'
   });
   searchLayer.style.setProperty('--search-morph-content-opacity', String(r.contentOpacity));
   Object.assign(searchMorphTabs.style, { height: bar.height + 'px', opacity: String(r.tabsOpacity) });
 }
 
 // Завершает переход, удаляет временную копию и возвращает доступность навигации.
-function finishSearchMorph(target) {
+function finishSearchMorph(target, keyboardTarget = searchKeyboardTarget) {
   searchMorphFrame = 0;
   searchMorphProgress = target;
+  searchKeyboardProgress = keyboardTarget;
+  if (!keyboardTarget) {
+    screen.classList.remove('is-search-keyboard-visible');
+    searchKeyboard.style.transform = '';
+    searchKeyboard.inert = true;
+    searchKeyboard.setAttribute('aria-hidden', 'true');
+  }
   if (!target) {
+    searchKeyboardProgress = 0;
+    searchKeyboardTarget = 0;
+    screen.classList.remove('is-search-keyboard-visible');
+    searchKeyboard.style.transform = '';
+    searchKeyboard.inert = true;
+    searchKeyboard.setAttribute('aria-hidden', 'true');
     screen.classList.remove('is-search-bar-morph');
     searchMorphTabs?.remove();
     searchMorphTabs = null;
@@ -539,29 +580,130 @@ function releaseSearchMorphDrag() {
 
 // Продолжает анимацию от текущего прогресса до нужного состояния.
 function animateSearchMorph(target, force = false) {
-  if (!force && target === searchMorphTarget &&
-      (searchMorphFrame || searchMorphProgress === target)) return;
+  const keyboardTarget = target && searchKeyboardOpen ? 1 : 0;
+  if (!force && target === searchMorphTarget && keyboardTarget === searchKeyboardTarget &&
+      (searchMorphFrame || (searchMorphProgress === target && searchKeyboardProgress === keyboardTarget))) return;
   releaseSearchMorphDrag();
   cancelAnimationFrame(searchMorphFrame);
   searchMorphFrame = 0;
   searchMorphTarget = target;
-  const from = searchMorphProgress;
-  if (reduceMotion.matches || Math.abs(target - from) < .001) {
-    if (target) paintSearchMorph(target);
-    finishSearchMorph(target);
+  searchKeyboardTarget = keyboardTarget;
+  const from = searchMorphProgress, keyboardFrom = searchKeyboardProgress;
+  const distance = Math.max(Math.abs(target - from), Math.abs(keyboardTarget - keyboardFrom));
+  if (reduceMotion.matches || distance < .001) {
+    if (target) paintSearchMorph(target, keyboardTarget);
+    finishSearchMorph(target, keyboardTarget);
     return;
   }
   bottomNavigation.inert = true;
-  paintSearchMorph(from);
-  const start = performance.now(), duration = Math.max(80, SEARCH_MORPH_MS * Math.abs(target - from));
+  paintSearchMorph(from, keyboardFrom);
+  const start = performance.now(), duration = Math.max(80, SEARCH_MORPH_MS * distance);
   function step(now) {
     const t = Math.max(0, Math.min(1, (now - start) / duration));
-    paintSearchMorph(from + (target - from) * watchEase(t));
+    const p = watchEase(t);
+    paintSearchMorph(from + (target - from) * p, keyboardFrom + (keyboardTarget - keyboardFrom) * p);
     if (t < 1) searchMorphFrame = requestAnimationFrame(step);
-    else finishSearchMorph(target);
+    else finishSearchMorph(target, keyboardTarget);
   }
   searchMorphFrame = requestAnimationFrame(step);
 }
+
+// Клавиатура скрывается, но запрос и список подсказок остаются на месте.
+function hideSearchKeyboard() {
+  if (!searching || resultsShown || !searchKeyboardOpen) return;
+  searchKeyboardOpen = false;
+  searchInput.blur();
+  animateSearchMorph(1, true);
+}
+
+// Нажатие поля ввода снова раскрывает клавиатуру и уменьшает панель.
+function reopenSearchKeyboard() {
+  if (!searching || searchKeyboardOpen) return;
+  searchKeyboardOpen = true;
+  if (resultsShown) showSuggestions();
+  else animateSearchMorph(1, true);
+}
+
+// Клавиатура прототипа: русская и английская раскладки; физическая
+// клавиатура компьютера также работает через обычное поле input.
+function renderSearchKeyboard() {
+  const rows = keyboardLanguage === 'ru'
+    ? ['йцукенгшщзх', 'фывапролджэ', 'ячсмитьбю']
+    : ['qwertyuiop', 'asdfghjkl', 'zxcvbnm'];
+  keyboardRows.replaceChildren();
+  function addRow(keys) {
+    const row = document.createElement('div');
+    row.className = 'keyboard-row';
+    keys.forEach(([key, label, special]) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'keyboard-key' + (special ? ' is-special' : '');
+      button.dataset.key = key;
+      button.textContent = label;
+      if (key === 'backspace') button.setAttribute('aria-label', 'Удалить символ');
+      if (key === 'space') button.setAttribute('aria-label', 'Пробел');
+      row.appendChild(button);
+    });
+    keyboardRows.appendChild(row);
+  }
+  rows.forEach((letters, index) => {
+    const keys = Array.from(letters, letter => [letter, letter, false]);
+    if (index === rows.length - 1) keys.push(['backspace', '⌫', true]);
+    addRow(keys);
+  });
+  addRow([['language', keyboardLanguage === 'ru' ? 'EN' : 'РУ', true],
+    ['space', 'Пробел', false], ['submit', 'Поиск', true]]);
+}
+
+// Сохраняем фокус и позицию курсора при касании виртуальных клавиш.
+searchKeyboard.addEventListener('pointerdown', event => {
+  if (event.target.closest('button')) event.preventDefault();
+  suppressKeyboardClick = false;
+  keyboardSwipe = { id: event.pointerId, x: event.clientX, y: event.clientY };
+});
+searchKeyboard.addEventListener('pointermove', event => {
+  if (!keyboardSwipe || keyboardSwipe.id !== event.pointerId) return;
+  const dy = event.clientY - keyboardSwipe.y;
+  if (dy > 12 && dy > Math.abs(event.clientX - keyboardSwipe.x)) {
+    suppressKeyboardClick = true;
+    if (!searchKeyboard.hasPointerCapture(event.pointerId)) searchKeyboard.setPointerCapture(event.pointerId);
+  }
+});
+searchKeyboard.addEventListener('pointerup', event => {
+  if (!keyboardSwipe || keyboardSwipe.id !== event.pointerId) return;
+  const dy = event.clientY - keyboardSwipe.y;
+  keyboardSwipe = null;
+  if (dy >= screen.clientHeight * .06 && suppressKeyboardClick) hideSearchKeyboard();
+});
+searchKeyboard.addEventListener('pointercancel', () => { keyboardSwipe = null; });
+searchKeyboard.addEventListener('lostpointercapture', () => { keyboardSwipe = null; });
+searchKeyboard.addEventListener('click', event => {
+  if (suppressKeyboardClick && event.detail !== 0) {
+    suppressKeyboardClick = false;
+    event.preventDefault();
+    return;
+  }
+  if (!searchKeyboardOpen || !searching || resultsShown) return;
+  if (event.target.closest('.keyboard-hide')) { hideSearchKeyboard(); return; }
+  const key = event.target.closest('[data-key]')?.dataset.key;
+  if (!key) return;
+  if (key === 'language') {
+    keyboardLanguage = keyboardLanguage === 'ru' ? 'en' : 'ru';
+    renderSearchKeyboard();
+    return;
+  }
+  if (key === 'submit') { submitSearch(searchInput.value); return; }
+  searchInput.focus({ preventScroll: true });
+  const start = searchInput.selectionStart ?? searchInput.value.length;
+  const end = searchInput.selectionEnd ?? start;
+  if (key === 'backspace') {
+    searchInput.setRangeText('', start === end ? Math.max(0, start - 1) : start, end, 'end');
+  } else {
+    searchInput.setRangeText(key === 'space' ? ' ' : key, start, end, 'end');
+  }
+  showSuggestions();
+});
+renderSearchKeyboard();
 
 // Свайп вниз с верхней позиции списка сворачивает поверхность; остальные жесты прокручивают список.
 searchLayer.addEventListener('pointerdown', event => {
@@ -569,7 +711,8 @@ searchLayer.addEventListener('pointerdown', event => {
       !event.isPrimary || event.button !== 0) return;
   suppressSearchMorphClick = false;
   searchMorphDrag = { id: event.pointerId, x: event.clientX, y: event.clientY,
-    scroll: searchSuggestions.scrollTop, mode: '', start: performance.now() };
+    scroll: searchSuggestions.scrollTop, mode: '', start: performance.now(),
+    keyboardStart: searchKeyboardProgress };
 });
 searchLayer.addEventListener('pointermove', event => {
   const state = searchMorphDrag;
@@ -588,8 +731,9 @@ searchLayer.addEventListener('pointermove', event => {
     return;
   }
   const bar = searchMorphBarRect ??= measureBottomBar();
-  const full = searchMorphGeometry(screen.clientWidth, screen.clientHeight, bar, 1);
-  paintSearchMorph(1 - Math.max(0, dy) / Math.max(1, bar.y - full.y));
+  const full = searchMorphGeometry(screen.clientWidth, screen.clientHeight, bar, 1, state.keyboardStart);
+  const progress = Math.max(0, 1 - Math.max(0, dy) / Math.max(1, bar.y - full.y));
+  paintSearchMorph(progress, state.keyboardStart * progress);
 });
 searchLayer.addEventListener('pointerup', event => {
   const state = searchMorphDrag;
@@ -679,6 +823,7 @@ function setSearching(active) {
   setExpanded(false, false);
   clearSearchBackGesture();
   searching = active;
+  searchKeyboardOpen = active;
   if (active) showSuggestions();
   syncPages();
   animateSearchTransition(before, active);
@@ -1856,6 +2001,18 @@ window.addEventListener('resize', () => {
 // Раскрывает мини-плеер из текущего угла с обратным морфингом бара.
 function expandVideoPip() {
   if (videoPip.hidden || videoOpen || videoClosing || closingNotifications) return;
+  if (searching && !resultsShown && searchKeyboardOpen) {
+    searchKeyboardOpen = false;
+    searchInput.blur();
+    cancelAnimationFrame(searchMorphFrame);
+    searchMorphTarget = 1;
+    searchKeyboardTarget = 0;
+    paintSearchMorph(1, 0);
+    finishSearchMorph(1, 0);
+  } else if (searchMorphFrame && searchMorphTarget === 0) {
+    cancelAnimationFrame(searchMorphFrame);
+    finishSearchMorph(0, 0);
+  }
   cancelCategorySwipe();
   cancelGesture();
   cancelTabGesture();
