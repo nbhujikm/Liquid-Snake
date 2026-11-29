@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.65</title>
+  <title>Liquid Snake — Prototype 0.0.66</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -2220,8 +2220,7 @@
     const VIDEO_OPEN_MS = 180;
     const VIDEO_PICKUP_MS = 140;
     const VIDEO_TOTAL_OPEN_MS = VIDEO_PICKUP_MS + VIDEO_OPEN_MS;
-    const VIDEO_MAX_PICKUP_MS = 210;
-    const VIDEO_LOWER_PICKUP_MS = 245;
+    const VIDEO_PLAYER_ARRIVAL_MS = 225;
     const VIDEO_PIP_MS = 280;
     let videoProgress = 0;
     let videoFrame = 0;
@@ -2351,8 +2350,8 @@
 
     function paintVideoBackdrop(progress) {
       const p = Math.max(0, Math.min(1, progress));
-      videoModal.style.setProperty('--video-bg-dim', String(.25 * p));
-      videoModal.style.setProperty('--video-bg-blur', (10 * p) + 'px');
+      videoModal.style.setProperty('--video-bg-dim', String(.42 * p));
+      videoModal.style.setProperty('--video-bg-blur', (18 * p) + 'px');
     }
 
     // Sixth-degree Bezier position curve with matched boundary velocities
@@ -2383,49 +2382,36 @@
       return videoMotionCurve(0, 1, 0, 0, t);
     }
 
-    // The player gets a head start. The sheet cannot rise until the player
-    // has geometrically cleared the bottom navigation capsule.
-    function lowerVideoPickup(g, elapsed, pre, post) {
-      const ease = videoInertialEase;
+    // Separate Bezier trajectories: the player arrives first and stays in
+    // place while the more slowly accelerating sheet closes the remaining gap.
+    function independentVideoOpening(g, elapsed) {
       const clamp = value => Math.max(0, Math.min(1, value));
-      // Contact occurs after about 85% of the player's upward travel.
-      const room = Math.max(0, g.liftedBottom - g.targetBottom);
-      const contact = g.targetBottom + Math.min((g.sourceBottom - g.targetBottom) * .15, room * .15);
-      const hopDistance = Math.max(0, g.sourceBottom - contact);
-      const remaining = Math.max(0, contact - g.targetBottom);
-      const contactSpeed = Math.min(.35 * hopDistance / pre, .75 * remaining / post);
-      // The same Bezier family, with a higher middle control point, gives the
-      // player a quicker initial rise while the sheet retains its softer curve.
-      const playerAt = time => videoMotionCurve(g.sourceBottom, contact, 0,
-        -contactSpeed * pre, time / pre, .90);
-      // Find the exact clearance crossing on the same Bezier trajectory.
-      // liftedBottom includes the measured bar boundary and its 4px clearance.
-      let lo = 0, hi = pre;
-      for (let i = 0; i < 24; i++) {
-        const mid = (lo + hi) / 2;
-        if (playerAt(mid) <= g.liftedBottom) hi = mid;
-        else lo = mid;
-      }
-      const sheetStart = hi;
-      const approachDuration = Math.max(.001, pre - sheetStart);
-      let previewBottom, sheetTop;
-      if (elapsed < pre) {
-        previewBottom = playerAt(elapsed);
-        if (elapsed <= sheetStart || previewBottom > g.liftedBottom) {
-          sheetTop = g.screenHeight;
-        } else {
-          sheetTop = videoMotionCurve(g.screenHeight, contact, 0,
-            -contactSpeed * approachDuration, (elapsed - sheetStart) / approachDuration);
-          sheetTop = Math.max(sheetTop, previewBottom);
+      const arrival = VIDEO_PLAYER_ARRIVAL_MS;
+      const duration = VIDEO_TOTAL_OPEN_MS;
+      const playerPhase = time => videoMotionCurve(0, 1, 0, 0, time / arrival, .90);
+      const playerAt = time => g.sourceBottom +
+        (g.targetBottom - g.sourceBottom) * playerPhase(time);
+      let sheetStart = 0;
+      if (g.clearance > .5) {
+        // Preserve the geometric lower-bar gate; no fixed delay.
+        let lo = 0, hi = arrival;
+        for (let i = 0; i < 24; i++) {
+          const mid = (lo + hi) / 2;
+          if (playerAt(mid) <= g.liftedBottom) hi = mid;
+          else lo = mid;
         }
-      } else {
-        // After contact the two surfaces follow one curve to the final position.
-        previewBottom = videoMotionCurve(contact, g.targetBottom,
-          -contactSpeed * post, 0, (elapsed - pre) / post);
-        sheetTop = previewBottom;
+        sheetStart = hi;
       }
-      const lift = clamp((elapsed - pre) / post);
-      return { previewBottom, sheetTop, lift, shape: ease(lift) };
+      const previewBottom = playerAt(elapsed);
+      const sheetPhase = clamp((elapsed - sheetStart) / Math.max(1, duration - sheetStart));
+      const sheetProgress = videoMotionCurve(0, 1, 0, 0, sheetPhase, .32);
+      const sheetTop = sheetPhase === 0 ? g.screenHeight : Math.max(previewBottom,
+        g.screenHeight + (g.targetBottom - g.screenHeight) * sheetProgress);
+      return {
+        previewBottom, sheetTop,
+        shape: playerPhase(elapsed),
+        lift: sheetProgress
+      };
     }
 
     function paintVideoOpening(progress) {
@@ -2435,41 +2421,26 @@
       const clamp = value => Math.max(0, Math.min(1, value));
       const lerp = (a, b, p) => a + (b - a) * p;
       const ease = videoInertialEase;
-      // Keep the final arrival time fixed, but give a long upward sheet journey
-      // more of the available time. Near the top the remaining player motion is small.
-      const distance = Math.max(0, g.screenHeight - g.liftedBottom);
-      const weight = clamp((distance / Math.max(1, g.screenHeight) - .30) / .35);
-      const upperWeight = weight * weight * (3 - 2 * weight);
-      const hasUpperClearance = g.upperClearance > .5;
-      const hasPrelift = g.clearance > .5;
-      const pre = hasUpperClearance ? 190 :
-        (hasPrelift ? VIDEO_LOWER_PICKUP_MS : lerp(VIDEO_PICKUP_MS, VIDEO_MAX_PICKUP_MS, upperWeight));
-      const post = VIDEO_TOTAL_OPEN_MS - pre;
       const elapsed = t * VIDEO_TOTAL_OPEN_MS;
+      const hasUpperClearance = g.upperClearance > .5;
+      const pre = 190;
+      const post = VIDEO_TOTAL_OPEN_MS - pre;
       screen.classList.toggle('is-video-upper-clearance', hasUpperClearance && elapsed < pre);
-      const sheetStart = hasPrelift ? pre * .2 : 0;
-      const approachDuration = pre - sheetStart;
-      const travel = Math.max(0, g.liftedBottom - g.targetBottom);
-      const approachDistance = Math.max(0, g.screenHeight - g.liftedBottom);
-      // An upper excursion reverses direction at pickup, so ease to zero
-      // velocity there without any extra stationary frame.
-      const velocity = hasUpperClearance ? 0 : Math.min(2 * g.clearance / pre, 2 * travel / post,
-        2 * approachDistance / approachDuration);
       let sheetTop, previewBottom, lift, shape;
-      if (hasPrelift && g.liftedBottom > g.targetBottom + 1) {
-        ({ sheetTop, previewBottom, lift, shape } = lowerVideoPickup(g, elapsed, pre, post));
+      if (!hasUpperClearance) {
+        ({ sheetTop, previewBottom, lift, shape } = independentVideoOpening(g, elapsed));
       } else if (elapsed < pre) {
+        // Retain the existing downward escape from the upper toolbar.
         previewBottom = videoMotionCurve(g.sourceBottom, g.liftedBottom,
-          0, -velocity * pre, elapsed / pre);
+          0, 0, elapsed / pre);
         sheetTop = videoMotionCurve(g.screenHeight, g.liftedBottom,
-          0, -velocity * approachDuration, (elapsed - sheetStart) / approachDuration);
+          0, 0, elapsed / pre);
         sheetTop = Math.max(sheetTop, previewBottom);
         lift = 0;
         shape = 0;
       } else {
         const u = clamp((elapsed - pre) / post);
-        previewBottom = videoMotionCurve(g.liftedBottom, g.targetBottom,
-          -velocity * post, 0, u);
+        previewBottom = videoMotionCurve(g.liftedBottom, g.targetBottom, 0, 0, u);
         sheetTop = previewBottom;
         lift = u;
         shape = ease(u);
