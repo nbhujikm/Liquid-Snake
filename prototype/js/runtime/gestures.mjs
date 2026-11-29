@@ -303,7 +303,13 @@ function initTabGestures() {
     releaseTabGesture(!target);
     if (target) {
       if (state.fromShortsCircle && kind === 'tap') setShortsNavigation(true);
-      else activateTab(target, kind === 'tap' && !state.fromShortsCircle);
+      else {
+        // A deliberate drag from the compact Shorts button back onto Shorts
+        // confirms the current tab; stationary holding only reveals the bar.
+        const confirmShorts = state.fromShortsCircle && kind === 'hold' &&
+          state.dragged && target.dataset.tab === 'shorts';
+        activateTab(target, confirmShorts || (kind === 'tap' && !state.fromShortsCircle));
+      }
       // Включая повторный выбор текущего Shorts: активировать маршрут
       // недостаточно, капсула обязана закрепиться на фактической вкладке.
       syncTabIndicator();
