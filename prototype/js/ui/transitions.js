@@ -207,7 +207,8 @@ function finishShortsNavReveal() {
   }
   if (screen.classList.contains('is-shorts-nav-revealing')) {
     screen.classList.remove('is-shorts-nav-revealing');
-    syncTabIndicator();
+    if(tabGesture?.holding&&tabGesture.indicatorStartIndex!==undefined)followTabPointer(tabGesture,tabGesture.currentX);
+    else syncTabIndicator();
   }
 }
 

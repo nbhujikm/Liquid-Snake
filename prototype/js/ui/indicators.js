@@ -156,9 +156,9 @@ function positionTabIndicator(left, width) {
 function syncTabIndicator() {
   const selected = tabBar.querySelector('[aria-current="page"]');
   if (!selected) return;
-  const barRect = tabBar.getBoundingClientRect();
-  const rect = selected.getBoundingClientRect();
-  positionTabIndicator(rect.left - barRect.left, rect.width);
+  const origin=tabBar.getBoundingClientRect().left-tabBar.scrollLeft;
+  const rect=selected.getBoundingClientRect();
+  positionTabIndicator(rect.left-origin,rect.width);
 }
 
 
@@ -169,7 +169,7 @@ function resizeTabIndicator() {
   const resizing = bottomNavigation.getAnimations().some(a =>
     a.playState === 'running' && ['width','height','left'].includes(a.transitionProperty));
   bottomNavigation.classList.toggle('is-nav-resizing', resizing);
-  if (tabGesture?.holding) followTabPointer(tabGesture, tabGesture.currentX);
+  if (tabGesture?.holding&&tabGesture.indicatorStartIndex!==undefined) followTabPointer(tabGesture, tabGesture.currentX);
   else syncTabIndicator();
 }
 

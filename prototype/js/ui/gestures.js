@@ -15,25 +15,24 @@ function cancelGesture() {
 
 // Обновляет геометрию и кандидат выбора из положения нижней капсулы.
 function followTabPointer(state, x) {
-  // При раскрытии круга Shorts центр выбранной вкладки сдвигается вправо.
-  // Постепенно передаём управление пальцу, иначе крайняя левая вкладка
-  // была бы недоступна без выхода указателя за границу экрана.
-  let slider;
-  if (state.fromShortsCircle && state.dragged) {
-    const rects = indicatorButtonRects(tabButtons, tabBar);
-    const initial = rects[state.indicatorStartIndex];
-    const startCenter = initial.left + initial.width / 2;
-    const origin = tabBar.getBoundingClientRect().left - tabBar.scrollLeft;
-    const pointerCenter = x - origin;
-    const pickupDistance = Math.max(12, screen.clientWidth * .06);
-    state.shortPickup = Math.max(state.shortPickup || 0, Math.min(1, Math.abs(x - state.x) / pickupDistance));
-    const center = startCenter + (pointerCenter - startCenter) * state.shortPickup;
-    slider = indicatorDragGeometry(rects, center);
-  } else slider = indicatorFromGesture(tabButtons, tabBar, state, x);
+  // При удержании раскрывающегося Shorts используется абсолютная координата
+  // пальца. Геометрия живого бара пересчитывается на каждом кадре.
+  const slider=indicatorFromGesture(tabButtons,tabBar,state,x);
   tabBar.classList.add('is-selecting');
-  positionTabIndicator(slider.left, slider.width);
-  state.indicatorIndex = slider.index;
-  tabButtons.forEach((button, i) => button.classList.toggle('is-target', i === slider.index));
+  positionTabIndicator(slider.left,slider.width);
+  state.indicatorIndex=slider.index;
+  tabButtons.forEach((button,i)=>button.classList.toggle('is-target',i===slider.index));
+}
+
+// После начала намеренного движения не ждём завершения плавного подвода:
+// индикатор сразу следует за актуальным положением пальца.
+function updateHeldTabPointer(state,x,y){
+  state.currentX=x;state.currentY=y;
+  if(Math.hypot(x-state.x,y-state.y)>HOLD_TOLERANCE)state.dragged=true;
+  if(state.fromShortsCircle&&state.dragged&&state.indicatorPickupProgress<1){
+    stopIndicatorPickup(state);state.indicatorPickupProgress=1;
+  }
+  followTabPointer(state,x);
 }
 
 // Определяет вкладку под указателем или ближайшую вкладку в зазоре.
@@ -75,7 +74,11 @@ function resolveTabGesture(state, releasedTab, distance, elapsed) {
     distance <= HOLD_TOLERANCE && elapsed < TAB_TAP_MAX_MS &&
     releasedTab === state.initial;
   if (isTap) return { kind: 'tap', target: state.initial };
-  if (state.holding) return { kind: 'hold', target: tabButtons[state.indicatorIndex] };
+  if (state.holding) {
+    // Неподвижное удержание раскрывает бар, но само по себе не меняет раздел.
+    if(state.fromShortsCircle&&!state.dragged&&distance<=HOLD_TOLERANCE)return {kind:'hold',target:state.initial};
+    return { kind: 'hold', target: tabButtons[state.indicatorIndex] || state.initial };
+  }
   return { kind: 'cancel', target: null };
 }
 
@@ -269,16 +272,10 @@ function initTabGestures() {
       const selected = tabBar.querySelector('[aria-current="page"]');
       const index = Math.max(0, Array.from(tabButtons).indexOf(selected));
       if (state.fromShortsCircle) {
-        // Сохраняем относительную точку захвата при росте круглой кнопки.
-        // Неподвижное удержание оставляет выбор на Shorts, движение — меняет вкладку.
-        setShortsNavigation(true);
-        state.indicatorStartIndex = index;
-        state.indicatorStartFraction = .5;
-        state.indicatorStartX = state.x;
-        state.indicatorPickupOffset = 0;
-        state.indicatorPickupProgress = 1;
-        state.indicatorPickupFrame = 0;
-        followTabPointer(state, state.currentX);
+        // На удержании не подменяем настоящий бар статической копией.
+        // CSS раскрывает его, а общая механика pickup ведёт индикатор к пальцу.
+        setShortsNavigation(true,{interactive:true});
+        beginIndicatorPickup(tabButtons,tabBar,tabSelection,state,index,followTabPointer,'absolute');
       } else beginIndicatorPickup(tabButtons, tabBar, tabSelection, state, index, followTabPointer);
     }, TAB_HOLD_MS);
   });
@@ -289,13 +286,8 @@ function initTabGestures() {
     state.currentX = event.clientX;
     state.currentY = event.clientY;
     if (state.holding) {
-      // Даже если палец вернулся в начальную точку, состоявшееся перетаскивание
-      // остаётся удержанием и не превращается в короткий тап.
-      if (Math.hypot(event.clientX - state.x, event.clientY - state.y) > HOLD_TOLERANCE) {
-        state.dragged = true;
-        if (state.fromShortsCircle) finishShortsNavReveal();
-      }
-      followTabPointer(state, state.currentX);
+      // Отмечаем намеренное движение без задержки визуального слежения.
+      updateHeldTabPointer(state,event.clientX,event.clientY);
     } else if (Math.hypot(event.clientX - state.x, event.clientY - state.y) > HOLD_TOLERANCE) {
       state.moved = true;
       clearTimeout(state.timer);
@@ -307,6 +299,8 @@ function initTabGestures() {
     const state = tabGesture;
     const distance = Math.hypot(event.clientX - state.x, event.clientY - state.y);
     const elapsed = performance.now() - state.startedAt;
+    // Pointerup может иметь новые координаты, даже без последнего pointermove.
+    if(state.holding)updateHeldTabPointer(state,event.clientX,event.clientY);
     // Короткий тап по кругу может закончиться уже после начала раскрытия.
     // Не используем новую вкладку под пальцем: сохраняем исходную цель.
     const releasedTab = state.fromShortsCircle && distance <= HOLD_TOLERANCE ? state.initial : tabAt(event.clientX, event.clientY);
@@ -317,6 +311,9 @@ function initTabGestures() {
     if (target) {
       if (state.fromShortsCircle && kind === 'tap') setShortsNavigation(true);
       else activateTab(target, kind === 'tap' && !state.fromShortsCircle);
+      // Включая повторный выбор текущего Shorts: активировать маршрут
+      // недостаточно, капсула обязана закрепиться на фактической вкладке.
+      syncTabIndicator();
       if (target !== searchTab) target.focus({ preventScroll: true });
     }
   });

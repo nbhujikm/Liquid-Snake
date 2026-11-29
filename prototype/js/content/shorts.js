@@ -40,13 +40,13 @@ function syncShortsSearchAccess(covered) {
 }
 
 // Один и тот же бар используется в свёрнутом и раскрытом положении.
-function setShortsNavigation(open) {
+function setShortsNavigation(open,{interactive=false}={}) {
   const active = screen.classList.contains('is-shorts');
   const expanded = active && open;
   const wasExpanded = screen.classList.contains('is-shorts-nav-open');
   if (expanded && !wasExpanded) finishShortsSplit();
   if (!expanded) finishShortsNavReveal();
-  const source = expanded && !wasExpanded && !navigation.searching ? captureShortsNavReveal() : null;
+  const source = expanded && !wasExpanded && !navigation.searching && !interactive ? captureShortsNavReveal() : null;
   if (source) screen.classList.add('is-shorts-nav-revealing');
   setLayoutState({shortsExpanded:expanded});
   syncShortsSearchButton();
