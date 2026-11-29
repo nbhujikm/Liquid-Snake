@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.71</title>
+  <title>Liquid Snake — Prototype 0.0.72</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -2224,7 +2224,8 @@
     const videoPip = document.querySelector('.video-pip');
     const videoPipExpand = videoPip.querySelector('.video-pip-expand');
     const VIDEO_PUSH_MS = 320;
-    const VIDEO_PIP_MS = 280;
+    const VIDEO_POP_MS = 280;
+    const VIDEO_PIP_RESIZE_MS = 160;
     let videoOpen = false, videoClosing = false, videoOpening = false;
     let videoOrigin = null, videoUnderlying = [];
     let videoFrame = 0, videoMotionRunning = false, videoCloseRequested = false;
@@ -2327,43 +2328,76 @@
       paintWatchSource(watchProgress);
     }
 
-    // p=1 is the watch page; p=0 is the restored source and its floating player.
-    // The page and player have separate rectangles: only the video shrinks.
-    function paintWatchPop(progress) {
-      watchMode = 'pop';
-      watchProgress = Math.max(0, Math.min(1, progress));
-      const p = watchProgress, q = 1 - p;
-      const w = screen.clientWidth;
-      const r = pipRect();
-      const safe = w * 59 / 420 * p;
-      const width = w * p + r.width * q;
-      const previewY = w * 59 / 420 * p + r.y * q;
-      const translate = 'translateX(' + (w * q) + 'px)';
+    // The full-size player parks above the dock before its size changes.
+    function watchParkRect() {
+      const w = screen.clientWidth, h = screen.clientHeight;
+      const r = pipRect(), height = w * 9 / 16;
+      const anchorY = pipPosition?.y >= .5 ? r.y + r.height - height : r.y;
+      return { x: 0, y: Math.max(0, Math.min(h - height, anchorY)), width: w, height };
+    }
+
+    function paintDetachedWatchPlayer(rect, safe, shrink) {
+      const w = screen.clientWidth, p = 1 - shrink;
+      Object.assign(videoPlayer.style, {
+        left: rect.x + 'px', top: (rect.y - safe) + 'px',
+        width: rect.width + 'px', paddingTop: safe + 'px',
+        borderRadius: (12 * shrink) + 'px',
+        boxShadow: '0 4px 16px rgba(0,0,0,' + (.16 * shrink) + ')'
+      });
+      videoPreview.style.height = rect.height + 'px';
+      const icon = videoPreview.querySelector('svg');
+      icon.style.width = icon.style.height = rect.width * .13 + 'px';
+      const duration = videoPreview.querySelector('.video-player-duration');
+      Object.assign(duration.style, {
+        right: (4 + 4 * p) + 'px', bottom: (4 + 4 * p) + 'px',
+        borderRadius: (3 + 2 * p) + 'px',
+        padding: (2 + p) + 'px ' + (3 + 3 * p) + 'px',
+        fontSize: (Math.max(7, Math.min(9, w * .019)) * shrink + Math.max(9, Math.min(12, w * .028)) * p) + 'px',
+        lineHeight: String(1 + .4 * p)
+      });
+    }
+
+    function paintWatchPage(progress) {
+      const p = Math.max(0, Math.min(1, progress)), w = screen.clientWidth;
+      const translate = 'translateX(' + (w * (1 - p)) + 'px)';
       screen.classList.add('is-watch-pop');
       videoModal.style.transform = 'none';
       watchPageBackground.style.transform = translate;
       videoDetails.style.top = (w * (59 / 420 + 9 / 16)) + 'px';
       videoDetails.style.transform = translate;
       watchBack.style.transform = translate;
-      watchBack.style.opacity = String(Math.max(0, 1 - q * 2));
-      Object.assign(videoPlayer.style, {
-        left: (r.x * q) + 'px', top: (previewY - safe) + 'px',
-        width: width + 'px', paddingTop: safe + 'px',
-        borderRadius: (12 * q) + 'px',
-        boxShadow: '0 4px 16px rgba(0,0,0,' + (.16 * q) + ')'
-      });
-      videoPreview.style.height = (width * 9 / 16) + 'px';
-      const icon = videoPreview.querySelector('svg');
-      icon.style.width = icon.style.height = width * .13 + 'px';
-      const duration = videoPreview.querySelector('.video-player-duration');
-      Object.assign(duration.style, {
-        right: (4 + 4 * p) + 'px', bottom: (4 + 4 * p) + 'px',
-        borderRadius: (3 + 2 * p) + 'px',
-        padding: (2 + p) + 'px ' + (3 + 3 * p) + 'px',
-        fontSize: (Math.max(7, Math.min(9, w * .019)) * q + Math.max(9, Math.min(12, w * .028)) * p) + 'px',
-        lineHeight: String(1 + .4 * p)
-      });
+      watchBack.style.opacity = String(Math.max(0, 2 * p - 1));
       paintWatchSource(p);
+    }
+
+    // Phase one: a horizontal navigation pop and a full-size video translation.
+    // The preview keeps its original 16:9 dimensions, even on an edge gesture.
+    function paintWatchPop(progress) {
+      watchMode = 'pop';
+      watchProgress = Math.max(0, Math.min(1, progress));
+      const p = watchProgress, q = 1 - p, w = screen.clientWidth;
+      const park = watchParkRect(), safe = w * 59 / 420 * p;
+      paintWatchPage(p);
+      paintDetachedWatchPlayer({
+        x: 0, y: w * 59 / 420 * p + park.y * q,
+        width: w, height: w * 9 / 16
+      }, safe, 0);
+    }
+
+    // Phase two starts only after the page has fully left the viewport.
+    // p=1 is the parked full-size video; p=0 is the docked PiP.
+    function paintWatchShrink(progress) {
+      watchMode = 'shrink';
+      watchProgress = Math.max(0, Math.min(1, progress));
+      const p = watchProgress, q = 1 - p;
+      const park = watchParkRect(), dock = pipRect();
+      paintWatchPage(0);
+      paintDetachedWatchPlayer({
+        x: park.x * p + dock.x * q,
+        y: park.y * p + dock.y * q,
+        width: park.width * p + dock.width * q,
+        height: park.height * p + dock.height * q
+      }, 0, q);
     }
 
     function animateWatch(paint, target, duration, finish) {
@@ -2492,7 +2526,10 @@
       videoModal.inert = true;
       videoModal.setAttribute('aria-hidden', 'true');
       paintWatchPop(from);
-      animateWatch(paintWatchPop, 0, VIDEO_PIP_MS, finishWatchClose);
+      animateWatch(paintWatchPop, 0, VIDEO_POP_MS, () => {
+        paintWatchShrink(1);
+        animateWatch(paintWatchShrink, 0, VIDEO_PIP_RESIZE_MS, finishWatchClose);
+      });
     }
 
     watchBack.addEventListener('click', closeVideo);
@@ -2524,7 +2561,7 @@
       releaseWatchGesture();
       if (dragging && videoOpen) {
         videoOpening = true;
-        animateWatch(paintWatchPop, 1, VIDEO_PIP_MS, finishWatchOpen);
+        animateWatch(paintWatchPop, 1, VIDEO_POP_MS, finishWatchOpen);
       }
     }
     watchBackEdge.addEventListener('pointerup', event => {
@@ -2543,6 +2580,7 @@
       layoutVideoPip();
       if (watchMode === 'push') paintWatchPush(watchProgress);
       else if (watchMode === 'pop') paintWatchPop(watchProgress);
+      else if (watchMode === 'shrink') paintWatchShrink(watchProgress);
     });
 
     function expandVideoPip() {
@@ -2567,8 +2605,12 @@
       videoModal.inert = false;
       videoModal.setAttribute('aria-hidden', 'false');
       screen.classList.add('is-video-motion', 'is-video-open');
-      paintWatchPop(0);
-      animateWatch(paintWatchPop, 1, VIDEO_PIP_MS, finishWatchOpen);
+      // Reverse both stages: grow over the feed, then push the full watch page.
+      paintWatchShrink(0);
+      animateWatch(paintWatchShrink, 1, VIDEO_PIP_RESIZE_MS, () => {
+        paintWatchPop(0);
+        animateWatch(paintWatchPop, 1, VIDEO_POP_MS, finishWatchOpen);
+      });
     }
 
     videoPipExpand.addEventListener('pointerdown', event => {
