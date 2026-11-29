@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.51</title>
+  <title>Liquid Snake — Prototype 0.0.52</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -1109,27 +1109,10 @@
       font: 500 clamp(7px, 1.9cqw, 9px)/1 Arial, sans-serif;
     }
     .video-modal-content { position: relative; background: #ffffff; }
-    .screen.is-video-opening .video-modal-content { overflow: hidden; }
-    .video-modal-content > :not(.video-caption-echo) {
-      opacity: var(--video-detail-opacity, 1);
-    }
-    .video-player-preview > .video-source-echo {
-      position: absolute;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      z-index: 1;
-      pointer-events: none;
-    }
-    .video-modal-content > .video-caption-echo {
-      position: absolute;
-      inset: 0 0 auto;
-      pointer-events: none;
-      color: #1c1c1e;
-    }
-    .video-player-preview > svg,
-    .video-player-preview > .video-player-duration {
-      opacity: var(--video-player-opacity, 1);
+    /* Keep the watch-page text at its normal width while the outer window clips it. */
+    .screen.is-video-pip-motion .video-modal-content {
+      align-self: flex-start;
+      width: 100cqw;
     }
 
     .video-player {
@@ -2212,13 +2195,7 @@
     let videoProgress = 0;
     let videoFrame = 0;
     let videoMotionRunning = false;
-    let videoOpening = false;
-    let videoOpeningProgress = 0;
     let videoCloseRequested = false;
-    let videoOpeningGeometry = null;
-    let videoSourceEcho = null;
-    let videoCaptionEcho = null;
-    let videoOriginVisibility = '';
     const videoPip = document.querySelector('.video-pip');
     const videoPipExpand = videoPip.querySelector('.video-pip-expand');
     let videoPipMotion = false;
@@ -2293,90 +2270,6 @@
       videoDragOffset = { x: 0, y: 0 };
     }
 
-    function measureVideoOpening() {
-      const rect = screen.getBoundingClientRect();
-      const card = videoOrigin.getBoundingClientRect();
-      const thumbnail = videoOrigin.querySelector('.home-thumbnail').getBoundingClientRect();
-      videoOpeningGeometry = {
-        x: card.left - rect.left,
-        y: card.top - rect.top,
-        width: card.width,
-        height: card.height,
-        previewHeight: thumbnail.height,
-        screenWidth: screen.clientWidth,
-        screenHeight: screen.clientHeight,
-        safeHeight: screen.clientWidth * 59 / 420
-      };
-    }
-
-    function paintVideoOpening(progress) {
-      videoOpeningProgress = Math.max(0, Math.min(1, progress));
-      const p = videoOpeningProgress;
-      const g = videoOpeningGeometry;
-      const lerp = (a, b) => a + (b - a) * p;
-      const clamp = value => Math.max(0, Math.min(1, value));
-      // All four edges of the same card expand together. The internal boundary
-      // between thumbnail and caption moves with it, not with a separate bar.
-      Object.assign(videoModal.style, {
-        left: lerp(g.x, 0) + 'px',
-        top: lerp(g.y, 0) + 'px',
-        right: 'auto',
-        bottom: 'auto',
-        width: lerp(g.width, g.screenWidth) + 'px',
-        height: lerp(g.height, g.screenHeight) + 'px',
-        transform: 'none'
-      });
-      videoPlayer.style.paddingTop = lerp(0, g.safeHeight) + 'px';
-      videoPreview.style.height = lerp(g.previewHeight, g.screenWidth * 9 / 16) + 'px';
-      const replace = clamp((p - .12) / .66);
-      videoPreview.style.setProperty('--video-player-opacity', String(replace));
-      videoDetails.style.setProperty('--video-detail-opacity', String(replace));
-      videoSourceEcho.style.opacity = String(1 - replace);
-      videoCaptionEcho.style.opacity = String(1 - replace);
-    }
-
-    function finishVideoOpening() {
-      videoOpening = false;
-      videoMotionRunning = false;
-      screen.classList.remove('is-video-opening');
-      ['left', 'top', 'right', 'bottom', 'width', 'height'].forEach(property => videoModal.style.removeProperty(property));
-      videoPlayer.style.paddingTop = '';
-      videoPreview.style.height = '';
-      videoPreview.style.removeProperty('--video-player-opacity');
-      videoDetails.style.removeProperty('--video-detail-opacity');
-      videoSourceEcho?.remove();
-      videoCaptionEcho?.remove();
-      videoSourceEcho = null;
-      videoCaptionEcho = null;
-      if (videoOrigin) videoOrigin.style.visibility = videoOriginVisibility;
-      setVideoPipMotion(true);
-      paintVideoProgress(1);
-      videoPlayer.focus({ preventScroll: true });
-      if (videoCloseRequested) {
-        videoCloseRequested = false;
-        closeVideo();
-      }
-    }
-
-    function animateVideoOpening() {
-      cancelAnimationFrame(videoFrame);
-      videoMotionRunning = true;
-      if (reduceMotion.matches) {
-        paintVideoOpening(1);
-        finishVideoOpening();
-        return;
-      }
-      let start = null;
-      function step(now) {
-        if (start === null) start = now;
-        const t = Math.min(1, (now - start) / VIDEO_OPEN_MS);
-        paintVideoOpening(t * t * (3 - 2 * t));
-        if (t < 1) videoFrame = requestAnimationFrame(step);
-        else { videoFrame = 0; finishVideoOpening(); }
-      }
-      videoFrame = requestAnimationFrame(step);
-    }
-
     function paintVideoProgress(progress, dragPoint = null) {
       videoProgress = Math.max(0, Math.min(1, progress));
       const p = videoProgress;
@@ -2388,8 +2281,11 @@
         return;
       }
       const r = pipRect();
-      const width = w * p + r.width * remaining;
-      const height = h * p + r.height * remaining;
+      // Delay the narrowing slightly: the watch surface initially travels down,
+      // then its player and frame continuously approach the final PiP geometry.
+      const widthProgress = 1 - remaining * remaining;
+      const width = w * widthProgress + r.width * (1 - widthProgress);
+      const height = Math.max(h * p + r.height * remaining, w * 59 / 420 * p + width * 9 / 16);
       const safe = w * 59 / 420 * p;
       const previewHeight = width * 9 / 16;
       const baseX = r.x * remaining;
@@ -2421,9 +2317,9 @@
         padding: (2 + p) + 'px ' + (3 + 3 * p) + 'px',
         fontSize: (Math.max(7, Math.min(9, w * .019)) * remaining + Math.max(9, Math.min(12, w * .028)) * p) + 'px'
       });
-      // Details remain inside the shrinking modal; they never leave as another layer.
-      videoDetails.style.padding = (w * .03 * p) + 'px ' + (w * (16 / 420 + .01) * p) + 'px ' + ((12 + w * 20 / 420) * p) + 'px';
-      videoDetails.style.opacity = String(Math.min(1, p * 2));
+      // Clip the normal watch-page layout instead of squeezing its text.
+      videoDetails.style.padding = '';
+      videoDetails.style.opacity = String(Math.max(0, Math.min(1, (p - .42) / .48)));
     }
 
     function animateVideoProgress(target, finish) {
@@ -2443,7 +2339,7 @@
       function step(now) {
         if (start === null) start = now;
         const t = Math.min(1, (now - start) / duration);
-        const eased = t * t * (3 - 2 * t);
+        const eased = 1 - Math.pow(1 - t, 3);
         videoDragOffset = { x: offset.x * (1 - eased), y: offset.y * (1 - eased) };
         paintVideoProgress(from + (target - from) * eased);
         if (t < 1) videoFrame = requestAnimationFrame(step);
@@ -2457,32 +2353,9 @@
     }
 
     function prepareVideoMotion() {
-      const thumbnail = videoOrigin?.querySelector('.home-thumbnail');
-      const caption = videoOrigin?.querySelector('.home-video-info');
-      videoOpening = !!(thumbnail && caption && !notificationsOpen);
+      // Present a real watch page from below; no enlargement of the feed caption.
       screen.classList.add('is-video-motion');
-      screen.classList.toggle('is-video-opening', videoOpening);
-      if (!videoOpening) {
-        paintVideoProgress(0);
-        return;
-      }
-      measureVideoOpening();
-      videoSourceEcho = thumbnail.cloneNode(true);
-      videoSourceEcho.classList.add('video-source-echo');
-      videoSourceEcho.setAttribute('aria-hidden', 'true');
-      videoCaptionEcho = caption.cloneNode(true);
-      videoCaptionEcho.classList.add('video-caption-echo');
-      videoCaptionEcho.setAttribute('aria-hidden', 'true');
-      ['--preview-bg', '--preview-end', '--preview-ink'].forEach(property => {
-        const value = getComputedStyle(videoOrigin).getPropertyValue(property);
-        videoSourceEcho.style.setProperty(property, value);
-        videoCaptionEcho.style.setProperty(property, value);
-      });
-      videoPreview.appendChild(videoSourceEcho);
-      videoDetails.appendChild(videoCaptionEcho);
-      videoOriginVisibility = videoOrigin.style.visibility;
-      videoOrigin.style.visibility = 'hidden';
-      paintVideoOpening(0);
+      paintVideoProgress(0);
     }
 
     function openVideo(video, origin) {
@@ -2523,18 +2396,15 @@
       videoModal.inert = false;
       videoModal.setAttribute('aria-hidden', 'false');
       screen.classList.add('is-video-open');
-      if (videoOpening) animateVideoOpening();
-      else {
-        videoPlayer.focus({ preventScroll: true });
-        animateVideoProgress(1, () => {
-          setVideoPipMotion(true);
-          paintVideoProgress(1);
-          if (videoCloseRequested) {
-            videoCloseRequested = false;
-            closeVideo();
-          }
-        });
-      }
+      videoPlayer.focus({ preventScroll: true });
+      animateVideoProgress(1, () => {
+        setVideoPipMotion(true);
+        paintVideoProgress(1);
+        if (videoCloseRequested) {
+          videoCloseRequested = false;
+          closeVideo();
+        }
+      });
     }
 
     function clearVideoDrag() {
@@ -2548,7 +2418,7 @@
 
     function closeVideo(dockX = 1) {
       if (!videoOpen || videoClosing) return;
-      if (videoOpening || (videoMotionRunning && !videoPipMotion)) {
+      if (videoMotionRunning && !videoPipMotion) {
         videoCloseRequested = true;
         return;
       }
@@ -2593,6 +2463,7 @@
           !event.isPrimary || event.button !== 0) return;
       const preview = videoPreview.getBoundingClientRect();
       videoDrag = { id: event.pointerId, x: event.clientX, y: event.clientY, distance: 0, dragging: false,
+        lastY: event.clientY, lastTime: performance.now(), velocityY: 0,
         grabX: (event.clientX - preview.left) / Math.max(1, preview.width),
         grabY: (event.clientY - preview.top) / Math.max(1, preview.height) };
       videoPlayer.setPointerCapture(event.pointerId);
@@ -2609,6 +2480,11 @@
         state.dragging = true;
         screen.classList.add('is-video-dragging');
       }
+      const now = performance.now();
+      const dt = Math.max(1, now - state.lastTime);
+      state.velocityY = (event.clientY - state.lastY) / dt;
+      state.lastY = event.clientY;
+      state.lastTime = now;
       state.distance = Math.max(0, Math.min(screen.clientHeight, dy));
       const rect = screen.getBoundingClientRect();
       const point = { x: event.clientX - rect.left, y: event.clientY - rect.top, grabX: state.grabX, grabY: state.grabY };
@@ -2617,7 +2493,10 @@
 
     videoPlayer.addEventListener('pointerup', event => {
       if (!videoDrag || videoDrag.id !== event.pointerId) return;
-      if (videoDrag.dragging && event.clientY - videoDrag.y >= screen.clientHeight * .2) {
+      const dy = event.clientY - videoDrag.y;
+      const fastDown = performance.now() - videoDrag.lastTime < 100 &&
+        videoDrag.velocityY > .65 && dy >= 35;
+      if (videoDrag.dragging && (dy >= screen.clientHeight * .2 || fastDown)) {
         const dx = event.clientX - videoDrag.x;
         const tolerance = screen.clientWidth * .03;
         // Ignore minor horizontal jitter during a straight downward swipe.
@@ -2632,10 +2511,7 @@
     window.addEventListener('resize', () => {
       layoutVideoPip();
       if (!videoOpen && !videoClosing) return;
-      if (videoOpening) {
-        measureVideoOpening();
-        paintVideoOpening(videoOpeningProgress);
-      } else paintVideoProgress(videoProgress);
+      paintVideoProgress(videoProgress);
     });
     videoPlayer.addEventListener('keydown', event => {
       if (event.key === 'Enter' || event.key === ' ') {
