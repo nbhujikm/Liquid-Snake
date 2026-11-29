@@ -1104,12 +1104,19 @@ document.addEventListener('keydown', (event) => {
 // ===== 08. НИЖНЯЯ НАВИГАЦИЯ: НАЖАТИЕ И УДЕРЖАНИЕ =====
 
 // Переключает корневой раздел и закрывает поиск при выборе вкладки.
-function activateTab(button) {
+function activateTab(button, toggleCurrent = true) {
   if (!button || notificationsOpen || closingNotifications || (searching && !resultsShown)) return;
   // Выбор корневой вкладки закрывает поиск.
   if (searching) setSearching(false);
   cancelCategorySwipe();
   const isHome = button.dataset.tab === 'home';
+  const isShorts = button.dataset.tab === 'shorts';
+  // Повторное нажатие на текущую кнопку раскрывает/сворачивает навигацию,
+  // но удержание на той же вкладке не закрывает только что раскрытый бар.
+  if (isShorts && screen.classList.contains('is-shorts')) {
+    if (toggleCurrent) setShortsNavigation(!screen.classList.contains('is-shorts-nav-open'));
+    return;
+  }
 
   tabButtons.forEach((tab) => tab.removeAttribute('aria-current'));
   button.setAttribute('aria-current', 'page');
@@ -1118,8 +1125,9 @@ function activateTab(button) {
   setExpanded(false);
   picker.hidden = !isHome;
   feed.hidden = !isHome;
-  sectionPanel.hidden = isHome;
-  if (!isHome) {
+  sectionPanel.hidden = isHome || isShorts;
+  setShortsMode(isShorts);
+  if (!isHome && !isShorts) {
     sectionTitle.textContent = button.getAttribute('aria-label') || button.textContent.trim();
   }
   syncTabIndicator();
@@ -1148,7 +1156,21 @@ function syncTabIndicator() {
 
 // Обновляет геометрию и кандидат выбора из положения нижней капсулы.
 function followTabPointer(state, x) {
-  const slider = indicatorFromGesture(tabButtons, tabBar, state, x);
+  // При раскрытии круга Shorts центр выбранной вкладки сдвигается вправо.
+  // Постепенно передаём управление пальцу, иначе крайняя левая вкладка
+  // была бы недоступна без выхода указателя за границу экрана.
+  let slider;
+  if (state.fromShortsCircle && state.dragged) {
+    const rects = indicatorButtonRects(tabButtons, tabBar);
+    const initial = rects[state.indicatorStartIndex];
+    const startCenter = initial.left + initial.width / 2;
+    const origin = tabBar.getBoundingClientRect().left - tabBar.scrollLeft;
+    const pointerCenter = x - origin;
+    const pickupDistance = Math.max(12, screen.clientWidth * .06);
+    state.shortPickup = Math.max(state.shortPickup || 0, Math.min(1, Math.abs(x - state.x) / pickupDistance));
+    const center = startCenter + (pointerCenter - startCenter) * state.shortPickup;
+    slider = indicatorDragGeometry(rects, center);
+  } else slider = indicatorFromGesture(tabButtons, tabBar, state, x);
   tabBar.classList.add('is-selecting');
   positionTabIndicator(slider.left, slider.width);
   state.indicatorIndex = slider.index;
@@ -1210,6 +1232,7 @@ tabBar.addEventListener('pointerdown', (event) => {
     currentX: event.clientX,
     currentY: event.clientY,
     initial: target,
+    fromShortsCircle: screen.classList.contains('is-shorts') && !screen.classList.contains('is-shorts-nav-open'),
     startedAt: performance.now(),
     holding: false,
     moved: false,
@@ -1224,7 +1247,18 @@ tabBar.addEventListener('pointerdown', (event) => {
     state.holding = true;
     const selected = tabBar.querySelector('[aria-current="page"]');
     const index = Math.max(0, Array.from(tabButtons).indexOf(selected));
-    beginIndicatorPickup(tabButtons, tabBar, tabSelection, state, index, followTabPointer);
+    if (state.fromShortsCircle) {
+      // Сохраняем относительную точку захвата при росте круглой кнопки.
+      // Неподвижное удержание оставляет выбор на Shorts, движение — меняет вкладку.
+      setShortsNavigation(true);
+      state.indicatorStartIndex = index;
+      state.indicatorStartFraction = .5;
+      state.indicatorStartX = state.x;
+      state.indicatorPickupOffset = 0;
+      state.indicatorPickupProgress = 1;
+      state.indicatorPickupFrame = 0;
+      followTabPointer(state, state.currentX);
+    } else beginIndicatorPickup(tabButtons, tabBar, tabSelection, state, index, followTabPointer);
   }, TAB_HOLD_MS);
 });
 
@@ -1249,12 +1283,16 @@ tabBar.addEventListener('pointerup', (event) => {
   const state = tabGesture;
   const distance = Math.hypot(event.clientX - state.x, event.clientY - state.y);
   const elapsed = performance.now() - state.startedAt;
-  const { target } = resolveTabGesture(state, tabAt(event.clientX, event.clientY), distance, elapsed);
+  // Короткий тап по кругу может закончиться уже после начала раскрытия.
+  // Не используем новую вкладку под пальцем: сохраняем исходную цель.
+  const releasedTab = state.fromShortsCircle && distance <= HOLD_TOLERANCE ? state.initial : tabAt(event.clientX, event.clientY);
+  const { kind, target } = resolveTabGesture(state, releasedTab, distance, elapsed);
   // Единственная точка переключения страницы для указателя — отпускание.
   // Не сбрасываем капсулу к прежней вкладке перед анимацией закрепления.
   releaseTabGesture(!target);
   if (target) {
-    activateTab(target);
+    if (state.fromShortsCircle && kind === 'tap') setShortsNavigation(true);
+    else activateTab(target, kind === 'tap' && !state.fromShortsCircle);
     target.focus({ preventScroll: true });
   }
 });
@@ -1381,7 +1419,7 @@ function pipBounds() {
   const margin = w * (16 / 420 + .01);
   // Углы закрепления оставляют плавающие панели доступными.
   const minY = h * 59 / 910 + 4 + w * .1143 + 8;
-  const maxY = Math.max(minY, h * (1 - 20 / 910 - .07) - 12 - height);
+  const maxY = Math.max(minY, h * (1 - 20 / 910 - .063) - 12 - height);
   return { width, height, minX: margin, maxX: Math.max(margin, w - width - margin),
     minY, maxY };
 }
@@ -1392,7 +1430,7 @@ function pipRect() {
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
   return {
     x: pipPosition ? b.minX + pipPosition.x * (b.maxX - b.minX) : clamp(screen.clientWidth * .5519, b.minX, b.maxX),
-    y: pipPosition ? b.minY + pipPosition.y * (b.maxY - b.minY) : clamp(screen.clientHeight * (1 - 20 / 910 - .07) - 12 - b.height, b.minY, b.maxY),
+    y: pipPosition ? b.minY + pipPosition.y * (b.maxY - b.minY) : clamp(screen.clientHeight * (1 - 20 / 910 - .063) - 12 - b.height, b.minY, b.maxY),
     width: b.width, height: b.height
   };
 }
@@ -2379,3 +2417,181 @@ feed.addEventListener('scroll', () => {
     appendVideos();
   }
 }, { passive: true });
+
+
+// ===== SHORTS: КОНТЕКСТ РОЛИКА И ОБЩИЙ КОНТРОЛЛЕР НАВИГАЦИИ =====
+const shortsPlayer = screen.querySelector('.shorts-player');
+const shortsContext = screen.querySelector('.shorts-context');
+const shortsProgress = shortsContext.querySelector('.shorts-progress-hit');
+const shortsTrack = shortsContext.querySelector('.shorts-progress-track');
+const shortsFill = shortsContext.querySelector('.shorts-progress-fill');
+const shortsTab = Array.from(tabButtons).find(tab => tab.dataset.tab === 'shorts');
+const shortsHomeTab = Array.from(tabButtons).find(tab => tab.dataset.tab === 'home');
+const shortsFeedback = shortsPlayer.querySelector('.shorts-feedback');
+let shortsElapsed = 0, shortsFrame = 0, shortsPreviousTime = 0, shortsSeekPointer = null, shortsFeedbackTimer = null;
+
+// Один и тот же бар используется в свёрнутом и раскрытом положении.
+function setShortsNavigation(open) {
+  const active = screen.classList.contains('is-shorts');
+  const expanded = active && open;
+  screen.classList.toggle('is-shorts-nav-open', expanded);
+  tabButtons.forEach(tab => {
+    const invisible = active && !expanded && tab !== shortsTab;
+    if (invisible && tab.contains(document.activeElement)) shortsTab.focus({preventScroll:true});
+    tab.inert = invisible;
+    if (invisible) tab.setAttribute('aria-hidden','true');
+    else tab.removeAttribute('aria-hidden');
+  });
+  if (active) {
+    shortsTab.setAttribute('aria-expanded', String(expanded));
+    shortsTab.setAttribute('aria-label', expanded ? 'Shorts — свернуть навигацию' : 'Shorts — раскрыть навигацию');
+  } else {
+    shortsTab.removeAttribute('aria-expanded');
+    shortsTab.removeAttribute('aria-label');
+  }
+  syncTabIndicator();
+}
+
+// Прогресс не зависит от положения или ширины контекстной капсулы.
+function paintShortsProgress() {
+  shortsFill.style.width = (shortsElapsed / 30 * 100) + '%';
+  shortsProgress.value = String(shortsElapsed);
+}
+function tickShorts(now) {
+  if (!screen.classList.contains('is-shorts')) return;
+  if (shortsPreviousTime && shortsSeekPointer === null)
+    shortsElapsed = (shortsElapsed + Math.min(.1,(now - shortsPreviousTime) / 1000)) % 30;
+  shortsPreviousTime = now;
+  paintShortsProgress();
+  shortsFrame = requestAnimationFrame(tickShorts);
+}
+function stopShortsSeek() {
+  const pointer = shortsSeekPointer;
+  shortsSeekPointer = null;
+  if (pointer !== null && shortsProgress.hasPointerCapture(pointer)) shortsProgress.releasePointerCapture(pointer);
+  screen.classList.remove('is-shorts-scrubbing');
+  shortsPreviousTime = 0;
+}
+function setShortsMode(active) {
+  const previous = screen.classList.contains('is-shorts');
+  if (previous === active) return;
+  // Смена класса возвращает контекст под навигацию; visibility скрывается только по окончании.
+  screen.classList.toggle('is-shorts', active);
+  setShortsNavigation(false);
+  for (const element of [shortsPlayer, shortsContext]) {
+    element.inert = !active;
+    element.setAttribute('aria-hidden', String(!active));
+  }
+  shortsProgress.disabled = !active;
+  cancelAnimationFrame(shortsFrame);
+  stopShortsSeek();
+  clearTimeout(shortsFeedbackTimer);
+  shortsFeedback.hidden = true;
+  if (active) {
+    shortsElapsed = 0;
+    paintShortsProgress();
+    shortsFrame = requestAnimationFrame(tickShorts);
+  }
+}
+function seekShorts(x) {
+  const r = shortsTrack.getBoundingClientRect();
+  shortsElapsed = Math.max(0, Math.min(30, (x - r.left) / Math.max(1,r.width) * 30));
+  paintShortsProgress();
+}
+shortsProgress.addEventListener('input', () => { shortsElapsed = Number(shortsProgress.value); paintShortsProgress(); });
+shortsProgress.addEventListener('pointerdown', event => {
+  if (!event.isPrimary || event.button !== 0 || shortsSeekPointer !== null || !screen.classList.contains('is-shorts')) return;
+  event.preventDefault();
+  shortsSeekPointer = event.pointerId;
+  shortsProgress.setPointerCapture(event.pointerId);
+  screen.classList.add('is-shorts-scrubbing');
+  seekShorts(event.clientX);
+});
+shortsProgress.addEventListener('pointermove', event => { if (shortsSeekPointer === event.pointerId) seekShorts(event.clientX); });
+shortsProgress.addEventListener('pointerup', event => { if (shortsSeekPointer === event.pointerId) { seekShorts(event.clientX); stopShortsSeek(); } });
+for (const eventName of ['pointercancel','lostpointercapture']) shortsProgress.addEventListener(eventName, event => {
+  if (shortsSeekPointer === event.pointerId) stopShortsSeek();
+});
+
+// Локальные состояния кнопок из черновика. Сетевой слой пока не подключён.
+function showShortsFeedback(message) {
+  clearTimeout(shortsFeedbackTimer);
+  shortsFeedback.textContent = message;
+  shortsFeedback.hidden = false;
+  shortsFeedbackTimer = setTimeout(() => shortsFeedback.hidden = true, 1600);
+}
+const shortsSubscribe = shortsContext.querySelector('.shorts-subscribe');
+shortsSubscribe.addEventListener('click', () => {
+  const active = shortsSubscribe.getAttribute('aria-pressed') !== 'true';
+  shortsSubscribe.setAttribute('aria-pressed',String(active));
+  shortsSubscribe.textContent = active ? 'Вы подписаны' : 'Подписаться';
+});
+const shortsFilters = Array.from(shortsPlayer.querySelectorAll('.shorts-filter'));
+shortsFilters.forEach(button => button.addEventListener('click', () => {
+  const active = button.getAttribute('aria-pressed') !== 'true';
+  shortsFilters.forEach(item => item.setAttribute('aria-pressed',String(item === button && active)));
+  showShortsFeedback(active ? button.textContent.trim() + ' — тестовая категория' : 'Все Shorts');
+}));
+shortsPlayer.querySelectorAll('[data-shorts-action]').forEach(button => button.addEventListener('click', () => {
+  const action = button.dataset.shortsAction;
+  if (action === 'back') { activateTab(shortsHomeTab); return; }
+  if (['like','save','sound'].includes(action)) {
+    const active = button.getAttribute('aria-pressed') !== 'true';
+    button.setAttribute('aria-pressed',String(active));
+    if (action === 'sound') {
+      button.setAttribute('aria-label',active ? 'Включить звук' : 'Выключить звук');
+      button.querySelector('svg').innerHTML = active
+        ? '<path d="M3 9h4l5-4v14l-5-4H3zM16 9l5 6m0-6-5 6"/>'
+        : '<path d="M3 9h4l5-4v14l-5-4H3zM16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12"/>';
+    } else {
+      button.querySelector('strong').textContent = String((action === 'like' ? 962 : 89) + Number(active));
+      button.setAttribute('aria-label', action === 'like' ? (active ? 'Убрать лайк' : 'Поставить лайк') : (active ? 'Убрать из сохранённых' : 'Сохранить'));
+    }
+    return;
+  }
+  showShortsFeedback({comments:'Комментарии — пока заглушка',share:'Поделиться — заглушка',remix:'Ремикс — заглушка',settings:'Настройки Shorts — заглушка'}[action]);
+}));
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || event.defaultPrevented || !screen.classList.contains('is-shorts')) return;
+  if (screen.classList.contains('is-shorts-nav-open')) setShortsNavigation(false);
+  else activateTab(shortsHomeTab);
+});
+
+// ===== РЕФЕРЕНСНЫЕ ВИДЕОКАДРЫ =====
+// Размеры SVG соответствуют исходным пропорциям, object-fit:contain сохраняет границы.
+const shortsFormats = {'9:16':[1080,1920],'9:19.5':[1080,2340],'3:4':[1080,1440],'4:5':[1080,1350],'1:1':[1080,1080],'16:9':[1920,1080]};
+const shortsFormatButtons = Array.from(document.querySelectorAll('[data-shorts-format]'));
+const shortsFormatStatus = document.querySelector('.shorts-format-status');
+const shortsTestFrame = shortsPlayer.querySelector('.shorts-test-frame');
+function makeShortsTestFrame(format) {
+  const [w,h] = shortsFormats[format];
+  const unit = Math.min(w,h), line = unit*.006, pad = unit*.045, font = unit*.045;
+  let grid = '';
+  for (let n=1;n<4;n++) grid += '<path d="M'+(w*n/4)+' 0V'+h+'M0 '+(h*n/4)+'H'+w+'" stroke="#fff" stroke-opacity=".24" stroke-width="'+line*.55+'"/>';
+  const marks = [[pad,pad,'start','ЛВ'],[w-pad,pad,'end','ПВ'],[pad,h-pad,'start','ЛН'],[w-pad,h-pad,'end','ПН']]
+    .map(([x,y,anchor,label],i)=>'<text x="'+x+'" y="'+(y+(i<2?font:0))+'" text-anchor="'+anchor+'" fill="#fff" font-size="'+font*.65+'" font-weight="600">'+label+'</text>').join('');
+  const image = '<svg xmlns="http://www.w3.org/2000/svg" width="'+w+'" height="'+h+'" viewBox="0 0 '+w+' '+h+'">'+
+    '<defs><linearGradient id="sky" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#395b82"/><stop offset=".5" stop-color="#759ab1"/><stop offset="1" stop-color="#c9a384"/></linearGradient></defs>'+
+    '<rect width="'+w+'" height="'+h+'" fill="url(#sky)"/><circle cx="'+w*.73+'" cy="'+h*.29+'" r="'+unit*.11+'" fill="#ffe3a9" opacity=".88"/>'+
+    '<path d="M0 '+h*.73+'L'+w*.24+' '+h*.46+' '+w*.42+' '+h*.66+' '+w*.69+' '+h*.40+' '+w+' '+h*.72+'V'+h+'H0Z" fill="#436477"/>'+
+    '<path d="M0 '+h*.82+'L'+w*.32+' '+h*.62+' '+w*.61+' '+h*.83+' '+w*.81+' '+h*.58+' '+w+' '+h*.72+'V'+h+'H0Z" fill="#26434c"/>'+grid+
+    '<circle cx="'+w/2+'" cy="'+h/2+'" r="'+unit*.19+'" fill="none" stroke="#fff" stroke-opacity=".65" stroke-width="'+line+'"/>'+
+    '<path d="M'+(w/2-unit*.24)+' '+h/2+'H'+(w/2+unit*.24)+'M'+w/2+' '+(h/2-unit*.24)+'V'+(h/2+unit*.24)+'" stroke="#fff" stroke-opacity=".45" stroke-width="'+line*.6+'"/>'+
+    '<rect x="'+line/2+'" y="'+line/2+'" width="'+(w-line)+'" height="'+(h-line)+'" fill="none" stroke="#f6d76d" stroke-width="'+line+'"/>'+
+    '<g font-family="Arial,sans-serif">'+marks+'<rect x="'+(w/2-unit*.25)+'" y="'+(h/2-unit*.095)+'" width="'+unit*.5+'" height="'+unit*.19+'" rx="'+unit*.025+'" fill="#14232e" fill-opacity=".8"/>'+
+    '<text x="'+w/2+'" y="'+(h/2-unit*.007)+'" text-anchor="middle" font-size="'+font*1.3+'" font-weight="700" fill="white">'+format+'</text>'+
+    '<text x="'+w/2+'" y="'+(h/2+unit*.055)+'" text-anchor="middle" font-size="'+font*.65+'" fill="white">'+w+' × '+h+'</text></g></svg>';
+  return 'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(image);
+}
+function selectShortsFormat(format, open = true) {
+  if (!shortsFormats[format]) return;
+  shortsTestFrame.src = makeShortsTestFrame(format);
+  shortsTestFrame.alt = 'Тестовый видеокадр '+format;
+  shortsFormatButtons.forEach(button => button.setAttribute('aria-pressed',String(button.dataset.shortsFormat === format)));
+  const [w,h] = shortsFormats[format];
+  shortsFormatStatus.textContent = format+' · '+w+' × '+h+' px · без обрезки';
+  if (open && !screen.classList.contains('is-shorts')) activateTab(shortsTab);
+  if (open) { shortsElapsed = 0; shortsPreviousTime = 0; paintShortsProgress(); }
+}
+shortsFormatButtons.forEach(button => button.addEventListener('click', () => selectShortsFormat(button.dataset.shortsFormat)));
+selectShortsFormat('9:16', false);
