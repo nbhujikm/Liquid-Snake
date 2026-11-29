@@ -128,3 +128,10 @@
 .screen.is-shorts-search-merging > .control-layer > .bottom-navigation :is(.tab-bar,.tab-button,.tab-selection) {
   transition:none!important;pointer-events:none!important;
 }
+
+/* Keep transition suppression through the synchronous live-bar handoff.
+   The merge class alone owns opacity; this class must not hide the bar. */
+.screen.is-shorts-search-handoff > .control-layer > :is(.bottom-navigation,.shorts-context,.shorts-search),
+.screen.is-shorts-search-handoff > .control-layer > .bottom-navigation :is(.tab-bar,.tab-button,.tab-selection) {
+  transition:none!important;
+}

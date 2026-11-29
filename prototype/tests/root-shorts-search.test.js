@@ -1,6 +1,6 @@
 // Native regression for the root Shorts → temporary search transition.
 function verify({createRouteController,createTransitionsController,createNavigation},assert){
-  function fixture(expanded=false,reduced=false,root='shorts'){
+  function fixture(expanded=false,reduced=false,root='shorts',meshUnavailable=false){
     const navigation=createNavigation();navigation.selectRoot(root);
     const layoutState={shortsExpanded:expanded,searchCompact:false,searchFiltersOpen:false};
     const classes=new Set(),trace=[],frames=[],groups=[],removed=[];
@@ -13,7 +13,7 @@ function verify({createRouteController,createTransitionsController,createNavigat
     }
     const tabButtons=['home','shorts','settings','search'].map(element),[home,shortsTab,settings,searchTab]=tabButtons;
     tabButtons.find(t=>t.dataset.tab===root).setAttribute('aria-current','page');
-    const tabBar=element('bar'),tabSelection=element('selection'),shortsContext=element('context'),shortsSearch=element('search-circle');
+    const bottomNavigation=element('bottom-navigation'),tabBar=element('bar'),tabSelection=element('selection'),shortsContext=element('context'),shortsSearch=element('search-circle');
     const host={},controlRect=el=>{
       const searching=navigation.searching;
       if(el===tabBar)return searching||expanded?{x:20,y:826,width:380,height:57}:{x:20,y:830,width:51,height:51};
@@ -22,10 +22,20 @@ function verify({createRouteController,createTransitionsController,createNavigat
       return {x:0,y:0,width:48,height:48};
     };
     const trans=createTransitionsController({
-      CONTROL_MOTION:{layout:360},reduceMotion:{matches:reduced},screen,tabBar,tabSelection,shortsContext,shortsSearch,shortsTab,
+      CONTROL_MOTION:{layout:360},reduceMotion:{matches:reduced},screen,bottomNavigation,tabBar,tabSelection,shortsContext,shortsSearch,shortsTab,
+      getComputedStyle(el){
+        assert(classes.has('is-shorts-search-handoff')&&!classes.has('is-shorts-search-merging'),'live style resolves without fade');
+        trace.push('flush:'+el.dataset.tab);return {opacity:'1',transform:'none'};
+      },
       navigation,layerController:{activeControls:host},controlRect,cloneControlVisual:el=>({from:el.dataset.tab,querySelector(){return null}}),
       buildControlGroupMesh(single,targets,options){
-        groups.push({single,targets,options});return {pieces:[{remove(){removed.push('mesh')}}],paint:p=>frames.push(p)};
+        groups.push({single,targets,options});
+        if(meshUnavailable)return null;
+        return {pieces:[{remove(){
+          assert(classes.has('is-shorts-search-handoff')&&!classes.has('is-shorts-search-merging'),'reveal live bar before removing mesh');
+          assert(trace.includes('flush:bottom-navigation')&&trace.includes('flush:selection'),'commit final styles before removing mesh');
+          trace.push('remove-mesh');removed.push('mesh');
+        }}],paint:p=>frames.push(p)};
       },
       runControlFrames(args){pending=args;args.onFrame(17)},setTimeout:()=>1,clearTimeout(){},cancelAnimationFrame(){},
       syncTabIndicator(){trace.push('indicator')}
@@ -54,12 +64,15 @@ function verify({createRouteController,createTransitionsController,createNavigat
     assert(g.targets.length===(expanded?2:3)&&g.single.rect.width===380&&g.targets[0].rect.width===(expanded?380:51),'capture separated source and final bar');
     assert(f.frames[0]===0,'reverse starts at separated geometry');
     assert(f.searchInput.value==='saved'&&f.searchResults.scrollTop===37&&f.layoutState.shortsExpanded===expanded,'saved search and Shorts layout retained');
-    f.finish();assert(f.frames.at(-1)===1&&!f.classes.has('is-shorts-search-merging')&&f.removed.length===1,'atomic cleanup');
+    f.finish();assert(f.frames.at(-1)===1&&!f.classes.has('is-shorts-search-merging')&&!f.classes.has('is-shorts-search-handoff')&&f.removed.length===1,'atomic cleanup');
+    assert(f.trace.indexOf('flush:bottom-navigation')<f.trace.indexOf('remove-mesh'),'live opacity committed first');
     f.route.setSearching(false);
     assert(!f.navigation.searching&&f.navigation.root==='shorts'&&f.shortsTab.getAttribute('aria-current')==='page','return restores Shorts');
   }
   const quick=fixture();quick.route.activateTab(quick.searchTab);quick.route.setSearching(false);
   assert(quick.removed.length===1&&!quick.classes.has('is-shorts-search-merging')&&!quick.navigation.searching,'interruption cleans mesh');
+  const fallback=fixture(false,false,'shorts',true);fallback.route.activateTab(fallback.searchTab);
+  assert(fallback.navigation.searching&&fallback.trace.includes('flush:bottom-navigation')&&!fallback.classes.has('is-shorts-search-merging')&&!fallback.classes.has('is-shorts-search-handoff'),'missing mesh reveals bar without fade');
   const reduced=fixture(false,true);reduced.route.activateTab(reduced.searchTab);
   assert(reduced.navigation.searching&&!reduced.groups.length&&!reduced.classes.has('is-shorts-search-merging'),'reduced motion no proxy');
   const home=fixture(false,false,'home');home.route.activateTab(home.searchTab);
@@ -75,5 +88,5 @@ function verify({createRouteController,createTransitionsController,createNavigat
   const {createTransitionsController}=await import('../js/runtime/transitions.mjs');
   const {createNavigation}=await import('../js/core/navigation.mjs');
   verify({createRouteController,createTransitionsController,createNavigation},assert);
-  console.log('root Shorts search: shared reverse mesh, both layouts, cancellation and modal isolation passed');
+  console.log('root Shorts search: shared reverse mesh, both layouts, atomic handoff, fallback, cancellation and modal isolation passed');
 })().catch(error=>{console.error(error);process.exitCode=1;});

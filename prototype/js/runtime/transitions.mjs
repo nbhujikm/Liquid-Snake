@@ -215,13 +215,34 @@ function captureShortsSplitSource() {
   }
   return {rect,copy};
 }
+// The reverse mesh is a visual proxy. Commit the live search bar at its
+// final opacity and indicator geometry before removing the proxy and
+// restoring normal CSS transitions (including the bar's opacity fade).
+function revealShortsSearchBar(removeCopies=()=>{}){
+  screen.classList.add('is-shorts-search-handoff');
+  screen.classList.remove('is-shorts-splitting','is-shorts-search-merging');
+  try {
+    syncTabIndicator();
+    // Force the final styles to resolve while transitions are still disabled.
+    void getComputedStyle(bottomNavigation).opacity;
+    void getComputedStyle(tabSelection).transform;
+  } finally {
+    removeCopies();
+    screen.classList.remove('is-shorts-search-handoff');
+  }
+}
 function finishShortsSplit() {
   const run=shortsSplitRun;
   if (!run) return;
   shortsSplitRun=null;
   clearTimeout(run.timer);
   cancelAnimationFrame(run.frame||0);
-  run.pieces.forEach(piece=>piece.remove());
+  const removeCopies=()=>run.pieces.forEach(piece=>piece.remove());
+  if(screen.classList.contains('is-shorts-search-merging')){
+    revealShortsSearchBar(removeCopies);
+    return;
+  }
+  removeCopies();
   screen.classList.remove('is-shorts-splitting','is-shorts-search-merging');
   syncTabIndicator();
 }
@@ -246,7 +267,11 @@ function startShortsSplit(source,{reverseTargets=null}={}){
   const run=!reduceMotion.matches&&buildShortsSplit(source,reverseTargets||captureShortsSplitTargets(),{
     reverse:!!reverseTargets,finish:finishShortsSplit
   });
-  if(!run){screen.classList.remove('is-shorts-splitting','is-shorts-search-merging');syncTabIndicator();return;}
+  if(!run){
+    if(screen.classList.contains('is-shorts-search-merging'))revealShortsSearchBar();
+    else {screen.classList.remove('is-shorts-splitting','is-shorts-search-merging');syncTabIndicator();}
+    return;
+  }
   shortsSplitRun=run;
   run.timer=setTimeout(()=>{if(shortsSplitRun===run)finishShortsSplit();},CONTROL_MOTION.layout+90);
 }
