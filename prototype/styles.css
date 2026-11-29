@@ -1310,7 +1310,7 @@ body {
   --shorts-ease: cubic-bezier(.4,0,.2,1);
   --shorts-rise: var(--nav-live-height);
 }
-.screen.is-shorts:not(.is-shorts-nav-open),
+.screen.is-shorts:not(.is-shorts-nav-open):not(.is-searching):not(.is-search-bar-morph),
 .screen.is-feed-nav-compact:not(.is-shorts) { --nav-scale: var(--nav-compact-scale); }
 .screen.is-shorts.is-shorts-nav-open { --shorts-rise: calc(var(--nav-live-height) + var(--shorts-gap) + var(--shorts-context-height)); }
 .bottom-navigation {
@@ -1335,17 +1335,17 @@ body {
 }
 /* Круглая кнопка в Shorts использует тот же коэффициент, а при раскрытии
    общий бар возвращается к полной ширине и высоте. */
-.screen.is-shorts:not(.is-shorts-nav-open) > .bottom-navigation { width: var(--nav-live-height); }
+.screen.is-shorts:not(.is-shorts-nav-open):not(.is-searching):not(.is-search-bar-morph) > .bottom-navigation { width: var(--nav-live-height); }
 .bottom-navigation.is-nav-resizing .tab-selection { transition: none; }
-.screen.is-shorts:not(.is-shorts-nav-open) > .bottom-navigation > .tab-bar {
+.screen.is-shorts:not(.is-shorts-nav-open):not(.is-searching):not(.is-search-bar-morph) > .bottom-navigation > .tab-bar {
   grid-template-columns: minmax(0,0fr) minmax(0,1fr) minmax(0,0fr) minmax(0,0fr); gap: 0;
 }
-.screen.is-shorts:not(.is-shorts-nav-open) > .bottom-navigation .tab-button:not([data-tab="shorts"]) {
+.screen.is-shorts:not(.is-shorts-nav-open):not(.is-searching):not(.is-search-bar-morph) > .bottom-navigation .tab-button:not([data-tab="shorts"]) {
   opacity: 0; padding: 0; pointer-events: none;
 }
-.screen.is-shorts:not(.is-shorts-nav-open) > .bottom-navigation [data-tab="shorts"] svg { height: 58%; }
-.screen.is-shorts:not(.is-shorts-nav-open) > .bottom-navigation [data-tab="shorts"] span { display: none; }
-.screen.is-shorts:not(.is-shorts-nav-open) > .bottom-navigation .tab-selection { transition: none; }
+.screen.is-shorts:not(.is-shorts-nav-open):not(.is-searching):not(.is-search-bar-morph) > .bottom-navigation [data-tab="shorts"] svg { height: 58%; }
+.screen.is-shorts:not(.is-shorts-nav-open):not(.is-searching):not(.is-search-bar-morph) > .bottom-navigation [data-tab="shorts"] span { display: none; }
+.screen.is-shorts:not(.is-shorts-nav-open):not(.is-searching):not(.is-search-bar-morph) > .bottom-navigation .tab-selection { transition: none; }
 .shorts-context {
   position: absolute; z-index: 2; left: var(--shorts-side); width: var(--shorts-span);
   bottom: calc(var(--shorts-bottom) + (var(--nav-live-height) - var(--shorts-context-height)) / 2);
@@ -1365,7 +1365,7 @@ body {
   opacity: 1; visibility: visible; pointer-events: auto;
   transition-delay: 0s,0s,0s,0s,60ms,0s,0s,0s,0s,0s;
 }
-.screen.is-shorts:not(.is-shorts-nav-open) .shorts-context {
+.screen.is-shorts:not(.is-shorts-nav-open):not(.is-searching):not(.is-search-bar-morph) .shorts-context {
   left: calc(var(--shorts-side) + var(--nav-live-height) + var(--shorts-gap));
   width: calc(var(--shorts-span) - var(--nav-live-height) - var(--shorts-gap));
 }
@@ -1395,7 +1395,17 @@ body {
 .shorts-feed-track.is-dragging { transition: none; }
 .shorts-feed-slide { flex: 0 0 100%; min-height: 0; width: 100%; background: #111317; }
 .shorts-feed-slide img { width: 100%; height: 100%; display: block; object-fit: contain; }
-.screen.is-shorts .category-picker, .screen.is-shorts .notifications-button, .screen.is-shorts .search-button { display: none; }
+.screen.is-shorts .category-picker, .screen.is-shorts .notifications-button { display: none; }
+/* Поиск доступен и в Shorts; сохраняем звук и настройки левее поиска. */
+.screen.is-shorts .shorts-tool--settings { right: calc(var(--shorts-side) + var(--top-button-size) + var(--top-button-gap)); }
+.screen.is-shorts .shorts-tool--sound { right: calc(var(--shorts-side) + 2 * (var(--top-button-size) + var(--top-button-gap))); }
+.screen.is-shorts.is-searching :is(.shorts-tool,.shorts-heading,.shorts-filters,.shorts-actions,.shorts-comment,.shorts-feedback) {
+  visibility: hidden; pointer-events: none;
+}
+.screen.is-shorts:is(.is-searching,.is-search-bar-morph) .shorts-context {
+  opacity: 0; visibility: hidden; pointer-events: none; transition: none;
+}
+.screen.is-shorts.is-searching.has-search-results .system-home-indicator { background: rgba(0,0,0,.8); }
 .screen.is-shorts .system-home-indicator { background: #fff; }
 .screen.is-shorts .video-pip { visibility: hidden; pointer-events: none; }
 .shorts-tool { position: absolute; top: calc(var(--safe-top) + 4px); width: var(--top-button-size); height: var(--top-button-size); display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: #fff; color: #34343a; cursor: pointer; box-shadow: 0 4px 16px #0002; }
@@ -1426,3 +1436,10 @@ body {
   .screen { --shorts-motion: 0ms; }
   .shorts-context, .shorts-player, .shorts-feed-track, .bottom-navigation, .bottom-navigation > .tab-bar > .tab-button { transition: none; }
 }
+
+/* Полный бар поиска, без изменения сохранённого состояния Shorts.
+   До измерения поискового морфинга фиксируем фактическую геометрию. */
+.screen.is-shorts:is(.is-searching,.is-search-bar-morph) > .bottom-navigation,
+.screen.is-shorts:is(.is-searching,.is-search-bar-morph) > .bottom-navigation > .tab-bar,
+.screen.is-shorts:is(.is-searching,.is-search-bar-morph) > .bottom-navigation .tab-selection { transition: none; }
+.screen.is-shorts:is(.is-searching,.is-search-bar-morph) > .bottom-navigation { width: var(--shorts-span); height: var(--nav-height); }

@@ -38,6 +38,8 @@ const keyboardHide = searchKeyboard.querySelector('.keyboard-hide');
 const searchResultsPage = document.querySelector('.search-results-page');
 const searchResults = searchResultsPage.querySelector('.search-results');
 let resultsShown = false;
+// Поиск — временный слой; корневая вкладка остаётся источником возврата.
+let searchOriginTab = null;
 let searchMorphProgress = 0, searchMorphTarget = 0, searchMorphFrame = 0;
 let searchMorphTabs = null, searchMorphDrag = null, suppressSearchMorphClick = false;
 let searchMorphBarRect = null;
@@ -804,6 +806,7 @@ function syncPages() {
   [feed, sectionPanel, picker].forEach((element) => {
     element.inert = covered;
   });
+  syncShortsSearchAccess(covered);
   // Верхние кнопки независимы от сдвига страницы.
   notificationsBack.hidden = !notificationsOpen || searching;
   notificationsHeading.hidden = !notificationsOpen || searching;
@@ -823,9 +826,25 @@ function setSearching(active) {
   cancelGesture();
   setExpanded(false, false);
   clearSearchBackGesture();
+  if (active) {
+    searchOriginTab = Array.from(tabButtons).find(tab => tab.getAttribute('aria-current') === 'page') || null;
+    if (screen.classList.contains('is-shorts')) {
+      resetShortsFeedGesture();
+      stopShortsSeek();
+    }
+  }
   searching = active;
   searchKeyboardOpen = active;
-  if (active) showSuggestions();
+  // До измерения морфинга применяем полную геометрию навигации поиска.
+  screen.classList.toggle('is-searching', searching);
+  if (active) {
+    syncShortsSearchAccess(true);
+    showSuggestions();
+  } else {
+    restoreSearchOrigin();
+    resultsShown = false;
+    screen.classList.remove('has-search-results');
+  }
   syncPages();
   animateSearchTransition(before, active);
   if (active) {
@@ -1107,8 +1126,12 @@ document.addEventListener('keydown', (event) => {
 // Переключает корневой раздел и закрывает поиск при выборе вкладки.
 function activateTab(button, toggleCurrent = true) {
   if (!button || notificationsOpen || closingNotifications || (searching && !resultsShown)) return;
-  // Выбор корневой вкладки закрывает поиск.
-  if (searching) setSearching(false);
+  // Явный выбор вкладки из выдачи может менять раздел; выбор исходной
+  // вкладки равнозначен отмене и не сбрасывает её состояние.
+  const fromSearch = searching;
+  const sameAsOrigin = fromSearch && button === searchOriginTab;
+  if (fromSearch) setSearching(false);
+  if (sameAsOrigin) return;
   cancelCategorySwipe();
   const isHome = button.dataset.tab === 'home';
   const isShorts = button.dataset.tab === 'shorts';
@@ -1119,6 +1142,13 @@ function activateTab(button, toggleCurrent = true) {
     return;
   }
 
+  applyRootTab(button);
+}
+
+// Отрисовка корневой вкладки отделена от временного слоя поиска.
+function applyRootTab(button) {
+  const isHome = button.dataset.tab === 'home';
+  const isShorts = button.dataset.tab === 'shorts';
   // При явной смене раздела начинаем с полной навигации.
   resetFeedNavigation();
   tabButtons.forEach((tab) => tab.removeAttribute('aria-current'));
@@ -1134,6 +1164,15 @@ function activateTab(button, toggleCurrent = true) {
     sectionTitle.textContent = button.getAttribute('aria-label') || button.textContent.trim();
   }
   syncTabIndicator();
+}
+
+// Возврат не создаёт страницу заново и не сбрасывает прокрутку или ролик.
+function restoreSearchOrigin() {
+  const origin = searchOriginTab;
+  searchOriginTab = null;
+  if (!origin) return;
+  const current = Array.from(tabButtons).find(tab => tab.getAttribute('aria-current') === 'page');
+  if (current !== origin) applyRootTab(origin);
 }
 
 const tabBar = bottomNavigation.querySelector('.tab-bar');
@@ -1235,7 +1274,7 @@ tabBar.addEventListener('pointerdown', (event) => {
     currentX: event.clientX,
     currentY: event.clientY,
     initial: target,
-    fromShortsCircle: screen.classList.contains('is-shorts') && !screen.classList.contains('is-shorts-nav-open'),
+    fromShortsCircle: !searching && screen.classList.contains('is-shorts') && !screen.classList.contains('is-shorts-nav-open'),
     startedAt: performance.now(),
     holding: false,
     moved: false,
@@ -2478,6 +2517,32 @@ const shortsHomeTab = Array.from(tabButtons).find(tab => tab.dataset.tab === 'ho
 const shortsFeedback = shortsPlayer.querySelector('.shorts-feedback');
 let shortsElapsed = 0, shortsFrame = 0, shortsPreviousTime = 0, shortsSeekPointer = null, shortsFeedbackTimer = null;
 
+// Поиск перекрывает Shorts, но не меняет текущий ролик и навигацию.
+// В выдаче доступна обычная четырёхсекционная навигация.
+function syncShortsSearchAccess(covered) {
+  const active = screen.classList.contains('is-shorts');
+  const expanded = screen.classList.contains('is-shorts-nav-open');
+  for (const element of [shortsPlayer, shortsContext]) {
+    element.inert = !active || covered;
+    element.setAttribute('aria-hidden', String(!active || covered));
+  }
+  shortsProgress.disabled = !active || covered;
+  tabButtons.forEach(tab => {
+    const invisible = active && !expanded && !searching && tab !== shortsTab;
+    tab.inert = invisible;
+    if (invisible) tab.setAttribute('aria-hidden','true');
+    else tab.removeAttribute('aria-hidden');
+  });
+  if (active && searching) {
+    shortsTab.removeAttribute('aria-expanded');
+    shortsTab.removeAttribute('aria-label');
+  } else if (active) {
+    shortsTab.setAttribute('aria-expanded', String(expanded));
+    shortsTab.setAttribute('aria-label', expanded ? 'Shorts — свернуть навигацию' : 'Shorts — раскрыть навигацию');
+  }
+  syncTabIndicator();
+}
+
 // Один и тот же бар используется в свёрнутом и раскрытом положении.
 function setShortsNavigation(open) {
   const active = screen.classList.contains('is-shorts');
@@ -2507,7 +2572,7 @@ function paintShortsProgress() {
 }
 function tickShorts(now) {
   if (!screen.classList.contains('is-shorts')) return;
-  if (shortsPreviousTime && shortsSeekPointer === null)
+  if (!searching && shortsPreviousTime && shortsSeekPointer === null)
     shortsElapsed = (shortsElapsed + Math.min(.1,(now - shortsPreviousTime) / 1000)) % 30;
   shortsPreviousTime = now;
   paintShortsProgress();
