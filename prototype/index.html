@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.72</title>
+  <title>Liquid Snake — Prototype 0.0.73</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -1036,7 +1036,6 @@
 
     .screen.is-video-motion .video-modal { transition: none; }
     .screen.is-video-closing .video-modal { visibility: visible; pointer-events: none; }
-    .watch-page-background { display: none; position: absolute; inset: 0; background: #fff; pointer-events: none; }
     .watch-back {
       position: absolute; z-index: 5; top: calc(14.04761905cqw + 8px);
       left: calc(var(--safe-side) + 1%); width: var(--top-button-size);
@@ -1050,15 +1049,6 @@
       position: absolute; z-index: 6; left: 0; top: 0; bottom: 0;
       width: 18px; touch-action: none; user-select: none;
     }
-    .screen.is-watch-pop .video-modal { background: transparent; }
-    .screen.is-watch-pop .watch-page-background { display: block; z-index: 0; }
-    .screen.is-watch-pop .video-player { position: absolute; z-index: 3; overflow: hidden; }
-    .screen.is-watch-pop .video-modal-content {
-      position: absolute; left: 0; right: 0; bottom: 0; z-index: 1; pointer-events: none;
-    }
-    .screen.is-watch-pop .watch-back { pointer-events: none; }
-    .screen.is-watch-pop .watch-back-edge { pointer-events: none; }
-    .screen.is-watch-gesture .watch-back-edge { pointer-events: auto; }
     .video-pip {
       position: absolute;
       z-index: 12;
@@ -1073,6 +1063,11 @@
       overflow: hidden;
     }
     .video-pip[hidden] { display: none; }
+    .video-pip.is-appearing { animation: pip-appear 160ms ease-out both; }
+    @keyframes pip-appear { from { opacity: 0; } to { opacity: 1; } }
+    @media (prefers-reduced-motion: reduce) {
+      .video-pip.is-appearing { animation: none; }
+    }
     .video-pip.is-snapping {
       transition: left 200ms cubic-bezier(.2,.75,.25,1),
                   top 200ms cubic-bezier(.2,.75,.25,1);
@@ -1334,7 +1329,6 @@
       </nav>
     </div>
     <section class="video-modal" id="video-modal" role="region" aria-labelledby="video-modal-title" aria-hidden="true" inert>
-      <div class="watch-page-background" aria-hidden="true"></div>
       <button class="watch-back" type="button" aria-label="Назад, свернуть видео в мини-плеер">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
       </button>
@@ -2218,14 +2212,12 @@
     const videoPlayer = videoModal.querySelector('.video-player');
     const videoPreview = videoModal.querySelector('.video-player-preview');
     const videoDetails = videoModal.querySelector('.video-modal-content');
-    const watchPageBackground = videoModal.querySelector('.watch-page-background');
     const watchBack = videoModal.querySelector('.watch-back');
     const watchBackEdge = videoModal.querySelector('.watch-back-edge');
     const videoPip = document.querySelector('.video-pip');
     const videoPipExpand = videoPip.querySelector('.video-pip-expand');
     const VIDEO_PUSH_MS = 320;
     const VIDEO_POP_MS = 280;
-    const VIDEO_PIP_RESIZE_MS = 160;
     let videoOpen = false, videoClosing = false, videoOpening = false;
     let videoOrigin = null, videoUnderlying = [];
     let videoFrame = 0, videoMotionRunning = false, videoCloseRequested = false;
@@ -2307,20 +2299,12 @@
     }
 
     function resetWatchVisuals() {
-      screen.classList.remove('is-watch-pop', 'is-watch-gesture');
+      screen.classList.remove('is-watch-gesture');
       videoModal.style.transform = '';
-      videoPlayer.style.cssText = '';
-      videoPreview.style.height = '';
-      videoPreview.querySelector('svg').style.cssText = '';
-      videoPreview.querySelector('.video-player-duration').style.cssText = '';
-      videoDetails.style.top = '';
-      videoDetails.style.transform = '';
-      watchPageBackground.style.transform = '';
-      watchBack.style.transform = '';
-      watchBack.style.opacity = '';
       watchMode = '';
     }
 
+    // Both directions use the same full-page horizontal navigation geometry.
     function paintWatchPush(progress) {
       watchMode = 'push';
       watchProgress = Math.max(0, Math.min(1, progress));
@@ -2328,76 +2312,9 @@
       paintWatchSource(watchProgress);
     }
 
-    // The full-size player parks above the dock before its size changes.
-    function watchParkRect() {
-      const w = screen.clientWidth, h = screen.clientHeight;
-      const r = pipRect(), height = w * 9 / 16;
-      const anchorY = pipPosition?.y >= .5 ? r.y + r.height - height : r.y;
-      return { x: 0, y: Math.max(0, Math.min(h - height, anchorY)), width: w, height };
-    }
-
-    function paintDetachedWatchPlayer(rect, safe, shrink) {
-      const w = screen.clientWidth, p = 1 - shrink;
-      Object.assign(videoPlayer.style, {
-        left: rect.x + 'px', top: (rect.y - safe) + 'px',
-        width: rect.width + 'px', paddingTop: safe + 'px',
-        borderRadius: (12 * shrink) + 'px',
-        boxShadow: '0 4px 16px rgba(0,0,0,' + (.16 * shrink) + ')'
-      });
-      videoPreview.style.height = rect.height + 'px';
-      const icon = videoPreview.querySelector('svg');
-      icon.style.width = icon.style.height = rect.width * .13 + 'px';
-      const duration = videoPreview.querySelector('.video-player-duration');
-      Object.assign(duration.style, {
-        right: (4 + 4 * p) + 'px', bottom: (4 + 4 * p) + 'px',
-        borderRadius: (3 + 2 * p) + 'px',
-        padding: (2 + p) + 'px ' + (3 + 3 * p) + 'px',
-        fontSize: (Math.max(7, Math.min(9, w * .019)) * shrink + Math.max(9, Math.min(12, w * .028)) * p) + 'px',
-        lineHeight: String(1 + .4 * p)
-      });
-    }
-
-    function paintWatchPage(progress) {
-      const p = Math.max(0, Math.min(1, progress)), w = screen.clientWidth;
-      const translate = 'translateX(' + (w * (1 - p)) + 'px)';
-      screen.classList.add('is-watch-pop');
-      videoModal.style.transform = 'none';
-      watchPageBackground.style.transform = translate;
-      videoDetails.style.top = (w * (59 / 420 + 9 / 16)) + 'px';
-      videoDetails.style.transform = translate;
-      watchBack.style.transform = translate;
-      watchBack.style.opacity = String(Math.max(0, 2 * p - 1));
-      paintWatchSource(p);
-    }
-
-    // Phase one: a horizontal navigation pop and a full-size video translation.
-    // The preview keeps its original 16:9 dimensions, even on an edge gesture.
     function paintWatchPop(progress) {
+      paintWatchPush(progress);
       watchMode = 'pop';
-      watchProgress = Math.max(0, Math.min(1, progress));
-      const p = watchProgress, q = 1 - p, w = screen.clientWidth;
-      const park = watchParkRect(), safe = w * 59 / 420 * p;
-      paintWatchPage(p);
-      paintDetachedWatchPlayer({
-        x: 0, y: w * 59 / 420 * p + park.y * q,
-        width: w, height: w * 9 / 16
-      }, safe, 0);
-    }
-
-    // Phase two starts only after the page has fully left the viewport.
-    // p=1 is the parked full-size video; p=0 is the docked PiP.
-    function paintWatchShrink(progress) {
-      watchMode = 'shrink';
-      watchProgress = Math.max(0, Math.min(1, progress));
-      const p = watchProgress, q = 1 - p;
-      const park = watchParkRect(), dock = pipRect();
-      paintWatchPage(0);
-      paintDetachedWatchPlayer({
-        x: park.x * p + dock.x * q,
-        y: park.y * p + dock.y * q,
-        width: park.width * p + dock.width * q,
-        height: park.height * p + dock.height * q
-      }, 0, q);
     }
 
     function animateWatch(paint, target, duration, finish) {
@@ -2500,15 +2417,21 @@
     }
 
     function finishWatchClose() {
-      // Replace the flying player with the matching docked PiP in the same frame.
+      // Restore the previous page completely before showing the stationary PiP.
       videoModal.style.visibility = 'hidden';
-      layoutVideoPip();
-      videoPip.hidden = false;
       screen.classList.remove('is-video-closing', 'is-video-motion');
       resetWatchVisuals();
       restoreWatchSource(true);
       videoClosing = false;
       videoModal.style.visibility = '';
+      layoutVideoPip();
+      videoPip.classList.remove('is-appearing');
+      videoPip.hidden = false;
+      if (!reduceMotion.matches) {
+        // Restart the opacity-only animation on each completed return.
+        void videoPip.offsetWidth;
+        videoPip.classList.add('is-appearing');
+      }
       videoPipExpand.focus({ preventScroll: true });
     }
 
@@ -2526,10 +2449,7 @@
       videoModal.inert = true;
       videoModal.setAttribute('aria-hidden', 'true');
       paintWatchPop(from);
-      animateWatch(paintWatchPop, 0, VIDEO_POP_MS, () => {
-        paintWatchShrink(1);
-        animateWatch(paintWatchShrink, 0, VIDEO_PIP_RESIZE_MS, finishWatchClose);
-      });
+      animateWatch(paintWatchPop, 0, VIDEO_POP_MS, finishWatchClose);
     }
 
     watchBack.addEventListener('click', closeVideo);
@@ -2580,7 +2500,6 @@
       layoutVideoPip();
       if (watchMode === 'push') paintWatchPush(watchProgress);
       else if (watchMode === 'pop') paintWatchPop(watchProgress);
-      else if (watchMode === 'shrink') paintWatchShrink(watchProgress);
     });
 
     function expandVideoPip() {
@@ -2605,13 +2524,14 @@
       videoModal.inert = false;
       videoModal.setAttribute('aria-hidden', 'false');
       screen.classList.add('is-video-motion', 'is-video-open');
-      // Reverse both stages: grow over the feed, then push the full watch page.
-      paintWatchShrink(0);
-      animateWatch(paintWatchShrink, 1, VIDEO_PIP_RESIZE_MS, () => {
-        paintWatchPop(0);
-        animateWatch(paintWatchPop, 1, VIDEO_POP_MS, finishWatchOpen);
-      });
+      // Tapping the PiP simply opens the watch page through the usual push.
+      paintWatchPush(0);
+      animateWatch(paintWatchPush, 1, VIDEO_PUSH_MS, finishWatchOpen);
     }
+
+    videoPip.addEventListener('animationend', event => {
+      if (event.animationName === 'pip-appear') videoPip.classList.remove('is-appearing');
+    });
 
     videoPipExpand.addEventListener('pointerdown', event => {
       if (videoPip.hidden || pipDrag || !event.isPrimary || event.button !== 0) return;
