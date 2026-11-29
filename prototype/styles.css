@@ -1004,34 +1004,18 @@ body {
   padding: 2px 3px;
   font: 500 clamp(7px, 1.9cqw, 9px)/1 Arial, sans-serif;
 }
-/* ===== 12. АНИМАЦИИ ПЛЕЕРА, ФОНА И НИЖНЕГО БАРА ===== */
-.video-modal-content { position: relative; background: #ffffff; }
-/* Плеер и контекстная область движутся независимо над фоном. */
-.screen:is(.is-watch-detaching, .is-watch-pip-flight) .video-modal { background: transparent; }
-.screen:is(.is-watch-detaching, .is-watch-pip-flight) .video-modal::before {
-  content: ""; position: absolute; inset: 0; z-index: 0; pointer-events: none;
-  background: rgba(0,0,0,var(--watch-dim,0));
-  -webkit-backdrop-filter: blur(var(--watch-blur,0px));
-  backdrop-filter: blur(var(--watch-blur,0px));
+/* ===== 12. НЕЗАВИСИМОЕ МОДАЛЬНОЕ ОКНО И PIP ===== */
+.video-modal-content {position:relative;background:#fff;}
+.screen.is-watch-pip-flight .video-modal {background:transparent;}
+.screen.is-watch-pip-flight .video-player {background:transparent;}
+.screen.is-watch-pip-flight .video-player > .video-player-preview {visibility:hidden;}
+.screen.is-watch-pip-flight .video-modal-content {
+  transform:translateY(var(--watch-panel-y,0px));opacity:var(--watch-panel-opacity,1);pointer-events:none;
 }
-.screen:is(.is-watch-detaching, .is-watch-pip-flight) .video-player {
-  position: absolute; z-index: 2; overflow: hidden;
+.video-modal > .watch-flight-preview {
+  position:absolute;z-index:2;aspect-ratio:auto;pointer-events:none;overflow:hidden;
 }
-.screen.is-watch-detaching .video-modal-content { visibility: hidden; }
-.screen.is-watch-bar-morph > .control-layer > .bottom-navigation { visibility: hidden; }
-.screen.is-watch-bar-morph .video-modal-content {
-  position: absolute; z-index: 1; visibility: visible;
-  overflow: hidden; min-height: 0; box-sizing: border-box;
-  pointer-events: none;
-}
-.screen.is-watch-bar-morph .video-modal-content > * {
-  opacity: var(--watch-bar-content-opacity, 0);
-}
-.watch-morph-tabs {
-  position: absolute; z-index: 1; pointer-events: none;
-  overflow: hidden; box-shadow: none;
-}
-.watch-morph-tabs * { pointer-events: none !important; }
+
 .video-player {
   position: relative;
   flex: 0 0 auto;
@@ -1043,13 +1027,7 @@ body {
   cursor: grab;
 }
 .screen.is-video-dragging .video-player { cursor: grabbing; }
-.screen.is-watch-pip-flight .video-modal-content { overflow: hidden; pointer-events: none; }
-.screen.is-watch-pip-flight:not(.is-watch-bar-morph):not(.is-watch-no-bar) .video-modal-content {
-  visibility: hidden;
-}
-.screen.is-watch-pip-flight.is-watch-no-bar .video-modal-content {
-  position: absolute; z-index: 1; left: 0; right: 0; bottom: 0;
-}
+
 .video-player-preview {
   position: relative;
   width: 100%;

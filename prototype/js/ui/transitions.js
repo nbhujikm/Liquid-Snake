@@ -12,7 +12,7 @@ function captureToolbar() {
 
 // Меняет верхние капсулы при открытии или закрытии уведомлений.
 function animateToolbar(before) {
-  if (notificationsOpen) {
+  if (navigation.notificationsOpen) {
     animateCapsule(notificationsBack, before.category || before.back);
     animateCapsule(notificationsHeading, before.bell || before.heading);
   } else {
@@ -36,15 +36,16 @@ function paintSearchMorph(progress, keyboardProgress = searchKeyboardProgress) {
   searchKeyboardProgress = Math.max(0,Math.min(1,keyboardProgress));
   screen.style.setProperty('--search-keyboard-progress',String(searchKeyboardProgress));
   screen.classList.toggle('is-search-keyboard-visible',searchKeyboardProgress>0);
+  renderScreenState();
   searchKeyboard.style.transform = 'translateY(' + ((1-searchKeyboardProgress)*100) + '%)';
-  searchKeyboard.inert = !searchKeyboardOpen || !searching || resultsShown;
+  searchKeyboard.inert = !searchKeyboardOpen || !navigation.searching || navigation.resultsShown;
   searchKeyboard.setAttribute('aria-hidden',String(searchKeyboard.inert));
 }
 function finishSearchMorph(target, keyboardTarget = searchKeyboardTarget) {
   searchMorphFrame = 0;
   paintSearchMorph(target, keyboardTarget);
-  bottomNavigation.inert = notificationsOpen || closingNotifications ||
-    (searching && !resultsShown && searchKeyboardOpen);
+  bottomNavigation.inert = navigation.notificationsOpen || closingNotifications ||
+    (navigation.searching && !navigation.resultsShown && searchKeyboardOpen);
 }
 
 // Освобождает захваченный указатель и очищает состояние свайпа.
@@ -71,7 +72,7 @@ function animateSearchMorph(target, force = false) {
     finishSearchMorph(target, keyboardTarget);
     return;
   }
-  bottomNavigation.inert = notificationsOpen || closingNotifications || (searching && !resultsShown && searchKeyboardOpen);
+  bottomNavigation.inert = navigation.notificationsOpen || closingNotifications || (navigation.searching && !navigation.resultsShown && searchKeyboardOpen);
   paintSearchMorph(from, keyboardFrom);
   runControlFrames({duration:Math.max(80,SEARCH_MORPH_MS*distance),paint:p=>paintSearchMorph(from+(target-from)*p,keyboardFrom+(keyboardTarget-keyboardFrom)*p),onFrame:id=>{searchMorphFrame=id;},finish:()=>finishSearchMorph(target,keyboardTarget)});
 }

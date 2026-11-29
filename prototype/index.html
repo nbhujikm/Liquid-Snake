@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.105</title>
+  <title>Liquid Snake — Prototype 0.0.106</title>
   <link rel="stylesheet" href="./styles.css">
   <link rel="stylesheet" href="./controls.css">
 </head>
@@ -218,8 +218,8 @@
         </button>
       </div>
     </div>
-    <!-- Слой модального окна: общий переход видео для главной и поиска. -->
-    <section class="video-modal" id="video-modal" role="region" tabindex="-1" aria-labelledby="video-modal-title" aria-hidden="true" inert>
+    <!-- Модальное окно: независимое представление медиа-сессии. -->
+    <section class="video-modal" id="video-modal" role="dialog" aria-modal="true" tabindex="-1" aria-labelledby="video-modal-title" aria-hidden="true" inert>
       <!-- Макет плеера; свайп вниз переводит видео в PiP. -->
       <div class="video-player" aria-label="Область проигрывателя">
         <div class="video-player-preview">
@@ -227,7 +227,7 @@
           <span class="video-player-duration"></span>
         </div>
       </div>
-      <!-- Контекст видео: расширяется из нижнего бара и сворачивается обратно. -->
+      <!-- Контекст видео принадлежит модальному слою. -->
       <div class="video-modal-content">
         <h1 class="video-modal-title" id="video-modal-title"></h1>
         <p class="video-modal-meta"></p>
@@ -258,20 +258,30 @@
     <div class="touch-shield touch-shield--bottom" aria-hidden="true"></div>
   </main>
   <!-- Порядок важен: данные и состояние, функции, затем точка входа. -->
-  <script src="./js/mock-data.js"></script>
-  <script src="./js/core/physics.js"></script>
-  <script src="./js/core/animations.js"></script>
+  <script src="./js/data/mock-data.js"></script>
+  <script src="./js/ui/physics.js"></script>
+  <script src="./js/ui/animations.js"></script>
+  <script src="./js/navigation/router.js"></script>
+  <script src="./js/media/session.js"></script>
+  <script src="./js/ui/layouts.js"></script>
   <script src="./js/state.js"></script>
-  <script src="./js/controls/indicators.js"></script>
-  <script src="./js/controls/transitions.js"></script>
-  <script src="./js/controls/navigation.js"></script>
-  <script src="./js/core/gestures.js"></script>
-  <script src="./js/controls/interaction.js"></script>
-  <script src="./js/features/search.js"></script>
-  <script src="./js/features/notifications.js"></script>
-  <script src="./js/features/player.js"></script>
-  <script src="./js/features/feed.js"></script>
-  <script src="./js/features/shorts.js"></script>
+  <script src="./js/ui/renderer.js"></script>
+  <script src="./js/ui/indicators.js"></script>
+  <script src="./js/ui/transitions.js"></script>
+  <script src="./js/ui/watch-transitions.js"></script>
+  <script src="./js/ui/components.js"></script>
+  <script src="./js/navigation/root.js"></script>
+  <script src="./js/navigation/hierarchical.js"></script>
+  <script src="./js/navigation/temporary.js"></script>
+  <script src="./js/navigation/modal.js"></script>
+  <script src="./js/ui/gestures.js"></script>
+  <script src="./js/ui/interaction.js"></script>
+  <script src="./js/content/search.js"></script>
+  <script src="./js/content/notifications.js"></script>
+  <script src="./js/content/watch.js"></script>
+  <script src="./js/media/presentation.js"></script>
+  <script src="./js/content/feed.js"></script>
+  <script src="./js/content/shorts.js"></script>
   <script src="./js/app.js"></script>
 </body>
 </html>

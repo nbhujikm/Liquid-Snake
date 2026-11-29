@@ -60,8 +60,8 @@ function appendVideos(count = 3) {
 
 // Проверяет, разрешён ли свайп по главной ленте.
 function categorySwipeAvailable() {
-  return !feed.hidden && !feed.inert && !searching && !notificationsOpen &&
-    !closingNotifications && !videoOpen && !videoClosing && options.hidden;
+  return !feed.hidden && !feed.inert && !navigation.searching && !navigation.notificationsOpen &&
+    !closingNotifications && !navigation.videoOpen && !navigation.videoClosing && options.hidden;
 }
 
 // Удаляет временную соседнюю страницу и отменяет анимации перехода.
@@ -152,7 +152,7 @@ function abortCategoryPointer(event) {
 // Небольшой накопительный порог не даёт бару дрожать от микропрокрутки.
 
 function resetFeedNavigation() {
-  screen.classList.remove('is-feed-nav-compact');
+  setLayoutState({feedCompact:false});
   feedNavLastY = Math.max(0, feed.scrollTop);
   feedNavTravel = 0;
 }
@@ -168,15 +168,15 @@ function nextFeedNavState(state, y, enabled) {
 }
 function updateFeedNavigation() {
   const y = Math.max(0, feed.scrollTop);
-  const enabled = !feed.hidden && !searching && !notificationsOpen && !closingNotifications &&
-    !videoOpen && !videoClosing && !tabGesture && !categorySwipe?.dragging;
+  const enabled = !feed.hidden && !navigation.searching && !navigation.notificationsOpen && !closingNotifications &&
+    !navigation.videoOpen && !navigation.videoClosing && !tabGesture && !categorySwipe?.dragging;
   const next = nextFeedNavState({
     compact: screen.classList.contains('is-feed-nav-compact'),
     lastY: feedNavLastY, travel: feedNavTravel
   }, y, enabled);
   feedNavLastY = next.lastY;
   feedNavTravel = next.travel;
-  if (enabled) screen.classList.toggle('is-feed-nav-compact', next.compact);
+  if (enabled) setLayoutState({feedCompact:next.compact});
 }
 
 

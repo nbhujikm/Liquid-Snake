@@ -106,3 +106,12 @@ function capsuleMergeFrame(source, bar, progress, mesh) {
   if(progress>=1)path=capsulePath(bar);
   return {left,right,gap,contact,path,settle:capsuleMergeEase((progress-.82)/.18)};
 }
+
+function pipFlightGeometry(source,dock,progress,offset,point=null,bounds=null){
+  const p=Math.max(0,Math.min(1,progress)),q=1-p;
+  const width=source.width*p+dock.width*q,height=source.height*p+dock.height*q;
+  const baseX=source.x*p+dock.x*q,baseY=source.y*p+dock.y*q;
+  let x=baseX+offset.x,y=baseY+offset.y;
+  if(point&&bounds){x=Math.max(0,Math.min(bounds.width-width,point.x-point.grabX*width));y=Math.max(0,Math.min(bounds.height-height,point.y-point.grabY*height));}
+  return {x,y,width,height,p,q,offset:{x:x-baseX,y:y-baseY}};
+}

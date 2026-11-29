@@ -243,7 +243,7 @@ function initCategoryOptionGestures() {
 function initTabGestures() {
   tabBar.addEventListener('pointerdown', (event) => {
     if (!event.isPrimary || event.button !== 0 || tabGesture ||
-        notificationsOpen || closingNotifications || (searching && !resultsShown && searchKeyboardOpen)) return;
+        navigation.notificationsOpen || closingNotifications || (navigation.searching && !navigation.resultsShown && searchKeyboardOpen)) return;
     const target = tabAt(event.clientX, event.clientY);
     if (!target) return;
     const state = {
@@ -253,7 +253,7 @@ function initTabGestures() {
       currentX: event.clientX,
       currentY: event.clientY,
       initial: target,
-      fromShortsCircle: !searching && screen.classList.contains('is-shorts') && !screen.classList.contains('is-shorts-nav-open'),
+      fromShortsCircle: !navigation.searching && screen.classList.contains('is-shorts') && !screen.classList.contains('is-shorts-nav-open'),
       startedAt: performance.now(),
       holding: false,
       moved: false,

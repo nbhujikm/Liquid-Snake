@@ -1,0 +1,53 @@
+// Жизненный цикл модального маршрута. Фон сохраняет состояние.
+function lockWatchSource(){
+  videoUnderlying=Array.from(screen.children).filter(el=>el!==videoModal&&!el.matches('.system-home-indicator')).map(el=>[el,el.inert]);
+  videoUnderlying.forEach(([el])=>{el.inert=true;});
+}
+function unlockWatchSource(){videoUnderlying.forEach(([el,inert])=>{el.inert=inert;});videoUnderlying=[];}
+function finishWatchOpen(){
+  resetWatchVisuals();watchProgress=1;navigation.setModalPhase('open');renderScreenState();
+  screen.classList.remove('is-video-motion');videoModal.focus({preventScroll:true});
+  if(videoCloseRequested){videoCloseRequested=false;closeVideo();}
+}
+function presentWatchSheet(){
+  lockWatchSource();navigation.presentModal('video');renderScreenState();
+  videoModal.inert=false;videoModal.setAttribute('aria-hidden','false');
+  screen.classList.add('is-video-motion');paintWatchSheet(0);animateWatch(paintWatchSheet,1,VIDEO_SHEET_MS,finishWatchOpen);
+}
+function openVideo(video,origin){
+  if(navigation.videoOpen||navigation.videoClosing||closingNotifications)return;
+  if(searchMorphFrame&&searchMorphTarget===0){cancelAnimationFrame(searchMorphFrame);finishSearchMorph(0);}
+  finishShortsSplit();finishShortsNavReveal();cancelCategorySwipe();cancelGesture();cancelTabGesture();
+  videoPip.hidden=true;resetWatchVisuals();videoOrigin=origin;
+  mediaSession.load(video);renderWatchContent(mediaSession.snapshot().video);presentWatchSheet();
+}
+function minimizeVideoPip(dockX=1){
+  if(!navigation.videoOpen||navigation.videoClosing||navigation.videoOpening)return;
+  preparePipFlight();
+  const progress=watchMode==='pip'?watchProgress:1,current=pipCurrentRect||pipFlightSource;
+  videoPip.classList.remove('is-snapping');pipPosition={x:dockX===0?0:1,y:1};
+  const base=pipFlightGeometry(pipFlightSource,pipRect(),progress,{x:0,y:0});
+  pipFlightOffset={x:current.x-base.x,y:current.y-base.y};
+  releaseVideoDrag();navigation.setModalPhase('closing');renderScreenState();
+  screen.classList.add('is-video-motion');videoModal.inert=true;videoModal.setAttribute('aria-hidden','true');
+  paintWatchPip(progress);animateWatchPip(0,finishWatchClose);
+}
+function finishWatchClose(){
+  navigation.dismissModal();renderScreenState();screen.classList.remove('is-video-motion');
+  resetWatchVisuals();unlockWatchSource();layoutVideoPip();videoPip.hidden=false;
+  if(!videoPip.closest('[inert],[hidden]')&&navigation.root!=='shorts')videoPipExpand.focus({preventScroll:true});
+}
+function closeVideo(){
+  if(!navigation.videoOpen||navigation.videoClosing)return;
+  if(navigation.videoOpening){videoCloseRequested=true;return;}
+  minimizeVideoPip();
+}
+function expandVideoPip(){
+  if(videoPip.hidden||navigation.videoOpen||navigation.videoClosing||closingNotifications||!mediaSession.snapshot().video)return;
+  if(navigation.searching&&!navigation.resultsShown&&searchKeyboardOpen){
+    searchKeyboardOpen=false;searchInput.blur();cancelAnimationFrame(searchMorphFrame);
+    searchMorphTarget=1;searchKeyboardTarget=0;paintSearchMorph(1,0);finishSearchMorph(1,0);
+  }else if(searchMorphFrame&&searchMorphTarget===0){cancelAnimationFrame(searchMorphFrame);finishSearchMorph(0,0);}
+  finishShortsSplit();finishShortsNavReveal();cancelCategorySwipe();cancelGesture();cancelTabGesture();
+  videoPip.classList.remove('is-snapping');videoPip.hidden=true;resetWatchVisuals();presentWatchSheet();
+}

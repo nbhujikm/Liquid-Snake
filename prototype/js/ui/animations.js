@@ -96,15 +96,6 @@ function animateCapsule(element, from, duration = TOOLBAR_MS, fadeContent = true
   };
 }
 
-// Измеряет общий бар относительно экрана для перехода обычного видео.
-function measureBottomBar() {
-  const rect = screen.getBoundingClientRect();
-  const nav = bottomNavigation.querySelector('.tab-bar').getBoundingClientRect();
-  return { x: nav.left - rect.left, y: nav.top - rect.top, width: nav.width, height: nav.height };
-}
-
-
-
 // Универсальное слияние; раздел передаёт элементы и геометрию.
 function startControlMerge({source,bar,edges,finalElement,finish,duration=CONTROL_MOTION.merge}) {
   if (!bar.width || !bar.height) return null;

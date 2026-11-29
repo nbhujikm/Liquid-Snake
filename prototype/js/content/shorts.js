@@ -3,10 +3,10 @@
 
 // Правая кнопка доступна только в компактном состоянии, когда
 // настоящая пятая вкладка скрыта. В расширенном баре поиск остаётся обычной вкладкой.
-function syncShortsSearchButton(covered = searching || notificationsOpen || closingNotifications) {
+function syncShortsSearchButton(covered = navigation.searching || navigation.notificationsOpen || closingNotifications) {
   const visible = screen.classList.contains('is-shorts') &&
     !screen.classList.contains('is-shorts-nav-open') && !covered;
-  if (!visible && shortsSearch === document.activeElement && !searching)
+  if (!visible && shortsSearch === document.activeElement && !navigation.searching)
     shortsTab.focus({preventScroll:true});
   shortsSearch.inert = !visible;
   shortsSearch.setAttribute('aria-hidden', String(!visible));
@@ -24,12 +24,12 @@ function syncShortsSearchAccess(covered) {
   shortsProgress.disabled = !active || covered;
   syncShortsSearchButton(covered);
   tabButtons.forEach(tab => {
-    const invisible = active && !expanded && !searching && tab !== shortsTab;
+    const invisible = active && !expanded && !navigation.searching && tab !== shortsTab;
     tab.inert = invisible;
     if (invisible) tab.setAttribute('aria-hidden','true');
     else tab.removeAttribute('aria-hidden');
   });
-  if (active && searching) {
+  if (active && navigation.searching) {
     shortsTab.removeAttribute('aria-expanded');
     shortsTab.removeAttribute('aria-label');
   } else if (active) {
@@ -46,9 +46,9 @@ function setShortsNavigation(open) {
   const wasExpanded = screen.classList.contains('is-shorts-nav-open');
   if (expanded && !wasExpanded) finishShortsSplit();
   if (!expanded) finishShortsNavReveal();
-  const source = expanded && !wasExpanded && !searching ? captureShortsNavReveal() : null;
+  const source = expanded && !wasExpanded && !navigation.searching ? captureShortsNavReveal() : null;
   if (source) screen.classList.add('is-shorts-nav-revealing');
-  screen.classList.toggle('is-shorts-nav-open', expanded);
+  setLayoutState({shortsExpanded:expanded});
   syncShortsSearchButton();
   tabButtons.forEach(tab => {
     const invisible = active && !expanded && tab !== shortsTab;
@@ -75,7 +75,7 @@ function paintShortsProgress() {
 }
 function tickShorts(now) {
   if (!screen.classList.contains('is-shorts')) return;
-  if (!searching && shortsPreviousTime && shortsSeekPointer === null)
+  if (!navigation.searching && shortsPreviousTime && shortsSeekPointer === null)
     shortsElapsed = (shortsElapsed + Math.min(.1,(now - shortsPreviousTime) / 1000)) % 30;
   shortsPreviousTime = now;
   paintShortsProgress();
@@ -88,13 +88,12 @@ function stopShortsSeek() {
   screen.classList.remove('is-shorts-scrubbing');
   shortsPreviousTime = 0;
 }
-function setShortsMode(active) {
-  const previous = screen.classList.contains('is-shorts');
+function setShortsMode(active, previous = screen.classList.contains('is-shorts')) {
   if (previous === active) return;
   if (!active) { finishShortsSplit(); finishShortsNavReveal(); }
   // Смена класса возвращает контекст под навигацию; visibility скрывается только по окончании.
   resetShortsFeedGesture();
-  screen.classList.toggle('is-shorts', active);
+  renderScreenState();
   setShortsNavigation(false);
   for (const element of [shortsPlayer, shortsControls, shortsContext]) {
     element.inert = !active;
@@ -184,7 +183,7 @@ function resetShortsFeedGesture() {
 
 // Колесо мыши и трекпад: одна страница за серию импульсов одного жеста.
 function onShortsWheel(event) {
-  if (!screen.classList.contains('is-shorts') || searching) return;
+  if (!screen.classList.contains('is-shorts') || navigation.searching) return;
   event.preventDefault();
   if (shortsFeedGesture) return;
   clearTimeout(shortsWheelTimer);

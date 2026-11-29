@@ -1,0 +1,185 @@
+// Liquid Snake — Страница видео, геометрия переходов, жесты и мини-плеер (PiP).
+
+
+// ===== 11. ГРАНИЦЫ И ПРИВЯЗКА МИНИ-ПЛЕЕРА =====
+
+// Рассчитывает допустимые границы PiP, не перекрывающие плавающие панели.
+function pipBounds() {
+  const w = screen.clientWidth;
+  const h = screen.clientHeight;
+  const width = w * .4;
+  const height = width * 9 / 16;
+  const margin = w * (16 / 420 + .01);
+  // Углы закрепления оставляют плавающие панели доступными.
+  const minY = h * 59 / 910 + 4 + w * .1143 + 8;
+  const maxY = Math.max(minY, h * (1 - 20 / 910 - .063) - 12 - height);
+  return { width, height, minX: margin, maxX: Math.max(margin, w - width - margin),
+    minY, maxY };
+}
+
+// Преобразует нормализованные координаты мини-плеера в экранный прямоугольник.
+function pipRect() {
+  const b = pipBounds();
+  const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+  return {
+    x: pipPosition ? b.minX + pipPosition.x * (b.maxX - b.minX) : clamp(screen.clientWidth * .5519, b.minX, b.maxX),
+    y: pipPosition ? b.minY + pipPosition.y * (b.maxY - b.minY) : clamp(screen.clientHeight * (1 - 20 / 910 - .063) - 12 - b.height, b.minY, b.maxY),
+    width: b.width, height: b.height
+  };
+}
+
+// Записывает позицию мини-плеера с учётом ограничений экрана.
+function positionVideoPip(x, y) {
+  const b = pipBounds();
+  const clamp = value => Math.max(0, Math.min(1, value));
+  pipPosition = {
+    x: clamp((x - b.minX) / Math.max(1, b.maxX - b.minX)),
+    y: clamp((y - b.minY) / Math.max(1, b.maxY - b.minY))
+  };
+  layoutVideoPip();
+}
+
+// Выбирает ближайший из четырёх углов и запускает магнитное закрепление.
+function snapVideoPipToCorner() {
+  const r = pipRect();
+  const b = pipBounds();
+  videoPip.classList.add('is-snapping');
+  pipPosition = {
+    x: r.x >= (b.minX + b.maxX) / 2 ? 1 : 0,
+    y: r.y >= (b.minY + b.maxY) / 2 ? 1 : 0
+  };
+  layoutVideoPip();
+}
+
+// Применяет рассчитанные координаты мини-плеера к DOM.
+function layoutVideoPip() {
+  const r = pipRect();
+  Object.assign(videoPip.style, { left: r.x + 'px', top: r.y + 'px', right: 'auto', bottom: 'auto' });
+}
+
+
+// ===== 17. ЖЕСТ СМАХИВАНИЯ ПЛЕЕРА И ЗАВЕРШЕНИЕ ПЕРЕХОДА =====
+
+// Освобождает указатель, захваченный жестом сворачивания видео.
+function releaseVideoDrag() {
+  if (!videoDrag) return;
+  const id = videoDrag.id;
+  videoDrag = null;
+  screen.classList.remove('is-video-dragging');
+  if (videoPlayer.hasPointerCapture(id)) videoPlayer.releasePointerCapture(id);
+}
+
+// Восстанавливает исходный экран при недостаточном или отменённом свайпе.
+function cancelVideoDrag() {
+  if (!videoDrag) return;
+  const dragging = videoDrag.dragging;
+  releaseVideoDrag();
+  if (dragging && navigation.videoOpen && !navigation.videoClosing) {
+    navigation.setModalPhase('opening');renderScreenState();
+    animateWatchPip(1, finishWatchOpen);
+  }
+}
+
+// Завершает перетаскивание и привязывает PiP к ближайшему углу.
+function finishPipDrag(event) {
+  if (!pipDrag || (event && event.pointerId !== pipDrag.id)) return;
+  const state = pipDrag;
+  pipDrag = null;
+  suppressPipClick = state.moved;
+  if (state.moved || event?.type === 'pointercancel' || !event) snapVideoPipToCorner();
+  if (videoPipExpand.hasPointerCapture(state.id)) videoPipExpand.releasePointerCapture(state.id);
+}
+
+// Подключается из app.js в исходном порядке инициализации.
+function initVideoDrag() {
+  videoPlayer.addEventListener('pointerdown', event => {
+    if (!navigation.videoOpen || navigation.videoClosing || navigation.videoOpening || videoMotionRunning || videoDrag ||
+        !event.isPrimary || event.button !== 0) return;
+    const preview = videoPreview.getBoundingClientRect();
+    videoDrag = { id: event.pointerId, x: event.clientX, y: event.clientY, dragging: false,
+      grabX: (event.clientX - preview.left) / Math.max(1, preview.width),
+      grabY: (event.clientY - preview.top) / Math.max(1, preview.height) };
+    videoPlayer.setPointerCapture(event.pointerId);
+  });
+  videoPlayer.addEventListener('pointermove', event => {
+    const state = videoDrag;
+    if (!state || state.id !== event.pointerId) return;
+    const dx = event.clientX - state.x, dy = event.clientY - state.y;
+    if (!state.dragging) {
+      if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy)) { releaseVideoDrag(); return; }
+      if (dy < 8 || dy < Math.abs(dx)) return;
+      state.dragging = true;
+      pipPosition = { x: 1, y: 1 };
+      pipFlightOffset = { x: 0, y: 0 };
+      screen.classList.add('is-video-dragging', 'is-video-motion');
+    }
+    const rect = screen.getBoundingClientRect();
+    paintWatchPip(1 - Math.max(0, dy) / Math.max(1, screen.clientHeight * .65), {
+      x: event.clientX - rect.left, y: event.clientY - rect.top,
+      grabX: state.grabX, grabY: state.grabY
+    });
+  });
+  videoPlayer.addEventListener('pointerup', event => {
+    const state = videoDrag;
+    if (!state || state.id !== event.pointerId) return;
+    if (state.dragging && event.clientY - state.y >= screen.clientHeight * .2) {
+      const dx = event.clientX - state.x;
+      minimizeVideoPip(dx < -screen.clientWidth * .03 ? 0 : 1);
+    } else cancelVideoDrag();
+  });
+  videoPlayer.addEventListener('pointercancel', cancelVideoDrag);
+  videoPlayer.addEventListener('lostpointercapture', cancelVideoDrag);
+  videoPlayer.addEventListener('contextmenu', event => event.preventDefault());
+  window.addEventListener('blur', cancelVideoDrag);
+}
+
+// Подключается из app.js в исходном порядке инициализации.
+function initPipDrag() {
+  videoPipExpand.addEventListener('pointerdown', event => {
+    if (videoPip.hidden || pipDrag || !event.isPrimary || event.button !== 0) return;
+    // Новое перетаскивание прерывает закрепление без скачка координат.
+    const rect = screen.getBoundingClientRect();
+    const current = videoPip.getBoundingClientRect();
+    videoPip.classList.remove('is-snapping');
+    positionVideoPip(current.left - rect.left, current.top - rect.top);
+    const r = pipRect();
+    suppressPipClick = false;
+    pipDrag = { id: event.pointerId, x: event.clientX, y: event.clientY, left: r.x, top: r.y, moved: false };
+    videoPipExpand.setPointerCapture(event.pointerId);
+  });
+  videoPipExpand.addEventListener('pointermove', event => {
+    if (!pipDrag || pipDrag.id !== event.pointerId) return;
+    const dx = event.clientX - pipDrag.x;
+    const dy = event.clientY - pipDrag.y;
+    if (!pipDrag.moved && Math.hypot(dx, dy) < 5) return;
+    pipDrag.moved = true;
+    positionVideoPip(pipDrag.left + dx, pipDrag.top + dy);
+  });
+}
+
+// Подключается из app.js в исходном порядке инициализации.
+function initPipActions() {
+  videoPipExpand.addEventListener('pointerup', finishPipDrag);
+  videoPipExpand.addEventListener('pointercancel', finishPipDrag);
+  videoPipExpand.addEventListener('lostpointercapture', finishPipDrag);
+  videoPipExpand.addEventListener('contextmenu', event => event.preventDefault());
+  window.addEventListener('blur', () => finishPipDrag());
+  videoPipExpand.addEventListener('click', event => {
+    if (suppressPipClick && event.detail !== 0) {
+      suppressPipClick = false;
+      return;
+    }
+    suppressPipClick = false;
+    expandVideoPip();
+  });
+  videoPip.querySelector('.video-pip-close').addEventListener('click', () => {
+    videoPip.hidden = true;
+    mediaSession.stop();
+    const origin = videoOrigin;
+    videoOrigin = null;
+    if (origin?.isConnected && !origin.closest('[inert], [hidden]')) {
+      origin.focus({ preventScroll: true });
+    } else tabBar.querySelector('[aria-current="page"]')?.focus({ preventScroll: true });
+  });
+
+}

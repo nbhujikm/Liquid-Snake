@@ -25,16 +25,16 @@ function renderSuggestions() {
 
 // Возвращает поиск к списку подсказок и обновляет содержимое.
 function showSuggestions() {
-  if (!searching) return;
-  const before = resultsShown ? captureCapsule(searchPanel) : null;
-  if (resultsShown) {
+  if (!navigation.searching) return;
+  const before = navigation.resultsShown ? captureCapsule(searchPanel) : null;
+  if (navigation.resultsShown) {
     // Запоминаем именно отправленный запрос, а не уже изменённое поле.
     searchEditOrigin = { query: submittedSearchQuery, scrollTop: searchResults.scrollTop };
     screen.classList.add('is-editing-search-results');
     searchKeyboardOpen = true;
   }
-  resultsShown = false;
-  screen.classList.remove('has-search-results');
+  navigation.setSearchStage('suggestions');
+  renderScreenState();
   if (before) animateCapsule(searchPanel, before, TOOLBAR_MS, false);
   syncSortButton();
   syncSearchSurfaces();
@@ -44,8 +44,8 @@ function showSuggestions() {
 // Формирует тестовые результаты, сворачивает подсказки и открывает страницу выдачи.
 function submitSearch(value) {
   const query = value.trim();
-  if (!searching || !query) return;
-  const before = !resultsShown ? captureCapsule(searchPanel) : null;
+  if (!navigation.searching || !query) return;
+  const before = !navigation.resultsShown ? captureCapsule(searchPanel) : null;
   searchInput.value = query;
   submittedSearchQuery = query;
   searchEditOrigin = null;
@@ -54,8 +54,8 @@ function submitSearch(value) {
   searchInput.blur();
   // Тестовые заголовки основаны на запросе; сетевых запросов нет.
   renderSearchVideos(query);
-  resultsShown = true;
-  screen.classList.add('has-search-results');
+  navigation.setSearchStage('results');
+  renderScreenState();
   syncSearchSurfaces();
   if (before) animateCapsule(searchPanel, before, TOOLBAR_MS, false);
   syncSortButton();
@@ -65,7 +65,7 @@ function submitSearch(value) {
 // Отмена редактирования возвращает прежнюю выдачу без повторного
 // формирования карточек и без сброса исходного раздела приложения.
 function cancelSearchEditing() {
-  if (!searching) return;
+  if (!navigation.searching) return;
   if (!searchEditOrigin) { setSearching(false); return; }
   const before = captureCapsule(searchPanel);
   const origin = searchEditOrigin;
@@ -74,8 +74,8 @@ function cancelSearchEditing() {
   submittedSearchQuery = origin.query;
   searchKeyboardOpen = false;
   searchInput.blur();
-  resultsShown = true;
-  screen.classList.add('has-search-results');
+  navigation.setSearchStage('results');
+  renderScreenState();
   screen.classList.remove('is-editing-search-results');
   syncSearchSurfaces();
   syncSortButton();
@@ -87,7 +87,7 @@ function cancelSearchEditing() {
 
 // Клавиатура скрывается, но запрос и список подсказок остаются на месте.
 function hideSearchKeyboard() {
-  if (!searching || resultsShown || !searchKeyboardOpen) return;
+  if (!navigation.searching || navigation.resultsShown || !searchKeyboardOpen) return;
   searchKeyboardOpen = false;
   searchInput.blur();
   animateSearchMorph(1, true);
@@ -95,9 +95,9 @@ function hideSearchKeyboard() {
 
 // Нажатие поля ввода снова раскрывает клавиатуру и уменьшает панель.
 function reopenSearchKeyboard() {
-  if (!searching || searchKeyboardOpen) return;
+  if (!navigation.searching || searchKeyboardOpen) return;
   searchKeyboardOpen = true;
-  if (resultsShown) showSuggestions();
+  if (navigation.resultsShown) showSuggestions();
   else animateSearchMorph(1, true);
 }
 
@@ -137,64 +137,22 @@ function cancelSearchMorphDrag() {
   if (!searchMorphDrag) return;
   const dismiss = searchMorphDrag.mode === 'dismiss';
   releaseSearchMorphDrag();
-  if (dismiss && searching && !resultsShown) animateSearchMorph(1, true);
+  if (dismiss && navigation.searching && !navigation.resultsShown) animateSearchMorph(1, true);
 }
 
 // ===== 07. СОСТОЯНИЯ СТРАНИЦ, ПОИСК И УВЕДОМЛЕНИЯ =====
 
 // Синхронизирует видимость, inert и состояние морфинга подсказок и результатов.
 function syncSearchSurfaces() {
-  const suggestionsOpen = searching && !resultsShown;
-  const pageOpen = searching && resultsShown;
+  const suggestionsOpen = navigation.searching && !navigation.resultsShown;
+  const pageOpen = navigation.searching && navigation.resultsShown;
   searchLayer.inert = !suggestionsOpen;
   searchLayer.setAttribute('aria-hidden', String(!suggestionsOpen));
   searchResultsPage.inert = !pageOpen;
   searchResultsPage.setAttribute('aria-hidden', String(!pageOpen));
   if (suggestionsOpen && searchKeyboardOpen) cancelTabGesture();
-  bottomNavigation.inert = notificationsOpen || closingNotifications || (suggestionsOpen && searchKeyboardOpen);
+  bottomNavigation.inert = navigation.notificationsOpen || closingNotifications || (suggestionsOpen && searchKeyboardOpen);
   animateSearchMorph(suggestionsOpen ? 1 : 0);
-}
-
-
-// Включает или выключает поиск и запускает переход верхних капсул.
-function setSearching(active) {
-  if (closingNotifications || searching === active) return;
-  finishShortsSplit();
-  finishShortsNavReveal();
-  const before = captureToolbar();
-  cancelGesture();
-  setExpanded(false, false);
-  if (active) {
-    searchOriginTab = Array.from(tabButtons).find(tab => tab.getAttribute('aria-current') === 'page') || null;
-    if (screen.classList.contains('is-shorts')) {
-      resetShortsFeedGesture();
-      stopShortsSeek();
-    }
-  }
-  searching = active;
-  searchKeyboardOpen = active;
-  // Поиск временно выделяет пятую вкладку, не меняя корневую страницу.
-  screen.classList.toggle('is-searching', searching);
-  if (active) {
-    tabButtons.forEach(tab=>tab.removeAttribute('aria-current'));
-    searchTab.setAttribute('aria-current','page');
-    syncShortsSearchAccess(true);
-    showSuggestions();
-  } else {
-    restoreSearchOrigin();
-    resultsShown = false;
-    submittedSearchQuery = '';
-    searchEditOrigin = null;
-    screen.classList.remove('has-search-results','is-editing-search-results');
-  }
-  syncPages();
-  animateSearchTransition(before, active);
-  if (active) {
-    searchInput.focus({ preventScroll: true });
-  } else {
-    searchInput.value = '';
-    tabBar.querySelector('[aria-current="page"]')?.focus({ preventScroll: true });
-  }
 }
 
 
@@ -259,7 +217,7 @@ function initSearchKeyboardAndSwipe() {
       event.preventDefault();
       return;
     }
-    if (!searchKeyboardOpen || !searching || resultsShown) return;
+    if (!searchKeyboardOpen || !navigation.searching || navigation.resultsShown) return;
     if (event.target.closest('.keyboard-hide')) { hideSearchKeyboard(); return; }
     const key = event.target.closest('[data-key]')?.dataset.key;
     if (!key) return;
@@ -283,7 +241,7 @@ function initSearchKeyboardAndSwipe() {
 
   // Свайп вниз с верхней позиции списка сворачивает поверхность; остальные жесты прокручивают список.
   searchLayer.addEventListener('pointerdown', event => {
-    if (!searching || resultsShown || searchMorphFrame || searchMorphDrag ||
+    if (!navigation.searching || navigation.resultsShown || searchMorphFrame || searchMorphDrag ||
         !event.isPrimary || event.button !== 0) return;
     suppressSearchMorphClick = false;
     searchMorphDrag = { id: event.pointerId, x: event.clientX, y: event.clientY,

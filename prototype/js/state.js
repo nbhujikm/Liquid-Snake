@@ -38,7 +38,6 @@ const keyboardRows = searchKeyboard.querySelector('.keyboard-rows');
 const keyboardHide = searchKeyboard.querySelector('.keyboard-hide');
 const searchResultsPage = document.querySelector('.search-results-page');
 const searchResults = searchResultsPage.querySelector('.search-results');
-let resultsShown = false;
 // Повторное редактирование запроса — вложенное состояние поисковой выдачи.
 let submittedSearchQuery = '', searchEditOrigin = null;
 // Поиск — временный слой; корневая вкладка остаётся источником возврата.
@@ -56,8 +55,6 @@ const HOLD_TOLERANCE = 10;
 const SWIPE_DISTANCE = 35;
 let categoryIndex = 0;
 let gesture = null;
-let notificationsOpen = false;
-let searching = false;
 let closingNotifications = false;
 let closeTimer = null;
 const TOOLBAR_MS = CONTROL_MOTION.toolbar;
@@ -93,18 +90,13 @@ const videoPreview = videoModal.querySelector('.video-player-preview');
 const videoDetails = videoModal.querySelector('.video-modal-content');
 const videoPip = document.querySelector('.video-pip');
 const videoPipExpand = videoPip.querySelector('.video-pip-expand');
-const VIDEO_PUSH_MS = 320;
-const VIDEO_ASCENT_MIN_MS = 180;
-const VIDEO_ASCENT_EXTRA_MS = 140;
-const VIDEO_PIP_MS = 280;
-let videoOpen = false, videoClosing = false, videoOpening = false;
+const VIDEO_SHEET_MS = 320;
+const VIDEO_PIP_MS = 320;
 let videoOrigin = null, videoUnderlying = [];
 let videoFrame = 0, videoMotionRunning = false, videoCloseRequested = false;
 let watchMode = '', watchProgress = 1;
 let pipPosition = null, pipDrag = null, suppressPipClick = false;
-let watchOpeningSource = null, watchSourceVisibility = '', watchOpeningGeometry = null;
-let watchMorphTabs = null;
-let pipSurface = null, pipCurrentRect = null, watchBarProfile = null;
+let pipFlightVisual = null, pipFlightSource = null, pipCurrentRect = null;
 let videoDrag = null, pipFlightOffset = { x: 0, y: 0 };
 
 const CATEGORY_PAGE_MS = 220;
