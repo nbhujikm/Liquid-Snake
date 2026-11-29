@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Liquid Snake — Prototype 0.0.76</title>
+  <title>Liquid Snake — Prototype 0.0.77</title>
   <style>
     * { box-sizing: border-box; }
 
@@ -1036,10 +1036,6 @@
 
     .screen.is-video-motion .video-modal { transition: none; }
     .screen.is-video-closing .video-modal { visibility: visible; pointer-events: none; }
-    .watch-back-edge {
-      position: absolute; z-index: 6; left: 0; top: 0; bottom: 0;
-      width: 18px; touch-action: none; user-select: none;
-    }
     .video-pip {
       position: absolute;
       z-index: 12;
@@ -1116,8 +1112,22 @@
     .screen.is-watch-detaching .video-player {
       position: absolute; z-index: 2; overflow: hidden;
     }
-    .screen.is-watch-detaching .video-modal-content,
-    .screen.is-watch-detaching .watch-back-edge { visibility: hidden; }
+    .screen.is-watch-detaching .video-modal-content { visibility: hidden; }
+    .screen.is-watch-under-bottom > .bottom-navigation { z-index: 13; }
+    .screen.is-watch-bar-morph > .bottom-navigation { visibility: hidden; }
+    .screen.is-watch-bar-morph .video-modal-content {
+      position: absolute; z-index: 1; visibility: visible;
+      overflow: hidden; min-height: 0; box-sizing: border-box;
+      pointer-events: none;
+    }
+    .screen.is-watch-bar-morph .video-modal-content > * {
+      opacity: var(--watch-bar-content-opacity, 0);
+    }
+    .watch-morph-tabs {
+      position: absolute; z-index: 1; pointer-events: none;
+      overflow: hidden; box-shadow: none;
+    }
+    .watch-morph-tabs * { pointer-events: none !important; }
     /* Keep overlapping toolbar capsules in front until the preview clears them. */
     .screen.is-watch-under-toolbar > :is(.category-picker, .notifications-button,
       .search-button, .search-panel, .search-back, .notifications-back, .notifications-heading) {
@@ -1135,7 +1145,6 @@
     }
     .screen.is-video-dragging .video-player { cursor: grabbing; }
     .screen.is-watch-pip-flight .video-modal-content { overflow: hidden; pointer-events: none; }
-    .screen.is-watch-pip-flight .watch-back-edge { pointer-events: none; }
 
     .video-player-preview {
       position: relative;
@@ -1336,7 +1345,6 @@
       </nav>
     </div>
     <section class="video-modal" id="video-modal" role="region" tabindex="-1" aria-labelledby="video-modal-title" aria-hidden="true" inert>
-      <div class="watch-back-edge" aria-hidden="true"></div>
       <div class="video-player" aria-label="Область проигрывателя">
         <div class="video-player-preview">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m10 7 7 5-7 5z"/></svg>
@@ -2216,7 +2224,6 @@
     const videoPlayer = videoModal.querySelector('.video-player');
     const videoPreview = videoModal.querySelector('.video-player-preview');
     const videoDetails = videoModal.querySelector('.video-modal-content');
-    const watchBackEdge = videoModal.querySelector('.watch-back-edge');
     const videoPip = document.querySelector('.video-pip');
     const videoPipExpand = videoPip.querySelector('.video-pip-expand');
     const VIDEO_PUSH_MS = 320;
@@ -2227,9 +2234,10 @@
     let videoOpen = false, videoClosing = false, videoOpening = false;
     let videoOrigin = null, videoUnderlying = [];
     let videoFrame = 0, videoMotionRunning = false, videoCloseRequested = false;
-    let watchMode = '', watchProgress = 1, watchGesture = null;
+    let watchMode = '', watchProgress = 1;
     let pipPosition = null, pipDrag = null, suppressPipClick = false;
     let watchOpeningSource = null, watchSourceVisibility = '', watchOpeningGeometry = null;
+    let watchMorphTabs = null;
     let videoDrag = null, pipFlightOffset = { x: 0, y: 0 };
 
     function pipBounds() {
@@ -2307,12 +2315,16 @@
     }
 
     function resetWatchVisuals() {
-      screen.classList.remove('is-watch-gesture', 'is-watch-detaching', 'is-watch-under-toolbar',
-        'is-watch-pip-flight', 'is-video-dragging');
+      screen.classList.remove('is-watch-detaching', 'is-watch-under-toolbar',
+        'is-watch-pip-flight', 'is-video-dragging', 'is-watch-bar-morph', 'is-watch-under-bottom');
       for (const property of ['left', 'top', 'right', 'bottom', 'width', 'height',
         'border-radius', 'box-shadow', 'transform']) videoModal.style.removeProperty(property);
       videoDetails.style.opacity = '';
       videoDetails.style.padding = '';
+      for (const property of ['left', 'top', 'width', 'height', 'border-radius', 'box-shadow', '--watch-bar-content-opacity'])
+        videoDetails.style.removeProperty(property);
+      if (watchMorphTabs) watchMorphTabs.remove();
+      watchMorphTabs = null;
       videoPreview.querySelector('svg').style.cssText = '';
       videoPreview.querySelector('.video-player-duration').style.cssText = '';
       pipFlightOffset = { x: 0, y: 0 };
@@ -2356,10 +2368,21 @@
             escapeY = Math.max(escapeY, box.bottom - rect.top + 4);
         }
       }
+      // Only morph a genuinely visible bottom bar, not the hidden search-page bar.
+      const nav = bottomNavigation.querySelector('.tab-bar');
+      const navRect = nav.getBoundingClientRect();
+      // During resizing the animation itself hides the bar: measure its layout anyway.
+      const hasBar = !searching && !bottomNavigation.hidden &&
+        getComputedStyle(bottomNavigation).display !== 'none' &&
+        navRect.width > 0 && navRect.height > 0;
+      const bar = hasBar ? {
+        x: navRect.left - rect.left, y: navRect.top - rect.top,
+        width: navRect.width, height: navRect.height
+      } : null;
       watchOpeningGeometry = {
         x: thumb.left - rect.left, y: thumb.top - rect.top,
         width: thumb.width, height: thumb.height, w, h: screen.clientHeight,
-        safe: w * 59 / 420, escapeY, underToolbar
+        safe: w * 59 / 420, escapeY, underToolbar, bar
       };
     }
 
@@ -2399,10 +2422,88 @@
         safe: g.safe * p, under: false };
     }
 
+    // The bar's clock starts only once the player has cleared its top.
+    // Its duration and Bezier bias depend on the distance to the initial player.
+    function watchBarTiming(g) {
+      const flight = watchDetachTiming(g);
+      if (!g.bar) return { flight: flight.duration, start: 0, duration: 0, total: flight.duration, bias: .56 };
+      const clamp = v => Math.max(0, Math.min(1, v));
+      const top = g.bar.y, startBottom = g.y + g.height;
+      let start = g.underToolbar ? flight.duration * flight.split : 0;
+      const bottomAt = ms => {
+        const r = watchDetachGeometry(g, ms / flight.duration);
+        return r.y + r.height;
+      };
+      if (bottomAt(start) > top - 4) {
+        let lo = start, hi = flight.duration;
+        for (let i = 0; i < 24; i++) {
+          const mid = (lo + hi) / 2;
+          if (bottomAt(mid) <= top - 4) hi = mid; else lo = mid;
+        }
+        start = hi;
+      }
+      const gap = Math.max(0, top - startBottom);
+      const fraction = clamp(gap / Math.max(1, g.h * .65));
+      // Farther away -> faster expansion; preserve the player's own timing.
+      const duration = Math.max(flight.duration - start, 310 - 120 * fraction);
+      return { flight: flight.duration, start, duration, total: start + duration,
+        bias: .48 + .30 * fraction };
+    }
+
+    function watchBarGeometry(g, elapsed) {
+      const timing = watchBarTiming(g);
+      const player = watchDetachGeometry(g, elapsed / timing.flight);
+      if (!g.bar) return { player, active: false, underBottom: false, timing };
+      const bar = g.bar, clamp = v => Math.max(0, Math.min(1, v));
+      const p = watchFlightEase(clamp((elapsed - timing.start) / timing.duration), timing.bias);
+      const active = elapsed >= timing.start;
+      const targetTop = g.safe + g.w * 9 / 16;
+      // Interpolate toward a moving boundary rather than clipping an independent
+      // curve on contact. This guarantees no early crossing or hard impact.
+      const boundary = Math.max(targetTop, player.y + player.height);
+      const y = bar.y + (boundary - bar.y) * p;
+      const bottom = bar.y + bar.height + (g.h - bar.y - bar.height) * p;
+      return { player, active, underBottom: !active && player.y + player.height > bar.y - 4,
+        p, x: bar.x * (1 - p), y, width: bar.width + (g.w - bar.width) * p,
+        height: Math.max(0, bottom - y), radius: bar.height / 2 * (1 - p), timing };
+    }
+
+    function paintWatchBar(r, g) {
+      screen.classList.toggle('is-watch-under-bottom', r.underBottom);
+      screen.classList.toggle('is-watch-bar-morph', r.active);
+      if (!r.active) {
+        if (watchMorphTabs) watchMorphTabs.style.visibility = 'hidden';
+        return;
+      }
+      if (!watchMorphTabs) {
+        watchMorphTabs = bottomNavigation.querySelector('.tab-bar').cloneNode(true);
+        watchMorphTabs.classList.add('watch-morph-tabs');
+        watchMorphTabs.inert = true;
+        watchMorphTabs.setAttribute('aria-hidden', 'true');
+        videoModal.appendChild(watchMorphTabs);
+      }
+      Object.assign(videoDetails.style, {
+        left: r.x + 'px', top: r.y + 'px', width: r.width + 'px', height: r.height + 'px',
+        borderRadius: r.radius + 'px',
+        boxShadow: '0 4px 16px rgba(0,0,0,' + (.12 * (1 - r.p)) + ')'
+      });
+      videoDetails.style.setProperty('--watch-bar-content-opacity',
+        String(Math.max(0, Math.min(1, (r.p - .18) / .65))));
+      const bar = g.bar;
+      Object.assign(watchMorphTabs.style, {
+        visibility: 'visible', left: r.x + 'px', top: r.y + 'px',
+        width: r.width + 'px', height: bar.height + 'px',
+        borderRadius: r.radius + 'px',
+        opacity: String(Math.max(0, 1 - r.p * 3.5))
+      });
+    }
+
     function paintWatchDetach(progress) {
       watchMode = 'detach';
       watchProgress = Math.max(0, Math.min(1, progress));
-      const r = watchDetachGeometry(watchOpeningGeometry, watchProgress);
+      const g = watchOpeningGeometry;
+      const morph = watchBarGeometry(g, watchProgress * watchBarTiming(g).total);
+      const r = morph.player;
       screen.classList.add('is-watch-detaching');
       screen.classList.toggle('is-watch-under-toolbar', r.under);
       videoModal.style.transform = '';
@@ -2411,6 +2512,7 @@
         width: r.width + 'px', paddingTop: r.safe + 'px'
       });
       videoPreview.style.height = r.height + 'px';
+      paintWatchBar(morph, g);
     }
 
     // Both directions use the same full-page horizontal navigation geometry.
@@ -2519,7 +2621,7 @@
         watchSourceVisibility = watchOpeningSource.style.visibility;
         watchOpeningSource.style.visibility = 'hidden';
         paintWatchDetach(0);
-        animateWatch(paintWatchDetach, 1, watchDetachTiming(watchOpeningGeometry).duration,
+        animateWatch(paintWatchDetach, 1, watchBarTiming(watchOpeningGeometry).total,
           finishWatchOpen, t => t);
       } else {
         paintWatchPush(0);
@@ -2614,7 +2716,6 @@
         y: current.top - rect.top - dock.y * (1 - p)
       };
       releaseVideoDrag();
-      releaseWatchGesture();
       videoOpen = false;
       videoClosing = true;
       screen.classList.add('is-video-closing', 'is-video-motion');
@@ -2627,7 +2728,7 @@
     }
 
     videoPlayer.addEventListener('pointerdown', event => {
-      if (!videoOpen || videoClosing || videoOpening || videoMotionRunning || videoDrag || watchGesture ||
+      if (!videoOpen || videoClosing || videoOpening || videoMotionRunning || videoDrag ||
           !event.isPrimary || event.button !== 0) return;
       const preview = videoPreview.getBoundingClientRect();
       videoDrag = { id: event.pointerId, x: event.clientX, y: event.clientY, dragging: false,
@@ -2666,14 +2767,6 @@
     videoPlayer.addEventListener('contextmenu', event => event.preventDefault());
     window.addEventListener('blur', cancelVideoDrag);
 
-    function releaseWatchGesture() {
-      if (!watchGesture) return;
-      const id = watchGesture.id;
-      watchGesture = null;
-      screen.classList.remove('is-watch-gesture');
-      if (watchBackEdge.hasPointerCapture(id)) watchBackEdge.releasePointerCapture(id);
-    }
-
     function finishWatchClose(fade = true) {
       // Restore the previous page completely before showing the stationary PiP.
       videoModal.style.visibility = 'hidden';
@@ -2701,7 +2794,6 @@
       videoPip.classList.remove('is-snapping');
       pipPosition = { x: 1, y: 1 };
       const from = watchMode === 'pop' ? watchProgress : 1;
-      releaseWatchGesture();
       videoOpen = false;
       videoClosing = true;
       screen.classList.add('is-video-closing', 'is-video-motion');
@@ -2712,49 +2804,6 @@
       animateWatch(paintWatchPop, 0, VIDEO_POP_MS, finishWatchClose);
     }
 
-    watchBackEdge.addEventListener('pointerdown', event => {
-      if (!videoOpen || videoOpening || videoMotionRunning || watchGesture || videoDrag ||
-          !event.isPrimary || event.button !== 0) return;
-      watchGesture = { id: event.pointerId, x: event.clientX, y: event.clientY,
-        time: performance.now(), dragging: false };
-      watchBackEdge.setPointerCapture(event.pointerId);
-    });
-    watchBackEdge.addEventListener('pointermove', event => {
-      const state = watchGesture;
-      if (!state || state.id !== event.pointerId) return;
-      const dx = event.clientX - state.x, dy = event.clientY - state.y;
-      if (!state.dragging) {
-        if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) {
-          releaseWatchGesture(); return;
-        }
-        if (dx < 8 || dx < Math.abs(dy)) return;
-        state.dragging = true;
-        pipPosition = { x: 1, y: 1 };
-        screen.classList.add('is-watch-gesture', 'is-video-motion');
-      }
-      paintWatchPop(1 - Math.max(0, dx) / Math.max(1, screen.clientWidth));
-    });
-    function cancelWatchGesture() {
-      if (!watchGesture) return;
-      const dragging = watchGesture.dragging;
-      releaseWatchGesture();
-      if (dragging && videoOpen) {
-        videoOpening = true;
-        animateWatch(paintWatchPop, 1, VIDEO_POP_MS, finishWatchOpen);
-      }
-    }
-    watchBackEdge.addEventListener('pointerup', event => {
-      const state = watchGesture;
-      if (!state || state.id !== event.pointerId) return;
-      const dx = event.clientX - state.x;
-      const speed = dx / Math.max(1, performance.now() - state.time);
-      if (state.dragging && (dx >= screen.clientWidth * .35 ||
-          (dx >= 35 && speed >= .5))) closeVideo();
-      else cancelWatchGesture();
-    });
-    watchBackEdge.addEventListener('pointercancel', cancelWatchGesture);
-    watchBackEdge.addEventListener('lostpointercapture', cancelWatchGesture);
-    window.addEventListener('blur', cancelWatchGesture);
     window.addEventListener('resize', () => {
       layoutVideoPip();
       if (watchMode === 'detach' && watchOpeningSource) {
