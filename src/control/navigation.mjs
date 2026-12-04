@@ -1,3 +1,5 @@
+import {accepted,offer,rejected} from '../infrastructure/runtime.mjs';
+
 function identifier(value) {
   if (typeof value !== 'string' || value.trim() === '') {
     throw new TypeError('Expected a non-empty identifier');
@@ -12,6 +14,16 @@ export class NavigationControl {
   #targets;
   #providers = new Map();
   #listeners = new Set();
+  #navigationListeners=new Set();
+  #views=new Map();
+  #returns=new Map();
+  #modalReturn=null;
+  #revision=0;
+  #navigationTask=Promise.resolve(accepted);
+  #batchDepth=0;
+  #dirty=false;
+  #roots=[];
+
 
   constructor(root, targets = new Map()) {
     this.#path = [identifier(root)];
@@ -43,27 +55,117 @@ export class NavigationControl {
     return () => this.#listeners.delete(onChange);
   }
 
+  navigationSnapshot() {
+    return Object.freeze({context:this.context,globalContext:this.globalContext,
+      path:Object.freeze([...this.#path]),modal:this.#modal,
+      scope:JSON.stringify([this.context,this.#views.get(this.context)??this.context]),
+      revision:this.#revision});
+  }
+
+  subscribeNavigation(listener) {
+    this.#navigationListeners.add(listener);
+    return ()=>this.#navigationListeners.delete(listener);
+  }
+
+  navigationSettled(){return this.#navigationTask;}
+
+  batch(work) {
+    this.#batchDepth++;
+    try{return work();}
+    finally{
+      if(--this.#batchDepth===0&&this.#dirty){this.#dirty=false;this.#notify();}
+    }
+  }
+
+  // Only navigation mutations notify navigation observers, not command publication.
+  #navigationChanged(previous) {
+    const revision=++this.#revision,next=this.navigationSnapshot();
+    const tasks=[];
+    for(const listener of this.#navigationListeners){
+      try{tasks.push(Promise.resolve(listener(next,previous)));}
+      catch(error){tasks.push(Promise.resolve(rejected(error.message)));}
+    }
+    const task=Promise.all(tasks).then(results=>results.find(r=>r?.accepted===false)??accepted,
+      error=>rejected(error.message));
+    if(this.#revision===revision)this.#navigationTask=task;
+    this.#notify();
+    return true;
+  }
+
+  setViewKey(key) {
+    identifier(key);
+    const previous=this.navigationSnapshot();
+    if((this.#views.get(this.context)??this.context)===key)return false;
+    this.#views.set(this.context,key);
+    return this.batch(()=>this.#navigationChanged(previous));
+  }
+
+  installNavigation(roots) {
+    this.#roots=[...roots];
+    const commands=[...roots,'SEARCH','BACK'].map(action=>offer('NAV',action,'CONTROL'));
+    this.publish('CONTROL',context=>commands.filter(({action})=>
+      this.#roots.includes(context)?action!=='BACK'&&action!==context:action==='BACK'));
+  }
+
+  async execute(action) {
+    let moved;
+    if(action==='BACK')moved=this.back();
+    else if(action==='SEARCH')moved=this.push('SEARCH');
+    else if(this.#roots.includes(action))moved=this.selectRoot(action);
+    else return rejected('Unknown navigation action');
+    if(!moved)return rejected('Navigation unavailable');
+    await this.navigationSettled();
+    return accepted;
+  }
+
   selectRoot(root) {
     identifier(root);
     if (this.#modal !== null) return false;
     if (this.#path.length === 1 && this.context === root) return false;
-    return this.#move([root], null);
+    const moved=this.#move([root],null);
+    if(moved){
+      this.#returns.clear();this.#modalReturn=null;
+      for(const key of this.#views.keys())if(!this.#roots.includes(key))this.#views.delete(key);
+    }
+    return moved;
   }
 
-  push(context, { dismissModal = false } = {}) {
-    if (this.#modal !== null && !dismissModal) return false;
-    return this.#move([...this.#path, identifier(context)], null);
+  push(context,{dismissModal=false,viewKey=null,returnModal=null}={}) {
+    if(this.#modal!==null&&!dismissModal)return false;
+    identifier(context);
+    if(viewKey!==null)this.#views.set(context,identifier(viewKey));
+    const previousModal=this.#modal;
+    if(previousModal&&returnModal)this.#returns.set(context,{context:previousModal,available:returnModal});
+    const moved=this.#move([...this.#path,context],null);
+    if(moved)this.#modalReturn=null;
+    return moved;
   }
 
-  openModal(context) {
-    if (this.#modal === identifier(context)) return false;
-    return this.#move(this.#path, context);
+  openModal(context,{viewKey=null,returnModal=null}={}) {
+    if(this.#modal===identifier(context))return false;
+    if(viewKey!==null)this.#views.set(context,identifier(viewKey));
+    const previous=this.#modal;
+    this.#modalReturn=previous&&returnModal?{context:previous,available:returnModal}:null;
+    return this.#move(this.#path,context);
   }
 
-  back({ restoreModal = null } = {}) {
-    if (this.#modal !== null) return this.#move(this.#path, restoreModal===null?null:identifier(restoreModal));
-    if (this.#path.length === 1) return false;
-    return this.#move(this.#path.slice(0, -1), restoreModal === null ? null : identifier(restoreModal));
+  back({restoreModal=undefined}={}) {
+    if(this.#modal!==null){
+      const saved=this.#modalReturn;
+      this.#modalReturn=null;
+      const next=restoreModal===undefined?(saved?.available()?saved.context:null):restoreModal;
+      return this.#move(this.#path,next===null?null:identifier(next));
+    }
+    if(this.#path.length===1)return false;
+    const key=this.globalContext,saved=this.#returns.get(key);
+    const next=restoreModal===undefined?(saved?.available()?saved.context:null):restoreModal;
+    const moved=this.#move(this.#path.slice(0,-1),next===null?null:identifier(next));
+    if(moved){this.#returns.delete(key);this.#views.delete(key);}
+    return moved;
+  }
+
+  dismissModal(context) {
+    return this.#modal===context?this.back({restoreModal:null}):false;
   }
 
   // A fixed set lasts until the next publication. A section-aware provider
@@ -133,6 +235,7 @@ export class NavigationControl {
   }
 
   #move(path, modal) {
+    const previousNavigation=this.navigationSnapshot();
     const context = modal ?? path.at(-1);
     const next = new Map(this.#providers);
     for (const [provider, { source, commands }] of this.#providers) {
@@ -143,11 +246,11 @@ export class NavigationControl {
     this.#path = path;
     this.#modal = modal;
     this.#providers = next;
-    this.#notify();
-    return true;
+    return this.batch(()=>this.#navigationChanged(previousNavigation));
   }
 
   #notify() {
+    if(this.#batchDepth){this.#dirty=true;return;}
     for (const listener of this.#listeners) listener();
   }
 }

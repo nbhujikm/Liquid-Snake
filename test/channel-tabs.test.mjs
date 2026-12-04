@@ -86,7 +86,7 @@ test('WATCH from channel tab returns on PIP; Shorts suspends and RESTORE restore
   await run('SEEK',undefined,42);
   await run('PAUSE');
   const session=media.session;
-  await run('PIP');
+  await run('BACK');
   assert.deepEqual(feed.collection(),videos);
   await run('SELECT_CHANNEL_TAB','shorts');
   const shorts=feed.collection();
@@ -96,7 +96,7 @@ test('WATCH from channel tab returns on PIP; Shorts suspends and RESTORE restore
   assert.deepEqual(media.session,session);
   const calls=net.calls.length;
   await run('EXPAND');
-  await run('PIP');
+  await run('BACK');
   assert.deepEqual(feed.collection(),shorts);
   assert.deepEqual(media.session,session);
   assert.equal(net.calls.length,calls);

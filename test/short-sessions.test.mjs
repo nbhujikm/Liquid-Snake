@@ -49,7 +49,7 @@ test('leaving root Shorts restores the original ordinary session and queue witho
   const video=media.session,play=feed.playContext,queue=media.queue;
   const videoPause=command('RESUME');
   assert.equal(video.scope,null);
-  await run('PIP');
+  await run('BACK');
   await run('SHORTS');
   const shortQueue=feed.playContext.queueId;
   assert.equal((await control.activate(videoPause)).accepted,false);
@@ -67,7 +67,7 @@ test('leaving root Shorts restores the original ordinary session and queue witho
 });
 test('author Shorts exits on switching tabs and returns to a regular video',async()=>{
   const {feed,media,run,command}=await setup();
-  await run('PLAY','VID1');await run('PIP');
+  await run('PLAY','VID1');await run('BACK');
   const original=media.session;
   await run('OPEN_CHANNEL','CHANNEL1');
   await run('SELECT_CHANNEL_TAB','shorts');
@@ -112,7 +112,7 @@ test('leaving during a pending short stream rejects its late response',async()=>
   }
   const net=new LateNet();
   const {feed,media,run,control}=await setup(net);
-  await run('PLAY','VID1');await run('PIP');
+  await run('PLAY','VID1');await run('BACK');
   const original=media.session,play=feed.playContext;
   const pending=run('SHORTS');
   for(let i=0;i<20&&!net.release;i++)await Promise.resolve();

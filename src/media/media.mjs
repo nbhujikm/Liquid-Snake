@@ -19,28 +19,71 @@ export class Media {
   #loading=false;
   #cache = new Map();
   #visible = true;
+  #nav=null;
+  #sessionListeners=new Set();
 
-  constructor(net, storage, publish, onReset = () => {}, continueQueue = async () => null, onQueueItem = () => {}) {
+  constructor(net,storage,publish,{prepareQueue=()=>null,continueQueue=async()=>null,report=()=>{},batch=fn=>fn()}={}) {
     this.net = net;
     this.storage = storage;
     this.publish = publish;
-    this.onReset = onReset;
-    this.continueQueue=continueQueue;
-    this.onQueueItem=onQueueItem;
+    this.prepareQueue=prepareQueue;this.continueQueue=continueQueue;this.report=report;this.batch=batch;
   }
 
   init() {
     this.#saved = null;
     this.#savedQueue=null;
-    const config = this.storage.load('MEDIA') ?? { background: true };
+    const config = {background:true,pip:true,...(this.storage.load('MEDIA')??{})};
     this.applyConfig(config);
     this.#update();
   }
 
-  validateConfig(config) { return typeof config?.background === 'boolean'; }
+  validateConfig(config) {return typeof config?.background==='boolean'&&typeof config?.pip==='boolean';}
   applyConfig(config) {
     if (!this.validateConfig(config)) throw new Error('Некорректная настройка MEDIA');
-    this.config = Object.freeze({ background: config.background });
+    this.config = Object.freeze({background:config.background,pip:config.pip});
+    this.#enforceNavigation();
+  }
+
+  subscribeSession(listener){
+    this.#sessionListeners.add(listener);
+    return ()=>this.#sessionListeners.delete(listener);
+  }
+
+  #emit(type,data={}){
+    const event=Object.freeze({type,...data,active:this.session,suspended:this.#saved&&{...this.#saved}});
+    const tasks=[];
+    for(const listener of this.#sessionListeners){
+      try{tasks.push(Promise.resolve(listener(event)));}
+      catch(error){this.report('MEDIA',error);}
+    }
+    return Promise.all(tasks).catch(error=>{this.report('MEDIA',error);});
+  }
+
+  observeNavigation(next){
+    this.#nav=next;
+    this.batch(()=>{
+      this.leaveShorts(next.scope,false,'navigation');
+      this.#enforceNavigation();
+    });
+  }
+
+  #enforceNavigation(){
+    if(!this.config||this.config.pip||!this.#nav||this.#nav.context==='WATCH')return;
+    if(this.#session?.kind==='video'||this.#requestKind==='video'){
+      this.batch(()=>{
+        const ended=this.#session?.kind==='video'?this.session:null;
+        const cancelled=this.#requestKind==='video';
+        if(cancelled){this.#request?.abort();this.#request=undefined;this.#requestKind=this.#requestScope=null;this.#loading=false;}
+        if(ended){this.#session=null;this.#queue=null;this.#cache.clear();}
+        this.#stepping=null;
+        this.#emit('video-ended',{ended,cancelled});
+        this.#update();
+      });
+    } else if(this.#saved){
+      this.#saved=this.#savedQueue=this.#savedStream=null;
+      this.#emit('suspended-ended');
+      this.#update();
+    }
   }
 
   get session() { return this.#session && { ...this.#session }; }
@@ -51,6 +94,7 @@ export class Media {
 
   async play(id, kind = 'video', restore = null, playbackContext = null, queue = null, step = null, scope = null) {
     if(kind==='short' && !scope)return rejected('Shorts requires a viewing context');
+    if(kind==='video'&&!this.config.pip&&this.#nav?.context!=='WATCH')return rejected('Video requires WATCH when PiP is disabled');
     if(step===null)this.#stepping=null;
     this.#request?.abort();
     const request = new AbortController();
@@ -117,7 +161,7 @@ export class Media {
       if(!item)return rejected('Конец очереди');
       const result=await this.play(item.contentId,item.kind,null,item.playbackContext,queue,token,this.#session.scope);
       if(!result.accepted||this.#stepping!==token)return result;
-      await this.onQueueItem(queue,item);
+      await this.#emit('queue-item',{queue,item});
       return result;
     } finally {
       if(this.#stepping===token){this.#stepping=null;this.#update();}
@@ -127,7 +171,7 @@ export class Media {
   // A Shorts session is bound to its viewing scope. Ordinary video is not.
   // Closing a scope cancels pending stream/continuation work, and restores
   // a suspended video without a new network request.
-  leaveShorts(scope=null,force=false) {
+  leaveShorts(scope=null,force=false,reason='explicit') {
     const pending=this.#requestKind==='short' && (force||this.#requestScope!==scope);
     const active=this.#session?.kind==='short' && (force||this.#session.scope!==scope);
     if(!pending&&!active)return {closed:false,restored:false,cancelled:false};
@@ -141,13 +185,27 @@ export class Media {
       this.#saved=this.#savedQueue=this.#savedStream=null;
       if(this.#session&&!this.#visible&&!this.config.background)this.#session.state='PAUSED';
     }
-    this.#update();
-    return {closed:active,restored:active&&!!this.#session,cancelled:pending};
+    const result={closed:active,restored:active&&!!this.#session,cancelled:pending,reason};
+    this.batch(()=>{this.#emit('shorts-closed',result);this.#update();});
+    return result;
   }
 
-  execute(action, value) {
+  async #executePlay(value,command,dispatch){
+    let queue=null,result;
+    try{
+      queue=this.prepareQueue(command.group,value);
+      result=await this.play(value.contentId,value.kind,null,value.playbackContext,queue,null,
+        value.kind==='short'?this.#nav?.scope:null);
+    }catch(error){this.report('MEDIA',error);result=rejected(error.message);}
+    await this.#emit('play-settled',{dispatch,result,queue});
+    return result;
+  }
+
+  execute(action,value,command,dispatch) {
+    if(action==='PLAY')return this.#executePlay(value,command,dispatch);
     const session = this.#session;
-    if (action === 'RESTORE' && this.#saved) {this.leaveShorts(null,true);return accepted;}
+    if (action === 'RESTORE' && this.#saved) {this.leaveShorts(null,true,'explicit');return accepted;}
+    if(action==='STOP'&&session?.kind==='short'){this.leaveShorts(null,true,'explicit');return accepted;}
     if(action==='NEXT'||action==='PREVIOUS')return this.#step(action==='NEXT'?1:-1);
     if (!session) return rejected('Нет активной сессии');
     switch (action) {
@@ -185,7 +243,6 @@ export class Media {
     this.#saved = null;
     this.#queue=this.#savedQueue=this.#stepping=null;this.#loading=false;
     this.#cache.clear();
-    this.#update();
-    this.onReset();
+    this.batch(()=>{this.#emit('stopped');this.#update();});
   }
 }

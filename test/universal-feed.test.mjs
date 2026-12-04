@@ -62,7 +62,7 @@ test('GLOBAL and PLAY are independent; MEDIA owns NEXT and PREVIOUS even in sett
   assert.equal(command('NEXT').target,'MEDIA');
   assert.equal(command('NEXT').provider,'MEDIA');
   assert.equal(command('PREVIOUS'),undefined);
-  await run('PIP');
+  await run('BACK');
   await run('SETTINGS');
   assert.equal(feed.globalContainer,null);
   const globalCalls=net.calls.filter(c=>c.value?.context?.kind==='home').length;

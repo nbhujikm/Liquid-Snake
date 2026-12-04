@@ -53,7 +53,7 @@ test('PIP withdraws comments; EXPAND restores preview/cache without requests, ne
   await run('SEEK',undefined,42);
   await run('PAUSE');
   const session=media.session, calls=net.calls.length;
-  await run('PIP');
+  await run('BACK');
   assert.equal(command('OPEN_COMMENTS'),undefined);
   assert.equal(command('CLOSE_COMMENTS'),undefined);
   assert.equal((await control.activate(stale)).accepted,false);

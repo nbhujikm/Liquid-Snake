@@ -230,7 +230,7 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
     playerBadge.textContent = waiting ? 'Загрузка · заглушка' : 'Тестовый плеер';
     if (player) player.textContent = waiting ? 'Ожидание медиасессии · ' + details.id :
       session ? 'Тестовый плеер · ' + session.id + ' · ' + (session.state === 'PAUSED' ? 'Пауза' : 'Воспроизведение') + ' · ' + current + ' / ' + duration + ' с' : '';
-    const actions = ['PIP', 'EXPAND', 'RESTORE', 'STOP'].map(find).filter(Boolean);
+    const actions = ['EXPAND','RESTORE','STOP'].map(find).filter(Boolean);
     playerActions.replaceChildren(...actions.map(command => playerButton(command)));
     const playback = find('PAUSE') ?? find('RESUME');
     playerCenter.replaceChildren(...(playback ? [playerButton(playback, 'ls-player-playback')] : []));
@@ -258,7 +258,7 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
     } else {
       playerTrack.append(element('div', 'ls-player-empty-track'));
     }
-    const handled = new Set(['PIP','EXPAND','RESTORE','STOP','PAUSE','RESUME','SEEK']);
+    const handled = new Set(['EXPAND','RESTORE','STOP','PAUSE','RESUME','SEEK']);
     playerActions.append(...mediaCommands.filter(c => !handled.has(c.action)).map(c => playerButton(c)));
   }
 

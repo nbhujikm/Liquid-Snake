@@ -8,14 +8,15 @@ export class Settings {
   }
 
   init() {
-    const edit = offer('SETTINGS', 'BACKGROUND');
-    this.publish('SETTINGS', context => context === 'SETTINGS' ? [edit] : []);
+    const edits=['BACKGROUND','PIP_ENABLED'].map(action=>offer('SETTINGS',action));
+    this.publish('SETTINGS',context=>context==='SETTINGS'?edits:[]);
   }
 
   execute(action, value) {
     const old = this.owner.config;
-    const draft = { ...old, background: value };
-    if (action !== 'BACKGROUND' || !this.owner.validateConfig(draft)) return rejected('Некорректная настройка');
+    const key={BACKGROUND:'background',PIP_ENABLED:'pip'}[action];
+    const draft={...old,[key]:value};
+    if (!key || !this.owner.validateConfig(draft)) return rejected('Некорректная настройка');
     this.storage.save('MEDIA', draft);
     try {
       this.owner.applyConfig(draft);

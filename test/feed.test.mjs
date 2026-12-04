@@ -28,13 +28,13 @@ test('PIP and EXPAND do not call NET; permanent and dynamic continuations are in
   const watch = feed.collection();
   const session = media.session;
   const count = net.calls.length;
-  await run('PIP');
+  await run('BACK');
   assert.deepEqual(feed.collection(), home);
   await run('EXPAND');
   assert.deepEqual(feed.collection(), watch);
   assert.deepEqual(media.session, session);
   assert.equal(net.calls.length, count);
-  await run('PIP');
+  await run('BACK');
   await run('SUBSCRIPTIONS');
   const subs = feed.collection();
   await run('LOAD_MORE');
@@ -99,7 +99,7 @@ test('new video replaces the dynamic context but preserves its return origin and
   assert.equal(second.parent, 'HOME');
   assert.equal(media.session.id, 'VID2');
   assert.deepEqual(feed.collection(first.id), first);
-  await run('PIP');
+  await run('BACK');
   assert.deepEqual(feed.collection(), home);
   await run('EXPAND');
   assert.equal(feed.collection().id, second.id);
@@ -134,7 +134,7 @@ test('media failure restores the source without refreshing it; recommendations f
   net.failFeed = false;
   assert.equal((await run('REFRESH')).accepted, true);
   assert.equal(feed.collection().loadState, 'READY');
-  await run('PIP');
+  await run('BACK');
   assert.deepEqual(feed.collection(), home);
   assert.equal(media.session.id, 'VID2');
 });
@@ -159,7 +159,7 @@ test('competing PLAYs cannot bind a stale media result to a newer WATCH containe
   assert.equal((await first).accepted,false);
   assert.equal(media.session.id,'VID2');
   assert.equal(feed.collection().requestContext.contentId,'VID2');
-  await run('PIP');
+  await run('BACK');
   await run('EXPAND');
   assert.equal(feed.collection().requestContext.contentId,'VID2');
 });
@@ -171,7 +171,7 @@ test('search result context survives opening video and returns without another q
   const search = feed.collection();
   await run('PLAY', 'VID1');
   const before = net.calls.length;
-  await run('PIP');
+  await run('BACK');
   assert.deepEqual(feed.collection(), search);
   assert.equal(net.calls.length,before);
 });

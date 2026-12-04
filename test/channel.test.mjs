@@ -61,7 +61,7 @@ test('WATCH author opens CHANNEL and back restores WATCH without restarting play
   assert.equal(feed.comments().rows.length,3);
   assert.equal(feed.comments().open,false);
   assert.equal(net.calls.length,calls);
-  await run('PIP');
+  await run('BACK');
   assert.equal(feed.activeContainer,'HOME');
 });
 
@@ -73,10 +73,10 @@ test('PLAY from channel uses its origin and PIP restores its cached list',async(
   await run('PLAY','VID4');
   assert.equal(media.session.id,'VID4');
   assert.equal(feed.collection().parent,channel.id);
-  await run('PIP');
+  await run('BACK');
   assert.deepEqual(feed.collection(),channel);
   await run('EXPAND');
-  await run('PIP');
+  await run('BACK');
   await run('BACK');
   assert.equal(feed.activeContainer,'HOME');
   assert.equal(media.session.id,'VID4');

@@ -41,7 +41,7 @@ test('PLAY dispatches one command to FEED and MEDIA and keeps the root collectio
   await run('SEEK', 35);
   await run('PAUSE');
   const session = media.session;
-  await run('PIP');
+  await run('BACK');
   assert.deepEqual(feed.collection(), home);
   assert.deepEqual(media.session, session);
   await run('EXPAND');
@@ -58,9 +58,9 @@ test('PiP reopens the original dynamic collection and returns to the latest orig
   const watch = feed.collection();
   await run('SEEK', 42);
   const session = media.session;
-  assert.equal(command('PIP').target, 'FEED');
+  assert.equal(command('BACK').target, 'CONTROL');
   assert.equal('presentation' in session, false);
-  await run('PIP');
+  await run('BACK');
   await run('SUBSCRIPTIONS');
   await run('LOAD_MORE');
   const subscriptions = feed.collection();
@@ -120,7 +120,7 @@ test('settings persist, owner reacts to background and failures reach SUPERVISOR
   const storage = memoryStorage();
   const { run, media, supervisor } = await setup(storage);
   await run('PLAY');
-  await run('PIP');
+  await run('BACK');
   await run('SETTINGS');
   await run('BACKGROUND', false);
   supervisor.lifecycle(false);

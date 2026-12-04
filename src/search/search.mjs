@@ -32,6 +32,10 @@ export class Search {
     }
   }
 
+  observeNavigation(next,previous) {
+    if(previous?.context==='SEARCH'&&next.context!=='SEARCH')this.cancel();
+  }
+
   cancel() { this.#request?.abort(); this.#request = undefined; }
   lifecycle(visible) { if (!visible) this.cancel(); }
   dispose() { this.cancel(); }
