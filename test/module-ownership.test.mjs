@@ -179,3 +179,222 @@ test('PiP enabled: a Short opened from WATCH returns to the original ordinary se
   assert.deepEqual(media.session,original);
   assert.deepEqual(feed.playContext,play);
 });
+
+test('command delivery uses bound executors after startup and never requests recovery', async () => {
+  const {registry, supervisor, control, run, media} = await setup();
+  const lookups = [];
+  const get = registry.get.bind(registry);
+  registry.get = name => { lookups.push(name); return get(name); };
+  let recoveries = 0;
+  supervisor.recover = () => { recoveries++; };
+  await run('PLAY', 'VID1');
+  await run('PAUSE');
+  await run('BACK');
+  assert.equal(media.session.state, 'PAUSED');
+  assert.equal(control.context, 'HOME');
+  assert.equal(recoveries, 0);
+  assert.deepEqual(lookups, []);
+});
+
+for (const pip of [true, false]) {
+  test('healthy FEED stays in WATCH and a failed continuation is recovered in place, pip=' + pip, async () => {
+    class FailingContinuation extends Net {
+      fail = true;
+      attempts = 0;
+      async request(source, operation, value, signal) {
+        if (operation === 'continuation' && value.context.kind === 'watch') {
+          this.attempts++;
+          if (this.fail) throw new Error('lost recommendations connection');
+        }
+        return super.request(source, operation, value, signal);
+      }
+    }
+    const net = new FailingContinuation();
+    const {run, control, media, feed, supervisor, command} = await setup(
+      storage({'liquid-snake.MEDIA': JSON.stringify({background: true, pip})}), net);
+    await run('PLAY', 'VID1');
+    await run('SEEK', undefined, 41);
+    await run('PAUSE');
+    const session = media.session, play = feed.playContext, nav = control.navigationSnapshot();
+    const ids = feed.collection().contentIds;
+    assert.equal((await supervisor.recover('FEED')).accepted, false);
+    assert.equal((await run('LOAD_MORE')).accepted, false);
+    assert.equal(feed.collection().loadState, 'ERROR');
+    assert.equal(net.attempts, 1);
+    net.fail = false;
+    const attempts = await Promise.all([supervisor.recover('FEED'), supervisor.recover('FEED')]);
+    assert.ok(attempts.every(r => r.accepted));
+    assert.equal(net.attempts, 2);
+    assert.equal((await supervisor.recover('FEED')).accepted, false);
+    assert.deepEqual(control.navigationSnapshot(), nav);
+    assert.deepEqual(feed.playContext, play);
+    assert.deepEqual(media.session, session);
+    assert.deepEqual(feed.collection().contentIds.slice(0, ids.length), ids);
+    assert.equal(feed.collection().contentIds.length, 6);
+    assert.ok(command('OPEN_COMMENTS'));
+    for (let i = 0; i < 3; i++) assert.equal((await run('NEXT')).accepted, true);
+    assert.equal(media.session.id, 'VID4');
+    assert.equal(feed.playContext.queueId, play.queueId);
+  });
+}
+
+test('already retried collection does not cause another reload or host restart', async () => {
+  class RetryNet extends Net {
+    fail = false;
+    watchReads = 0;
+    async request(source, operation, value, signal) {
+      if (value?.context?.kind === 'watch') {
+        this.watchReads++;
+        if (this.fail) throw new Error('WATCH refresh failed');
+      }
+      return super.request(source, operation, value, signal);
+    }
+  }
+  const net = new RetryNet();
+  const {run, supervisor, control, media} = await setup(storage(), net);
+  await run('PLAY', 'VID1');
+  net.fail = true;
+  assert.equal((await run('REFRESH')).accepted, false);
+  net.fail = false;
+  assert.equal((await run('REFRESH')).accepted, true);
+  const reads = net.watchReads;
+  let restarts = 0;
+  assert.equal((await supervisor.recover('FEED', () => { restarts++; })).accepted, true);
+  assert.equal(restarts, 0);
+  assert.equal(net.watchReads, reads);
+  assert.equal(control.context, 'WATCH');
+  assert.equal(media.session.id, 'VID1');
+});
+
+test('PLAY can confirm MEDIA before FEED receives its command', async () => {
+  const {feed, media, control, run} = await setup();
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const execute = feed.execute.bind(feed);
+  feed.execute = async (...args) => { await gate; return execute(...args); };
+  const confirmed = new Promise(resolve => media.subscribeSession(resolve));
+  const play = run('PLAY', 'VID1');
+  const event = await confirmed;
+  assert.equal(event.result.accepted, true);
+  assert.equal(feed.playContext.contentId, 'VID1');
+  release();
+  assert.equal((await play).accepted, true);
+  assert.equal(control.context, 'WATCH');
+  assert.equal(feed.collection().loadState, 'READY');
+  assert.equal(feed.playContext.queueId, media.queue.id);
+});
+
+test('failed queue preparation releases tentative PLAY before a late FEED delivery', async () => {
+  const {feed, media, control, run} = await setup();
+  const execute = feed.execute.bind(feed);
+  feed.execute = async (...args) => { await Promise.resolve(); return execute(...args); };
+  media.prepareQueue = () => null;
+  const result = await run('PLAY', 'VID1');
+  assert.equal(result.results.MEDIA.accepted, false);
+  assert.equal(result.results.FEED.accepted, false);
+  assert.equal(control.context, 'HOME');
+  assert.equal(media.session, null);
+  assert.equal(feed.playContext, null);
+  assert.ok(feed.snapshot().containers.every(c => c.permanent));
+});
+
+test('delayed delivery of PLAY cannot start a Short after leaving its viewing context', async () => {
+  const {media, feed, run, control} = await setup();
+  await run('SEARCH');
+  await run('QUERY', undefined, 'SHORT');
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const execute = media.execute.bind(media);
+  media.execute = async (...args) => { await gate; return execute(...args); };
+  const pending = run('PLAY', 'SHORT1');
+  await run('BACK');
+  release();
+  assert.equal((await pending).results.MEDIA.accepted, false);
+  assert.equal(control.context, 'SEARCH');
+  assert.equal(media.session, null);
+  assert.equal(feed.playContext, null);
+  assert.ok(feed.snapshot().containers.every(c => !c.id.startsWith('PLAY:')));
+});
+
+test('slow WATCH leaves MEDIA free to take another queue step and discards the late rows', async () => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  class SlowWatch extends Net {
+    async request(source, operation, value, signal) {
+      if (value?.context?.kind === 'watch' && value.context.contentId === 'VID2') {
+        await gate;
+        return super.request(source, operation, value);
+      }
+      return super.request(source, operation, value, signal);
+    }
+  }
+  const {run, media, feed, command} = await setup(storage(), new SlowWatch());
+  await run('PLAY', 'VID1');
+  const first = run('NEXT');
+  try {
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(media.session.id, 'VID2');
+    const obsolete = feed.activeContainer;
+    assert.equal(feed.collection().loadState, 'LOADING');
+    assert.ok(command('NEXT'));
+    assert.ok(command('PREVIOUS'));
+    assert.equal((await first).accepted, true);
+    assert.equal((await run('NEXT')).accepted, true);
+    release();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(media.session.id, 'VID3');
+    assert.equal(feed.playContext.contentId, 'VID3');
+    assert.equal(feed.collection(obsolete), null);
+  } finally { release(); }
+});
+
+test('MEDIA rejects delayed player commands at delivery and publishes direct session replacements', async () => {
+  const {run, media, feed, command, control} = await setup();
+  await run('PLAY', 'VID1');
+  const old = command('PAUSE'), oldPlay = feed.playContext;
+  const execute = media.execute.bind(media);
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  media.execute = async (...args) => {
+    if (args[0] === 'PAUSE') await gate;
+    return execute(...args);
+  };
+  const pause = control.activate(old);
+  await media.play('VID3');
+  release();
+  assert.equal((await pause).accepted, false);
+  assert.equal(media.session.state, 'PLAYING');
+  assert.equal(feed.playContext.contentId, 'VID3');
+  assert.equal(feed.collection().requestContext.contentId, 'VID3');
+  assert.equal(feed.collection(oldPlay.containerId), null);
+  assert.equal(feed.collection(oldPlay.queueId), null);
+  assert.equal(control.context, 'WATCH');
+  await run('BACK');
+  assert.equal((await run('EXPAND')).accepted, true);
+  await run('STOP');
+  assert.equal(feed.playContext, null);
+});
+
+test('late failure of superseded PLAY cannot close WATCH during a direct launch with PiP disabled', async () => {
+  class GatedStreams extends Net {
+    waiting = new Map();
+    async request(source, operation, value, signal) {
+      if (source === 'MEDIA') await new Promise(resolve => this.waiting.set(value, resolve));
+      return super.request(source, operation, value, signal);
+    }
+  }
+  const net = new GatedStreams();
+  const {run, media, feed, control} = await setup(
+    storage({'liquid-snake.MEDIA': JSON.stringify({background: true, pip: false})}), net);
+  const old = run('PLAY', 'VID1');
+  const direct = media.play('VID3');
+  net.waiting.get('VID1')();
+  assert.equal((await old).results.MEDIA.accepted, false);
+  assert.equal(control.context, 'WATCH');
+  net.waiting.get('VID3')();
+  assert.equal((await direct).accepted, true);
+  assert.equal(media.session.id, 'VID3');
+  assert.equal(feed.playContext.contentId, 'VID3');
+  assert.equal(feed.collection().requestContext.contentId, 'VID3');
+  assert.ok(feed.snapshot().containers.every(c => !c.id.startsWith('PLAY:QUEUE:')));
+});

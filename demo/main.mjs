@@ -6,7 +6,7 @@ const labels = {
   OPEN_COMMENTS: 'Открыть комментарии', CLOSE_COMMENTS: 'Закрыть комментарии', LOAD_MORE_COMMENTS: 'Ещё комментарии', RETRY_COMMENTS: 'Повторить загрузку комментариев',
   NEXT: 'Следующий ролик', PREVIOUS: 'Предыдущий ролик',
   BACK: 'Назад', PAUSE: 'Пауза', RESUME: 'Продолжить', STOP: 'Остановить',
-  PIP: 'Свернуть в PiP', EXPAND: 'Развернуть плеер', RESTORE: 'Вернуть предыдущее видео',
+  EXPAND: 'Развернуть плеер', RESTORE: 'Вернуть предыдущее видео',
 };
 
 async function start() {

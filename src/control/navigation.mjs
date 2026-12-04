@@ -30,6 +30,12 @@ export class NavigationControl {
     this.#targets = new Map(targets);
   }
 
+  bindTarget(name, execute) {
+    identifier(name);
+    if (this.#targets.has(name) || typeof execute !== 'function') throw new Error('Invalid command target: ' + name);
+    this.#targets.set(name, execute);
+  }
+
   get globalContext() { return this.#path.at(-1); }
 
   get context() {
@@ -181,11 +187,15 @@ export class NavigationControl {
 
   activate(command, parameters) {
     const commands = this.#providers.get(command?.provider)?.commands;
-    if (!commands || ![...commands.values()].includes(command)) {
+    const selected = commands && [...commands].find(([, current]) => current === command);
+    if (!selected) {
       return { accepted: false, reason: 'unavailable' };
     }
     if (command.recipients) {
+      const [offer] = selected;
       const dispatch = Object.freeze({});
+      try { offer.prepare?.(command, dispatch); }
+      catch (error) { return rejected(error.message); }
       return Promise.all(command.recipients.map(async recipient => {
         try {
           return [recipient.target, await this.#targets.get(recipient.target)(
@@ -225,9 +235,10 @@ export class NavigationControl {
       }
       const old = previous?.get(offer);
       const unchanged = old && old.group === group && old.action === action &&
-        old.target === delivery.target && old.contentId === offer.contentId &&
+        old.target === delivery.target && old.contentId === offer.contentId && old.binding === offer.binding &&
         JSON.stringify(old.recipients) === JSON.stringify(delivery.recipients);
       commands.set(offer, unchanged ? old : Object.freeze({ provider, group, action, ...delivery,
+        ...(offer.binding === undefined ? {} : { binding: offer.binding }),
         ...(offer.contentId === undefined ? {} : { contentId: identifier(offer.contentId) }),
       }));
     }

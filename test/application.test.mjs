@@ -130,7 +130,11 @@ test('settings persist, owner reacts to background and failures reach SUPERVISOR
   assert.equal((await run('BACKGROUND', true)).accepted, false);
   assert.equal(media.config.background, false);
   assert.equal(supervisor.status('SETTINGS').errors.at(-1).message, 'Storage full');
-  await supervisor.recover('MEDIA');
+  const paused = media.session;
+  assert.equal((await supervisor.recover('MEDIA')).accepted, false);
+  assert.deepEqual(media.session, paused);
+  supervisor.report('MEDIA', new Error('test decoder fault'));
+  assert.equal((await supervisor.recover('MEDIA')).accepted, true);
   assert.equal(media.session, null);
   assert.equal(media.config.background, false);
 });
@@ -148,7 +152,8 @@ test('cancelling search at NET leaves the independent media request active', asy
 test('failed module recovery requests a full reinitialization through the host', async () => {
   const { supervisor } = await setup();
   let restarts = 0;
+  supervisor.report('CONTROL', new Error('test navigation fault'));
   await supervisor.recover('CONTROL', () => { restarts++; });
   assert.equal(restarts, 1);
-  assert.equal(supervisor.status('CONTROL').errors.length, 1);
+  assert.equal(supervisor.status('CONTROL').errors.length, 2);
 });

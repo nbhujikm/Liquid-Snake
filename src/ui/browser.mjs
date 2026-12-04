@@ -15,7 +15,6 @@ const paths = {
   PAUSE: 'M9 5v14M15 5v14',
   RESUME: 'M8 4l13 8-13 8z',
   STOP: 'M6 6l12 12M18 6 6 18',
-  PIP: 'M3 4h18v16H3z M12 11h7v7h-7z',
   EXPAND: 'M8 3H3v5M16 3h5v5M3 16v5h5M21 16v5h-5',
   RESTORE: 'M3 10a9 9 0 1 1 2 8M3 4v6h6',
 };

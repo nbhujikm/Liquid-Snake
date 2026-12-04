@@ -20,7 +20,7 @@ export class Media {
   #cache = new Map();
   #visible = true;
   #nav=null;
-  #sessionListeners=new Set();
+  #sessionListeners=new Map();
 
   constructor(net,storage,publish,{prepareQueue=()=>null,continueQueue=async()=>null,report=()=>{},batch=fn=>fn()}={}) {
     this.net = net;
@@ -44,19 +44,17 @@ export class Media {
     this.#enforceNavigation();
   }
 
-  subscribeSession(listener){
-    this.#sessionListeners.add(listener);
+  subscribeSession(listener, reportError = error => this.report('MEDIA', error)) {
+    this.#sessionListeners.set(listener, reportError);
     return ()=>this.#sessionListeners.delete(listener);
   }
 
   #emit(type,data={}){
     const event=Object.freeze({type,...data,active:this.session,suspended:this.#saved&&{...this.#saved}});
-    const tasks=[];
-    for(const listener of this.#sessionListeners){
-      try{tasks.push(Promise.resolve(listener(event)));}
-      catch(error){this.report('MEDIA',error);}
+    for (const [listener, reportError] of this.#sessionListeners) {
+      try { Promise.resolve(listener(event)).catch(reportError); }
+      catch (error) { reportError(error); }
     }
-    return Promise.all(tasks).catch(error=>{this.report('MEDIA',error);});
   }
 
   observeNavigation(next){
@@ -93,8 +91,23 @@ export class Media {
   }
 
   async play(id, kind = 'video', restore = null, playbackContext = null, queue = null, step = null, scope = null) {
+    const dispatch = Object.freeze({});
+    try {
+      const result = await this.#start(id, kind, restore, playbackContext, queue, step, scope,
+        () => this.#emit('direct-play', {dispatch, queue}),
+        () => this.#emit('direct-starting', {dispatch}));
+      if (!result.accepted) this.#emit('play-settled', {dispatch, result});
+      return result;
+    } catch (error) {
+      this.#emit('play-settled', {dispatch, result: rejected(error.message)});
+      throw error;
+    }
+  }
+
+  async #start(id, kind, restore, playbackContext, queue, step, scope, onCommit, onStarting) {
     if(kind==='short' && !scope)return rejected('Shorts requires a viewing context');
     if(kind==='video'&&!this.config.pip&&this.#nav?.context!=='WATCH')return rejected('Video requires WATCH when PiP is disabled');
+    onStarting?.();
     if(step===null)this.#stepping=null;
     this.#request?.abort();
     const request = new AbortController();
@@ -114,7 +127,7 @@ export class Media {
       this.#session = restore ?? { id, kind, sessionId:'MEDIA:'+ ++this.#serial,queueId:queue?.id??null,scope:kind==='short'?scope:null, duration: stream.duration, position: 0,
         state: 'PLAYING' };
       if (!this.#visible && (!this.config.background||kind==='short')) this.#session.state = 'PAUSED';
-      this.#update();
+      this.batch(() => { onCommit(); this.#update(); });
       return accepted;
     } catch (error) {
       if (request.signal.aborted) return rejected('Запуск заменён');
@@ -138,7 +151,7 @@ export class Media {
     }
     const identity=session?.sessionId??null;
     if(identity!==this.#offerSession){this.#offerSession=identity;this.#sessionOffers={};}
-    this.publish('MEDIA',actions.map(action=>this.#sessionOffers[action]??=Object.freeze({...commands[action]})));
+    this.publish('MEDIA',actions.map(action=>this.#sessionOffers[action]??=Object.freeze({...commands[action], binding: identity})));
   }
 
   async #step(direction) {
@@ -159,10 +172,8 @@ export class Media {
       }
       const item=queue.items[target];
       if(!item)return rejected('Конец очереди');
-      const result=await this.play(item.contentId,item.kind,null,item.playbackContext,queue,token,this.#session.scope);
-      if(!result.accepted||this.#stepping!==token)return result;
-      await this.#emit('queue-item',{queue,item});
-      return result;
+      return await this.#start(item.contentId, item.kind, null, item.playbackContext, queue, token,
+        this.#session.scope, () => this.#emit('queue-item', {queue, item}));
     } finally {
       if(this.#stepping===token){this.#stepping=null;this.#update();}
     }
@@ -194,17 +205,20 @@ export class Media {
     let queue=null,result;
     try{
       queue=this.prepareQueue(command.group,value,dispatch);
-      if(!queue)return rejected('Obsolete PLAY context');
-      result=await this.play(value.contentId,value.kind,null,value.playbackContext,queue,null,
-        value.kind==='short'?this.#nav?.scope:null);
+      result = queue
+        ? await this.#start(value.contentId, value.kind, null, value.playbackContext, queue, null,
+            value.kind === 'short' ? this.#nav?.scope : null,
+            () => this.#emit('play-settled', {dispatch, result: accepted, queue}))
+        : rejected('Obsolete PLAY context');
     }catch(error){this.report('MEDIA',error);result=rejected(error.message);}
-    await this.#emit('play-settled',{dispatch,result,queue});
+    if (!result.accepted) this.#emit('play-settled', {dispatch, result, queue});
     return result;
   }
 
   execute(action,value,command,dispatch) {
     if(action==='PLAY')return this.#executePlay(value,command,dispatch);
     const session = this.#session;
+    if (command && (!session || command.binding !== session.sessionId)) return rejected('Obsolete media session');
     if (action === 'RESTORE' && this.#saved) {this.leaveShorts(null,true,'explicit');return accepted;}
     if(action==='STOP'&&session?.kind==='short'){this.leaveShorts(null,true,'explicit');return accepted;}
     if(action==='NEXT'||action==='PREVIOUS')return this.#step(action==='NEXT'?1:-1);
