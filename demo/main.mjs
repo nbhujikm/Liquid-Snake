@@ -35,7 +35,11 @@ async function start() {
   registry.register('UI', mountUI(control, {
     context: document.querySelector('#context'), commands: document.querySelector('#commands'),
     result: document.querySelector('#result'), player: document.querySelector('#player'),
-  }, describe, sessionView, () => feed.activeContainer));
+  }, describe, sessionView, () => feed.activeContainer, () => {
+    const id = feed.collection()?.requestContext.contentId;
+    return id ? { id, title: (feed.metadata(id)?.title ?? id) + ' · ' + id,
+      sessionId: media.session?.id } : null;
+  }));
   const updateVisibility = () => supervisor.lifecycle(!document.hidden);
   updateVisibility();
   document.addEventListener('visibilitychange', updateVisibility);

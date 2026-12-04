@@ -1,3 +1,4 @@
+import { previewMetadata } from './preview-data.mjs';
 import { UI } from './ui.mjs';
 
 const names = { HOME: 'Главная', SUBSCRIPTIONS: 'Подписки', SHORTS: 'Shorts', SETTINGS: 'Настройки', SEARCH: 'Поиск', WATCH: 'Видео' };
@@ -49,7 +50,7 @@ function loadStyles() {
   document.head.append(link);
 }
 
-export function mountUI(control, elements, describe, sessionView = () => '', containerView = () => null) {
+export function mountUI(control, elements, describe, sessionView = () => '', containerView = () => null, watchView = () => null) {
   loadStyles();
   const { context, commands, result, player } = elements;
   const main = commands.closest('main') ?? commands.parentElement;
@@ -71,8 +72,27 @@ export function mountUI(control, elements, describe, sessionView = () => '', con
   playerPanel.append(surface);
   if (player) playerPanel.append(player);
   playerPanel.append(playerControls);
+  const watchDetails = element('section', 'ls-watch-details');
+  watchDetails.hidden = true;
+  const watchTitle = element('h1', 'ls-watch-title');
+  const watchChannel = element('div', 'ls-watch-channel');
+  const watchAvatar = element('span', 'ls-avatar');
+  const channelName = element('strong');
+  const channelNote = element('small', 'ls-watch-note');
+  channelNote.textContent = 'Тестовые данные UI';
+  const channelCopy = element('div', 'ls-video-copy');
+  channelCopy.append(channelName, channelNote);
+  watchChannel.append(watchAvatar, channelCopy);
+  const comments = element('section', 'ls-comments');
+  comments.setAttribute('aria-label', 'Комментарии');
+  const commentsTitle = element('h2', 'ls-section-title', 'Комментарии');
+  const commentsList = element('ul', 'ls-comment-list');
+  comments.append(commentsTitle, element('p', 'ls-watch-note', 'Демонстрационные комментарии'), commentsList);
+  watchDetails.append(watchTitle, watchChannel, comments);
+  const recommended = element('h2', 'ls-section-title ls-recommended-title', 'Рекомендованные видео');
+  recommended.hidden = true;
   commands.className = 'ls-list';
-  content.append(commands);
+  content.append(watchDetails, recommended, commands);
   body.append(content);
   const nav = element('nav', 'ls-nav');
   nav.setAttribute('aria-label', 'Корневые разделы');
@@ -157,9 +177,10 @@ export function mountUI(control, elements, describe, sessionView = () => '', con
     preview.dataset.palette = String(index % 3);
     preview.append(icon('PLAY'), element('span', '', descriptor.label));
     const info = element('div', 'ls-video-info');
-    info.append(element('span', 'ls-avatar', 'LS'));
+    const meta = previewMetadata(command.contentId);
+    info.append(element('span', 'ls-avatar', meta.initials));
     const copy = element('div', 'ls-video-copy');
-    copy.append(element('strong', '', descriptor.label), element('small', '', 'Локальная заглушка'));
+    copy.append(element('strong', '', descriptor.label), element('small', '', meta.channel + ' · заглушка'));
     info.append(copy);
     link.append(preview, info);
     link.addEventListener('click', event => {
@@ -184,6 +205,27 @@ export function mountUI(control, elements, describe, sessionView = () => '', con
     activeContext = view.context;
     activeRoot = view.root;
     main.dataset.context = view.context.toLowerCase();
+    const isWatch = view.context === 'WATCH';
+    const details = isWatch ? watchView() : null;
+    // Same player DOM is moved, never remounted or restarted.
+    if (isWatch && playerPanel.nextElementSibling !== body) main.insertBefore(playerPanel, body);
+    if (!isWatch && playerPanel.nextElementSibling !== footer) main.insertBefore(playerPanel, footer);
+    watchDetails.hidden = !isWatch;
+    recommended.hidden = !isWatch;
+    if (isWatch) {
+      const meta = previewMetadata(details?.id);
+      watchTitle.textContent = details?.title ?? 'Видео';
+      watchAvatar.textContent = meta.initials;
+      channelName.textContent = meta.channel;
+      commentsList.replaceChildren(...meta.comments.map(comment => {
+        const item = element('li', 'ls-comment');
+        const avatar = element('span', 'ls-avatar ls-comment-avatar', comment.author.slice(0, 1));
+        const copy = element('div', 'ls-comment-copy');
+        copy.append(element('strong', '', comment.author), element('p', '', comment.text));
+        item.append(avatar, copy);
+        return item;
+      }));
+    }
     context.textContent = names[view.context] ?? view.context;
     const all = view.commands;
     const navigation = all.filter(command => command.group === 'NAV');
@@ -222,11 +264,11 @@ export function mountUI(control, elements, describe, sessionView = () => '', con
     }
     body.scrollTop = changed ? (scrollPositions.get(collection) ?? 0) : previousScroll;
     const session = sessionView();
-    if (player) player.textContent = session;
+    if (player) player.textContent = isWatch && details && details.sessionId !== details.id ? 'Ожидание медиасессии · ' + details.id : session;
     const mediaCommands = all.filter(command => command.group === 'PLAYER');
-    playerPanel.hidden = !session && !mediaCommands.length;
-    playerPanel.classList.toggle('ls-pip', mediaCommands.some(command => command.action === 'EXPAND'));
-    playerPanel.classList.toggle('ls-watch', view.context === 'WATCH');
+    playerPanel.hidden = !isWatch && !session && !mediaCommands.length;
+    playerPanel.classList.toggle('ls-pip', !isWatch && mediaCommands.some(command => command.action === 'EXPAND'));
+    playerPanel.classList.toggle('ls-watch', isWatch);
     playerControls.replaceChildren(...mediaCommands.map(command =>
       describe(command).field ? field(command, 'ls-field ls-seek') : button(command, 'ls-button ls-media-button')));
   });
