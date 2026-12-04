@@ -193,7 +193,8 @@ export class Media {
   async #executePlay(value,command,dispatch){
     let queue=null,result;
     try{
-      queue=this.prepareQueue(command.group,value);
+      queue=this.prepareQueue(command.group,value,dispatch);
+      if(!queue)return rejected('Obsolete PLAY context');
       result=await this.play(value.contentId,value.kind,null,value.playbackContext,queue,null,
         value.kind==='short'?this.#nav?.scope:null);
     }catch(error){this.report('MEDIA',error);result=rejected(error.message);}

@@ -86,10 +86,10 @@ test('late comments response cannot replace the next video comments',async()=>{
   await run('OPEN_COMMENTS');
   const second=feed.comments();
   net.release();
-  await pending;
+  assert.equal((await pending).accepted,false);
   assert.deepEqual(feed.comments(),second);
-  assert.equal(feed.comments(first).rows.length,3);
-  assert.equal(feed.comments(first).open,false);
+  assert.equal(feed.comments(first),null);
+  assert.equal(feed.collection(first+':COMMENTS'),null);
 });
 
 test('comments failure leaves playback and recommendations intact and is retryable',async()=>{

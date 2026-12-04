@@ -88,7 +88,7 @@ test('refresh resets only the selected collection; exhausted continuation is wit
   assert.equal((await control.activate(stale)).accepted, false);
 });
 
-test('new video replaces the dynamic context but preserves its return origin and earlier collections', async () => {
+test('new video replaces and releases the old PLAY but preserves its return origin', async () => {
   const { feed, media, run } = await setup();
   const home = feed.collection();
   await run('PLAY', 'VID1');
@@ -98,7 +98,7 @@ test('new video replaces the dynamic context but preserves its return origin and
   assert.notEqual(first.id, second.id);
   assert.equal(second.parent, 'HOME');
   assert.equal(media.session.id, 'VID2');
-  assert.deepEqual(feed.collection(first.id), first);
+  assert.equal(feed.collection(first.id),null);
   await run('BACK');
   assert.deepEqual(feed.collection(), home);
   await run('EXPAND');
@@ -120,7 +120,9 @@ test('media failure restores the source without refreshing it; recommendations f
   const home = feed.collection();
   const failed = await run('PLAY', 'VID1');
   assert.equal(failed.results.MEDIA.accepted, false);
-  assert.equal(failed.results.FEED.accepted, true);
+  // The rejected media launch destroys the provisional WATCH and cancels its load.
+  assert.equal(failed.results.FEED.accepted, false);
+  assert.equal(feed.snapshot().containers.some(c=>c.id.startsWith('WATCH:')||c.id.startsWith('PLAY:QUEUE:')),false);
   assert.deepEqual(feed.collection(), home);
   assert.equal(media.session, null);
   assert.equal(command('EXPAND'), undefined);
