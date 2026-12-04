@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { NavigationControl } from '../src/control/navigation.mjs';
 
-const offer = (context, group, action, target = group) => ({ context, group, action, target });
+const offer = (group, action, target = group) => ({ group, action, target });
 const actions = control => control.snapshot().commands.map(command => command.action);
 
 function setup() {
@@ -14,11 +14,10 @@ function setup() {
     },
   ]));
   const control = new NavigationControl('HOME', targets);
-  control.publish('FEED', [
-    offer('HOME', 'HOME', 'PLAY', 'MEDIA'),
-    offer('HOME', 'HOME', 'REFRESH', 'FEED'),
-  ]);
-  control.publish('SEARCH', [offer('SEARCH', 'SEARCH', 'QUERY')]);
+  const home = [offer('HOME', 'PLAY', 'MEDIA'), offer('HOME', 'REFRESH', 'FEED')];
+  const search = [offer('SEARCH', 'QUERY')];
+  control.publish('FEED', context => context === 'HOME' ? home : []);
+  control.publish('SEARCH', context => context === 'SEARCH' ? search : []);
   return { control, calls };
 }
 
@@ -51,9 +50,9 @@ test('a provider can replace PAUSE with RESUME while HOME commands stay availabl
   const play = control.snapshot().commands[0];
   const events = [];
   const unsubscribe = control.subscribe(() => events.push(actions(control)));
-  control.publish('MEDIA', [offer('HOME', 'PLAYER', 'PAUSE', 'MEDIA')]);
+  control.publish('MEDIA', [offer('PLAYER', 'PAUSE', 'MEDIA')]);
   const pause = control.snapshot().commands.at(-1);
-  control.publish('MEDIA', [offer('HOME', 'PLAYER', 'RESUME', 'MEDIA')]);
+  control.publish('MEDIA', [offer('PLAYER', 'RESUME', 'MEDIA')]);
   assert.deepEqual(events, [['PLAY', 'REFRESH', 'PAUSE'], ['PLAY', 'REFRESH', 'RESUME']]);
   assert.equal(control.activate(pause).accepted, false);
   assert.equal(control.activate(play).accepted, true);
@@ -66,7 +65,7 @@ test('a provider can replace PAUSE with RESUME while HOME commands stay availabl
 test('the executor can reject a command that the provider still advertises', () => {
   const denied = { accepted: false, reason: 'session-ended' };
   const control = new NavigationControl('PLAYER', new Map([['MEDIA', () => denied]]));
-  control.publish('MEDIA', [offer('PLAYER', 'PLAYER', 'PAUSE', 'MEDIA')]);
+  control.publish('MEDIA', [offer('PLAYER', 'PAUSE', 'MEDIA')]);
   assert.equal(control.activate(control.snapshot().commands[0]), denied);
 });
 
@@ -104,7 +103,58 @@ test('an invalid publication leaves the previous commands usable', () => {
   const { control } = setup();
   const play = control.snapshot().commands[0];
   assert.throws(() => control.publish('FEED', [
-    offer('HOME', 'HOME', 'OPEN', 'MISSING'),
+    offer('HOME', 'OPEN', 'MISSING'),
   ]), TypeError);
   assert.equal(control.activate(play).accepted, true);
+});
+
+test('MEDIA selection survives navigation, is revoked on suspension and renewed on resumption', () => {
+  const { control, calls } = setup();
+  const pause = offer('PLAYER', 'PAUSE', 'MEDIA');
+  const mediaCommands = [pause];
+  control.publish('MEDIA', mediaCommands);
+  const old = control.snapshot().commandsByProvider.get('MEDIA')[0];
+
+  control.selectRoot('SEARCH');
+  control.push('RESULT');
+  control.openModal('WATCH');
+  control.back();
+  const groups = control.snapshot().commandsByProvider;
+  assert.deepEqual(groups.get('FEED'), []);
+  assert.deepEqual(groups.get('SEARCH'), []);
+  assert.equal(groups.get('MEDIA')[0], old);
+  assert.deepEqual(control.activate(old), { accepted: true });
+
+  control.publish('MEDIA', []); // The provider suspends its session.
+  control.selectRoot('HOME');
+  assert.equal(control.activate(old).accepted, false);
+  assert.deepEqual(actions(control), ['PLAY', 'REFRESH']);
+  control.publish('MEDIA', mediaCommands);
+  assert.equal(control.activate(old).accepted, false);
+  assert.equal(control.activate(control.snapshot().commandsByProvider.get('MEDIA')[0]).accepted, true);
+  assert.deepEqual(calls.map(call => call.action), ['PAUSE', 'PAUSE']);
+});
+
+test('same action in two provider sets can be withdrawn independently', () => {
+  const { control } = setup();
+  const play = offer('PLAYER', 'PLAY', 'MEDIA');
+  const seek = offer('PLAYER', 'SEEK', 'MEDIA');
+  control.publish('MEDIA', [play, seek]);
+  const groups = control.snapshot().commandsByProvider;
+  const [mediaPlay, mediaSeek] = groups.get('MEDIA');
+  const [feedPlay] = groups.get('FEED');
+  control.publish('MEDIA', [seek]);
+  assert.equal(control.activate(mediaPlay).accepted, false);
+  assert.equal(control.activate(mediaSeek).accepted, true);
+  assert.equal(control.activate(feedPlay).accepted, true);
+});
+
+test('a provider rejecting the next context cannot leave navigation half updated', () => {
+  const { control } = setup();
+  control.publish('EXTENSION', context => context === 'HOME' ? [] : [offer('RESULT', 'OPEN', 'MISSING')]);
+  const before = control.snapshot();
+  assert.throws(() => control.selectRoot('SEARCH'), TypeError);
+  assert.equal(control.context, 'HOME');
+  assert.deepEqual(control.snapshot(), before);
+  assert.equal(control.activate(before.commands[0]).accepted, true);
 });

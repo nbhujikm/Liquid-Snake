@@ -5,13 +5,12 @@ function identifier(value) {
   return value;
 }
 
-// A target receives (action, parameters) and owns the final applicability check.
+// Targets own the final applicability check. Providers own availability.
 export class NavigationControl {
   #path;
   #modal = null;
   #targets;
-  #offers = new Map();
-  #visible = new Set();
+  #providers = new Map();
   #listeners = new Set();
 
   constructor(root, targets = new Map()) {
@@ -24,15 +23,19 @@ export class NavigationControl {
   }
 
   snapshot() {
+    const commandsByProvider = new Map();
+    for (const [provider, { commands }] of this.#providers) {
+      commandsByProvider.set(provider, [...commands.values()]);
+    }
     return {
       root: this.#path[0],
       context: this.context,
       canGoBack: this.#modal !== null || this.#path.length > 1,
-      commands: [...this.#visible],
+      commandsByProvider,
+      commands: [...commandsByProvider.values()].flat(),
     };
   }
 
-  // Notifications signal that a fresh snapshot is available.
   subscribe(onChange) {
     this.#listeners.add(onChange);
     return () => this.#listeners.delete(onChange);
@@ -42,78 +45,77 @@ export class NavigationControl {
     identifier(root);
     if (this.#modal !== null) return false;
     if (this.#path.length === 1 && this.context === root) return false;
-    this.#path = [root];
-    return this.#refresh(true);
+    return this.#move([root], null);
   }
 
   push(context) {
-    identifier(context);
     if (this.#modal !== null) return false;
-    this.#path.push(context);
-    return this.#refresh(true);
+    return this.#move([...this.#path, identifier(context)], null);
   }
 
   openModal(context) {
-    identifier(context);
-    if (this.#modal === context) return false;
-    this.#modal = context;
-    return this.#refresh(true);
+    if (this.#modal === identifier(context)) return false;
+    return this.#move(this.#path, context);
   }
 
   back() {
-    if (this.#modal !== null) {
-      this.#modal = null;
-    } else if (this.#path.length > 1) {
-      this.#path.pop();
-    } else {
-      return false;
-    }
-    return this.#refresh(true);
+    if (this.#modal !== null) return this.#move(this.#path, null);
+    if (this.#path.length === 1) return false;
+    return this.#move(this.#path.slice(0, -1), null);
   }
 
-  // Each publication is a complete replacement for one provider.
+  // A fixed set lasts until the next publication. A section-aware provider
+  // supplies a pure selector that returns its current offers for the context.
   publish(provider, offers) {
     identifier(provider);
-    const entries = offers.map(({ context, group, action, target }) => {
-      if (typeof this.#targets.get(target) !== 'function') {
-        throw new TypeError('Unknown command target: ' + target);
-      }
-      return {
-        descriptor: Object.freeze({
-          provider,
-          context: identifier(context),
-          group: identifier(group),
-          action: identifier(action),
-          target: identifier(target),
-        }),
-        selection: null,
-      };
-    });
-    this.#offers.set(provider, entries);
-    this.#refresh(false);
+    const source = typeof offers === 'function' ? offers : [...offers];
+    const previous = this.#providers.get(provider)?.commands;
+    const commands = this.#read(provider, source, this.context, previous);
+    this.#providers.set(provider, { source, commands });
+    this.#notify();
   }
 
   activate(command, parameters) {
-    if (!this.#visible.has(command)) {
+    const commands = this.#providers.get(command?.provider)?.commands;
+    if (!commands || ![...commands.values()].includes(command)) {
       return { accepted: false, reason: 'unavailable' };
     }
-    const execute = this.#targets.get(command.target);
-    return execute(command.action, parameters);
+    return this.#targets.get(command.target)(command.action, parameters);
   }
 
-  #refresh(contextChanged) {
-    const next = new Set();
-    for (const offers of this.#offers.values()) {
-      for (const offer of offers) {
-        if (offer.descriptor.context !== this.context) continue;
-        if (contextChanged || offer.selection === null) {
-          offer.selection = Object.freeze({ ...offer.descriptor });
-        }
-        next.add(offer.selection);
+  #read(provider, source, context, previous) {
+    const offers = typeof source === 'function' ? source(context) : source;
+    const commands = new Map();
+    for (const offer of offers) {
+      const group = identifier(offer.group);
+      const action = identifier(offer.action);
+      const target = identifier(offer.target);
+      if (typeof this.#targets.get(target) !== 'function') {
+        throw new TypeError('Unknown command target: ' + target);
+      }
+      const old = previous?.get(offer);
+      const unchanged = old && old.group === group && old.action === action && old.target === target;
+      commands.set(offer, unchanged ? old : Object.freeze({ provider, group, action, target }));
+    }
+    return commands;
+  }
+
+  #move(path, modal) {
+    const context = modal ?? path.at(-1);
+    const next = new Map(this.#providers);
+    for (const [provider, { source, commands }] of this.#providers) {
+      if (typeof source === 'function') {
+        next.set(provider, { source, commands: this.#read(provider, source, context, commands) });
       }
     }
-    this.#visible = next;
-    for (const listener of this.#listeners) listener();
+    this.#path = path;
+    this.#modal = modal;
+    this.#providers = next;
+    this.#notify();
     return true;
+  }
+
+  #notify() {
+    for (const listener of this.#listeners) listener();
   }
 }
