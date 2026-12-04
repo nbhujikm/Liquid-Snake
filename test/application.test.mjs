@@ -18,40 +18,76 @@ async function setup(storage = memoryStorage(), net) {
   return { ...app, ui, command, run, videos };
 }
 
-test('each accepted PLAY replaces HOME with three different links and preserves session data', async () => {
+test('PLAY dispatches one command to FEED and MEDIA and keeps the root collection intact', async () => {
   const { ui, videos, run, command, media, feed } = await setup();
+  await run('LOAD_MORE');
+  const home = feed.collection('HOME');
   const original = command('PLAY');
-  assert.deepEqual(videos(), ['VID1', 'VID2', 'VID3']);
-  await ui.activate(original, 'VID8');
+  assert.deepEqual(original.recipients.map(r => r.target), ['FEED', 'MEDIA']);
+  assert.deepEqual(home.contentIds, ['VID1','VID2','VID3','VID4','VID5','VID6']);
+  const result = await ui.activate(original, 'VID8');
+  assert.equal(result.accepted, true);
+  assert.equal(result.results.FEED.accepted, true);
+  assert.equal(result.results.MEDIA.accepted, true);
   assert.equal(media.session.id, 'VID1');
-  assert.deepEqual(videos(), ['VID4', 'VID5', 'VID6']);
-  assert.equal(feed.metadata('VID1'), undefined);
+  assert.equal(ui.view.context, 'WATCH');
+  assert.match(feed.activeContainer, /^WATCH:VID1:/);
+  assert.deepEqual(videos(), ['VID2','VID3','VID4']);
+  assert.deepEqual(feed.collection('HOME'), home);
+  assert.ok(feed.metadata('VID1'));
   assert.equal((await ui.activate(original)).accepted, false);
-  await run('PLAY');
-  assert.deepEqual(videos(), ['VID7', 'VID8', 'VID9']);
+  await run('LOAD_MORE');
+  const watch = feed.collection();
   await run('SEEK', 35);
   await run('PAUSE');
-  assert.equal(media.session.state, 'PAUSED');
+  const session = media.session;
+  await run('PIP');
+  assert.deepEqual(feed.collection(), home);
+  assert.deepEqual(media.session, session);
+  await run('EXPAND');
+  assert.deepEqual(feed.collection(), watch);
+  assert.deepEqual(media.session, session);
   await run('RESUME');
   assert.equal(media.session.position, 35);
 });
 
-test('PiP and modal keep the session, Shorts can suspend and restore it', async () => {
-  const { ui, media, run } = await setup();
+test('PiP reopens the original dynamic collection and returns to the latest origin', async () => {
+  const { ui, media, feed, run, command } = await setup();
   await run('PLAY');
+  await run('LOAD_MORE');
+  const watch = feed.collection();
   await run('SEEK', 42);
+  const session = media.session;
+  assert.equal(command('PIP').target, 'FEED');
+  assert.equal('presentation' in session, false);
   await run('PIP');
+  await run('SUBSCRIPTIONS');
+  await run('LOAD_MORE');
+  const subscriptions = feed.collection();
   await run('EXPAND');
   assert.equal(ui.view.context, 'WATCH');
+  assert.equal(feed.collection().id, watch.id);
+  assert.deepEqual(feed.collection().contentIds, watch.contentIds);
+  assert.equal(feed.collection().continuation, watch.continuation);
+  assert.equal(feed.collection().parent, 'SUBSCRIPTIONS');
+  assert.deepEqual(media.session, session);
   await run('BACK');
-  assert.equal(ui.view.context, 'HOME');
-  assert.equal(media.session.presentation, 'pip');
+  assert.deepEqual(feed.collection(), subscriptions);
+  assert.deepEqual(media.session, session);
   await run('SHORTS');
   await run('PLAY');
   assert.equal(media.session.kind, 'short');
+  assert.equal(feed.activeContainer, 'SHORTS');
+  assert.equal(command('EXPAND'), undefined);
   await run('RESTORE');
   assert.equal(media.session.id, 'VID1');
   assert.equal(media.session.position, 42);
+  await run('EXPAND');
+  assert.equal(feed.collection().id, watch.id);
+  await run('STOP');
+  assert.equal(media.session, null);
+  assert.equal(feed.activeContainer, 'SHORTS');
+  assert.equal(command('EXPAND'), undefined);
 });
 
 test('latest search and latest media request win independently even if NET ignores cancellation', async () => {
@@ -84,6 +120,7 @@ test('settings persist, owner reacts to background and failures reach SUPERVISOR
   const storage = memoryStorage();
   const { run, media, supervisor } = await setup(storage);
   await run('PLAY');
+  await run('PIP');
   await run('SETTINGS');
   await run('BACKGROUND', false);
   supervisor.lifecycle(false);

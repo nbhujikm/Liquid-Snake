@@ -24,37 +24,46 @@ export async function createApplication(backend, net = new Net()) {
     });
   }
 
-  target('MEDIA', async (action, value, command) => {
+  target('FEED', (action, value, command, dispatch) => {
+    if (action === 'PLAY' && control.context === 'SEARCH') search.cancel();
+    return feed.execute(action, value, command, dispatch);
+  });
+  target('MEDIA', async (action, value, command, dispatch) => {
     if (action === 'PLAY') {
-      const result = await media.play(value, command.group === 'SHORTS' ? 'short' : 'video');
-      if (result.accepted) await feed.advance();
+      let result;
+      try {
+        result = await media.play(value.contentId, value.kind, null, value.playbackContext);
+      } catch (error) {
+        supervisor.report('MEDIA', error);
+        result = rejected(error.message);
+      }
+      feed.settlePlay(dispatch, result);
       return result;
     }
     const result = await media.execute(action, value);
-    if (result.accepted && action === 'EXPAND') control.openModal('WATCH');
-    if (result.accepted && ['PIP', 'STOP'].includes(action) && control.context === 'WATCH') control.back();
+    if (result.accepted && action === 'RESTORE') feed.onMediaRestored();
     return result;
   });
   target('SEARCH', (action, value) => search.execute(action, value));
   target('SETTINGS', (action, value) => settings.execute(action, value));
-  target('CONTROL', action => {
+  target('CONTROL', async action => {
     if (control.context === 'SEARCH') search.cancel();
     let moved;
     if (action === 'BACK') {
-      if (control.context === 'WATCH') media.execute('PIP');
       moved = control.back();
     } else if (action === 'SEARCH') moved = control.push('SEARCH');
     else moved = control.selectRoot(action);
+    if (moved) await feed.ensureActive();
     return moved ? accepted : rejected('Переход недоступен');
   });
 
   const control = registry.register('CONTROL', new NavigationControl('HOME', targets));
   const publish = control.publish.bind(control);
-  const feed = registry.register('FEED', new Feed(registry.get('NET'), publish));
-  const media = registry.register('MEDIA', new Media(registry.get('NET'), registry.get('PERSISTENT_STORAGE'), publish));
+  const feed = registry.register('FEED', new Feed(registry.get('NET'), control, supervisor.report.bind(supervisor)));
+  const media = registry.register('MEDIA', new Media(registry.get('NET'), registry.get('PERSISTENT_STORAGE'), publish, () => feed.onMediaStopped()));
   const search = registry.register('SEARCH', new Search(registry.get('NET'), registry.get('FEED'), publish));
   const settings = registry.register('SETTINGS', new Settings(registry.get('PERSISTENT_STORAGE'), registry.get('MEDIA'), publish));
-  const roots = ['HOME', 'SHORTS', 'SETTINGS'];
+  const roots = ['HOME', 'SHORTS', 'SUBSCRIPTIONS', 'SETTINGS'];
   const navigation = [...roots, 'SEARCH', 'BACK'].map(action => offer('NAV', action, 'CONTROL'));
   publish('CONTROL', context => navigation.filter(({ action }) => {
     if (context === 'SEARCH' || context === 'WATCH') return action === 'BACK';

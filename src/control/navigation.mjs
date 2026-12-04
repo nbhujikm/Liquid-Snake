@@ -80,6 +80,21 @@ export class NavigationControl {
     if (!commands || ![...commands.values()].includes(command)) {
       return { accepted: false, reason: 'unavailable' };
     }
+    if (command.recipients) {
+      const dispatch = Object.freeze({});
+      return Promise.all(command.recipients.map(async recipient => {
+        try {
+          return [recipient.target, await this.#targets.get(recipient.target)(
+            command.action, recipient.parameters, command, dispatch)];
+        } catch (error) {
+          return [recipient.target, { accepted: false, reason: error.message }];
+        }
+      })).then(pairs => {
+        const results = Object.fromEntries(pairs);
+        const failed = pairs.find(([, result]) => !result.accepted);
+        return failed ? { accepted: false, reason: failed[1].reason, results } : { accepted: true, results };
+      });
+    }
     return this.#targets.get(command.target)(command.action, command.contentId ?? parameters, command);
   }
 
@@ -89,13 +104,26 @@ export class NavigationControl {
     for (const offer of offers) {
       const group = identifier(offer.group);
       const action = identifier(offer.action);
-      const target = identifier(offer.target);
-      if (typeof this.#targets.get(target) !== 'function') {
-        throw new TypeError('Unknown command target: ' + target);
+      let delivery;
+      if (offer.recipients) {
+        if (!Array.isArray(offer.recipients) || !offer.recipients.length) throw new TypeError('Empty recipients');
+        const recipients = offer.recipients.map(r => {
+          const target = identifier(r.target);
+          if (typeof this.#targets.get(target) !== 'function') throw new TypeError('Unknown command target: ' + target);
+          return Object.freeze({ target, parameters: Object.freeze({ ...r.parameters }) });
+        });
+        if (new Set(recipients.map(r => r.target)).size !== recipients.length) throw new TypeError('Duplicate recipient');
+        delivery = { recipients: Object.freeze(recipients) };
+      } else {
+        const target = identifier(offer.target);
+        if (typeof this.#targets.get(target) !== 'function') throw new TypeError('Unknown command target: ' + target);
+        delivery = { target };
       }
       const old = previous?.get(offer);
-      const unchanged = old && old.group === group && old.action === action && old.target === target && old.contentId === offer.contentId;
-      commands.set(offer, unchanged ? old : Object.freeze({ provider, group, action, target,
+      const unchanged = old && old.group === group && old.action === action &&
+        old.target === delivery.target && old.contentId === offer.contentId &&
+        JSON.stringify(old.recipients) === JSON.stringify(delivery.recipients);
+      commands.set(offer, unchanged ? old : Object.freeze({ provider, group, action, ...delivery,
         ...(offer.contentId === undefined ? {} : { contentId: identifier(offer.contentId) }),
       }));
     }

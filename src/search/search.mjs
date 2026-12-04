@@ -24,7 +24,7 @@ export class Search {
     try {
       const rows = await this.net.request('SEARCH', 'query', this.query, request.signal);
       if (request !== this.#request) return rejected('Запрос заменён');
-      this.feed.replace('SEARCH', rows);
+      this.feed.replace('SEARCH', rows, { query: this.query });
       return { ...accepted, message: 'Найдено: ' + rows.length };
     } catch (error) {
       if (request.signal.aborted) return rejected('Запрос заменён');

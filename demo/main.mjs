@@ -2,7 +2,7 @@ import { createApplication } from '../src/application.mjs';
 import { mountUI } from '../src/ui/browser.mjs';
 
 const labels = {
-  HOME: 'Главная', SHORTS: 'Shorts', SEARCH: 'Открыть поиск', SETTINGS: 'Настройки',
+  HOME: 'Главная', SUBSCRIPTIONS: 'Подписки', LOAD_MORE: 'Подгрузить', REFRESH: 'Обновить', SHORTS: 'Shorts', SEARCH: 'Открыть поиск', SETTINGS: 'Настройки',
   BACK: 'Назад', PAUSE: 'Пауза', RESUME: 'Продолжить', STOP: 'Остановить',
   PIP: 'Свернуть в PiP', EXPAND: 'Развернуть плеер', RESTORE: 'Вернуть предыдущее видео',
 };
@@ -30,12 +30,12 @@ async function start() {
     const session = media.session;
     if (!session) return '';
     const state = session.state === 'PAUSED' ? 'Пауза' : 'Воспроизведение';
-    return `Тестовый плеер · ${session.id} · ${state} · ${session.position} / ${session.duration} с · ${session.presentation}`;
+    return `Тестовый плеер · ${session.id} · ${state} · ${session.position} / ${session.duration} с`;
   }
   registry.register('UI', mountUI(control, {
     context: document.querySelector('#context'), commands: document.querySelector('#commands'),
     result: document.querySelector('#result'), player: document.querySelector('#player'),
-  }, describe, sessionView));
+  }, describe, sessionView, () => feed.activeContainer));
   const updateVisibility = () => supervisor.lifecycle(!document.hidden);
   updateVisibility();
   document.addEventListener('visibilitychange', updateVisibility);

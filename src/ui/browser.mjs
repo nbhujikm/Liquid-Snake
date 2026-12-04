@@ -1,10 +1,11 @@
 import { UI } from './ui.mjs';
 
-const names = { HOME: 'Главная', SHORTS: 'Shorts', SETTINGS: 'Настройки', SEARCH: 'Поиск', WATCH: 'Видео' };
-const roots = ['HOME', 'SHORTS', 'SETTINGS'];
+const names = { HOME: 'Главная', SUBSCRIPTIONS: 'Подписки', SHORTS: 'Shorts', SETTINGS: 'Настройки', SEARCH: 'Поиск', WATCH: 'Видео' };
+const roots = ['HOME', 'SHORTS', 'SUBSCRIPTIONS', 'SETTINGS'];
 const paths = {
   HOME: 'M3 10 12 3l9 7v11h-6v-7H9v7H3z',
   SHORTS: 'M10 3 19 8a4 4 0 0 1 0 7l-9 6a4 4 0 0 1-6-4V7a4 4 0 0 1 6-4z M10 8l5 4-5 4z',
+  SUBSCRIPTIONS: 'M3 6h18v15H3z M7 3h10 M10 10l5 3-5 3z',
   SETTINGS: 'M4 6h16M4 12h16M4 18h16M8 3v6M15 9v6M10 15v6',
   SEARCH: 'M21 21l-5-5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0z',
   BACK: 'M15 4l-8 8 8 8',
@@ -48,7 +49,7 @@ function loadStyles() {
   document.head.append(link);
 }
 
-export function mountUI(control, elements, describe, sessionView = () => '') {
+export function mountUI(control, elements, describe, sessionView = () => '', containerView = () => null) {
   loadStyles();
   const { context, commands, result, player } = elements;
   const main = commands.closest('main') ?? commands.parentElement;
@@ -82,6 +83,8 @@ export function mountUI(control, elements, describe, sessionView = () => '') {
 
   let latestClick = 0;
   let activeContext;
+  let activeCollection;
+  const scrollPositions = new Map();
   let activeRoot;
   let viewVersion = 0;
   let ui;
@@ -168,13 +171,16 @@ export function mountUI(control, elements, describe, sessionView = () => '') {
   }
 
   ui = new UI(control, view => {
-    const changed = view.context !== activeContext || view.root !== activeRoot;
+    const collection = containerView() ?? view.context;
+    const changed = view.context !== activeContext || view.root !== activeRoot || collection !== activeCollection;
+    const previousScroll = body.scrollTop;
     if (changed) {
       result.textContent = '';
       drafts.clear();
-      body.scrollTop = 0;
+      if (activeCollection) scrollPositions.set(activeCollection, previousScroll);
       viewVersion++;
     }
+    activeCollection = collection;
     activeContext = view.context;
     activeRoot = view.root;
     main.dataset.context = view.context.toLowerCase();
@@ -214,6 +220,7 @@ export function mountUI(control, elements, describe, sessionView = () => '') {
         view.context === 'WATCH' ? 'Управление воспроизведением находится в плеере.' : 'Нет доступного содержимого.';
       commands.append(element('li', 'ls-empty', message));
     }
+    body.scrollTop = changed ? (scrollPositions.get(collection) ?? 0) : previousScroll;
     const session = sessionView();
     if (player) player.textContent = session;
     const mediaCommands = all.filter(command => command.group === 'PLAYER');

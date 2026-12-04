@@ -1,6 +1,6 @@
 import { accepted, offer, rejected } from '../infrastructure/runtime.mjs';
 
-const commands = Object.fromEntries(['PAUSE', 'RESUME', 'SEEK', 'STOP', 'PIP', 'EXPAND', 'RESTORE']
+const commands = Object.fromEntries(['PAUSE', 'RESUME', 'SEEK', 'STOP', 'RESTORE']
   .map(action => [action, offer('PLAYER', action, 'MEDIA')]));
 
 export class Media {
@@ -10,10 +10,11 @@ export class Media {
   #cache = new Map();
   #visible = true;
 
-  constructor(net, storage, publish) {
+  constructor(net, storage, publish, onReset = () => {}) {
     this.net = net;
     this.storage = storage;
     this.publish = publish;
+    this.onReset = onReset;
   }
 
   init() {
@@ -31,19 +32,19 @@ export class Media {
 
   get session() { return this.#session && { ...this.#session }; }
 
-  async play(id, kind = 'video', restore = null) {
+  async play(id, kind = 'video', restore = null, playbackContext = null) {
     this.#request?.abort();
     const request = new AbortController();
     this.#request = request;
     try {
-      const stream = this.#cache.get(id) ?? await this.net.request('MEDIA', 'stream', id, request.signal);
+      const stream = this.#cache.get(id) ?? await this.net.request('MEDIA', 'stream', playbackContext ? { id, context: playbackContext } : id, request.signal);
       if (request !== this.#request) return rejected('Запуск заменён');
-      if (kind === 'short' && this.#session?.presentation === 'pip') this.#saved = this.session;
+      if (kind === 'short' && this.#session?.kind === 'video') this.#saved = this.session;
       if (restore || kind === 'video') this.#saved = null;
       this.#cache.clear();
       this.#cache.set(id, stream);
       this.#session = restore ?? { id, kind, duration: stream.duration, position: 0,
-        state: 'PLAYING', presentation: 'inline' };
+        state: 'PLAYING' };
       if (!this.#visible && !this.config.background) this.#session.state = 'PAUSED';
       this.#update();
       return accepted;
@@ -58,7 +59,6 @@ export class Media {
     const actions = [];
     if (session) {
       actions.push(session.state === 'PLAYING' ? 'PAUSE' : 'RESUME', 'SEEK', 'STOP');
-      if (session.kind === 'video') actions.push(session.presentation === 'pip' ? 'EXPAND' : 'PIP');
     }
     if (this.#saved) actions.push('RESTORE');
     this.publish('MEDIA', actions.map(action => commands[action]));
@@ -84,11 +84,6 @@ export class Media {
       case 'STOP':
         this.dispose();
         break;
-      case 'PIP':
-      case 'EXPAND':
-        if (session.kind !== 'video') return rejected('Недоступно для Shorts');
-        session.presentation = action === 'PIP' ? 'pip' : 'inline';
-        break;
       default: return rejected('Неизвестная команда');
     }
     this.#update();
@@ -104,6 +99,9 @@ export class Media {
     this.#request?.abort();
     this.#request = undefined;
     this.#session = null;
+    this.#saved = null;
     this.#cache.clear();
+    this.#update();
+    this.onReset();
   }
 }
