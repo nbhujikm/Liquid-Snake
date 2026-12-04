@@ -33,7 +33,7 @@ export async function createApplication(backend, net = new Net()) {
       let result,queue=null;
       try {
         queue=feed.preparePlayback(command.group,value);
-        result = await media.play(value.contentId, value.kind, null, value.playbackContext,queue);
+        result = await media.play(value.contentId, value.kind, null, value.playbackContext,queue,null,value.kind==='short'?feed.shortScope:null);
       } catch (error) {
         supervisor.report('MEDIA', error);
         result = rejected(error.message);
@@ -41,8 +41,14 @@ export async function createApplication(backend, net = new Net()) {
       feed.settlePlay(dispatch, result,queue);
       return result;
     }
+    if(action==='STOP' && media.session?.kind==='short'){
+      const closed=media.leaveShorts(null,true);
+      feed.onShortsClosed(closed);
+      feed.closeShortView(closed.restored);
+      return accepted;
+    }
     const result = await media.execute(action, value);
-    if (result.accepted && action === 'RESTORE') feed.onMediaRestored();
+    if (result.accepted && action === 'RESTORE') {feed.onMediaRestored();feed.closeShortView(true);}
     return result;
   });
   target('SEARCH', (action, value) => search.execute(action, value));
@@ -50,13 +56,18 @@ export async function createApplication(backend, net = new Net()) {
   target('CONTROL', async action => {
     if (control.context === 'SEARCH') search.cancel();
     let moved;
-    if (action === 'BACK') {
+    const previous=control.context;
+    if(action==='BACK'&&previous==='SHORT_VIEW'){
+      const result=media.leaveShorts(null,true);
+      if(result.closed||result.cancelled)feed.onShortsClosed(result);
+      moved=feed.closeShortView(media.session?.kind==='video');
+    } else if (action === 'BACK') {
       moved = control.back();
     } else if (action === 'SEARCH') moved = control.push('SEARCH');
     else moved = control.selectRoot(action);
     if (moved) {
       const loaded=await feed.ensureActive();
-      if (action==='SHORTS' && control.context==='SHORTS' && loaded.accepted) await feed.startShorts();
+      if (loaded.accepted && feed.shortScope && (action==='SHORTS'||(action==='BACK'&&!['WATCH','SHORT_VIEW'].includes(previous)))) await feed.startShorts();
     }
     return moved ? accepted : rejected('Переход недоступен');
   });
@@ -65,13 +76,17 @@ export async function createApplication(backend, net = new Net()) {
   const publish = control.publish.bind(control);
   const feed = registry.register('FEED', new Feed(registry.get('NET'), control, supervisor.report.bind(supervisor)));
   const media = registry.register('MEDIA', new Media(registry.get('NET'), registry.get('PERSISTENT_STORAGE'), publish, () => feed.onMediaStopped(), id=>feed.continuePlayback(id), (queue,item)=>feed.onQueueItem(queue,item)));
+  feed.onViewingScopeChanged=scope=>{
+    const result=media.leaveShorts(scope);
+    if(result.closed||result.cancelled)feed.onShortsClosed(result);
+  };
   const search = registry.register('SEARCH', new Search(registry.get('NET'), registry.get('FEED'), publish));
   const settings = registry.register('SETTINGS', new Settings(registry.get('PERSISTENT_STORAGE'), registry.get('MEDIA'), publish));
   const roots = ['HOME', 'SHORTS', 'SUBSCRIPTIONS', 'SETTINGS'];
   const navigation = [...roots, 'SEARCH', 'BACK'].map(action => offer('NAV', action, 'CONTROL'));
   publish('CONTROL', context => navigation.filter(({ action }) => {
     if (context.startsWith('CHANNEL:')) return false;
-    if (context === 'SEARCH' || context === 'WATCH') return action === 'BACK';
+    if (context === 'SEARCH' || context === 'WATCH' || context === 'SHORT_VIEW') return action === 'BACK';
     return action !== 'BACK' && action !== context;
   }));
   await supervisor.init();

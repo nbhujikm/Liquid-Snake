@@ -5,6 +5,12 @@ const commands = Object.fromEntries(['PAUSE', 'RESUME', 'SEEK', 'STOP', 'RESTORE
 
 export class Media {
   #request;
+  #requestKind=null;
+  #requestScope=null;
+  #serial=0;
+  #savedStream=null;
+  #offerSession=null;
+  #sessionOffers={};
   #session = null;
   #saved = null;
   #queue = null;
@@ -43,32 +49,34 @@ export class Media {
     return this.#queue && {...this.#queue,items:this.#queue.items.map(item=>({...item}))};
   }
 
-  async play(id, kind = 'video', restore = null, playbackContext = null, queue = null, step = null) {
+  async play(id, kind = 'video', restore = null, playbackContext = null, queue = null, step = null, scope = null) {
+    if(kind==='short' && !scope)return rejected('Shorts requires a viewing context');
     if(step===null)this.#stepping=null;
     this.#request?.abort();
     const request = new AbortController();
     this.#request = request;
+    this.#requestKind=kind;this.#requestScope=scope;
     this.#loading=true;this.#update();
     try {
       const stream = this.#cache.get(id) ?? await this.net.request('MEDIA', 'stream', playbackContext ? { id, context: playbackContext } : id, request.signal);
       if (request !== this.#request) return rejected('Запуск заменён');
       if (kind === 'short' && this.#session?.kind === 'video') {
-        this.#saved = this.session;this.#savedQueue=this.#queue;
+        this.#saved = this.session;this.#savedQueue=this.#queue;this.#savedStream=this.#cache.get(this.#session.id);
       }
-      if (restore || kind === 'video') {this.#saved = null;this.#savedQueue=null;}
+      if (restore || kind === 'video') {this.#saved = null;this.#savedQueue=null;this.#savedStream=null;}
       this.#queue=queue;
       this.#cache.clear();
       this.#cache.set(id, stream);
-      this.#session = restore ?? { id, kind, duration: stream.duration, position: 0,
+      this.#session = restore ?? { id, kind, sessionId:'MEDIA:'+ ++this.#serial,queueId:queue?.id??null,scope:kind==='short'?scope:null, duration: stream.duration, position: 0,
         state: 'PLAYING' };
-      if (!this.#visible && !this.config.background) this.#session.state = 'PAUSED';
+      if (!this.#visible && (!this.config.background||kind==='short')) this.#session.state = 'PAUSED';
       this.#update();
       return accepted;
     } catch (error) {
       if (request.signal.aborted) return rejected('Запуск заменён');
       throw error;
     } finally {
-      if(this.#request===request){this.#loading=false;this.#update();}
+      if(this.#request===request){this.#loading=false;this.#requestKind=this.#requestScope=null;this.#update();}
     }
   }
 
@@ -84,7 +92,9 @@ export class Media {
       if(index>0)actions.push('PREVIOUS');
       if(index>=0&&(index+1<this.#queue.items.length||this.#queue.hasContinuation))actions.push('NEXT');
     }
-    this.publish('MEDIA', actions.map(action => commands[action]));
+    const identity=session?.sessionId??null;
+    if(identity!==this.#offerSession){this.#offerSession=identity;this.#sessionOffers={};}
+    this.publish('MEDIA',actions.map(action=>this.#sessionOffers[action]??=Object.freeze({...commands[action]})));
   }
 
   async #step(direction) {
@@ -105,7 +115,7 @@ export class Media {
       }
       const item=queue.items[target];
       if(!item)return rejected('Конец очереди');
-      const result=await this.play(item.contentId,item.kind,null,item.playbackContext,queue,token);
+      const result=await this.play(item.contentId,item.kind,null,item.playbackContext,queue,token,this.#session.scope);
       if(!result.accepted||this.#stepping!==token)return result;
       await this.onQueueItem(queue,item);
       return result;
@@ -114,9 +124,30 @@ export class Media {
     }
   }
 
+  // A Shorts session is bound to its viewing scope. Ordinary video is not.
+  // Closing a scope cancels pending stream/continuation work, and restores
+  // a suspended video without a new network request.
+  leaveShorts(scope=null,force=false) {
+    const pending=this.#requestKind==='short' && (force||this.#requestScope!==scope);
+    const active=this.#session?.kind==='short' && (force||this.#session.scope!==scope);
+    if(!pending&&!active)return {closed:false,restored:false,cancelled:false};
+    this.#request?.abort();this.#request=undefined;
+    this.#requestKind=this.#requestScope=null;this.#loading=false;this.#stepping=null;
+    if(active){
+      const saved=this.#saved;
+      this.#session=saved;this.#queue=this.#savedQueue;
+      this.#cache.clear();
+      if(saved&&this.#savedStream)this.#cache.set(saved.id,this.#savedStream);
+      this.#saved=this.#savedQueue=this.#savedStream=null;
+      if(this.#session&&!this.#visible&&!this.config.background)this.#session.state='PAUSED';
+    }
+    this.#update();
+    return {closed:active,restored:active&&!!this.#session,cancelled:pending};
+  }
+
   execute(action, value) {
     const session = this.#session;
-    if (action === 'RESTORE' && this.#saved) return this.play(this.#saved.id,'video',this.#saved,null,this.#savedQueue);
+    if (action === 'RESTORE' && this.#saved) {this.leaveShorts(null,true);return accepted;}
     if(action==='NEXT'||action==='PREVIOUS')return this.#step(action==='NEXT'?1:-1);
     if (!session) return rejected('Нет активной сессии');
     switch (action) {
@@ -143,12 +174,13 @@ export class Media {
 
   lifecycle(visible) {
     this.#visible = visible;
-    if (!visible && !this.config.background && this.#session?.state === 'PLAYING') this.execute('PAUSE');
+    if (!visible && (!this.config.background||this.#session?.kind==='short') && this.#session?.state === 'PLAYING') this.execute('PAUSE');
   }
 
   dispose() {
     this.#request?.abort();
     this.#request = undefined;
+    this.#requestKind=this.#requestScope=null;this.#savedStream=null;
     this.#session = null;
     this.#saved = null;
     this.#queue=this.#savedQueue=this.#stepping=null;this.#loading=false;

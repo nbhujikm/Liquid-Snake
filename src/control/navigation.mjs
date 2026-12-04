@@ -61,7 +61,7 @@ export class NavigationControl {
   }
 
   back({ restoreModal = null } = {}) {
-    if (this.#modal !== null) return this.#move(this.#path, null);
+    if (this.#modal !== null) return this.#move(this.#path, restoreModal===null?null:identifier(restoreModal));
     if (this.#path.length === 1) return false;
     return this.#move(this.#path.slice(0, -1), restoreModal === null ? null : identifier(restoreModal));
   }

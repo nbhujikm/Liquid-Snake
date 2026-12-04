@@ -16,6 +16,9 @@ export class Feed {
   #mediaKind = null;
   #pending = null;
   #search = null;
+  #shortModalSource=null;
+  #shortReturnWatch=null;
+  onViewingScopeChanged=()=>{};
   #serial = 0;
 
   constructor(net, control, report = () => {}) {
@@ -33,7 +36,7 @@ export class Feed {
   }
 
   #resolve(context = this.control.context) {
-    let id = context === 'WATCH' ? this.#watch : context === 'SEARCH' ? this.#search : this.#channelRoutes.get(context)?.id ?? context;
+    let id = context === 'SHORT_VIEW' ? this.#shortModalSource : context === 'WATCH' ? this.#watch : context === 'SEARCH' ? this.#search : this.#channelRoutes.get(context)?.id ?? context;
     const seen = new Set();
     while (id && this.#selected.has(id) && !seen.has(id)) {
       seen.add(id); id=this.#selected.get(id);
@@ -50,6 +53,12 @@ export class Feed {
 
   #isShorts(c) {
     return c?.id==='SHORTS' || c?.presentation==='shorts';
+  }
+
+  get shortScope() {
+    const c=this.#collections.get(this.activeContainer);
+    return c&&(this.control.context==='SHORT_VIEW'||this.#isShorts(c))?
+      JSON.stringify([this.control.context,c.id]):null;
   }
 
   get activeContainer() {
@@ -70,10 +79,10 @@ export class Feed {
 
   shortsView() {
     const c=this.#collections.get(this.activeContainer);
-    if (!this.#isShorts(c)) return null;
-    const play=this.#playContext?.sourceId===c.id ? this.#playContext : null;
+    if (!c || (!this.#isShorts(c)&&this.control.context!=='SHORT_VIEW')) return null;
+    const play=this.#playContext?.kind==='short'&&this.#playContext.sourceId===c.id ? this.#playContext : null;
     const queue=play && this.#collections.get(play.queueId);
-    const entries=queue?.entries ?? c.entries;
+    const entries=queue?.entries ?? c.entries.filter(e=>e.recipients[0].parameters.kind==='short');
     const selected=this.#pending?.shortContainer===c.id ? this.#pending.shortId : play?.contentId;
     const index=entries.findIndex(e=>e.contentId===selected);
     const row=this.metadata(entries[index<0?0:index]?.contentId);
@@ -182,10 +191,10 @@ export class Feed {
   dispose() {
     this.#pending = null;
     for (const c of this.#collections.values()) { c.request?.abort(); c.comments?.request?.abort(); }
-    while (this.control.context === 'WATCH' || this.#channelRoutes.has(this.control.context)) this.control.back();
+    while (['WATCH','SHORT_VIEW'].includes(this.control.context) || this.#channelRoutes.has(this.control.context)) this.control.back();
     this.#channelRoutes.clear();
     this.#channels.clear();
-    this.#selected.clear();
+    this.#selected.clear();this.#shortModalSource=this.#shortReturnWatch=null;
     this.#playContext=this.#savedPlayContext=null;
     this.#collections.clear();
     this.#metadata.clear();
@@ -197,10 +206,10 @@ export class Feed {
   #publish() {
     this.control.publish('FEED', context => {
       const c = this.#collections.get(this.#resolve(context));
-      const commands = c ? [...c.entries, ...c.channelOffers.values()] : [];
+      const commands = c ? [...(context==='SHORT_VIEW'?c.entries.filter(e=>e.recipients[0].parameters.kind==='short'):c.entries), ...c.channelOffers.values()] : [];
       const route = this.#channelRoutes.get(context);
       if (route) commands.push(route.back);
-      if(c){
+      if(c && context!=='SHORT_VIEW'){
         for(const menu of this.sectionMenus(c.id)){
           const owner=this.#collections.get(menu.ownerId);
           for(const section of menu.sections){
@@ -223,8 +232,8 @@ export class Feed {
           else if (state.loadState === 'READY' && state.continuation !== null) commands.push(state.more);
         } else commands.push(state.show);
       }
-      if (this.#watch && context === 'WATCH') commands.push(navigation.PIP);
-      else if (this.#confirmedWatch && this.#mediaKind === 'video' && !this.#pending) commands.push(navigation.EXPAND);
+      if (this.#watch && context === 'WATCH' && this.#mediaKind!=='short' && this.#pending?.kind!=='short') commands.push(navigation.PIP);
+      else if (context!=='SHORT_VIEW' && this.#confirmedWatch && this.#mediaKind === 'video' && !this.#pending) commands.push(navigation.EXPAND);
       return commands;
     });
   }
@@ -418,6 +427,8 @@ export class Feed {
 
   // Called after a navigation transition; cached collections are never refreshed on return.
   ensureActive() {
+    this.onViewingScopeChanged(this.shortScope);
+    if(this.control.context!=='SHORT_VIEW')this.#shortModalSource=this.#shortReturnWatch=null;
     if (this.control.context !== 'WATCH') this.#closeComments();
     const c = this.#collections.get(this.activeContainer);
     if (c?.loadState === 'IDLE' && c.requestContext.kind !== 'search') return this.#load(c);
@@ -479,11 +490,12 @@ export class Feed {
     const id = 'CHANNEL:' + channelId;
     const channel = this.#collections.get(id) ?? this.#create(id, {kind: 'channel', channelId});
     const fromWatch = this.control.context === 'WATCH';
+    const fromShort = this.control.context === 'SHORT_VIEW';
     const routeId = id + ':' + ++this.#serial;
     const route = {id, channelId, returnWatch: fromWatch ? this.#watch : null,
       watchParent: fromWatch ? source.parent : null, back: offer('NAV', 'BACK', 'FEED')};
     this.#channelRoutes.set(routeId, route);
-    if (!this.control.push(routeId, {dismissModal: fromWatch})) {
+    if (!this.control.push(routeId, {dismissModal: fromWatch||fromShort})) {
       this.#channelRoutes.delete(routeId);
       return rejected('Channel navigation unavailable');
     }
@@ -491,7 +503,7 @@ export class Feed {
     return this.ensureActive();
   }
 
-  #backChannel() {
+  async #backChannel() {
     const key = this.control.context;
     const route = this.#channelRoutes.get(key);
     if (!route) return rejected('Channel route unavailable');
@@ -503,7 +515,9 @@ export class Feed {
     }
     if (!this.control.back({restoreModal: restore ? 'WATCH' : null})) return rejected('Cannot return');
     this.#channelRoutes.delete(key);
-    return this.ensureActive();
+    const loaded=await this.ensureActive();
+    if(loaded.accepted&&this.shortScope&&this.control.context!=='SHORT_VIEW'&&this.#mediaKind!=='short')await this.startShorts();
+    return loaded;
   }
 
   #play(source, value, dispatch) {
@@ -513,7 +527,12 @@ export class Feed {
     if (value.kind === 'short') {
       this.#pending.shortContainer=source.id;
       this.#pending.shortId=value.contentId;
-      if (this.control.context === 'WATCH') this.control.back();
+      if(!this.#isShorts(source)&&this.control.context!=='SHORT_VIEW'){
+        this.#shortReturnWatch=fromWatch?this.#confirmedWatch:null;
+        this.#shortModalSource=source.id;
+        this.control.openModal('SHORT_VIEW');
+      }
+      this.#pending.shortScope=this.shortScope;
       this.#publish();
       return Promise.resolve(accepted);
     }
@@ -548,6 +567,7 @@ export class Feed {
     } else {
       this.#releaseQueue(queue?.id);
       this.#watch = this.#confirmedWatch;
+      if(pending.kind==='short' && this.control.context==='SHORT_VIEW' && this.#mediaKind!=='short')this.closeShortView(this.#mediaKind==='video');
       if (this.control.context === 'WATCH' && !(pending.fromWatch && this.#watch && this.#mediaKind === 'video'))
         this.control.back();
     }
@@ -555,17 +575,38 @@ export class Feed {
   }
 
   minimize() {
-    if (this.control.context !== 'WATCH') return rejected('No full player');
+    if (this.control.context !== 'WATCH' || this.#mediaKind==='short' || this.#pending?.kind==='short') return rejected('No full video player');
     this.#closeComments();
     return this.control.back() ? accepted : rejected('Cannot return');
   }
 
   expand() {
     const c = this.#collections.get(this.#confirmedWatch);
-    if (!c || this.#mediaKind !== 'video' || this.#pending) return rejected('No matching video collection');
+    if (!c || this.#mediaKind !== 'video' || this.#pending || this.control.context==='SHORT_VIEW') return rejected('No matching video collection');
     this.#watch = c.id;
     c.parent = this.activeContainer;
     return this.control.openModal('WATCH') ? accepted : rejected('Already open');
+  }
+
+  closeShortView(restoreVideo=false) {
+    if(this.control.context!=='SHORT_VIEW')return false;
+    const restore=restoreVideo&&this.#shortReturnWatch&&this.#shortReturnWatch===this.#confirmedWatch;
+    const moved=this.control.back({restoreModal:restore?'WATCH':null});
+    this.#shortModalSource=this.#shortReturnWatch=null;
+    return moved;
+  }
+
+  onShortsClosed({closed,restored,cancelled}) {
+    if(cancelled&&this.#pending?.kind==='short')this.#pending=null;
+    if(closed){
+      if(restored)this.onMediaRestored();
+      else{
+        const old=this.#playContext;
+        this.#playContext=null;this.#mediaKind=null;
+        this.#releaseQueue(old?.queueId);
+      }
+    }
+    this.#publish();
   }
 
   onMediaStopped() {
@@ -574,7 +615,8 @@ export class Feed {
     this.#releaseQueue(old?.queueId);this.#releaseQueue(saved?.queueId);
     this.#closeComments();
     this.#pending = null;
-    if (this.control.context === 'WATCH') this.control.back();
+    if (['WATCH','SHORT_VIEW'].includes(this.control.context)) this.control.back();
+    this.#shortModalSource=this.#shortReturnWatch=null;
     this.#watch = this.#confirmedWatch = this.#mediaKind = null;
     this.#publish();
   }

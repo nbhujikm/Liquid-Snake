@@ -1,6 +1,6 @@
 import { UI } from './ui.mjs';
 
-const names = { HOME: 'Главная', SUBSCRIPTIONS: 'Подписки', SHORTS: 'Shorts', SETTINGS: 'Настройки', SEARCH: 'Поиск', WATCH: 'Видео' };
+const names = { SHORT_VIEW:'Shorts', HOME: 'Главная', SUBSCRIPTIONS: 'Подписки', SHORTS: 'Shorts', SETTINGS: 'Настройки', SEARCH: 'Поиск', WATCH: 'Видео' };
 const roots = ['HOME', 'SHORTS', 'SUBSCRIPTIONS', 'SETTINGS'];
 const paths = {
   HOME: 'M3 10 12 3l9 7v11h-6v-7H9v7H3z',
@@ -463,7 +463,7 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
     }
     recommended.hidden = !isWatch || expandedComments;
     commands.hidden = expandedComments || isShorts;
-    body.hidden=isShorts&&!isChannel&&!sectionMenus.length;
+    body.hidden=isShorts&&(!isChannel&&!sectionMenus.length||view.context==='SHORT_VIEW');
     main.classList.toggle('ls-shorts-active',isShorts);
     const navigation = all.filter(command => command.group === 'NAV');
     const find = action => navigation.find(command => command.action === action);
@@ -500,10 +500,11 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
       commands.append(element('li', 'ls-empty', message));
     }
     body.scrollTop = changed ? (scrollPositions.get(collection) ?? 0) : previousScroll;
-    const session = sessionView();
-    const mediaCommands = all.filter(command => command.group === 'PLAYER' && (!isShorts || !['NEXT','PREVIOUS'].includes(command.action)));
+    const actualSession=sessionView();
+    const session=actualSession?.kind==='short'&&!isShorts?null:actualSession;
+    const mediaCommands = all.filter(command => command.group === 'PLAYER' && (actualSession?.kind!=='short'||isShorts) && (!isShorts || !['NEXT','PREVIOUS'].includes(command.action)));
     playerPanel.hidden = !isWatch && !isShorts && !session && !mediaCommands.length;
-    playerPanel.classList.toggle('ls-pip', !isWatch && !isShorts && mediaCommands.some(command => command.action === 'EXPAND'));
+    playerPanel.classList.toggle('ls-pip', !isWatch && !isShorts && session?.kind==='video' && mediaCommands.some(command => command.action === 'EXPAND'));
     playerPanel.classList.toggle('ls-watch', isWatch);
     playerPanel.classList.toggle('ls-shorts-player',isShorts);
     surface.tabIndex=isShorts?0:-1;
