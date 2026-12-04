@@ -248,7 +248,7 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
 
   function card(command, index, channelCommands) {
     const descriptor = describe(command);
-    const item = element('li', 'ls-video-card');
+    const item = element('li', 'ls-video-card' + (descriptor.kind === 'short' ? ' ls-short-card' : ''));
     const link = makeTrigger(command, descriptor, 'ls-video-link');
     link.replaceChildren();
     const preview = element('div', 'ls-thumbnail');
@@ -334,7 +334,29 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
       if (data?.description) channelHeader.append(element('p','ls-channel-description',data.description));
       if (data?.loadState === 'LOADING') channelHeader.append(element('p','ls-watch-note','Загрузка канала…'));
       if (data?.loadState === 'ERROR') channelHeader.append(element('p','ls-watch-note','Не удалось загрузить канал. Используйте обновление.'));
-      channelHeader.append(element('h2','ls-section-title','Видео канала'));
+      const tabs = element('div','ls-channel-tabs');
+      tabs.setAttribute('role','group');
+      tabs.setAttribute('aria-label','Разделы канала');
+      const tabCommands = new Map(all.filter(c=>c.action==='SELECT_CHANNEL_TAB').map(c=>[c.contentId,c]));
+      for (const section of data?.sections ?? []) {
+        const selected = section.id === data.activeSection;
+        const tab = tabCommands.get(section.id);
+        const trigger = element('button','ls-channel-tab'+(selected?' ls-channel-tab-active':''),section.label);
+        trigger.type='button';
+        trigger.setAttribute('aria-pressed',String(selected));
+        trigger.disabled=!tab;
+        if (tab) trigger.addEventListener('click',()=>{void activate(tab);});
+        tabs.append(trigger);
+      }
+      if (tabs.childElementCount) channelHeader.append(tabs);
+      const items = data?.items ?? [];
+      for (const item of items) {
+        const panel = element('article','ls-channel-item');
+        panel.append(element('strong','',item.title));
+        if (item.kind==='playlist') panel.append(element('p','ls-watch-note',item.videoCount+' видео · демонстрационный плейлист'));
+        if (item.kind==='post') panel.append(element('p','',item.text));
+        channelHeader.append(panel);
+      }
     }
     const commentActions = ['OPEN_COMMENTS','CLOSE_COMMENTS','LOAD_MORE_COMMENTS','RETRY_COMMENTS'];
     const findComment = action => all.find(c => c.action === action);
@@ -405,7 +427,7 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
 
     const plays = all.filter(command => command.action === 'PLAY');
     const sectionCommands = all.filter(command => command.group !== 'NAV' &&
-      command.group !== 'PLAYER' && command.action !== 'PLAY' && command.action !== 'QUERY' && !commentActions.includes(command.action) && command.action !== 'OPEN_CHANNEL');
+      command.group !== 'PLAYER' && command.action !== 'PLAY' && command.action !== 'QUERY' && !commentActions.includes(command.action) && command.action !== 'OPEN_CHANNEL' && command.action !== 'SELECT_CHANNEL_TAB');
     commands.replaceChildren(...plays.map((command,index)=>card(command,index,channelCommands)), ...sectionCommands.map(command => {
       const item = element('li', 'ls-setting');
       item.append(describe(command).field ? field(command, 'ls-field') : button(command, 'ls-setting-button', false));

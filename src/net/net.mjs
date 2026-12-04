@@ -10,9 +10,37 @@ const catalog = Array.from({ length: 12 }, (_, i) => Object.freeze({
   id: 'VID' + (i + 1), title: 'Видео ' + (i + 1), kind: 'video', ...author(i),
 }));
 const shorts = Array.from({ length: 12 }, (_, i) => Object.freeze({
-  id: 'SHORT' + (i + 1), title: 'Shorts ' + (i + 1), kind: 'short', ...author(i),
+  id: 'SHORT' + (i + 1), title: 'Shorts ' + (i + 1), kind: 'short', ...author(i % 2 === 0 ? 0 : 2),
 }));
 const all = [...catalog, ...shorts];
+
+// The adapter supplies available tabs and their request contexts, not the UI.
+function channelSections(channelId) {
+  if (!channels.some(c => c.id === channelId)) throw Error('Unknown channel context');
+  const available = channelId === 'CHANNEL1' ? ['home','videos','shorts','playlists','posts'] :
+    channelId === 'CHANNEL2' ? ['home','videos','playlists'] : ['home','videos','shorts'];
+  const labels = {home:'Главная', videos:'Видео', shorts:'Shorts', playlists:'Плейлисты', posts:'Записи'};
+  return available.map(id => ({id, label: labels[id], requestContext: id === 'home' ?
+    {kind:'channel',channelId} : {kind:'channel_tab',channelId,section:id}}));
+}
+function channelTab(context) {
+  const {channelId,section} = context;
+  if (!channelSections(channelId).some(tab => tab.id === section && section !== 'home'))
+    throw Error('Unknown channel section');
+  const videos = catalog.filter(row => row.channelId === channelId);
+  if (section === 'videos') return videos;
+  if (section === 'shorts') return shorts.filter(row => row.channelId === channelId);
+  if (section === 'playlists') return Array.from({length:2}, (_,i) => ({
+    id: channelId + ':PLAYLIST:' + (i+1), kind:'playlist', title:'Подборка ' + (i+1),
+    channelId, videoCount:2, channelName:channels.find(c=>c.id===channelId).name
+  }));
+  if (section === 'posts') return Array.from({length:4}, (_,i) => ({
+    id: channelId + ':POST:' + (i+1), kind:'post', title:'Запись ' + (i+1),
+    text:['Новый выпуск готовится.','Спасибо за поддержку!','Какие темы вам интересны?','Скоро новая подборка.'][i],
+    channelId, channelName:channels.find(c=>c.id===channelId).name
+  }));
+  return [];
+}
 
 // Local TOP fixture: ordered by likes for this prototype, not a real YouTube ranking.
 const authors = ['Анна','Илья','Мария','Денис','Ольга','Артём'];
@@ -33,6 +61,7 @@ function collection(context) {
     case 'subscriptions': return [...catalog].reverse();
     case 'shorts': return shorts;
     case 'comments': return commentsFor(context.contentId);
+    case 'channel_tab': return channelTab(context);
     case 'channel': {
       if (!channels.some(c => c.id === context.channelId)) throw Error('Unknown channel context');
       return catalog.filter(row => row.channelId === context.channelId);
@@ -48,7 +77,7 @@ function collection(context) {
 
 function page(context, continuation) {
   const rows = collection(context);
-  const prefix = context.kind + ':' + (context.contentId ?? context.channelId ?? '') + ':';
+  const prefix = context.kind + ':' + (context.contentId ?? context.channelId ?? '') + ':' + (context.section ? context.section + ':' : '');
   let offset = 0;
   if (continuation !== undefined) {
     if (typeof continuation !== 'string' || !continuation.startsWith(prefix)) throw new Error('Invalid continuation context');
@@ -59,6 +88,8 @@ function page(context, continuation) {
   const result = { rows: rows.slice(offset, next), continuation: next < rows.length ? prefix + next : null };
   if (context.kind === 'channel' && continuation === undefined) {
     result.channel = channels.find(c => c.id === context.channelId);
+    result.sections = channelSections(context.channelId);
+    result.defaultSection = result.sections[0].id;
   }
   if (context.kind === 'watch' && continuation === undefined) {
     const comments = commentsFor(context.contentId);

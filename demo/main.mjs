@@ -15,7 +15,7 @@ async function start() {
       case 'PLAY': {
         const data = feed.metadata(command.contentId);
         return { label: data.title + ' · ' + command.contentId, channelId: data.channelId,
-          channelName: data.channelName, href: '#video-' + command.contentId };
+          channelName: data.channelName, kind: data.kind, href: '#video-' + command.contentId };
       }
       case 'OPEN_CHANNEL':
         return {label: feed.channelInfo(command.contentId)?.name ?? command.contentId};

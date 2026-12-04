@@ -136,3 +136,13 @@ body { margin: 0; min-height: 100dvh; display: grid; place-items: center; }
 .ls-channel-copy .ls-watch-title { margin: 0 0 4px; }
 .ls-channel-copy .ls-watch-note { margin: 3px 0; }
 .ls-channel-description { font-size: 13px; line-height: 1.5; color: #55555d; margin: 12px 0 20px; }
+
+/* Channel tab availability and order are supplied by FEED. */
+.ls-channel-tabs { display:flex; align-items:center; gap:18px; overflow-x:auto; scrollbar-width:none; border-bottom:1px solid #e9e9ed; margin:8px -16px 0; padding:0 16px; }
+.ls-channel-tab { flex:none; background:none; border:0; color:#727279; padding:12px 0 10px; border-bottom:2px solid transparent; font-size:14px !important; font-weight:600; }
+.ls-channel-tab-active { border-bottom-color:#1c1c1e; color:#1c1c1e; }
+.ls-channel-tab:disabled { cursor:default; opacity:1; }
+.ls-channel-item { border-bottom:1px solid #e9e9ed; padding:16px 0; font-size:14px; }
+.ls-channel-item p { margin:6px 0 0; line-height:1.45; }
+
+.ls-screen[data-context="channel"] .ls-short-card .ls-thumbnail { background:#25272c; color:#fff; height:clamp(180px,38dvh,360px); }
