@@ -13,7 +13,7 @@ const paths = {
   PLAY: 'M8 4l13 8-13 8z',
   PAUSE: 'M9 5v14M15 5v14',
   RESUME: 'M8 4l13 8-13 8z',
-  STOP: 'M6 6h12v12H6z',
+  STOP: 'M6 6l12 12M18 6 6 18',
   PIP: 'M3 4h18v16H3z M12 11h7v7h-7z',
   EXPAND: 'M8 3H3v5M16 3h5v5M3 16v5h5M21 16v5h-5',
   RESTORE: 'M3 10a9 9 0 1 1 2 8M3 4v6h6',
@@ -50,7 +50,7 @@ function loadStyles() {
   document.head.append(link);
 }
 
-export function mountUI(control, elements, describe, sessionView = () => '', containerView = () => null, watchView = () => null) {
+export function mountUI(control, elements, describe, sessionView = () => null, containerView = () => null, watchView = () => null) {
   loadStyles();
   const { context, commands, result, player } = elements;
   const main = commands.closest('main') ?? commands.parentElement;
@@ -67,11 +67,25 @@ export function mountUI(control, elements, describe, sessionView = () => '', con
   const playerPanel = element('section', 'ls-player');
   playerPanel.setAttribute('aria-label', 'Тестовый плеер');
   const surface = element('div', 'ls-player-surface');
-  surface.append(icon('PLAY'), element('span', '', 'Медиаплеер · заглушка'));
-  const playerControls = element('div', 'ls-player-controls');
+  const playerTop = element('div', 'ls-player-top');
+  const playerInfo = element('div', 'ls-player-info');
+  const playerTitle = element('strong', 'ls-player-title');
+  const playerBadge = element('span', 'ls-player-badge', 'Тестовый плеер');
+  playerInfo.append(playerTitle, playerBadge);
+  const playerActions = element('div', 'ls-player-actions');
+  playerTop.append(playerInfo, playerActions);
+  const playerCenter = element('div', 'ls-player-center');
+  const playerBottom = element('div', 'ls-player-bottom');
+  const playerTime = element('span', 'ls-player-time');
+  const playerTrack = element('div', 'ls-player-track');
+  playerBottom.append(playerTime, playerTrack);
+  surface.append(playerTop, playerCenter, playerBottom);
   playerPanel.append(surface);
-  if (player) playerPanel.append(player);
-  playerPanel.append(playerControls);
+  if (player) {
+    player.className = 'ls-player-status';
+    player.setAttribute('role', 'status');
+    playerPanel.append(player);
+  }
   const watchDetails = element('section', 'ls-watch-details');
   watchDetails.hidden = true;
   const watchTitle = element('h1', 'ls-watch-title');
@@ -141,6 +155,63 @@ export function mountUI(control, elements, describe, sessionView = () => '', con
       void activate(command, descriptor.parameters);
     });
     return trigger;
+  }
+
+  function playerButton(command, className = '') {
+    const descriptor = describe(command);
+    const trigger = element('button', 'ls-player-button ' + className);
+    trigger.type = 'button';
+    trigger.setAttribute('aria-label', descriptor.label);
+    trigger.title = descriptor.label;
+    trigger.append(icon(command.action));
+    trigger.addEventListener('click', () => { void activate(command, descriptor.parameters); });
+    return trigger;
+  }
+
+  function clock(seconds) {
+    const value = Math.max(0, Math.floor(seconds || 0));
+    return Math.floor(value / 60) + ':' + String(value % 60).padStart(2, '0');
+  }
+
+  function renderPlayer(session, mediaCommands, isWatch, details) {
+    const find = action => mediaCommands.find(c => c.action === action);
+    const waiting = isWatch && details && session?.id !== details.id;
+    const current = session?.position ?? 0;
+    const duration = session?.duration ?? 0;
+    playerTitle.textContent = waiting ? details.title : (session?.title ?? details?.title ?? 'Видео');
+    playerBadge.textContent = waiting ? 'Загрузка · заглушка' : 'Тестовый плеер';
+    if (player) player.textContent = waiting ? 'Ожидание медиасессии · ' + details.id :
+      session ? 'Тестовый плеер · ' + session.id + ' · ' + (session.state === 'PAUSED' ? 'Пауза' : 'Воспроизведение') + ' · ' + current + ' / ' + duration + ' с' : '';
+    const actions = ['PIP', 'EXPAND', 'RESTORE', 'STOP'].map(find).filter(Boolean);
+    playerActions.replaceChildren(...actions.map(command => playerButton(command)));
+    const playback = find('PAUSE') ?? find('RESUME');
+    playerCenter.replaceChildren(...(playback ? [playerButton(playback, 'ls-player-playback')] : []));
+    playerTime.textContent = clock(current) + ' / ' + clock(duration);
+    const seek = find('SEEK');
+    playerTrack.replaceChildren();
+    if (seek && duration > 0) {
+      const slider = element('input', 'ls-player-range');
+      slider.type = 'range';
+      slider.min = '0';
+      slider.max = String(duration);
+      slider.step = 'any';
+      slider.value = String(current);
+      slider.setAttribute('aria-label', 'Позиция воспроизведения');
+      const preview = () => {
+        const position = slider.valueAsNumber;
+        slider.style.setProperty('--progress', (position / duration * 100) + '%');
+        slider.setAttribute('aria-valuetext', clock(position) + ' из ' + clock(duration));
+        playerTime.textContent = clock(position) + ' / ' + clock(duration);
+      };
+      slider.addEventListener('input', preview);
+      slider.addEventListener('change', () => { void activate(seek, slider.valueAsNumber); });
+      preview();
+      playerTrack.append(slider);
+    } else {
+      playerTrack.append(element('div', 'ls-player-empty-track'));
+    }
+    const handled = new Set(['PIP','EXPAND','RESTORE','STOP','PAUSE','RESUME','SEEK']);
+    playerActions.append(...mediaCommands.filter(c => !handled.has(c.action)).map(c => playerButton(c)));
   }
 
   function field(command, className) {
@@ -264,13 +335,11 @@ export function mountUI(control, elements, describe, sessionView = () => '', con
     }
     body.scrollTop = changed ? (scrollPositions.get(collection) ?? 0) : previousScroll;
     const session = sessionView();
-    if (player) player.textContent = isWatch && details && details.sessionId !== details.id ? 'Ожидание медиасессии · ' + details.id : session;
     const mediaCommands = all.filter(command => command.group === 'PLAYER');
     playerPanel.hidden = !isWatch && !session && !mediaCommands.length;
     playerPanel.classList.toggle('ls-pip', !isWatch && mediaCommands.some(command => command.action === 'EXPAND'));
     playerPanel.classList.toggle('ls-watch', isWatch);
-    playerControls.replaceChildren(...mediaCommands.map(command =>
-      describe(command).field ? field(command, 'ls-field ls-seek') : button(command, 'ls-button ls-media-button')));
+    renderPlayer(session, mediaCommands, isWatch, details);
   });
   return ui;
 }

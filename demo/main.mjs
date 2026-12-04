@@ -28,9 +28,8 @@ async function start() {
 
   function sessionView() {
     const session = media.session;
-    if (!session) return '';
-    const state = session.state === 'PAUSED' ? 'Пауза' : 'Воспроизведение';
-    return `Тестовый плеер · ${session.id} · ${state} · ${session.position} / ${session.duration} с`;
+    if (!session) return null;
+    return { ...session, title: feed.metadata(session.id)?.title ?? session.id };
   }
   registry.register('UI', mountUI(control, {
     context: document.querySelector('#context'), commands: document.querySelector('#commands'),
