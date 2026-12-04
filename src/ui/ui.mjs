@@ -1,13 +1,16 @@
 export class UI {
   #control;
   #view;
+  #render;
+  #visible = true;
   #unsubscribe;
 
   constructor(control, render = () => {}) {
     this.#control = control;
+    this.#render = render;
     const update = () => {
       this.#view = control.snapshot();
-      render(this.#view);
+      if (this.#visible) render(this.#view);
     };
     this.#unsubscribe = control.subscribe(update);
     try {
@@ -24,6 +27,12 @@ export class UI {
 
   activate(command, parameters) {
     return this.#control.activate(command, parameters);
+  }
+
+  lifecycle(visible) {
+    if (this.#visible === visible) return;
+    this.#visible = visible;
+    if (visible) this.#render(this.#view);
   }
 
   dispose() {

@@ -80,7 +80,7 @@ export class NavigationControl {
     if (!commands || ![...commands.values()].includes(command)) {
       return { accepted: false, reason: 'unavailable' };
     }
-    return this.#targets.get(command.target)(command.action, parameters);
+    return this.#targets.get(command.target)(command.action, command.contentId ?? parameters, command);
   }
 
   #read(provider, source, context, previous) {
@@ -94,8 +94,10 @@ export class NavigationControl {
         throw new TypeError('Unknown command target: ' + target);
       }
       const old = previous?.get(offer);
-      const unchanged = old && old.group === group && old.action === action && old.target === target;
-      commands.set(offer, unchanged ? old : Object.freeze({ provider, group, action, target }));
+      const unchanged = old && old.group === group && old.action === action && old.target === target && old.contentId === offer.contentId;
+      commands.set(offer, unchanged ? old : Object.freeze({ provider, group, action, target,
+        ...(offer.contentId === undefined ? {} : { contentId: identifier(offer.contentId) }),
+      }));
     }
     return commands;
   }
