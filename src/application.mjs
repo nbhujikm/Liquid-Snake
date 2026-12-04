@@ -30,14 +30,15 @@ export async function createApplication(backend, net = new Net()) {
   });
   target('MEDIA', async (action, value, command, dispatch) => {
     if (action === 'PLAY') {
-      let result;
+      let result,queue=null;
       try {
-        result = await media.play(value.contentId, value.kind, null, value.playbackContext);
+        queue=feed.preparePlayback(command.group,value);
+        result = await media.play(value.contentId, value.kind, null, value.playbackContext,queue);
       } catch (error) {
         supervisor.report('MEDIA', error);
         result = rejected(error.message);
       }
-      feed.settlePlay(dispatch, result);
+      feed.settlePlay(dispatch, result,queue);
       return result;
     }
     const result = await media.execute(action, value);
@@ -53,14 +54,17 @@ export async function createApplication(backend, net = new Net()) {
       moved = control.back();
     } else if (action === 'SEARCH') moved = control.push('SEARCH');
     else moved = control.selectRoot(action);
-    if (moved) await feed.ensureActive();
+    if (moved) {
+      const loaded=await feed.ensureActive();
+      if (action==='SHORTS' && control.context==='SHORTS' && loaded.accepted) await feed.startShorts();
+    }
     return moved ? accepted : rejected('Переход недоступен');
   });
 
   const control = registry.register('CONTROL', new NavigationControl('HOME', targets));
   const publish = control.publish.bind(control);
   const feed = registry.register('FEED', new Feed(registry.get('NET'), control, supervisor.report.bind(supervisor)));
-  const media = registry.register('MEDIA', new Media(registry.get('NET'), registry.get('PERSISTENT_STORAGE'), publish, () => feed.onMediaStopped()));
+  const media = registry.register('MEDIA', new Media(registry.get('NET'), registry.get('PERSISTENT_STORAGE'), publish, () => feed.onMediaStopped(), id=>feed.continuePlayback(id), (queue,item)=>feed.onQueueItem(queue,item)));
   const search = registry.register('SEARCH', new Search(registry.get('NET'), registry.get('FEED'), publish));
   const settings = registry.register('SETTINGS', new Settings(registry.get('PERSISTENT_STORAGE'), registry.get('MEDIA'), publish));
   const roots = ['HOME', 'SHORTS', 'SUBSCRIPTIONS', 'SETTINGS'];

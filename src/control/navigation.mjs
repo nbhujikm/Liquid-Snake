@@ -18,6 +18,8 @@ export class NavigationControl {
     this.#targets = new Map(targets);
   }
 
+  get globalContext() { return this.#path.at(-1); }
+
   get context() {
     return this.#modal ?? this.#path.at(-1);
   }

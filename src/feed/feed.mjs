@@ -7,7 +7,9 @@ export class Feed {
   #collections = new Map();
   #metadata = new Map();
   #channels = new Map();
-  #channelSections = new Map();
+  #selected = new Map();
+  #playContext = null;
+  #savedPlayContext = null;
   #channelRoutes = new Map();
   #watch = null;
   #confirmedWatch = null;
@@ -24,14 +26,30 @@ export class Feed {
 
   #create(id, requestContext, permanent = false, parent = null) {
     const c = { id, requestContext: Object.freeze({ ...requestContext }), permanent, parent,
-      entries: [], items: [], tabOffers: new Map(), channelOffers: new Map(), continuation: null, loadState: 'IDLE', request: null, error: null,
+      entries: [], items: [], sections: [], defaultSection: null, tabOffers: new Map(), channelOffers: new Map(), continuation: null, loadState: 'IDLE', request: null, error: null,
       more: offer(id, 'LOAD_MORE', 'FEED'), refresh: offer(id, 'REFRESH', 'FEED') };
     this.#collections.set(id, c);
     return c;
   }
 
   #resolve(context = this.control.context) {
-    return context === 'WATCH' ? this.#watch : context === 'SEARCH' ? this.#search : this.#channelRoutes.get(context)?.id ?? context;
+    let id = context === 'WATCH' ? this.#watch : context === 'SEARCH' ? this.#search : this.#channelRoutes.get(context)?.id ?? context;
+    const seen = new Set();
+    while (id && this.#selected.has(id) && !seen.has(id)) {
+      seen.add(id); id=this.#selected.get(id);
+    }
+    return id;
+  }
+
+  get globalContainer() {
+    const id=this.#resolve(this.control.globalContext);
+    return this.#collections.has(id)?id:null;
+  }
+
+  get playContext() {return this.#playContext && {...this.#playContext};}
+
+  #isShorts(c) {
+    return c?.id==='SHORTS' || c?.presentation==='shorts';
   }
 
   get activeContainer() {
@@ -47,19 +65,92 @@ export class Feed {
   }
 
   items(id = this.activeContainer) {
-    return (this.#collections.get(id)?.items ?? []).map(row => ({...row}));
+    return (this.#collections.get(id)?.items ?? []).map(row => ({...this.#metadata.get(row.id),...row}));
+  }
+
+  shortsView() {
+    const c=this.#collections.get(this.activeContainer);
+    if (!this.#isShorts(c)) return null;
+    const play=this.#playContext?.sourceId===c.id ? this.#playContext : null;
+    const queue=play && this.#collections.get(play.queueId);
+    const entries=queue?.entries ?? c.entries;
+    const selected=this.#pending?.shortContainer===c.id ? this.#pending.shortId : play?.contentId;
+    const index=entries.findIndex(e=>e.contentId===selected);
+    const row=this.metadata(entries[index<0?0:index]?.contentId);
+    return {id:row?.id??null,title:row?.title??'',channelName:row?.channelName??'',channelId:row?.channelId,
+      index:index<0?0:index,count:entries.length,active:!!play,continuation:(queue??c).continuation!==null,
+      loading:c.loadState==='LOADING'||queue?.loadState==='LOADING'||this.#pending?.shortContainer===c.id,
+      error:c.error??queue?.error??null};
+  }
+
+  async startShorts() {
+    const c=this.#collections.get(this.activeContainer);
+    if (!this.#isShorts(c) || !c.entries.length) return rejected('No Shorts available');
+    const command=this.control.snapshot().commands.find(cmd=>cmd.group===c.id&&cmd.action==='PLAY');
+    return command ? this.control.activate(command) : rejected('Short unavailable');
+  }
+
+  // PLAY retains a private snapshot of the source sequence, not a second copy of metadata.
+  preparePlayback(sourceId, value) {
+    const source=this.#collections.get(sourceId);
+    if (!source) return null;
+    const id='PLAY:QUEUE:'+ ++this.#serial;
+    const queue=this.#create(id,source.requestContext,false,sourceId);
+    queue.queueKind=value.kind;
+    queue.items=source.items.filter(row=>(row.kind??'video')===value.kind);
+    queue.entries=source.entries.filter(entry=>entry.recipients[0].parameters.kind===value.kind);
+    queue.continuation=source.continuation;
+    queue.loadState='READY';
+    return this.#queueSnapshot(queue);
+  }
+
+  #queueSnapshot(c) {
+    return {id:c.id,sourceId:c.parent,items:c.entries.map(e=>({...e.recipients[0].parameters,
+      playbackContext:e.recipients[1].parameters.playbackContext})),hasContinuation:c.continuation!==null};
+  }
+
+  async continuePlayback(id) {
+    const c=this.#collections.get(id);
+    if (!c || !c.queueKind || c.continuation===null) return null;
+    const result=await this.#load(c,true);
+    return result.accepted?this.#queueSnapshot(c):null;
+  }
+
+  #releaseQueue(id) {
+    if (!id || id===this.#playContext?.queueId || id===this.#savedPlayContext?.queueId) return;
+    const c=this.#collections.get(id);
+    if (c?.queueKind) {c.request?.abort();this.#collections.delete(id);}
+  }
+
+  onQueueItem(queue,item) {
+    if (this.#playContext?.queueId!==queue.id) return rejected('Obsolete PLAY context');
+    this.#closeComments();
+    this.#playContext={queueId:queue.id,sourceId:queue.sourceId,contentId:item.contentId,kind:item.kind,containerId:null};
+    if (item.kind==='video') {
+      const previous=this.#collections.get(this.#confirmedWatch);
+      const watch=this.#create('WATCH:'+item.contentId+':'+ ++this.#serial,{kind:'watch',contentId:item.contentId,
+        ...(item.collectionContext?{providerContext:item.collectionContext}:{})},false,previous?.parent??queue.sourceId);
+      this.#watch=this.#confirmedWatch=watch.id;
+      this.#playContext.containerId=watch.id;
+      this.#updateChannelOffers(watch);
+      this.#publish();
+      return this.#load(watch);
+    }
+    this.#playContext.containerId=queue.id;
+    this.#publish();
+    return accepted;
   }
 
   comments(id = this.activeContainer) {
     const state = this.#collections.get(id)?.comments;
     if (!state) return null;
     return { count: state.count, preview: state.preview && {...state.preview},
-      open: state.open, rows: state.rows.map(row => ({...row})),
+      open: state.open, rows: state.items.map(row => ({...row})),
       continuation: state.continuation, loadState: state.loadState, error: state.error };
   }
 
   snapshot() {
-    return { activeContainer: this.activeContainer, watchContainer: this.#watch,
+    return { activeContainer: this.activeContainer, globalContainer:this.globalContainer, playContext:this.playContext, watchContainer: this.#watch,
       containers: [...this.#collections.keys()].map(id => this.collection(id)) };
   }
 
@@ -70,12 +161,13 @@ export class Feed {
   }
   channel(id = this.activeContainer) {
     const c = this.#collections.get(id);
-    if (!c || (c.requestContext.kind !== 'channel' && c.channelTabId == null)) return null;
-    const info = this.#channelSections.get(c.channelId ?? c.requestContext.channelId);
+    if (!c || (c.requestContext.kind !== 'channel' && c.channelId == null)) return null;
+    const info = this.#collections.get('CHANNEL:'+(c.channelId ?? c.requestContext.channelId));
+    const channelMenu=this.sectionMenus(id).find(menu=>menu.ownerId===info?.id);
     return {...this.channelInfo(c.channelId ?? c.requestContext.channelId), loadState:c.loadState, error:c.error,
       sections: (info?.sections ?? []).map(({id,label})=>({id,label})),
-      activeSection: c.channelTabId ?? info?.defaultSection,
-      items: c.items.filter(row => !['video','short'].includes(row.kind)).map(row=>({...row}))};
+      activeSection: channelMenu?.activeSection ?? info?.defaultSection,
+      items: this.items(c.id).filter(row => !['video','short'].includes(row.kind))};
 
   }
 
@@ -93,7 +185,8 @@ export class Feed {
     while (this.control.context === 'WATCH' || this.#channelRoutes.has(this.control.context)) this.control.back();
     this.#channelRoutes.clear();
     this.#channels.clear();
-    this.#channelSections.clear();
+    this.#selected.clear();
+    this.#playContext=this.#savedPlayContext=null;
     this.#collections.clear();
     this.#metadata.clear();
     this.#watch = this.#confirmedWatch = this.#search = this.#mediaKind = null;
@@ -106,22 +199,21 @@ export class Feed {
       const c = this.#collections.get(this.#resolve(context));
       const commands = c ? [...c.entries, ...c.channelOffers.values()] : [];
       const route = this.#channelRoutes.get(context);
-      if (route) {
-        commands.push(route.back);
-        const info = this.#channelSections.get(route.channelId);
-        if (c && info) {
-          const active = c.channelTabId ?? info.defaultSection;
-          for (const section of info.sections) {
-            if (section.id !== active) {
-              if (!c.tabOffers.has(section.id)) c.tabOffers.set(section.id,Object.freeze({group:c.id,action:'SELECT_CHANNEL_TAB',target:'FEED',contentId:section.id}));
-              commands.push(c.tabOffers.get(section.id));
-            }
+      if (route) commands.push(route.back);
+      if(c){
+        for(const menu of this.sectionMenus(c.id)){
+          const owner=this.#collections.get(menu.ownerId);
+          for(const section of menu.sections){
+            if(section.id===menu.activeSection)continue;
+            const action=menu.action,key=action+':'+section.id;
+            if(!owner.tabOffers.has(key))owner.tabOffers.set(key,Object.freeze({group:owner.id,action,target:'FEED',contentId:section.id}));
+            commands.push(owner.tabOffers.get(key));
           }
         }
-      }
-      if (c && c.requestContext.kind !== 'search') {
-        if (c.loadState !== 'LOADING' && c.continuation !== null) commands.push(c.more);
-        if (c.loadState !== 'LOADING') commands.push(c.refresh);
+        if(c.requestContext.kind!=='search' && c.loadState!=='LOADING'){
+          if(!this.#isShorts(c)&&c.continuation!==null)commands.push(c.more);
+          commands.push(c.refresh);
+        }
       }
       if (context === 'WATCH' && c?.id === this.#confirmedWatch && !this.#pending && this.#mediaKind === 'video' && c.comments) {
         const state = c.comments;
@@ -142,11 +234,20 @@ export class Feed {
     const items = append ? [...c.items] : [];
     const seen = new Set(items.map(e => e.id));
     for (const row of rows) {
-      this.#metadata.set(row.id, Object.freeze({ ...row }));
+      const kind=row.kind??c.queueKind??(c.requestContext.kind==='comments'?'comment':this.#isShorts(c)?'short':'video');
+      if(c.queueKind && kind!==c.queueKind)continue;
+      const item=kind==='comment'?{...row}:{...row,kind};
+      if(kind!=='comment'){
+        const metadata={id:row.id,kind};
+        // Only shared, intrinsic attributes are normalized; provider-specific
+        // context and unknown fields remain with the occurrence.
+        for(const key of ['title','channelId','channelName','description','duration','thumbnail','videoCount','text'])
+          if(Object.hasOwn(row,key)){metadata[key]=row[key];delete item[key];}
+        this.#metadata.set(row.id,Object.freeze({...this.#metadata.get(row.id),...metadata}));
+      }
       if (row.channelId && row.channelName) this.#channels.set(row.channelId, {...this.#channels.get(row.channelId), id: row.channelId, name: row.channelName});
       if (!seen.has(row.id)) {
-        items.push(Object.freeze({...row}));
-        const kind = row.kind ?? (c.requestContext.kind === 'shorts' ? 'short' : 'video');
+        items.push(Object.freeze(item));
         if (kind === 'video' || kind === 'short') entries.push(Object.freeze({ group: c.id, action: 'PLAY', contentId: row.id,
           recipients: Object.freeze([
             Object.freeze({ target: 'FEED', parameters: Object.freeze({ contentId: row.id, kind,
@@ -186,18 +287,19 @@ export class Feed {
         { context: c.requestContext, ...(append ? { continuation: c.continuation } : {}) }, request.signal);
       if (c.request !== request || this.#collections.get(c.id) !== c) return rejected('Obsolete collection response');
       if (!Array.isArray(response?.rows) || !('continuation' in response)) throw new Error('Invalid collection response');
+      if(!append && Array.isArray(response.sections)) this.#setSections(c,response);
       this.#setRows(c, response.rows, append);
       if (c.requestContext.kind === 'channel' && !append && response.channel?.id === c.requestContext.channelId) {
         this.#channels.set(response.channel.id, {...response.channel});
-        if (Array.isArray(response.sections)) this.#setChannelSections(c, response);
       }
       if (!append && c.requestContext.kind === 'watch' && response.comments) {
         const data = response.comments;
         if (!c.comments && data.requestContext && data.count > 0) {
-          c.comments = { count: data.count, preview: data.preview, requestContext: Object.freeze({...data.requestContext}),
-            open: false, rows: [], continuation: null, loadState: 'IDLE', request: null, error: null,
-            show: offer(c.id, 'OPEN_COMMENTS', 'FEED'), close: offer(c.id, 'CLOSE_COMMENTS', 'FEED'),
-            more: offer(c.id, 'LOAD_MORE_COMMENTS', 'FEED'), retry: offer(c.id, 'RETRY_COMMENTS', 'FEED') };
+          const child=this.#create(c.id+':COMMENTS',data.requestContext,false,c.id);
+          child.count=data.count;child.preview=data.preview;child.open=false;
+          child.show=offer(c.id,'OPEN_COMMENTS','FEED');child.close=offer(c.id,'CLOSE_COMMENTS','FEED');
+          child.more=offer(c.id,'LOAD_MORE_COMMENTS','FEED');child.retry=offer(c.id,'RETRY_COMMENTS','FEED');
+          c.comments=child;
         } else if (c.comments) {
           c.comments.count = data.count;
           c.comments.preview = data.preview;
@@ -221,78 +323,92 @@ export class Feed {
     }
   }
 
-  #setChannelSections(c, response) {
-    const channelId = c.requestContext.channelId;
-    const sections = response.sections.filter(tab => typeof tab.id === 'string' && typeof tab.label === 'string' &&
-      tab.requestContext && tab.requestContext.channelId === channelId);
-    const defaultSection = response.defaultSection;
-    if (!sections.some(tab=>tab.id===defaultSection) || new Set(sections.map(tab=>tab.id)).size!==sections.length)
-      throw Error('Invalid channel sections');
-    const previous = this.#channelSections.get(channelId);
-    this.#channelSections.set(channelId,{sections:sections.map(tab=>({...tab,requestContext:Object.freeze({...tab.requestContext})})),defaultSection});
-    // A refresh can withdraw a section or replace its opaque request context.
-    for (const tab of previous?.sections ?? []) {
-      if (tab.id===previous.defaultSection) continue;
+  // NET describes tabs for any collection, not only channels. A default section
+  // is represented by the initial response; other sections are loaded lazily.
+  #setSections(c,response) {
+    const sections=response.sections.map(tab=>{
+      if(typeof tab.id!=='string'||!tab.id||typeof tab.label!=='string'||!tab.requestContext||typeof tab.requestContext!=='object')
+        throw Error('Invalid collection section');
+      return {id:tab.id,label:tab.label,requestContext:Object.freeze({...tab.requestContext}),presentation:tab.presentation??null};
+    });
+    if(new Set(sections.map(t=>t.id)).size!==sections.length ||
+      (sections.length&&!sections.some(t=>t.id===response.defaultSection)))throw Error('Invalid collection sections');
+    const previous=c.sections;
+    c.sections=sections;c.defaultSection=response.defaultSection??null;
+    for(const tab of previous){
       const next=sections.find(t=>t.id===tab.id);
-      if (next && next.id!==defaultSection && JSON.stringify(next.requestContext)===JSON.stringify(tab.requestContext)) continue;
-      for (const collection of this.#collections.values()) if ((collection.channelId ?? collection.requestContext.channelId)===channelId) collection.tabOffers.delete(tab.id);
-      const id=c.id+':TAB:'+tab.id;
-      this.#collections.get(id)?.request?.abort();
-      this.#collections.delete(id);
-      for (const route of this.#channelRoutes.values()) if (route.id===id) route.id=c.id;
-    }
-  }
-
-  #selectChannelTab(c, tabId) {
-    const route = this.#channelRoutes.get(this.control.context);
-    const info = route && this.#channelSections.get(route.channelId);
-    const tab = info?.sections.find(t=>t.id===tabId);
-    if (!tab || !c.tabOffers.has(tabId)) return rejected('Channel tab unavailable');
-    const base = 'CHANNEL:'+route.channelId;
-    const id = tabId===info.defaultSection ? base : base+':TAB:'+tabId;
-    if (route.id===id) return rejected('Channel tab already active');
-    if (!this.#collections.has(id)) {
-      const child=this.#create(id,tab.requestContext,false,base);
-      child.channelId=route.channelId;
-      child.channelTabId=tab.id;
-    }
-    route.id=id;
-    return this.ensureActive();
-  }
-
-  async #loadComments(c, append = false) {
-    const state = c.comments;
-    if (!state || state.request || (append && state.continuation === null)) return rejected('Comments request unavailable');
-    const request = new AbortController();
-    state.request = request;
-    state.loadState = 'LOADING';
-    state.error = null;
-    this.#publish();
-    try {
-      const response = await this.net.request('FEED', append ? 'continuation' : 'collection',
-        {context: state.requestContext, ...(append ? {continuation: state.continuation} : {})}, request.signal);
-      if (state.request !== request || this.#collections.get(c.id) !== c) return rejected('Obsolete comments response');
-      if (!Array.isArray(response?.rows) || !('continuation' in response)) throw new Error('Invalid comments response');
-      const rows = append ? [...state.rows] : [];
-      const ids = new Set(rows.map(row => row.id));
-      for (const row of response.rows) if (!ids.has(row.id)) { rows.push(Object.freeze({...row})); ids.add(row.id); }
-      state.rows = rows;
-      state.continuation = response.continuation ?? null;
-      state.loadState = 'READY';
-      return accepted;
-    } catch (error) {
-      if (state.request !== request || request.signal.aborted || this.#collections.get(c.id) !== c) return rejected('Obsolete comments request');
-      state.loadState = 'ERROR';
-      state.error = error.message;
-      state.retryAppend = append;
-      this.report('FEED', error);
-      return rejected(error.message);
-    } finally {
-      if (state.request === request && this.#collections.get(c.id) === c) {
-        state.request = null;
-        this.#publish();
+      if(next&&next.id!==c.defaultSection&&JSON.stringify(next.requestContext)===JSON.stringify(tab.requestContext))continue;
+      const id=c.id+':TAB:'+encodeURIComponent(tab.id);
+      if(this.#collections.has(id)){
+        this.#dropCollection(id);
+        if(this.#selected.get(c.id)===id)this.#selected.delete(c.id);
+        for(const route of this.#channelRoutes.values())if(route.id===id)route.id=c.id;
       }
     }
+    c.tabOffers.clear();
+  }
+
+  #dropCollection(id) {
+    const c=this.#collections.get(id);
+    if(!c)return;
+    for(const child of [...this.#collections.values()])if(child.parent===id && (child.sectionOwner===id || child===c.comments))this.#dropCollection(child.id);
+    c.request?.abort();this.#selected.delete(id);this.#collections.delete(id);
+  }
+
+  sectionMenus(id=this.activeContainer) {
+    const menus=[];
+    let c=this.#collections.get(id),child=null;
+    const seen=new Set();
+    while(c&&!seen.has(c.id)){
+      seen.add(c.id);
+      if(c.sections.length)menus.unshift({ownerId:c.id,
+        action:c.requestContext.kind==='channel'?'SELECT_CHANNEL_TAB':'SELECT_SECTION',
+        sections:c.sections.map(({id,label})=>({id,label})),
+        activeSection:child?.sectionId??c.defaultSection});
+      child=c;c=this.#collections.get(c.sectionOwner);
+    }
+    return menus;
+  }
+
+  sections(id=this.activeContainer) {return this.sectionMenus(id).at(-1)??null;}
+
+  async #selectSection(c,tabId,ownerId) {
+    const route=this.#channelRoutes.get(this.control.context);
+    if(!this.sectionMenus(c.id).some(menu=>menu.ownerId===ownerId))return rejected('Inactive section owner');
+    const owner=this.#collections.get(ownerId);
+    const tab=owner?.sections.find(t=>t.id===tabId);
+    if(!tab)return rejected('Section unavailable');
+    const id=tabId===owner.defaultSection?owner.id:owner.id+':TAB:'+encodeURIComponent(tabId);
+    if(id===c.id)return rejected('Section already active');
+    if(!this.#collections.has(id)){
+      // Reject a provider descriptor that would recreate an ancestor context.
+      let ancestor=owner;
+      while(ancestor){
+        if(JSON.stringify(ancestor.requestContext)===JSON.stringify(tab.requestContext))return rejected('Cyclic collection context');
+        ancestor=this.#collections.get(ancestor.sectionOwner);
+      }
+      const child=this.#create(id,tab.requestContext,false,owner.id);
+      child.sectionOwner=owner.id;child.sectionId=tab.id;child.presentation=tab.presentation;
+      if(owner.requestContext.kind==='channel'||owner.channelId){
+        child.channelId=owner.channelId??owner.requestContext.channelId;
+        child.channelTabId=owner.channelTabId??tab.id;
+      }
+    }
+    if(route && owner.id==='CHANNEL:'+route.channelId)route.id=id;
+    else if(id===owner.id)this.#selected.delete(owner.id);
+    else this.#selected.set(owner.id,id);
+    const loaded=await this.ensureActive();
+    const active=this.#collections.get(this.activeContainer);
+    if(loaded.accepted && this.#isShorts(active) && (active.id===id||this.sectionMenus(active.id).some(m=>m.ownerId===id)))await this.startShorts();
+    return loaded;
+  }
+
+  async #loadComments(c,append=false) {
+    const state=c.comments;
+    if(!state||state.request)return rejected('Comments request unavailable');
+    const result=await this.#load(state,append);
+    if(!result.accepted)state.retryAppend=append;
+    return result;
   }
 
   #closeComments() {
@@ -324,8 +440,13 @@ export class Feed {
     if (action === 'PIP') return this.minimize();
     if (action === 'EXPAND') return this.expand();
     if (action === 'BACK' && this.#channelRoutes.has(this.control.context)) return this.#backChannel();
+    if(c && (action==='SELECT_CHANNEL_TAB'||action==='SELECT_SECTION'))return this.#selectSection(c,value,command?.group);
     if (!c || command?.group !== c.id) return rejected('Inactive collection');
-    if (action === 'SELECT_CHANNEL_TAB') return this.#selectChannelTab(c,value);
+    if (action==='REFRESH' && this.#isShorts(c)) {
+      const result=await this.#load(c);
+      if (!result.accepted || this.activeContainer!==c.id) return result;
+      return this.startShorts();
+    }
     if (action === 'OPEN_CHANNEL') {
       if (!c.channelOffers.has(value)) return rejected('Channel unavailable');
       return this.#openChannel(c, value);
@@ -388,8 +509,10 @@ export class Feed {
   #play(source, value, dispatch) {
     this.#closeComments();
     const fromWatch = source.requestContext.kind === 'watch';
-    this.#pending = { dispatch, fromWatch, kind: value.kind };
+    this.#pending = { dispatch, fromWatch, kind: value.kind, contentId:value.contentId,sourceId:source.id };
     if (value.kind === 'short') {
+      this.#pending.shortContainer=source.id;
+      this.#pending.shortId=value.contentId;
       if (this.control.context === 'WATCH') this.control.back();
       this.#publish();
       return Promise.resolve(accepted);
@@ -408,15 +531,22 @@ export class Feed {
 
   // The composition layer reports the outcome of the independently dispatched PLAY.
   // No call to MEDIA or access to its private state is made by FEED.
-  settlePlay(dispatch, result) {
+  settlePlay(dispatch, result, queue=null) {
     const pending = this.#pending;
-    if (!pending || pending.dispatch !== dispatch) return;
+    if (!pending || pending.dispatch !== dispatch) {this.#releaseQueue(queue?.id);return;}
     this.#pending = null;
     if (result.accepted) {
+      const old=this.#playContext;
+      const saved=this.#savedPlayContext;
+      if(pending.kind==='short'&&old?.kind==='video')this.#savedPlayContext=old;
+      if(pending.kind==='video')this.#savedPlayContext=null;
+      this.#playContext=queue?{queueId:queue.id,sourceId:queue.sourceId,contentId:pending.contentId,kind:pending.kind,containerId:pending.watch??queue.id}:null;
+      this.#releaseQueue(old?.queueId);this.#releaseQueue(saved?.queueId);
       this.#mediaKind = pending.kind;
       if (pending.kind === 'video') this.#confirmedWatch = pending.watch;
       this.#watch = this.#confirmedWatch;
     } else {
+      this.#releaseQueue(queue?.id);
       this.#watch = this.#confirmedWatch;
       if (this.control.context === 'WATCH' && !(pending.fromWatch && this.#watch && this.#mediaKind === 'video'))
         this.control.back();
@@ -439,6 +569,9 @@ export class Feed {
   }
 
   onMediaStopped() {
+    const old=this.#playContext,saved=this.#savedPlayContext;
+    this.#playContext=this.#savedPlayContext=null;
+    this.#releaseQueue(old?.queueId);this.#releaseQueue(saved?.queueId);
     this.#closeComments();
     this.#pending = null;
     if (this.control.context === 'WATCH') this.control.back();
@@ -447,6 +580,7 @@ export class Feed {
   }
 
   onMediaRestored() {
+    const old=this.#playContext;this.#playContext=this.#savedPlayContext;this.#savedPlayContext=null;this.#releaseQueue(old?.queueId);
     this.#pending = null;
     this.#watch = this.#confirmedWatch;
     this.#mediaKind = 'video';

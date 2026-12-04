@@ -20,7 +20,7 @@ function channelSections(channelId) {
   const available = channelId === 'CHANNEL1' ? ['home','videos','shorts','playlists','posts'] :
     channelId === 'CHANNEL2' ? ['home','videos','playlists'] : ['home','videos','shorts'];
   const labels = {home:'Главная', videos:'Видео', shorts:'Shorts', playlists:'Плейлисты', posts:'Записи'};
-  return available.map(id => ({id, label: labels[id], requestContext: id === 'home' ?
+  return available.map(id => ({id, label: labels[id], presentation:id==='shorts'?'shorts':null, requestContext: id === 'home' ?
     {kind:'channel',channelId} : {kind:'channel_tab',channelId,section:id}}));
 }
 function channelTab(context) {
@@ -58,6 +58,7 @@ function commentsFor(id) {
 function collection(context) {
   switch (context.kind) {
     case 'home': return catalog;
+    case 'home_tab': return context.section==='discover'?catalog.filter((_,i)=>i%2===0):[];
     case 'subscriptions': return [...catalog].reverse();
     case 'shorts': return shorts;
     case 'comments': return commentsFor(context.contentId);
@@ -86,6 +87,11 @@ function page(context, continuation) {
   }
   const next = offset + 3;
   const result = { rows: rows.slice(offset, next), continuation: next < rows.length ? prefix + next : null };
+  if(context.kind==='home' && continuation===undefined){
+    result.sections=[{id:'all',label:'Все',requestContext:{kind:'home'}},
+      {id:'discover',label:'Подборка',requestContext:{kind:'home_tab',section:'discover'}}];
+    result.defaultSection='all';
+  }
   if (context.kind === 'channel' && continuation === undefined) {
     result.channel = channels.find(c => c.id === context.channelId);
     result.sections = channelSections(context.channelId);

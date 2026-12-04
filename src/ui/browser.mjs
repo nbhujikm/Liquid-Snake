@@ -9,6 +9,7 @@ const paths = {
   SETTINGS: 'M4 6h16M4 12h16M4 18h16M8 3v6M15 9v6M10 15v6',
   SEARCH: 'M21 21l-5-5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0z',
   BACK: 'M15 4l-8 8 8 8',
+  NEXT: 'M5 9l7 7 7-7', PREVIOUS: 'M5 15l7-7 7 7',
   OPEN_COMMENTS: 'M9 5l7 7-7 7',
   PLAY: 'M8 4l13 8-13 8z',
   PAUSE: 'M9 5v14M15 5v14',
@@ -50,7 +51,7 @@ function loadStyles() {
   document.head.append(link);
 }
 
-export function mountUI(control, elements, describe, sessionView = () => null, containerView = () => null, watchView = () => null, channelView = () => null) {
+export function mountUI(control, elements, describe, sessionView = () => null, containerView = () => null, watchView = () => null, channelView = () => null, shortsView = () => null, sectionsView = () => null) {
   loadStyles();
   const { context, commands, result, player } = elements;
   const main = commands.closest('main') ?? commands.parentElement;
@@ -79,7 +80,12 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
   const playerTime = element('span', 'ls-player-time');
   const playerTrack = element('div', 'ls-player-track');
   playerBottom.append(playerTime, playerTrack);
-  surface.append(playerTop, playerCenter, playerBottom);
+  const shortsControls=element('div','ls-shorts-controls');
+  const shortsCaption=element('div','ls-shorts-caption');
+  const shortsNav=element('div','ls-shorts-nav');
+  shortsControls.append(shortsCaption,shortsNav);
+  shortsControls.hidden=true;
+  surface.append(playerTop, playerCenter, shortsControls, playerBottom);
   playerPanel.append(surface);
   if (player) {
     player.className = 'ls-player-status';
@@ -113,7 +119,9 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
   commands.className = 'ls-list';
   const channelHeader = element('section', 'ls-channel-page');
   channelHeader.hidden = true;
-  content.append(watchDetails, channelHeader, recommended, commands);
+  const genericTabs=element('div','ls-channel-tabs ls-generic-tabs');
+  genericTabs.hidden=true;
+  content.append(watchDetails, channelHeader,genericTabs, recommended, commands);
   body.append(content);
   const nav = element('nav', 'ls-nav');
   nav.setAttribute('aria-label', 'Корневые разделы');
@@ -130,6 +138,39 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
   let viewVersion = 0;
   let ui;
   const drafts = new Map();
+  let gesture=null, lastWheel=0, shortsActive=false, shortsSequenceActive=false;
+  function moveShort(action) {
+    if (!shortsActive||!shortsSequenceActive) return false;
+    const command=ui?.view.commands.find(c=>c.action===action);
+    if (!command) return false;
+    void activate(command);
+    return true;
+  }
+  surface.addEventListener('pointerdown',event=>{
+    if (!shortsActive || !event.isPrimary || event.button!==0 || event.target.closest('button,input,a')) return;
+    gesture={id:event.pointerId,x:event.clientX,y:event.clientY};
+    surface.setPointerCapture?.(event.pointerId);
+  });
+  surface.addEventListener('pointerup',event=>{
+    if (!gesture || gesture.id!==event.pointerId) return;
+    const dx=event.clientX-gesture.x,dy=event.clientY-gesture.y;
+    gesture=null;
+    if (Math.abs(dy)>=45 && Math.abs(dy)>Math.abs(dx)) moveShort(dy<0?'NEXT':'PREVIOUS');
+  });
+  surface.addEventListener('pointercancel',()=>{gesture=null;});
+  surface.addEventListener('wheel',event=>{
+    if (!shortsActive || event.target.closest('input')) return;
+    if (Math.abs(event.deltaY)<=Math.abs(event.deltaX) || Math.abs(event.deltaY)<4) return;
+    event.preventDefault();
+    const now=performance.now();
+    if (now-lastWheel<350) return;
+    if (moveShort(event.deltaY>0?'NEXT':'PREVIOUS')) lastWheel=now;
+  },{passive:false});
+  surface.addEventListener('keydown',event=>{
+    if (event.target.closest('input')) return;
+    const action=event.key==='ArrowDown'?'NEXT':event.key==='ArrowUp'?'PREVIOUS':null;
+    if (action && moveShort(action)) event.preventDefault();
+  });
 
   function makeTrigger(command, descriptor, className = 'ls-button', withIcon = false) {
     const { label, href } = descriptor;
@@ -300,6 +341,9 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
     const isChannel = view.context.startsWith('CHANNEL:');
     main.dataset.context = isChannel ? 'channel' : view.context.toLowerCase();
     const isWatch = view.context === 'WATCH';
+    const short=shortsView();
+    const isShorts=short!==null;
+    shortsActive=isShorts;shortsSequenceActive=!!short?.active;
     const details = isWatch ? watchView() : null;
     // Same player DOM is moved, never remounted or restarted.
     if (isWatch && playerPanel.nextElementSibling !== body) main.insertBefore(playerPanel, body);
@@ -358,6 +402,21 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
         channelHeader.append(panel);
       }
     }
+    const sectionMenus=sectionsView()?.filter(menu=>menu.action!=='SELECT_CHANNEL_TAB')??[];
+    genericTabs.replaceChildren();
+    genericTabs.hidden=!sectionMenus.length;
+    for(const menu of sectionMenus){
+      const bar=element('div','ls-channel-tabs ls-generic-tab-row');
+      const sectionCommands=new Map(all.filter(c=>c.action===menu.action&&c.group===menu.ownerId).map(c=>[c.contentId,c]));
+      for(const section of menu.sections){
+        const selected=section.id===menu.activeSection, command=sectionCommands.get(section.id);
+        const trigger=element('button','ls-channel-tab'+(selected?' ls-channel-tab-active':''),section.label);
+        trigger.type='button';trigger.disabled=!command;trigger.setAttribute('aria-pressed',String(selected));
+        if(command)trigger.onclick=()=>{void activate(command);};
+        bar.append(trigger);
+      }
+      genericTabs.append(bar);
+    }
     const commentActions = ['OPEN_COMMENTS','CLOSE_COMMENTS','LOAD_MORE_COMMENTS','RETRY_COMMENTS'];
     const findComment = action => all.find(c => c.action === action);
     const commentData = details?.comments;
@@ -403,7 +462,9 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
       }
     }
     recommended.hidden = !isWatch || expandedComments;
-    commands.hidden = expandedComments;
+    commands.hidden = expandedComments || isShorts;
+    body.hidden=isShorts&&!isChannel&&!sectionMenus.length;
+    main.classList.toggle('ls-shorts-active',isShorts);
     const navigation = all.filter(command => command.group === 'NAV');
     const find = action => navigation.find(command => command.action === action);
     const back = find('BACK');
@@ -427,8 +488,8 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
 
     const plays = all.filter(command => command.action === 'PLAY');
     const sectionCommands = all.filter(command => command.group !== 'NAV' &&
-      command.group !== 'PLAYER' && command.action !== 'PLAY' && command.action !== 'QUERY' && !commentActions.includes(command.action) && command.action !== 'OPEN_CHANNEL' && command.action !== 'SELECT_CHANNEL_TAB');
-    commands.replaceChildren(...plays.map((command,index)=>card(command,index,channelCommands)), ...sectionCommands.map(command => {
+      command.group !== 'PLAYER' && command.action !== 'PLAY' && command.action !== 'QUERY' && !commentActions.includes(command.action) && command.action !== 'OPEN_CHANNEL' && command.action !== 'SELECT_CHANNEL_TAB' && command.action !== 'SELECT_SECTION');
+    commands.replaceChildren(...(isShorts?[]:plays.map((command,index)=>card(command,index,channelCommands))), ...sectionCommands.map(command => {
       const item = element('li', 'ls-setting');
       item.append(describe(command).field ? field(command, 'ls-field') : button(command, 'ls-setting-button', false));
       return item;
@@ -440,11 +501,47 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
     }
     body.scrollTop = changed ? (scrollPositions.get(collection) ?? 0) : previousScroll;
     const session = sessionView();
-    const mediaCommands = all.filter(command => command.group === 'PLAYER');
-    playerPanel.hidden = !isWatch && !session && !mediaCommands.length;
-    playerPanel.classList.toggle('ls-pip', !isWatch && mediaCommands.some(command => command.action === 'EXPAND'));
+    const mediaCommands = all.filter(command => command.group === 'PLAYER' && (!isShorts || !['NEXT','PREVIOUS'].includes(command.action)));
+    playerPanel.hidden = !isWatch && !isShorts && !session && !mediaCommands.length;
+    playerPanel.classList.toggle('ls-pip', !isWatch && !isShorts && mediaCommands.some(command => command.action === 'EXPAND'));
     playerPanel.classList.toggle('ls-watch', isWatch);
+    playerPanel.classList.toggle('ls-shorts-player',isShorts);
+    surface.tabIndex=isShorts?0:-1;
+    shortsControls.hidden=!isShorts;
     renderPlayer(session, mediaCommands, isWatch, details);
+    if (isShorts) {
+      const matching=session?.kind==='short' && session.id===short.id;
+      if (!matching) {
+        playerTitle.textContent=short.title || 'Shorts';
+        playerBadge.textContent=short.loading?'Загрузка · заглушка':'Тестовый плеер';
+        playerCenter.replaceChildren();
+        playerTrack.replaceChildren(element('div','ls-player-empty-track'));
+        playerTime.textContent='0:00 / —';
+        // A restored ordinary video can still be expanded using its existing command.
+      }
+      const author=channelCommands.get(short.channelId);
+      const name=element(author?'button':'span','ls-shorts-author',short.channelName || '');
+      if(author){name.type='button';name.addEventListener('click',()=>{void activate(author);});}
+      shortsCaption.replaceChildren(name,element('strong','ls-shorts-title',short.title || 'Нет роликов'),
+        element('small','',short.count ? (short.index+1)+' / '+short.count+(short.continuation?' +':''):''));
+      if(short.error) shortsCaption.append(element('p','',short.error));
+      if(short.loading) shortsCaption.append(element('small','','Загрузка…'));
+      shortsNav.replaceChildren();
+      for(const action of ['PREVIOUS','NEXT']){
+        const command=all.find(c=>c.action===action);
+        if(command && short.active) shortsNav.append(playerButton(command,'ls-shorts-arrow'));
+      }
+      const refresh=all.find(c=>c.action==='REFRESH');
+      if(refresh) shortsCaption.append(button(refresh,'ls-shorts-refresh',false));
+      if(!matching && !short.loading && short.id){
+        const play=plays.find(c=>c.contentId===short.id);
+        if(play){
+          const resume=element('button','ls-player-button ls-player-playback');
+          resume.type='button';resume.setAttribute('aria-label','Воспроизвести Shorts');resume.append(icon('PLAY'));
+          resume.addEventListener('click',()=>{void activate(play);});playerCenter.append(resume);
+        }
+      }
+    }
   });
   return ui;
 }

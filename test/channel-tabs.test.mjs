@@ -77,7 +77,7 @@ test('posts and playlists are typed non-playable rows with independent paginatio
   assert.equal(command('PLAY'),undefined);
 });
 
-test('WATCH from channel tab returns to that tab on PIP; switching tabs preserves media',async()=>{
+test('WATCH from channel tab returns on PIP; Shorts suspends and RESTORE restores video',async()=>{
   const {feed,run,media,net}=await setup();
   await run('OPEN_CHANNEL','CHANNEL1');
   await run('SELECT_CHANNEL_TAB','videos');
@@ -90,6 +90,9 @@ test('WATCH from channel tab returns to that tab on PIP; switching tabs preserve
   assert.deepEqual(feed.collection(),videos);
   await run('SELECT_CHANNEL_TAB','shorts');
   const shorts=feed.collection();
+  assert.equal(media.session.kind,'short');
+  assert.equal(media.session.id,'SHORT1');
+  await run('RESTORE');
   assert.deepEqual(media.session,session);
   const calls=net.calls.length;
   await run('EXPAND');

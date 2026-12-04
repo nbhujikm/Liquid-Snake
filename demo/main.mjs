@@ -4,6 +4,7 @@ import { mountUI } from '../src/ui/browser.mjs';
 const labels = {
   HOME: 'Главная', SUBSCRIPTIONS: 'Подписки', LOAD_MORE: 'Подгрузить', REFRESH: 'Обновить', SHORTS: 'Shorts', SEARCH: 'Открыть поиск', SETTINGS: 'Настройки',
   OPEN_COMMENTS: 'Открыть комментарии', CLOSE_COMMENTS: 'Закрыть комментарии', LOAD_MORE_COMMENTS: 'Ещё комментарии', RETRY_COMMENTS: 'Повторить загрузку комментариев',
+  NEXT: 'Следующий ролик', PREVIOUS: 'Предыдущий ролик',
   BACK: 'Назад', PAUSE: 'Пауза', RESUME: 'Продолжить', STOP: 'Остановить',
   PIP: 'Свернуть в PiP', EXPAND: 'Развернуть плеер', RESTORE: 'Вернуть предыдущее видео',
 };
@@ -17,6 +18,9 @@ async function start() {
         return { label: data.title + ' · ' + command.contentId, channelId: data.channelId,
           channelName: data.channelName, kind: data.kind, href: '#video-' + command.contentId };
       }
+      case 'NEXT':
+      case 'PREVIOUS':
+        return {label:media.session?.kind==='short'?(command.action==='NEXT'?'Следующий Shorts':'Предыдущий Shorts'):labels[command.action]};
       case 'OPEN_CHANNEL':
         return {label: feed.channelInfo(command.contentId)?.name ?? command.contentId};
       case 'QUERY':
@@ -43,7 +47,7 @@ async function start() {
     const id = feed.collection()?.requestContext.contentId;
     return id ? { id, title: (feed.metadata(id)?.title ?? id) + ' · ' + id,
       sessionId: media.session?.id, comments: feed.comments(), channelId: feed.metadata(id)?.channelId, channelName: feed.metadata(id)?.channelName } : null;
-  }, () => feed.channel()));
+  }, () => feed.channel(), () => feed.shortsView(), () => feed.sectionMenus()));
   const updateVisibility = () => supervisor.lifecycle(!document.hidden);
   updateVisibility();
   document.addEventListener('visibilitychange', updateVisibility);
