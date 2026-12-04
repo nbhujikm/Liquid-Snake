@@ -6,11 +6,25 @@ const shorts = Array.from({ length: 12 }, (_, i) => Object.freeze({
 }));
 const all = [...catalog, ...shorts];
 
+// Local TOP fixture: ordered by likes for this prototype, not a real YouTube ranking.
+const authors = ['Анна','Илья','Мария','Денис','Ольга','Артём'];
+const messages = ['Интересный выпуск!','Спасибо за объяснение.','Хорошая подборка.','Хочу увидеть продолжение.','Отличная работа.','Сохранил на потом.'];
+function commentsFor(id) {
+  const index = catalog.findIndex(row => row.id === id);
+  if (index < 0) throw new Error('Unknown comments context');
+  return Array.from({length: 6}, (_, i) => ({
+    id: id + ':COMMENT:' + (i + 1), author: authors[(index + i) % authors.length],
+    text: messages[(index + i * 2) % messages.length] + ' · ' + id,
+    likes: (6 - i) * 17 + index,
+  }));
+}
+
 function collection(context) {
   switch (context.kind) {
     case 'home': return catalog;
     case 'subscriptions': return [...catalog].reverse();
     case 'shorts': return shorts;
+    case 'comments': return commentsFor(context.contentId);
     case 'watch': {
       const at = catalog.findIndex(row => row.id === context.contentId);
       if (at < 0) throw new Error('Unknown recommendation context');
@@ -30,7 +44,13 @@ function page(context, continuation) {
     if (!Number.isInteger(offset) || offset < 0 || offset >= rows.length) throw new Error('Invalid continuation offset');
   }
   const next = offset + 3;
-  return { rows: rows.slice(offset, next), continuation: next < rows.length ? prefix + next : null };
+  const result = { rows: rows.slice(offset, next), continuation: next < rows.length ? prefix + next : null };
+  if (context.kind === 'watch' && continuation === undefined) {
+    const comments = commentsFor(context.contentId);
+    result.comments = { count: comments.length, preview: comments[0],
+      requestContext: { kind: 'comments', contentId: context.contentId, sort: 'TOP' } };
+  }
+  return result;
 }
 
 // Local adapter: no external service, authentication or media stream.

@@ -10,6 +10,7 @@ const paths = {
   SETTINGS: 'M4 6h16M4 12h16M4 18h16M8 3v6M15 9v6M10 15v6',
   SEARCH: 'M21 21l-5-5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0z',
   BACK: 'M15 4l-8 8 8 8',
+  OPEN_COMMENTS: 'M9 5l7 7-7 7',
   PLAY: 'M8 4l13 8-13 8z',
   PAUSE: 'M9 5v14M15 5v14',
   RESUME: 'M8 4l13 8-13 8z',
@@ -99,9 +100,13 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
   watchChannel.append(watchAvatar, channelCopy);
   const comments = element('section', 'ls-comments');
   comments.setAttribute('aria-label', 'Комментарии');
-  const commentsTitle = element('h2', 'ls-section-title', 'Комментарии');
+  const commentsPreview = element('div', 'ls-comments-preview');
+  const commentsPanel = element('section', 'ls-comments-panel');
+  const commentsHeader = element('div', 'ls-comments-header');
   const commentsList = element('ul', 'ls-comment-list');
-  comments.append(commentsTitle, element('p', 'ls-watch-note', 'Демонстрационные комментарии'), commentsList);
+  const commentsActions = element('div', 'ls-comments-actions');
+  commentsPanel.append(commentsHeader, element('p', 'ls-watch-note', 'Популярные · демонстрационные данные'), commentsList, commentsActions);
+  comments.append(commentsPreview, commentsPanel);
   watchDetails.append(watchTitle, watchChannel, comments);
   const recommended = element('h2', 'ls-section-title ls-recommended-title', 'Рекомендованные видео');
   recommended.hidden = true;
@@ -288,17 +293,56 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
       watchTitle.textContent = details?.title ?? 'Видео';
       watchAvatar.textContent = meta.initials;
       channelName.textContent = meta.channel;
-      commentsList.replaceChildren(...meta.comments.map(comment => {
-        const item = element('li', 'ls-comment');
-        const avatar = element('span', 'ls-avatar ls-comment-avatar', comment.author.slice(0, 1));
-        const copy = element('div', 'ls-comment-copy');
-        copy.append(element('strong', '', comment.author), element('p', '', comment.text));
-        item.append(avatar, copy);
-        return item;
-      }));
+
     }
     context.textContent = names[view.context] ?? view.context;
     const all = view.commands;
+    const commentActions = ['OPEN_COMMENTS','CLOSE_COMMENTS','LOAD_MORE_COMMENTS','RETRY_COMMENTS'];
+    const findComment = action => all.find(c => c.action === action);
+    const commentData = details?.comments;
+    const openComments = findComment('OPEN_COMMENTS');
+    const closeComments = findComment('CLOSE_COMMENTS');
+    const expandedComments = Boolean(isWatch && commentData?.open && closeComments);
+    comments.hidden = !isWatch || (!openComments && !closeComments);
+    commentsPreview.hidden = !openComments;
+    commentsPanel.hidden = !expandedComments;
+    commentsPreview.replaceChildren();
+    if (openComments && commentData) {
+      const preview = commentData.preview;
+      const trigger = element('button', 'ls-comments-card');
+      trigger.type = 'button';
+      trigger.setAttribute('aria-label', 'Открыть комментарии');
+      const header = element('div', 'ls-comments-card-header');
+      header.append(element('strong', '', 'Комментарии'), element('span', 'ls-comment-count', String(commentData.count)), icon('OPEN_COMMENTS'));
+      trigger.append(header);
+      if (preview) {
+        const snippet = element('div', 'ls-comments-snippet');
+        snippet.append(element('span', 'ls-avatar ls-comment-avatar', preview.author.slice(0,1)), element('span', 'ls-comment-teaser', preview.text));
+        trigger.append(snippet);
+      }
+      trigger.addEventListener('click', () => { void activate(openComments); });
+      commentsPreview.append(trigger);
+    }
+    if (expandedComments) {
+      commentsHeader.replaceChildren(element('h2', 'ls-section-title', 'Комментарии · ' + commentData.count), button(closeComments, 'ls-button', false));
+      commentsList.replaceChildren(...commentData.rows.map(comment => {
+        const item = element('li', 'ls-comment');
+        const avatar = element('span', 'ls-avatar ls-comment-avatar', comment.author.slice(0,1));
+        const copy = element('div', 'ls-comment-copy');
+        copy.append(element('strong', '', comment.author), element('p', '', comment.text), element('small', 'ls-watch-note', 'Нравится: ' + comment.likes));
+        item.append(avatar, copy);
+        return item;
+      }));
+      commentsActions.replaceChildren();
+      if (commentData.loadState === 'LOADING') commentsActions.append(element('p', 'ls-watch-note', 'Загрузка комментариев…'));
+      if (commentData.loadState === 'ERROR') commentsActions.append(element('p', 'ls-watch-note', 'Не удалось загрузить комментарии.'));
+      for (const action of ['LOAD_MORE_COMMENTS','RETRY_COMMENTS']) {
+        const command = findComment(action);
+        if (command) commentsActions.append(button(command, 'ls-button', false));
+      }
+    }
+    recommended.hidden = !isWatch || expandedComments;
+    commands.hidden = expandedComments;
     const navigation = all.filter(command => command.group === 'NAV');
     const find = action => navigation.find(command => command.action === action);
     const back = find('BACK');
@@ -322,7 +366,7 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
 
     const plays = all.filter(command => command.action === 'PLAY');
     const sectionCommands = all.filter(command => command.group !== 'NAV' &&
-      command.group !== 'PLAYER' && command.action !== 'PLAY' && command.action !== 'QUERY');
+      command.group !== 'PLAYER' && command.action !== 'PLAY' && command.action !== 'QUERY' && !commentActions.includes(command.action));
     commands.replaceChildren(...plays.map(card), ...sectionCommands.map(command => {
       const item = element('li', 'ls-setting');
       item.append(describe(command).field ? field(command, 'ls-field') : button(command, 'ls-setting-button', false));

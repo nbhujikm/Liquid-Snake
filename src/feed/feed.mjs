@@ -43,6 +43,14 @@ export class Feed {
       continuation: c.continuation, loadState: c.loadState, error: c.error } : null;
   }
 
+  comments(id = this.activeContainer) {
+    const state = this.#collections.get(id)?.comments;
+    if (!state) return null;
+    return { count: state.count, preview: state.preview && {...state.preview},
+      open: state.open, rows: state.rows.map(row => ({...row})),
+      continuation: state.continuation, loadState: state.loadState, error: state.error };
+  }
+
   snapshot() {
     return { activeContainer: this.activeContainer, watchContainer: this.#watch,
       containers: [...this.#collections.keys()].map(id => this.collection(id)) };
@@ -60,7 +68,7 @@ export class Feed {
 
   dispose() {
     this.#pending = null;
-    for (const c of this.#collections.values()) c.request?.abort();
+    for (const c of this.#collections.values()) { c.request?.abort(); c.comments?.request?.abort(); }
     this.#collections.clear();
     this.#metadata.clear();
     this.#watch = this.#confirmedWatch = this.#search = this.#mediaKind = null;
@@ -75,6 +83,14 @@ export class Feed {
       if (c && c.requestContext.kind !== 'search') {
         if (c.loadState !== 'LOADING' && c.continuation !== null) commands.push(c.more);
         if (c.loadState !== 'LOADING') commands.push(c.refresh);
+      }
+      if (context === 'WATCH' && c?.id === this.#confirmedWatch && !this.#pending && this.#mediaKind === 'video' && c.comments) {
+        const state = c.comments;
+        if (state.open) {
+          commands.push(state.close);
+          if (state.loadState === 'ERROR') commands.push(state.retry);
+          else if (state.loadState === 'READY' && state.continuation !== null) commands.push(state.more);
+        } else commands.push(state.show);
       }
       if (this.#watch && context === 'WATCH') commands.push(navigation.PIP);
       else if (this.#confirmedWatch && this.#mediaKind === 'video' && !this.#pending) commands.push(navigation.EXPAND);
@@ -118,6 +134,18 @@ export class Feed {
       if (c.request !== request || this.#collections.get(c.id) !== c) return rejected('Obsolete collection response');
       if (!Array.isArray(response?.rows) || !('continuation' in response)) throw new Error('Invalid collection response');
       this.#setRows(c, response.rows, append);
+      if (!append && c.requestContext.kind === 'watch' && response.comments) {
+        const data = response.comments;
+        if (!c.comments && data.requestContext && data.count > 0) {
+          c.comments = { count: data.count, preview: data.preview, requestContext: Object.freeze({...data.requestContext}),
+            open: false, rows: [], continuation: null, loadState: 'IDLE', request: null, error: null,
+            show: offer(c.id, 'OPEN_COMMENTS', 'FEED'), close: offer(c.id, 'CLOSE_COMMENTS', 'FEED'),
+            more: offer(c.id, 'LOAD_MORE_COMMENTS', 'FEED'), retry: offer(c.id, 'RETRY_COMMENTS', 'FEED') };
+        } else if (c.comments) {
+          c.comments.count = data.count;
+          c.comments.preview = data.preview;
+        }
+      }
       c.continuation = response.continuation ?? null;
       c.loadState = 'READY';
       return accepted;
@@ -136,8 +164,49 @@ export class Feed {
     }
   }
 
+  async #loadComments(c, append = false) {
+    const state = c.comments;
+    if (!state || state.request || (append && state.continuation === null)) return rejected('Comments request unavailable');
+    const request = new AbortController();
+    state.request = request;
+    state.loadState = 'LOADING';
+    state.error = null;
+    this.#publish();
+    try {
+      const response = await this.net.request('FEED', append ? 'continuation' : 'collection',
+        {context: state.requestContext, ...(append ? {continuation: state.continuation} : {})}, request.signal);
+      if (state.request !== request || this.#collections.get(c.id) !== c) return rejected('Obsolete comments response');
+      if (!Array.isArray(response?.rows) || !('continuation' in response)) throw new Error('Invalid comments response');
+      const rows = append ? [...state.rows] : [];
+      const ids = new Set(rows.map(row => row.id));
+      for (const row of response.rows) if (!ids.has(row.id)) { rows.push(Object.freeze({...row})); ids.add(row.id); }
+      state.rows = rows;
+      state.continuation = response.continuation ?? null;
+      state.loadState = 'READY';
+      return accepted;
+    } catch (error) {
+      if (state.request !== request || request.signal.aborted || this.#collections.get(c.id) !== c) return rejected('Obsolete comments request');
+      state.loadState = 'ERROR';
+      state.error = error.message;
+      state.retryAppend = append;
+      this.report('FEED', error);
+      return rejected(error.message);
+    } finally {
+      if (state.request === request && this.#collections.get(c.id) === c) {
+        state.request = null;
+        this.#publish();
+      }
+    }
+  }
+
+  #closeComments() {
+    const state = this.#collections.get(this.#watch)?.comments;
+    if (state) state.open = false;
+  }
+
   // Called after a navigation transition; cached collections are never refreshed on return.
   ensureActive() {
+    if (this.control.context !== 'WATCH') this.#closeComments();
     const c = this.#collections.get(this.activeContainer);
     if (c?.loadState === 'IDLE' && c.requestContext.kind !== 'search') return this.#load(c);
     this.#publish();
@@ -159,6 +228,21 @@ export class Feed {
     if (action === 'PIP') return this.minimize();
     if (action === 'EXPAND') return this.expand();
     if (!c || command?.group !== c.id) return rejected('Inactive collection');
+    if (['OPEN_COMMENTS','CLOSE_COMMENTS','LOAD_MORE_COMMENTS','RETRY_COMMENTS'].includes(action)) {
+      const state = c.comments;
+      if (!state || this.control.context !== 'WATCH' || c.id !== this.#confirmedWatch || this.#pending || this.#mediaKind !== 'video')
+        return rejected('Comments unavailable');
+      if (action === 'OPEN_COMMENTS' && !state.open) {
+        state.open = true;
+        this.#publish();
+        return state.loadState === 'IDLE' ? this.#loadComments(c) : accepted;
+      }
+      if (!state.open) return rejected('Comments closed');
+      if (action === 'CLOSE_COMMENTS') { state.open = false; this.#publish(); return accepted; }
+      if (action === 'LOAD_MORE_COMMENTS' && state.loadState === 'READY') return this.#loadComments(c, true);
+      if (action === 'RETRY_COMMENTS' && state.loadState === 'ERROR') return this.#loadComments(c, state.retryAppend);
+      return rejected('Comments action unavailable');
+    }
     if (action === 'LOAD_MORE') return this.#load(c, true);
     if (action === 'REFRESH' && c.requestContext.kind !== 'search') return this.#load(c);
     if (action !== 'PLAY') return rejected('Unknown FEED action');
@@ -168,6 +252,7 @@ export class Feed {
   }
 
   #play(source, value, dispatch) {
+    this.#closeComments();
     const fromWatch = source.requestContext.kind === 'watch';
     this.#pending = { dispatch, fromWatch, kind: value.kind };
     if (value.kind === 'short') {
@@ -206,6 +291,7 @@ export class Feed {
 
   minimize() {
     if (this.control.context !== 'WATCH') return rejected('No full player');
+    this.#closeComments();
     return this.control.back() ? accepted : rejected('Cannot return');
   }
 
@@ -218,6 +304,7 @@ export class Feed {
   }
 
   onMediaStopped() {
+    this.#closeComments();
     this.#pending = null;
     if (this.control.context === 'WATCH') this.control.back();
     this.#watch = this.#confirmedWatch = this.#mediaKind = null;
