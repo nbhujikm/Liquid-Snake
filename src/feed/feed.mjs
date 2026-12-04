@@ -6,6 +6,8 @@ const navigation = Object.fromEntries(['PIP', 'EXPAND'].map(a => [a, offer('PLAY
 export class Feed {
   #collections = new Map();
   #metadata = new Map();
+  #channels = new Map();
+  #channelRoutes = new Map();
   #watch = null;
   #confirmedWatch = null;
   #mediaKind = null;
@@ -21,14 +23,14 @@ export class Feed {
 
   #create(id, requestContext, permanent = false, parent = null) {
     const c = { id, requestContext: Object.freeze({ ...requestContext }), permanent, parent,
-      entries: [], continuation: null, loadState: 'IDLE', request: null, error: null,
+      entries: [], channelOffers: new Map(), continuation: null, loadState: 'IDLE', request: null, error: null,
       more: offer(id, 'LOAD_MORE', 'FEED'), refresh: offer(id, 'REFRESH', 'FEED') };
     this.#collections.set(id, c);
     return c;
   }
 
   #resolve(context = this.control.context) {
-    return context === 'WATCH' ? this.#watch : context === 'SEARCH' ? this.#search : context;
+    return context === 'WATCH' ? this.#watch : context === 'SEARCH' ? this.#search : this.#channelRoutes.get(context)?.id ?? context;
   }
 
   get activeContainer() {
@@ -57,6 +59,16 @@ export class Feed {
   }
 
   metadata(id) { return this.#metadata.get(id); }
+  channelInfo(id) {
+    const data = this.#channels.get(id);
+    return data ? {...data} : null;
+  }
+  channel(id = this.activeContainer) {
+    const c = this.#collections.get(id);
+    return c?.requestContext.kind === 'channel' ? {
+      ...this.channelInfo(c.requestContext.channelId), loadState: c.loadState, error: c.error
+    } : null;
+  }
 
   async init() {
     this.dispose();
@@ -69,6 +81,9 @@ export class Feed {
   dispose() {
     this.#pending = null;
     for (const c of this.#collections.values()) { c.request?.abort(); c.comments?.request?.abort(); }
+    while (this.control.context === 'WATCH' || this.#channelRoutes.has(this.control.context)) this.control.back();
+    this.#channelRoutes.clear();
+    this.#channels.clear();
     this.#collections.clear();
     this.#metadata.clear();
     this.#watch = this.#confirmedWatch = this.#search = this.#mediaKind = null;
@@ -79,7 +94,9 @@ export class Feed {
   #publish() {
     this.control.publish('FEED', context => {
       const c = this.#collections.get(this.#resolve(context));
-      const commands = c ? [...c.entries] : [];
+      const commands = c ? [...c.entries, ...c.channelOffers.values()] : [];
+      const route = this.#channelRoutes.get(context);
+      if (route) commands.push(route.back);
       if (c && c.requestContext.kind !== 'search') {
         if (c.loadState !== 'LOADING' && c.continuation !== null) commands.push(c.more);
         if (c.loadState !== 'LOADING') commands.push(c.refresh);
@@ -103,6 +120,7 @@ export class Feed {
     const seen = new Set(entries.map(e => e.contentId));
     for (const row of rows) {
       this.#metadata.set(row.id, Object.freeze({ ...row }));
+      if (row.channelId && row.channelName) this.#channels.set(row.channelId, {...this.#channels.get(row.channelId), id: row.channelId, name: row.channelName});
       if (!seen.has(row.id)) {
         const kind = row.kind ?? (c.requestContext.kind === 'shorts' ? 'short' : 'video');
         entries.push(Object.freeze({ group: c.id, action: 'PLAY', contentId: row.id,
@@ -116,8 +134,18 @@ export class Feed {
       }
     }
     c.entries = entries;
+    this.#updateChannelOffers(c);
     const retained = new Set([...this.#collections.values()].flatMap(x => x.entries.map(e => e.contentId)));
+    for (const x of this.#collections.values()) if (x.requestContext.kind === 'watch') retained.add(x.requestContext.contentId);
     for (const id of this.#metadata.keys()) if (!retained.has(id)) this.#metadata.delete(id);
+  }
+
+  #updateChannelOffers(c) {
+    const ids = new Set([...c.entries.map(e => this.#metadata.get(e.contentId)?.channelId),
+      this.#metadata.get(c.requestContext.contentId)?.channelId].filter(Boolean));
+    ids.delete(c.requestContext.channelId);
+    c.channelOffers = new Map([...ids].map(id => [id, c.channelOffers.get(id) ??
+      Object.freeze({group: c.id, action: 'OPEN_CHANNEL', target: 'FEED', contentId: id})]));
   }
 
   async #load(c, append = false) {
@@ -134,6 +162,8 @@ export class Feed {
       if (c.request !== request || this.#collections.get(c.id) !== c) return rejected('Obsolete collection response');
       if (!Array.isArray(response?.rows) || !('continuation' in response)) throw new Error('Invalid collection response');
       this.#setRows(c, response.rows, append);
+      if (c.requestContext.kind === 'channel' && response.channel?.id === c.requestContext.channelId)
+        this.#channels.set(response.channel.id, {...response.channel});
       if (!append && c.requestContext.kind === 'watch' && response.comments) {
         const data = response.comments;
         if (!c.comments && data.requestContext && data.count > 0) {
@@ -227,7 +257,12 @@ export class Feed {
     const c = this.#collections.get(this.activeContainer);
     if (action === 'PIP') return this.minimize();
     if (action === 'EXPAND') return this.expand();
+    if (action === 'BACK' && this.#channelRoutes.has(this.control.context)) return this.#backChannel();
     if (!c || command?.group !== c.id) return rejected('Inactive collection');
+    if (action === 'OPEN_CHANNEL') {
+      if (!c.channelOffers.has(value)) return rejected('Channel unavailable');
+      return this.#openChannel(c, value);
+    }
     if (['OPEN_COMMENTS','CLOSE_COMMENTS','LOAD_MORE_COMMENTS','RETRY_COMMENTS'].includes(action)) {
       const state = c.comments;
       if (!state || this.control.context !== 'WATCH' || c.id !== this.#confirmedWatch || this.#pending || this.#mediaKind !== 'video')
@@ -251,6 +286,38 @@ export class Feed {
     return this.#play(c, value, dispatch);
   }
 
+  #openChannel(source, channelId) {
+    // A channel collection is cached by author ID; a route has its own return context.
+    const id = 'CHANNEL:' + channelId;
+    const channel = this.#collections.get(id) ?? this.#create(id, {kind: 'channel', channelId});
+    const fromWatch = this.control.context === 'WATCH';
+    const routeId = id + ':' + ++this.#serial;
+    const route = {id, returnWatch: fromWatch ? this.#watch : null,
+      watchParent: fromWatch ? source.parent : null, back: offer('NAV', 'BACK', 'FEED')};
+    this.#channelRoutes.set(routeId, route);
+    if (!this.control.push(routeId, {dismissModal: fromWatch})) {
+      this.#channelRoutes.delete(routeId);
+      return rejected('Channel navigation unavailable');
+    }
+    if (fromWatch) this.#closeComments();
+    return this.ensureActive();
+  }
+
+  #backChannel() {
+    const key = this.control.context;
+    const route = this.#channelRoutes.get(key);
+    if (!route) return rejected('Channel route unavailable');
+    const restore = route.returnWatch && route.returnWatch === this.#confirmedWatch &&
+      this.#mediaKind === 'video' && !this.#pending;
+    if (restore) {
+      const watch = this.#collections.get(route.returnWatch);
+      if (watch) watch.parent = route.watchParent;
+    }
+    if (!this.control.back({restoreModal: restore ? 'WATCH' : null})) return rejected('Cannot return');
+    this.#channelRoutes.delete(key);
+    return this.ensureActive();
+  }
+
   #play(source, value, dispatch) {
     this.#closeComments();
     const fromWatch = source.requestContext.kind === 'watch';
@@ -264,6 +331,7 @@ export class Feed {
     const watch = this.#create(id, { kind: 'watch', contentId: value.contentId,
       ...(value.collectionContext ? { providerContext: value.collectionContext } : {}) }, false,
       fromWatch ? source.parent : source.id);
+    this.#updateChannelOffers(watch);
     this.#watch = id;
     this.#pending.watch = id;
     this.control.openModal('WATCH');

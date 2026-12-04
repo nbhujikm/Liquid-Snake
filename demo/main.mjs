@@ -12,9 +12,13 @@ async function start() {
   const { control, feed, media, search, supervisor, registry } = await createApplication(localStorage);
   function describe(command) {
     switch (command.action) {
-      case 'PLAY':
-        return { label: feed.metadata(command.contentId).title + ' · ' + command.contentId,
-          href: '#video-' + command.contentId };
+      case 'PLAY': {
+        const data = feed.metadata(command.contentId);
+        return { label: data.title + ' · ' + command.contentId, channelId: data.channelId,
+          channelName: data.channelName, href: '#video-' + command.contentId };
+      }
+      case 'OPEN_CHANNEL':
+        return {label: feed.channelInfo(command.contentId)?.name ?? command.contentId};
       case 'QUERY':
         return { label: 'Найти', field: { label: 'Поиск по названию или ID', type: 'search', value: search.query } };
       case 'SEEK':
@@ -38,8 +42,8 @@ async function start() {
   }, describe, sessionView, () => feed.activeContainer, () => {
     const id = feed.collection()?.requestContext.contentId;
     return id ? { id, title: (feed.metadata(id)?.title ?? id) + ' · ' + id,
-      sessionId: media.session?.id, comments: feed.comments() } : null;
-  }));
+      sessionId: media.session?.id, comments: feed.comments(), channelId: feed.metadata(id)?.channelId, channelName: feed.metadata(id)?.channelName } : null;
+  }, () => feed.channel()));
   const updateVisibility = () => supervisor.lifecycle(!document.hidden);
   updateVisibility();
   document.addEventListener('visibilitychange', updateVisibility);

@@ -119,3 +119,20 @@ body { margin: 0; min-height: 100dvh; display: grid; place-items: center; }
 .ls-comments-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .ls-comments-header .ls-button { font-size: 12px; }
 .ls-comments-actions { display: grid; gap: 6px; padding: 12px 0; }
+
+/* CHANNEL uses the same FEED list, with a separate page header. */
+.ls-watch-channel { width: 100%; border: 0; background: transparent; color: inherit; text-align: left; padding: 0 0 14px; }
+.ls-watch-channel .ls-video-copy { flex: 1; }
+.ls-watch-channel > svg { width: 17px; height: 17px; color: #727279; }
+.ls-card-author { display: flex; border: 0; padding: 0; background: transparent; flex: none; }
+.ls-video-title-link { color: inherit; font-size: 14px; font-weight: 650; text-decoration: none; }
+.ls-card-channel-name { border: 0; padding: 0; background: transparent; color: #727279; text-align: left; font-size: 12px !important; }
+.ls-screen[data-context="shorts"] .ls-card-channel-name { color: #b7b7bf; }
+.ls-channel-page { padding: 0 16px 14px; }
+.ls-channel-banner { height: 100px; border-radius: 16px; background: linear-gradient(120deg,#a9c4d8,#dce8f0); }
+.ls-channel-hero { display: flex; align-items: center; gap: 12px; padding: 16px 0 4px; }
+.ls-channel-avatar { width: 64px; height: 64px; font-size: 22px; }
+.ls-channel-copy { min-width: 0; }
+.ls-channel-copy .ls-watch-title { margin: 0 0 4px; }
+.ls-channel-copy .ls-watch-note { margin: 3px 0; }
+.ls-channel-description { font-size: 13px; line-height: 1.5; color: #55555d; margin: 12px 0 20px; }

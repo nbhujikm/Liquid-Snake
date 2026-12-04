@@ -48,8 +48,8 @@ export class NavigationControl {
     return this.#move([root], null);
   }
 
-  push(context) {
-    if (this.#modal !== null) return false;
+  push(context, { dismissModal = false } = {}) {
+    if (this.#modal !== null && !dismissModal) return false;
     return this.#move([...this.#path, identifier(context)], null);
   }
 
@@ -58,10 +58,10 @@ export class NavigationControl {
     return this.#move(this.#path, context);
   }
 
-  back() {
+  back({ restoreModal = null } = {}) {
     if (this.#modal !== null) return this.#move(this.#path, null);
     if (this.#path.length === 1) return false;
-    return this.#move(this.#path.slice(0, -1), null);
+    return this.#move(this.#path.slice(0, -1), restoreModal === null ? null : identifier(restoreModal));
   }
 
   // A fixed set lasts until the next publication. A section-aware provider

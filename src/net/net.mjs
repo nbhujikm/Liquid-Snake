@@ -1,8 +1,16 @@
+const channels = ['Горизонт', 'ТехноЛаб', 'Мастерская'].map((name, i) => Object.freeze({
+  id: 'CHANNEL' + (i + 1), name, handle: '@channel' + (i + 1),
+  description: 'Демонстрационный канал ' + name, subscribers: (i + 1) * 1200,
+}));
+function author(index) {
+  const channel = channels[index % channels.length];
+  return { channelId: channel.id, channelName: channel.name };
+}
 const catalog = Array.from({ length: 12 }, (_, i) => Object.freeze({
-  id: 'VID' + (i + 1), title: 'Видео ' + (i + 1), kind: 'video',
+  id: 'VID' + (i + 1), title: 'Видео ' + (i + 1), kind: 'video', ...author(i),
 }));
 const shorts = Array.from({ length: 12 }, (_, i) => Object.freeze({
-  id: 'SHORT' + (i + 1), title: 'Shorts ' + (i + 1), kind: 'short',
+  id: 'SHORT' + (i + 1), title: 'Shorts ' + (i + 1), kind: 'short', ...author(i),
 }));
 const all = [...catalog, ...shorts];
 
@@ -25,6 +33,10 @@ function collection(context) {
     case 'subscriptions': return [...catalog].reverse();
     case 'shorts': return shorts;
     case 'comments': return commentsFor(context.contentId);
+    case 'channel': {
+      if (!channels.some(c => c.id === context.channelId)) throw Error('Unknown channel context');
+      return catalog.filter(row => row.channelId === context.channelId);
+    }
     case 'watch': {
       const at = catalog.findIndex(row => row.id === context.contentId);
       if (at < 0) throw new Error('Unknown recommendation context');
@@ -36,7 +48,7 @@ function collection(context) {
 
 function page(context, continuation) {
   const rows = collection(context);
-  const prefix = context.kind + ':' + (context.contentId ?? '') + ':';
+  const prefix = context.kind + ':' + (context.contentId ?? context.channelId ?? '') + ':';
   let offset = 0;
   if (continuation !== undefined) {
     if (typeof continuation !== 'string' || !continuation.startsWith(prefix)) throw new Error('Invalid continuation context');
@@ -45,6 +57,9 @@ function page(context, continuation) {
   }
   const next = offset + 3;
   const result = { rows: rows.slice(offset, next), continuation: next < rows.length ? prefix + next : null };
+  if (context.kind === 'channel' && continuation === undefined) {
+    result.channel = channels.find(c => c.id === context.channelId);
+  }
   if (context.kind === 'watch' && continuation === undefined) {
     const comments = commentsFor(context.contentId);
     result.comments = { count: comments.length, preview: comments[0],

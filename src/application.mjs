@@ -25,7 +25,7 @@ export async function createApplication(backend, net = new Net()) {
   }
 
   target('FEED', (action, value, command, dispatch) => {
-    if (action === 'PLAY' && control.context === 'SEARCH') search.cancel();
+    if (['PLAY', 'OPEN_CHANNEL'].includes(action) && control.context === 'SEARCH') search.cancel();
     return feed.execute(action, value, command, dispatch);
   });
   target('MEDIA', async (action, value, command, dispatch) => {
@@ -66,6 +66,7 @@ export async function createApplication(backend, net = new Net()) {
   const roots = ['HOME', 'SHORTS', 'SUBSCRIPTIONS', 'SETTINGS'];
   const navigation = [...roots, 'SEARCH', 'BACK'].map(action => offer('NAV', action, 'CONTROL'));
   publish('CONTROL', context => navigation.filter(({ action }) => {
+    if (context.startsWith('CHANNEL:')) return false;
     if (context === 'SEARCH' || context === 'WATCH') return action === 'BACK';
     return action !== 'BACK' && action !== context;
   }));

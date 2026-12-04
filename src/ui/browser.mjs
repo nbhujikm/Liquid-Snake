@@ -1,4 +1,3 @@
-import { previewMetadata } from './preview-data.mjs';
 import { UI } from './ui.mjs';
 
 const names = { HOME: 'Главная', SUBSCRIPTIONS: 'Подписки', SHORTS: 'Shorts', SETTINGS: 'Настройки', SEARCH: 'Поиск', WATCH: 'Видео' };
@@ -51,7 +50,7 @@ function loadStyles() {
   document.head.append(link);
 }
 
-export function mountUI(control, elements, describe, sessionView = () => null, containerView = () => null, watchView = () => null) {
+export function mountUI(control, elements, describe, sessionView = () => null, containerView = () => null, watchView = () => null, channelView = () => null) {
   loadStyles();
   const { context, commands, result, player } = elements;
   const main = commands.closest('main') ?? commands.parentElement;
@@ -90,14 +89,15 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
   const watchDetails = element('section', 'ls-watch-details');
   watchDetails.hidden = true;
   const watchTitle = element('h1', 'ls-watch-title');
-  const watchChannel = element('div', 'ls-watch-channel');
+  const watchChannel = element('button', 'ls-watch-channel');
+  watchChannel.type = 'button';
   const watchAvatar = element('span', 'ls-avatar');
   const channelName = element('strong');
   const channelNote = element('small', 'ls-watch-note');
-  channelNote.textContent = 'Тестовые данные UI';
+  channelNote.textContent = 'Открыть канал';
   const channelCopy = element('div', 'ls-video-copy');
   channelCopy.append(channelName, channelNote);
-  watchChannel.append(watchAvatar, channelCopy);
+  watchChannel.append(watchAvatar, channelCopy, icon('OPEN_COMMENTS'));
   const comments = element('section', 'ls-comments');
   comments.setAttribute('aria-label', 'Комментарии');
   const commentsPreview = element('div', 'ls-comments-preview');
@@ -111,7 +111,9 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
   const recommended = element('h2', 'ls-section-title ls-recommended-title', 'Рекомендованные видео');
   recommended.hidden = true;
   commands.className = 'ls-list';
-  content.append(watchDetails, recommended, commands);
+  const channelHeader = element('section', 'ls-channel-page');
+  channelHeader.hidden = true;
+  content.append(watchDetails, channelHeader, recommended, commands);
   body.append(content);
   const nav = element('nav', 'ls-nav');
   nav.setAttribute('aria-label', 'Корневые разделы');
@@ -244,7 +246,7 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
     return form;
   }
 
-  function card(command, index) {
+  function card(command, index, channelCommands) {
     const descriptor = describe(command);
     const item = element('li', 'ls-video-card');
     const link = makeTrigger(command, descriptor, 'ls-video-link');
@@ -253,17 +255,32 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
     preview.dataset.palette = String(index % 3);
     preview.append(icon('PLAY'), element('span', '', descriptor.label));
     const info = element('div', 'ls-video-info');
-    const meta = previewMetadata(command.contentId);
-    info.append(element('span', 'ls-avatar', meta.initials));
+    const channelName = descriptor.channelName ?? 'Канал не указан';
+    const channelCommand = channelCommands.get(descriptor.channelId);
+    const author = element(channelCommand ? 'button' : 'span', 'ls-card-author');
+    if (channelCommand) {
+      author.type = 'button';
+      author.setAttribute('aria-label', 'Открыть канал ' + channelName);
+      author.addEventListener('click', () => { void activate(channelCommand); });
+    }
+    author.append(element('span', 'ls-avatar', channelName.slice(0,2).toUpperCase()));
     const copy = element('div', 'ls-video-copy');
-    copy.append(element('strong', '', descriptor.label), element('small', '', meta.channel + ' · заглушка'));
-    info.append(copy);
-    link.append(preview, info);
+    const titleLink = makeTrigger(command, descriptor, 'ls-video-title-link');
+    titleLink.addEventListener('click', event => { event.preventDefault(); void activate(command, descriptor.parameters); });
+    copy.append(titleLink);
+    const authorName = element(channelCommand ? 'button' : 'small', 'ls-card-channel-name', channelName);
+    if (channelCommand) {
+      authorName.type = 'button';
+      authorName.addEventListener('click', () => { void activate(channelCommand); });
+    }
+    copy.append(authorName);
+    info.append(author, copy);
+    link.append(preview);
     link.addEventListener('click', event => {
       event.preventDefault();
       void activate(command, descriptor.parameters);
     });
-    item.append(link);
+    item.append(link, info);
     return item;
   }
 
@@ -280,7 +297,8 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
     activeCollection = collection;
     activeContext = view.context;
     activeRoot = view.root;
-    main.dataset.context = view.context.toLowerCase();
+    const isChannel = view.context.startsWith('CHANNEL:');
+    main.dataset.context = isChannel ? 'channel' : view.context.toLowerCase();
     const isWatch = view.context === 'WATCH';
     const details = isWatch ? watchView() : null;
     // Same player DOM is moved, never remounted or restarted.
@@ -289,14 +307,35 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
     watchDetails.hidden = !isWatch;
     recommended.hidden = !isWatch;
     if (isWatch) {
-      const meta = previewMetadata(details?.id);
+      const name = details?.channelName ?? 'Канал не указан';
       watchTitle.textContent = details?.title ?? 'Видео';
-      watchAvatar.textContent = meta.initials;
-      channelName.textContent = meta.channel;
+      watchAvatar.textContent = name.slice(0,2).toUpperCase();
+      channelName.textContent = name;
 
     }
-    context.textContent = names[view.context] ?? view.context;
+    context.textContent = isChannel ? 'Канал' : names[view.context] ?? view.context;
     const all = view.commands;
+    const channelCommands = new Map(all.filter(c => c.action === 'OPEN_CHANNEL').map(c => [c.contentId,c]));
+    const authorCommand = channelCommands.get(details?.channelId);
+    watchChannel.disabled = !authorCommand;
+    watchChannel.setAttribute('aria-label', 'Открыть канал ' + (details?.channelName ?? ''));
+    watchChannel.onclick = authorCommand ? () => { void activate(authorCommand); } : null;
+    channelHeader.hidden = !isChannel;
+    if (isChannel) {
+      const data = channelView();
+      const name = data?.name ?? 'Канал';
+      const hero = element('div', 'ls-channel-hero');
+      const avatar = element('span', 'ls-avatar ls-channel-avatar', name.slice(0,2).toUpperCase());
+      const info = element('div', 'ls-channel-copy');
+      info.append(element('h1','ls-watch-title',name), element('p','ls-watch-note',data?.handle ?? ''),
+        element('p','ls-watch-note',data?.subscribers == null ? '' : data.subscribers.toLocaleString('ru-RU') + ' подписчиков · заглушка'));
+      hero.append(avatar,info);
+      channelHeader.replaceChildren(element('div','ls-channel-banner'),hero);
+      if (data?.description) channelHeader.append(element('p','ls-channel-description',data.description));
+      if (data?.loadState === 'LOADING') channelHeader.append(element('p','ls-watch-note','Загрузка канала…'));
+      if (data?.loadState === 'ERROR') channelHeader.append(element('p','ls-watch-note','Не удалось загрузить канал. Используйте обновление.'));
+      channelHeader.append(element('h2','ls-section-title','Видео канала'));
+    }
     const commentActions = ['OPEN_COMMENTS','CLOSE_COMMENTS','LOAD_MORE_COMMENTS','RETRY_COMMENTS'];
     const findComment = action => all.find(c => c.action === action);
     const commentData = details?.comments;
@@ -366,8 +405,8 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
 
     const plays = all.filter(command => command.action === 'PLAY');
     const sectionCommands = all.filter(command => command.group !== 'NAV' &&
-      command.group !== 'PLAYER' && command.action !== 'PLAY' && command.action !== 'QUERY' && !commentActions.includes(command.action));
-    commands.replaceChildren(...plays.map(card), ...sectionCommands.map(command => {
+      command.group !== 'PLAYER' && command.action !== 'PLAY' && command.action !== 'QUERY' && !commentActions.includes(command.action) && command.action !== 'OPEN_CHANNEL');
+    commands.replaceChildren(...plays.map((command,index)=>card(command,index,channelCommands)), ...sectionCommands.map(command => {
       const item = element('li', 'ls-setting');
       item.append(describe(command).field ? field(command, 'ls-field') : button(command, 'ls-setting-button', false));
       return item;
