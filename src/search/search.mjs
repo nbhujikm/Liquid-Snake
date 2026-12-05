@@ -1,4 +1,4 @@
-import { accepted, offer, rejected } from '../infrastructure/runtime.mjs';
+import { accepted, navigationOffer, offer, rejected } from '../infrastructure/runtime.mjs';
 
 export class Search {
   #request;
@@ -12,7 +12,11 @@ export class Search {
 
   init() {
     const query = offer('SEARCH', 'QUERY');
-    this.publish('SEARCH', section => section === 'SEARCH' ? [query] : []);
+    const open = navigationOffer('SEARCH', 'OPEN_CHILD');
+    this.publish('SEARCH', (context, {atRoot}) => {
+      if (context === 'SEARCH') return [query];
+      return atRoot ? [open] : [];
+    });
   }
 
   async execute(action, text) {

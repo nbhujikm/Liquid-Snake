@@ -19,6 +19,11 @@ const paths = {
   RESTORE: 'M3 10a9 9 0 1 1 2 8M3 4v6h6',
 };
 
+function isPlayerCommand(command) {
+  return command.provider === 'MEDIA' ||
+    (command.provider === 'FEED' && ['NEXT', 'PREVIOUS', 'EXPAND'].includes(command.action));
+}
+
 function element(tag, className = '', text = '') {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -140,7 +145,7 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
   let gesture=null, lastWheel=0, shortsActive=false, shortsSequenceActive=false;
   function moveShort(action) {
     if (!shortsActive||!shortsSequenceActive) return false;
-    const command=ui?.view.commands.find(c=>c.action===action);
+    const command=ui?.view.commands.find(c=>isPlayerCommand(c)&&c.action===action);
     if (!command) return false;
     void activate(command);
     return true;
@@ -487,7 +492,7 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
 
     const plays = all.filter(command => command.action === 'PLAY');
     const sectionCommands = all.filter(command => command.group !== 'NAV' &&
-      command.group !== 'PLAYER' && command.action !== 'PLAY' && command.action !== 'QUERY' && !commentActions.includes(command.action) && command.action !== 'OPEN_CHANNEL' && command.action !== 'SELECT_CHANNEL_TAB' && command.action !== 'SELECT_SECTION');
+      !isPlayerCommand(command) && command.action !== 'PLAY' && command.action !== 'QUERY' && !commentActions.includes(command.action) && command.action !== 'OPEN_CHANNEL' && command.action !== 'SELECT_CHANNEL_TAB' && command.action !== 'SELECT_SECTION');
     commands.replaceChildren(...(isShorts?[]:plays.map((command,index)=>card(command,index,channelCommands))), ...sectionCommands.map(command => {
       const item = element('li', 'ls-setting');
       item.append(describe(command).field ? field(command, 'ls-field') : button(command, 'ls-setting-button', false));
@@ -501,7 +506,7 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
     body.scrollTop = changed ? (scrollPositions.get(collection) ?? 0) : previousScroll;
     const actualSession=sessionView();
     const session=actualSession?.kind==='short'&&!isShorts?null:actualSession;
-    const mediaCommands = all.filter(command => command.group === 'PLAYER' && (actualSession?.kind!=='short'||isShorts) && (!isShorts || !['NEXT','PREVIOUS'].includes(command.action)));
+    const mediaCommands = all.filter(command => isPlayerCommand(command) && (actualSession?.kind!=='short'||isShorts) && (!isShorts || !['NEXT','PREVIOUS'].includes(command.action)));
     playerPanel.hidden = !isWatch && !isShorts && !session && !mediaCommands.length;
     playerPanel.classList.toggle('ls-pip', !isWatch && !isShorts && session?.kind==='video' && mediaCommands.some(command => command.action === 'EXPAND'));
     playerPanel.classList.toggle('ls-watch', isWatch);
@@ -528,7 +533,7 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
       if(short.loading) shortsCaption.append(element('small','','Загрузка…'));
       shortsNav.replaceChildren();
       for(const action of ['PREVIOUS','NEXT']){
-        const command=all.find(c=>c.action===action);
+        const command=all.find(c=>isPlayerCommand(c)&&c.action===action);
         if(command && short.active) shortsNav.append(playerButton(command,'ls-shorts-arrow'));
       }
       const refresh=all.find(c=>c.action==='REFRESH');

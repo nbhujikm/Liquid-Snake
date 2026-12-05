@@ -50,7 +50,7 @@ test('generic NET sections support nesting and ancestor switches without replaci
   await run('SELECT_SECTION','all',undefined,child.id);
   assert.deepEqual(feed.collection(),child);
 });
-test('GLOBAL and PLAY are independent; MEDIA owns NEXT and PREVIOUS even in settings',async()=>{
+test('GLOBAL and PLAY are independent; FEED owns NEXT and PREVIOUS even in settings',async()=>{
   const {feed,media,run,command,control,net}=await setup();
   const home=feed.collection();
   await run('PLAY','VID1');
@@ -59,8 +59,8 @@ test('GLOBAL and PLAY are independent; MEDIA owns NEXT and PREVIOUS even in sett
   assert.equal(play.sourceId,'HOME');
   assert.equal(play.contentId,'VID1');
   assert.equal(play.containerId,feed.activeContainer);
-  assert.equal(command('NEXT').target,'MEDIA');
-  assert.equal(command('NEXT').provider,'MEDIA');
+  assert.deepEqual(command('NEXT').recipients.map(({target, action}) => [target, action]), [['MEDIA', 'PLAY']]);
+  assert.equal(command('NEXT').provider,'FEED');
   assert.equal(command('PREVIOUS'),undefined);
   await run('BACK');
   await run('SETTINGS');
@@ -84,17 +84,17 @@ test('GLOBAL and PLAY are independent; MEDIA owns NEXT and PREVIOUS even in sett
   await run('STOP');
   assert.equal(feed.playContext,null);
   assert.equal(feed.collection(play.queueId),null);
-  assert.equal(media.queue,null);
+  assert.equal(media.session,null);
   assert.equal(control.context,'SETTINGS');
 });
-test('root Shorts autoplays first and MEDIA steps through independent paginated queue',async()=>{
+test('root Shorts autoplays first and FEED advances the independent paginated queue',async()=>{
   const {feed,media,run,command,net}=await setup();
   await run('SHORTS');
   assert.equal(media.session.id,'SHORT1');
   assert.equal(feed.globalContainer,'SHORTS');
   assert.equal(feed.shortsView().id,'SHORT1');
   assert.equal(command('PREVIOUS'),undefined);
-  assert.equal(command('NEXT').provider,'MEDIA');
+  assert.equal(command('NEXT').provider,'FEED');
   const root=feed.collection();
   const queueId=feed.playContext.queueId;
   for(let i=2;i<=12;i++){
@@ -130,9 +130,9 @@ test('channel Shorts uses author sequence; restored video retains original queue
   await run('RESTORE');
   assert.deepEqual(media.session,session);
   assert.deepEqual(feed.playContext,play);
-  assert.equal(media.queue.sourceId,'HOME');
+  assert.equal(feed.playContext.sourceId,'HOME');
   assert.equal(feed.shortsView().active,false);
-  assert.equal(command('NEXT').provider,'MEDIA');
+  assert.equal(command('NEXT').provider,'FEED');
   await run('NEXT');
   assert.equal(media.session.id,'VID2');
 });
@@ -190,4 +190,116 @@ test('COMMENTS is a real child collection loaded with the common FEED loader',as
   assert.deepEqual(feed.items(id),feed.comments().rows);
   assert.equal(feed.globalContainer,'HOME');
   assert.equal(feed.activeContainer,watch);
+});
+
+test('one FEED NEXT skips unrelated, empty and duplicate-only pages in SETTINGS', async () => {
+  class MixedPages extends Net {
+    cursors = [];
+    async request(source, operation, value, signal) {
+      if (value?.context?.kind !== 'home') return super.request(source, operation, value, signal);
+      const pages = [
+        [{id: 'VID1', kind: 'video'}], [{id: 'SHORT1', kind: 'short'}], [],
+        [{id: 'VID1', kind: 'video'}], [{id: 'VID2', kind: 'video', playbackContext: {stream: 2}}]
+      ];
+      const page = value.continuation ?? 0;
+      this.cursors.push(page);
+      return {rows: pages[page], continuation: page + 1 < pages.length ? page + 1 : null};
+    }
+  }
+  const net = new MixedPages();
+  const {run, command, feed, media, control} = await setup(net);
+  await run('PLAY', 'VID1');
+  const {queueId} = feed.playContext;
+  await run('BACK');
+  await run('SETTINGS');
+  const calls = [];
+  const execute = media.execute.bind(media);
+  media.execute = (...args) => { calls.push(args[0]); return execute(...args); };
+  const old = command('NEXT');
+  assert.equal(old.group, queueId);
+  assert.equal(old.provider, 'FEED');
+  assert.equal((await control.activate(old)).accepted, true);
+  assert.deepEqual(calls, ['PLAY']);
+  assert.deepEqual(net.cursors, [0, 1, 2, 3, 4]);
+  assert.equal(control.context, 'SETTINGS');
+  assert.equal(media.session.id, 'VID2');
+  assert.equal(feed.playContext.queueId, queueId);
+  assert.equal(command('NEXT'), undefined);
+  assert.equal((await control.activate(old)).accepted, false);
+  assert.equal((await run('PREVIOUS')).accepted, true);
+  assert.equal(media.session.id, 'VID1');
+  assert.deepEqual(calls, ['PLAY', 'PLAY']);
+});
+
+test('a repeating continuation fails the step without replacing the confirmed item', async () => {
+  class Cyclic extends Net {
+    reads = 0;
+    async request(source, operation, value, signal) {
+      if (value?.context?.kind !== 'home') return super.request(source, operation, value, signal);
+      if (operation === 'collection') return {rows: [{id:'VID1',kind:'video'}], continuation:'p'};
+      this.reads++;
+      if (this.reads > 2) throw Error('too many reads');
+      return {rows: [], continuation: 'p'};
+    }
+  }
+  const net = new Cyclic();
+  const {run, media, feed} = await setup(net);
+  await run('PLAY', 'VID1');
+  const before = feed.playContext;
+  const result = await run('NEXT');
+  assert.equal(result.accepted, false);
+  assert.match(result.reason, /повторил/);
+  assert.equal(net.reads, 1);
+  assert.deepEqual(feed.playContext, before);
+  assert.equal(media.session.id, 'VID1');
+});
+
+test('late candidate stream cannot undo STOP or replace a newer PLAY', async () => {
+  class SlowCandidate extends Net {
+    async request(source, operation, value, signal) {
+      if (source === 'MEDIA' && value === 'VID2') {
+        this.started();
+        await new Promise(resolve => { this.release = resolve; });
+        return super.request(source, operation, value);
+      }
+      return super.request(source, operation, value, signal);
+    }
+  }
+  for (const replace of [false, true]) {
+    const net = new SlowCandidate();
+    const ready = new Promise(resolve => { net.started = resolve; });
+    const {run, command, media, feed} = await setup(net);
+    await run('PLAY', 'VID1');
+    const before = feed.playContext;
+    const pending = run('NEXT');
+    await ready;
+    assert.deepEqual(feed.playContext, before);
+    assert.equal(command('NEXT'), undefined);
+    if (replace) await run('PLAY', 'VID3');
+    else await run('STOP');
+    net.release();
+    assert.equal((await pending).accepted, false);
+    assert.equal(media.session?.id, replace ? 'VID3' : undefined);
+    assert.equal(feed.playContext?.contentId, replace ? 'VID3' : undefined);
+    assert.equal(feed.collection(before.queueId), null);
+  }
+});
+
+test('exhausting pages without a suitable item withdraws NEXT and keeps the confirmed session', async () => {
+  class LastShortPage extends Net {
+    async request(source, operation, value, signal) {
+      if (value?.context?.kind !== 'home') return super.request(source, operation, value, signal);
+      return operation === 'collection'
+        ? {rows: [{id:'VID1',kind:'video'}], continuation:'p'}
+        : {rows: [{id:'SHORT1',kind:'short'}], continuation:null};
+    }
+  }
+  const {run, media, feed, command} = await setup(new LastShortPage());
+  await run('PLAY','VID1');
+  const before = media.session;
+  assert.equal((await run('NEXT')).accepted, false);
+  assert.deepEqual(media.session, before);
+  assert.equal(feed.playContext.contentId, before.id);
+  assert.equal(command('NEXT'), undefined);
+  assert.equal(command('PREVIOUS'), undefined);
 });

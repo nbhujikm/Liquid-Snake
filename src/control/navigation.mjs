@@ -22,11 +22,12 @@ export class NavigationControl {
   #navigationTask=Promise.resolve(accepted);
   #batchDepth=0;
   #dirty=false;
-  #roots=[];
+  #visitedRoots = new Set();
 
 
   constructor(root, targets = new Map()) {
     this.#path = [identifier(root)];
+    this.#visitedRoots.add(root);
     this.#targets = new Map(targets);
   }
 
@@ -106,18 +107,17 @@ export class NavigationControl {
     return this.batch(()=>this.#navigationChanged(previous));
   }
 
-  installNavigation(roots) {
-    this.#roots=[...roots];
-    const commands=[...roots,'SEARCH','BACK'].map(action=>offer('NAV',action,'CONTROL'));
-    this.publish('CONTROL',context=>commands.filter(({action})=>
-      this.#roots.includes(context)?action!=='BACK'&&action!==context:action==='BACK'));
+  publishBack() {
+    const back = offer('NAV', 'BACK', 'CONTROL');
+    this.publish('CONTROL', (_context, {atRoot}) => atRoot ? [] : [back]);
   }
 
-  async execute(action) {
+  async execute(action, parameters) {
     let moved;
-    if(action==='BACK')moved=this.back();
-    else if(action==='SEARCH')moved=this.push('SEARCH');
-    else if(this.#roots.includes(action))moved=this.selectRoot(action);
+    if (action === 'BACK') moved = this.back();
+    else if (this.#modal !== null || this.#path.length !== 1) return rejected('Navigation unavailable');
+    else if (action === 'SELECT_ROOT') moved = this.selectRoot(parameters.context);
+    else if (action === 'OPEN_CHILD') moved = this.push(parameters.context);
     else return rejected('Unknown navigation action');
     if(!moved)return rejected('Navigation unavailable');
     await this.navigationSettled();
@@ -131,7 +131,8 @@ export class NavigationControl {
     const moved=this.#move([root],null);
     if(moved){
       this.#returns.clear();this.#modalReturn=null;
-      for(const key of this.#views.keys())if(!this.#roots.includes(key))this.#views.delete(key);
+      this.#visitedRoots.add(root);
+      for(const key of this.#views.keys())if(!this.#visitedRoots.has(key))this.#views.delete(key);
     }
     return moved;
   }
@@ -194,12 +195,10 @@ export class NavigationControl {
     if (command.recipients) {
       const [offer] = selected;
       const dispatch = Object.freeze({});
-      try { offer.prepare?.(command, dispatch); }
-      catch (error) { return rejected(error.message); }
-      return Promise.all(command.recipients.map(async recipient => {
+      const deliver = () => Promise.all(command.recipients.map(async recipient => {
         try {
           return [recipient.target, await this.#targets.get(recipient.target)(
-            command.action, recipient.parameters, command, dispatch)];
+            recipient.action ?? command.action, recipient.parameters, command, dispatch)];
         } catch (error) {
           return [recipient.target, { accepted: false, reason: error.message }];
         }
@@ -208,12 +207,16 @@ export class NavigationControl {
         const failed = pairs.find(([, result]) => !result.accepted);
         return failed ? { accepted: false, reason: failed[1].reason, results } : { accepted: true, results };
       });
+      try {
+        const ready = offer.prepare?.(command, dispatch);
+        return ready?.then ? ready.then(deliver, error => rejected(error.message)) : deliver();
+      } catch (error) { return rejected(error.message); }
     }
     return this.#targets.get(command.target)(command.action, command.contentId ?? parameters, command);
   }
 
-  #read(provider, source, context, previous) {
-    const offers = typeof source === 'function' ? source(context) : source;
+  #read(provider, source, context, previous, atRoot = this.#modal === null && this.#path.length === 1) {
+    const offers = typeof source === 'function' ? source(context, {atRoot}) : source;
     const commands = new Map();
     for (const offer of offers) {
       const group = identifier(offer.group);
@@ -224,7 +227,7 @@ export class NavigationControl {
         const recipients = offer.recipients.map(r => {
           const target = identifier(r.target);
           if (typeof this.#targets.get(target) !== 'function') throw new TypeError('Unknown command target: ' + target);
-          return Object.freeze({ target, parameters: Object.freeze({ ...r.parameters }) });
+          return Object.freeze({ target, ...(r.action ? {action: identifier(r.action)} : {}), parameters: Object.freeze({ ...r.parameters }) });
         });
         if (new Set(recipients.map(r => r.target)).size !== recipients.length) throw new TypeError('Duplicate recipient');
         delivery = { recipients: Object.freeze(recipients) };
@@ -251,7 +254,7 @@ export class NavigationControl {
     const next = new Map(this.#providers);
     for (const [provider, { source, commands }] of this.#providers) {
       if (typeof source === 'function') {
-        next.set(provider, { source, commands: this.#read(provider, source, context, commands) });
+        next.set(provider, { source, commands: this.#read(provider, source, context, commands, modal === null && path.length === 1) });
       }
     }
     this.#path = path;

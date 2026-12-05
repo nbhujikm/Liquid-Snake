@@ -281,14 +281,14 @@ test('PLAY can confirm MEDIA before FEED receives its command', async () => {
   assert.equal((await play).accepted, true);
   assert.equal(control.context, 'WATCH');
   assert.equal(feed.collection().loadState, 'READY');
-  assert.equal(feed.playContext.queueId, media.queue.id);
+  assert.equal(feed.playContext.queueId, media.session.queueId);
 });
 
 test('failed queue preparation releases tentative PLAY before a late FEED delivery', async () => {
   const {feed, media, control, run} = await setup();
   const execute = feed.execute.bind(feed);
   feed.execute = async (...args) => { await Promise.resolve(); return execute(...args); };
-  media.prepareQueue = () => null;
+  media.readLaunch = () => null;
   const result = await run('PLAY', 'VID1');
   assert.equal(result.results.MEDIA.accepted, false);
   assert.equal(result.results.FEED.accepted, false);
@@ -397,4 +397,20 @@ test('late failure of superseded PLAY cannot close WATCH during a direct launch 
   assert.equal(feed.playContext.contentId, 'VID3');
   assert.equal(feed.collection().requestContext.contentId, 'VID3');
   assert.ok(feed.snapshot().containers.every(c => !c.id.startsWith('PLAY:QUEUE:')));
+});
+
+test('feature modules offer entry actions and may withdraw them independently of UI and navigation', async () => {
+  const {control, run, command} = await setup();
+  assert.equal(command('SHORTS').provider, 'FEED');
+  assert.equal(command('SETTINGS').provider, 'SETTINGS');
+  const search = command('SEARCH');
+  assert.equal(search.provider, 'SEARCH');
+  assert.deepEqual(control.snapshot().commandsByProvider.get('CONTROL'), []);
+  control.publish('SEARCH', []);
+  assert.equal(control.activate(search).accepted, false);
+  assert.equal(command('SEARCH'), undefined);
+  assert.equal((await run('PLAY', 'VID1')).accepted, true);
+  assert.equal(command('BACK').provider, 'CONTROL');
+  assert.equal(command('SETTINGS'), undefined);
+  assert.equal(command('NEXT').provider, 'FEED');
 });

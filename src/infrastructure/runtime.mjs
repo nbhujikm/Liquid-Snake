@@ -36,5 +36,10 @@ export function offer(group, action, target = group) {
   return Object.freeze({ group, action, target });
 }
 
+export function navigationOffer(context, operation) {
+  return Object.freeze({group: 'NAV', action: context,
+    recipients: [{target: 'CONTROL', action: operation, parameters: {context}}]});
+}
+
 export const accepted = Object.freeze({ accepted: true });
 export const rejected = reason => ({ accepted: false, reason });

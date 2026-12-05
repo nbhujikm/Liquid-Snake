@@ -1,4 +1,4 @@
-import { accepted, offer, rejected } from '../infrastructure/runtime.mjs';
+import { accepted, navigationOffer, offer, rejected } from '../infrastructure/runtime.mjs';
 
 export class Settings {
   constructor(storage, media, publish) {
@@ -9,7 +9,11 @@ export class Settings {
 
   init() {
     const edits=['BACKGROUND','PIP_ENABLED'].map(action=>offer('SETTINGS',action));
-    this.publish('SETTINGS',context=>context==='SETTINGS'?edits:[]);
+    const open = navigationOffer('SETTINGS', 'SELECT_ROOT');
+    this.publish('SETTINGS', (context, {atRoot}) => {
+      if (context === 'SETTINGS') return edits;
+      return atRoot ? [open] : [];
+    });
   }
 
   execute(action, value) {

@@ -17,8 +17,7 @@ export async function createApplication(backend, net = new Net()) {
   const publish=control.publish.bind(control);
   const feed=registry.register('FEED',new Feed(net,control,report));
   const media=registry.register('MEDIA',new Media(net,storage,publish,{
-    prepareQueue:feed.preparePlayback.bind(feed),
-    continueQueue:feed.continuePlayback.bind(feed),
+    readLaunch:feed.readLaunch.bind(feed),
     report,batch:control.batch.bind(control)
   }));
   const search=registry.register('SEARCH',new Search(net,feed,publish));
@@ -36,7 +35,7 @@ export async function createApplication(backend, net = new Net()) {
   control.subscribeNavigation(feed.observeNavigation.bind(feed));
   media.subscribeSession(feed.observeMedia.bind(feed), error => report('FEED', error));
   media.observeNavigation(control.navigationSnapshot());
-  control.installNavigation(['HOME','SHORTS','SUBSCRIPTIONS','SETTINGS']);
+  control.publishBack();
   await supervisor.init();
   registry.register('SUPERVISOR',supervisor);
   return {control,feed,media,search,settings,supervisor,registry};

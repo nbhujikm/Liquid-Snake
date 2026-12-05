@@ -46,7 +46,7 @@ test('leaving root Shorts restores the original ordinary session and queue witho
   await run('PLAY','VID1');
   await run('SEEK',undefined,42);
   await run('PAUSE');
-  const video=media.session,play=feed.playContext,queue=media.queue;
+  const video=media.session,play=feed.playContext,queue=feed.collection(play.queueId);
   const videoPause=command('RESUME');
   assert.equal(video.scope,null);
   await run('BACK');
@@ -58,7 +58,7 @@ test('leaving root Shorts restores the original ordinary session and queue witho
   const streams=net.calls.filter(c=>c.source==='MEDIA').length;
   await run('SETTINGS');
   assert.deepEqual(media.session,video);
-  assert.deepEqual(media.queue,queue);
+  assert.deepEqual(feed.collection(play.queueId),queue);
   assert.deepEqual(feed.playContext,play);
   assert.equal(feed.collection(shortQueue),null);
   assert.equal(net.calls.filter(c=>c.source==='MEDIA').length,streams);
