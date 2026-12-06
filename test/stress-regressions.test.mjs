@@ -119,7 +119,7 @@ test('a failed stream is recorded against its item and cannot restart a working 
   assert.equal((await app.run('NEXT')).accepted, false);
   assert.equal(app.supervisor.errors.at(-1).contentId, 'VID2');
   fail = false;
-  await app.run('NEXT');
+  await app.run('RETRY_STREAM');
   assert.equal((await app.supervisor.recover('MEDIA')).accepted, false);
   assert.equal(app.media.session.id, 'VID2');
 });

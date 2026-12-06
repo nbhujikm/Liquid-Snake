@@ -1,5 +1,9 @@
 import { accepted, navigationOffer, offer, rejected } from '../infrastructure/runtime.mjs';
 
+function streamRequest(id, context) {
+  return context ? Object.freeze({id, context}) : id;
+}
+
 const maxQueuePagesPerStep = 8;
 const roots = ['HOME', 'SUBSCRIPTIONS', 'SHORTS'];
 const browseLinks = roots.map(id => navigationOffer(id, 'SELECT_ROOT'));
@@ -18,6 +22,8 @@ export class Feed {
   #mediaKind = null;
   #pending = null;
   #step = null;
+  #availability = Object.freeze({sessionId: null, next: false, previous: false});
+  #queueListeners = new Map();
   #directLaunch = null;
   #prepared = new WeakMap();
   #loadErrors = new WeakSet();
@@ -42,7 +48,7 @@ export class Feed {
   }
 
   #resolve(context = this.control.context) {
-    let id = context === 'SHORT_VIEW' ? this.#shortModalSource : context === 'WATCH' ? this.#watch : context === 'SEARCH' ? this.#search : this.#channelRoutes.get(context)?.id ?? context;
+    let id = context === 'SHORT_VIEW' ? this.#shortModalSource : context === 'WATCH' ? this.#watchContainer : context === 'SEARCH' ? this.#search : this.#channelRoutes.get(context)?.id ?? context;
     const seen = new Set();
     while (id && this.#selected.has(id) && !seen.has(id)) {
       seen.add(id); id=this.#selected.get(id);
@@ -53,6 +59,14 @@ export class Feed {
   get globalContainer() {
     const id=this.#resolve(this.control.globalContext);
     return this.#collections.has(id)?id:null;
+  }
+
+  get #watchContainer() {
+    return this.#step?.item?.kind === 'video' ? this.#step.library?.id ?? this.#watch : this.#watch;
+  }
+
+  get selectedLibrary() {
+    return this.#step?.library?.id ?? this.#pending?.watch ?? this.#pending?.queue?.id ?? this.#playContext?.containerId ?? null;
   }
 
   get playContext() {return this.#playContext && {...this.#playContext};}
@@ -89,13 +103,15 @@ export class Feed {
     const play=this.#playContext?.kind==='short'&&(this.#playContext.sourceId===c.id||this.#playContext.queueId===c.id) ? this.#playContext : null;
     const queue=play && this.#collections.get(play.queueId);
     const entries=queue?.entries ?? c.entries.filter(e=>e.recipients[0].parameters.kind==='short');
-    const selected=(this.#pending?.shortContainer===c.id||this.#pending?.queue?.id===c.id) ? this.#pending.shortId : play?.contentId;
+    const step = play && this.#step?.play === this.#playContext ? this.#step : null;
+    const selected=(this.#pending?.shortContainer===c.id||this.#pending?.queue?.id===c.id) ? this.#pending.shortId : (step?.item?.contentId ?? play?.contentId);
     const index=entries.findIndex(e=>e.contentId===selected);
     const row=this.metadata(entries[index<0?0:index]?.contentId);
     return {id:row?.id??null,title:row?.title??'',channelName:row?.channelName??'',channelId:row?.channelId,
       index:index<0?0:index,count:entries.length,active:!!play,continuation:(queue??c).continuation!==null,
-      loading:c.loadState==='LOADING'||queue?.loadState==='LOADING'||(this.#pending?.shortContainer===c.id||this.#pending?.queue?.id===c.id),
-      error:c.error??queue?.error??null};
+      selecting:!!step?.item,
+      loading:c.loadState==='LOADING'||queue?.loadState==='LOADING'||step?.library?.loadState==='LOADING'||(this.#pending?.shortContainer===c.id||this.#pending?.queue?.id===c.id),
+      error:c.error??queue?.error??this.#collections.get(step?.library?.id ?? play?.containerId)?.error??null};
   }
 
   async startShorts() {
@@ -120,36 +136,45 @@ export class Feed {
   }
 
   readLaunch(dispatch) {
-    const operation = this.#step?.dispatch === dispatch ? this.#step : this.#pending;
+    const operation = this.#pending;
     if (!operation || operation.dispatch !== dispatch) return null;
     const launch = operation.launch;
     if (!launch || (launch.kind === 'short' && (!launch.scope || launch.scope !== this.shortScope))) return null;
     return launch;
   }
 
-  #queueCommands() {
+  subscribeQueueAvailability(listener, reportError = error => this.report('FEED', error)) {
+    const notify = availability => {
+      try { Promise.resolve(listener(availability)).catch(reportError); }
+      catch (error) { reportError(error); }
+    };
+    this.#queueListeners.set(listener, notify);
+    notify(this.#availability);
+    return () => this.#queueListeners.delete(listener);
+  }
+
+  #publishQueueAvailability() {
     const play = this.#playContext;
     const queue = this.#collections.get(play?.queueId);
-    if (!queue || this.#step || this.#pending || this.#directLaunch) return [];
-    const index = queue.items.findIndex(item => item.id === play.contentId);
-    if (index < 0) return [];
-    if (queue.commandsFor !== play.sessionId) {
-      queue.commandsFor = play.sessionId;
-      queue.stepOffers = {};
-      for (const action of ['NEXT', 'PREVIOUS']) {
-        queue.stepOffers[action] = Object.freeze({group: queue.id, action, binding: play.sessionId,
-          prepare: this.#prepareStep, recipients: [{target: 'MEDIA', action: 'PLAY'}]});
-      }
-    }
-    const actions = [];
-    if (index > 0) actions.push(queue.stepOffers.PREVIOUS);
-    if (index + 1 < queue.items.length || queue.continuation !== null) actions.push(queue.stepOffers.NEXT);
-    return actions;
+    const ready = queue && !this.#step && !this.#pending && !this.#directLaunch;
+    const index = ready ? queue.items.findIndex(item => item.id === play.contentId) : -1;
+    const previous = index > 0;
+    const next = index >= 0 && (index + 1 < queue.items.length || queue.continuation !== null);
+    const sessionId = play?.sessionId ?? null;
+    const old = this.#availability;
+    if (old.sessionId === sessionId && old.next === next && old.previous === previous) return;
+    this.#availability = Object.freeze({sessionId, next, previous});
+    for (const notify of this.#queueListeners.values()) notify(this.#availability);
   }
 
   #cancelStep() {
     const step = this.#step;
     this.#step = null;
+    step?.lifetime.abort();
+    if (step?.library) {
+      this.#dropCollection(step.library.id);
+      this.#pruneMetadata();
+    }
     if (step?.request && step.queue.request === step.request) {
       step.request.abort();
       step.queue.request = null;
@@ -157,15 +182,15 @@ export class Feed {
     }
   }
 
-  #prepareStep = async (command, dispatch) => {
+  async requestAdjacent(action, sessionId, dispatch) {
     const play = this.#playContext;
     const queue = this.#collections.get(play?.queueId);
-    if (!queue || command.group !== queue.id || command.binding !== play.sessionId ||
+    if (!queue || !['NEXT', 'PREVIOUS'].includes(action) || sessionId !== play.sessionId ||
         this.#step || this.#pending || this.#directLaunch) throw new Error('Очередь недоступна');
     const index = queue.items.findIndex(item => item.id === play.contentId);
-    const target = index + (command.action === 'NEXT' ? 1 : -1);
+    const target = index + (action === 'NEXT' ? 1 : -1);
     if (index < 0 || target < 0) throw new Error('Нет предыдущего ролика');
-    const step = {dispatch, queue, play};
+    const step = {dispatch, queue, play, lifetime: new AbortController()};
     this.#playIntent++;
     this.#step = step;
     this.#publish();
@@ -186,13 +211,17 @@ export class Feed {
       const row = queue.items[target];
       if (!row) throw new Error('Конец очереди');
       step.item = {contentId: row.id, kind: row.kind, collectionContext: row.collectionContext};
-      step.launch = Object.freeze({contentId: row.id, kind: row.kind, playbackContext: row.playbackContext,
-        queueId: queue.id, sessionId: play.sessionId, scope: row.kind === 'short' ? this.shortScope : null});
+      step.launch = Object.freeze({contentId: row.id, kind: row.kind, streamRequest: streamRequest(row.id, row.playbackContext),
+        queueId: queue.id, sessionId: play.sessionId, signal: step.lifetime.signal, scope: row.kind === 'short' ? this.shortScope : null});
+      const parent = this.#collections.get(this.#confirmedWatch)?.parent ?? play.sourceId;
+      step.library = this.#itemLibrary(step.item, row.kind === 'short' ? queue.id : parent, queue.requestContext);
+      void this.#load(step.library).catch(error => this.report('FEED', error));
+      return step.launch;
     } catch (error) {
-      if (this.#step === step) { this.#step = null; this.#publish(); }
+      if (this.#step === step) { this.#cancelStep(); this.#publish(); }
       throw error;
     }
-  };
+  }
 
   // Ownership is explicit: sourceId/parent links to a browsing collection
   // or an earlier WATCH are provenance, never ownership of that collection.
@@ -214,23 +243,31 @@ export class Feed {
     if(pending)this.#releasePlay({queueId:pending.queue?.id,containerId:pending.watch});
   }
 
-  #confirmItem(queueId, sourceId, item, sessionId) {
-    this.#closeComments();
+  #itemLibrary(item, parent, sourceContext) {
+    const video = item.kind === 'video';
+    return this.#create((video ? 'WATCH:' : 'SHORT_LIBRARY:') + item.contentId + ':' + ++this.#serial, {
+      kind: video ? 'watch' : 'short_library', contentId: item.contentId,
+      ...(sourceContext ? {sourceContext} : {}),
+      ...(item.collectionContext ? {providerContext: item.collectionContext} : {})
+    }, false, parent);
+  }
+
+  #confirmItem(queueId, sourceId, item, sessionId, library = null) {
+    this.#closeComments(this.#confirmedWatch);
     const old = this.#playContext;
     this.#playContext = {queueId, sourceId, sessionId, contentId: item.contentId, kind: item.kind, containerId: null};
     this.#mediaKind = item.kind;
     if (item.kind==='video') {
       const previous=this.#collections.get(this.#confirmedWatch);
-      const watch=this.#create('WATCH:'+item.contentId+':'+ ++this.#serial,{kind:'watch',contentId:item.contentId,
-        ...(item.collectionContext?{providerContext:item.collectionContext}:{})},false,previous?.parent??sourceId);
+      const watch = library ?? this.#itemLibrary(item, previous?.parent ?? sourceId);
       this.#watch=this.#confirmedWatch=watch.id;
       this.#playContext.containerId=watch.id;
       this.#updateChannelOffers(watch);
       this.#releasePlay(old);
       this.#publish();
-      return this.#load(watch);
+      return library ? accepted : this.#load(watch);
     }
-    this.#playContext.containerId=queueId;
+    this.#playContext.containerId = library?.id ?? queueId;
     this.#releasePlay(old);
     this.#publish();
     return accepted;
@@ -245,7 +282,7 @@ export class Feed {
   }
 
   snapshot() {
-    return { activeContainer: this.activeContainer, globalContainer:this.globalContainer, playContext:this.playContext, watchContainer: this.#watch,
+    return { activeContainer: this.activeContainer, globalContainer:this.globalContainer, playContext:this.playContext, watchContainer: this.#watchContainer, selectedLibrary: this.selectedLibrary,
       containers: [...this.#collections.keys()].map(id => this.collection(id)) };
   }
 
@@ -300,38 +337,42 @@ export class Feed {
   }
 
   #publish() {
-    this.control.publish('FEED', (context, {atRoot}) => {
-      const c = this.#collections.get(this.#resolve(context));
-      const commands = c ? [...(context==='SHORT_VIEW'?c.entries.filter(e=>e.recipients[0].parameters.kind==='short'):c.entries), ...c.channelOffers.values()] : [];
-      if(c && context!=='SHORT_VIEW'){
-        for(const menu of this.sectionMenus(c.id)){
-          const owner=this.#collections.get(menu.ownerId);
-          for(const section of menu.sections){
-            if(section.id===menu.activeSection)continue;
-            const action=menu.action,key=action+':'+section.id;
-            if(!owner.tabOffers.has(key))owner.tabOffers.set(key,Object.freeze({group:owner.id,action,target:'FEED',contentId:section.id}));
-            commands.push(owner.tabOffers.get(key));
-          }
-        }
-        if(c.requestContext.kind!=='search' && c.loadState!=='LOADING'){
-          if(!this.#isShorts(c)&&c.continuation!==null)commands.push(c.more);
-          commands.push(c.refresh);
-        }
-      }
-      if (context === 'WATCH' && c?.id === this.#confirmedWatch && !this.#pending && this.#mediaKind === 'video' && c.comments) {
-        const state = c.comments;
-        if (state.open) {
-          commands.push(state.close);
-          if (state.loadState === 'ERROR') commands.push(state.retry);
-          else if (state.loadState === 'READY' && state.continuation !== null) commands.push(state.more);
-        } else commands.push(state.show);
-      }
-      if(context!=='WATCH'&&context!=='SHORT_VIEW'&&this.#confirmedWatch&&this.#mediaKind==='video'&&!this.#pending)commands.push(expandOffer);
-      if (atRoot) commands.push(...browseLinks.filter(link => link.action !== context && this.#collections.has(link.action)));
-      commands.push(...this.#queueCommands());
-      return commands;
+    this.control.batch(() => {
+      this.#publishQueueAvailability();
+      this.control.publish('FEED', this.#offers);
     });
   }
+
+  #offers = (context, {atRoot}) => {
+    const c = this.#collections.get(this.#resolve(context));
+    const commands = c ? [...(context==='SHORT_VIEW'?c.entries.filter(e=>e.recipients[0].parameters.kind==='short'):c.entries), ...c.channelOffers.values()] : [];
+    if(c && context!=='SHORT_VIEW'){
+      for(const menu of this.sectionMenus(c.id)){
+        const owner=this.#collections.get(menu.ownerId);
+        for(const section of menu.sections){
+          if(section.id===menu.activeSection)continue;
+          const action=menu.action,key=action+':'+section.id;
+          if(!owner.tabOffers.has(key))owner.tabOffers.set(key,Object.freeze({group:owner.id,action,target:'FEED',contentId:section.id}));
+          commands.push(owner.tabOffers.get(key));
+        }
+      }
+      if(c.requestContext.kind!=='search' && c.loadState!=='LOADING'){
+        if(!this.#isShorts(c)&&c.continuation!==null)commands.push(c.more);
+        commands.push(c.refresh);
+      }
+    }
+    if (context === 'WATCH' && c?.id === this.#watchContainer && !this.#pending && this.#mediaKind === 'video' && c.comments) {
+      const state = c.comments;
+      if (state.open) {
+        commands.push(state.close);
+        if (state.loadState === 'ERROR') commands.push(state.retry);
+        else if (state.loadState === 'READY' && state.continuation !== null) commands.push(state.more);
+      } else commands.push(state.show);
+    }
+    if(context!=='WATCH'&&context!=='SHORT_VIEW'&&this.#confirmedWatch&&this.#mediaKind==='video'&&!this.#pending)commands.push(expandOffer);
+    if (atRoot) commands.push(...browseLinks.filter(link => link.action !== context && this.#collections.has(link.action)));
+    return commands;
+  };
 
   #setRows(c, rows, append) {
     const entries = append ? [...c.entries] : [];
@@ -356,8 +397,7 @@ export class Feed {
           recipients: Object.freeze([
             Object.freeze({ target: 'FEED', parameters: Object.freeze({ contentId: row.id, kind,
               collectionContext: row.collectionContext ?? null }) }),
-            Object.freeze({ target: 'MEDIA', parameters: Object.freeze({ contentId: row.id, kind,
-              playbackContext: row.playbackContext ?? null }) })
+            Object.freeze({target: 'MEDIA'})
           ]) }));
         seen.add(row.id);
       }
@@ -533,8 +573,8 @@ export class Feed {
     return result;
   }
 
-  #closeComments() {
-    const state = this.#collections.get(this.#watch)?.comments;
+  #closeComments(id = this.#watchContainer) {
+    const state = this.#collections.get(id)?.comments;
     if (state) state.open = false;
   }
 
@@ -567,10 +607,12 @@ export class Feed {
       case 'play-settled': {
         if (this.#directLaunch === event.dispatch) this.#directLaunch = null;
         if (this.#step && this.#step.dispatch === event.dispatch) {
-          const {play, item} = this.#step;
-          this.#step = null;
-          if (event.result.accepted && this.#playContext === play)
-            return this.#confirmItem(play.queueId, play.sourceId, item, event.active.sessionId);
+          const {play, item, library} = this.#step;
+          if (event.result.accepted && this.#playContext === play) {
+            this.#step = null;
+            return this.#confirmItem(play.queueId, play.sourceId, item, event.active.sessionId, library);
+          }
+          if (!event.result.retryable) this.#cancelStep();
           this.#publish();
           return;
         }
@@ -673,7 +715,7 @@ export class Feed {
     }
     if (['OPEN_COMMENTS','CLOSE_COMMENTS','LOAD_MORE_COMMENTS','RETRY_COMMENTS'].includes(action)) {
       const state = c.comments;
-      if (!state || this.control.context !== 'WATCH' || c.id !== this.#confirmedWatch || this.#pending || this.#mediaKind !== 'video')
+      if (!state || this.control.context !== 'WATCH' || c.id !== this.#watchContainer || this.#pending || this.#mediaKind !== 'video')
         return rejected('Comments unavailable');
       if (action === 'OPEN_COMMENTS' && !state.open) {
         state.open = true;
@@ -714,15 +756,16 @@ export class Feed {
     const value = command.recipients.find(recipient => recipient.target === 'FEED')?.parameters;
     if (!source || source.id !== command.group || !source.entries.some(e => e.contentId === value?.contentId))
       throw new Error('Inactive PLAY selection');
+    const queue=this.#createPlaybackQueue(source,value);
     this.#playIntent++;
     this.#cancelStep();
     this.#directLaunch = null;
     this.#closeComments();
     const fromWatch = source.requestContext.kind === 'watch';
     const previous=this.#pending;
-    const queue=this.#createPlaybackQueue(source,value);
     this.#pending = { dispatch, fromWatch, kind: value.kind, contentId:value.contentId,sourceId:source.id,queue };
-    const playback = command.recipients.find(recipient => recipient.target === 'MEDIA').parameters;
+    const row = source.items.find(item => item.id === value.contentId);
+    const playback = {contentId: row.id, kind: value.kind, streamRequest: streamRequest(row.id, row.playbackContext)};
 
     this.#prepared.set(dispatch, this.#pending);
     this.#releasePending(previous);

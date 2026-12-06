@@ -19,6 +19,7 @@ export async function createApplication(backend, net = new Net()) {
   const feed=registry.register('FEED',new Feed(net,control,report,record));
   const media=registry.register('MEDIA',new Media(net,storage,publish,{
     readLaunch:feed.readLaunch.bind(feed),
+    requestAdjacent:feed.requestAdjacent.bind(feed),
     report,record,batch:control.batch.bind(control)
   }));
   const search=registry.register('SEARCH',new Search(net,feed,publish));
@@ -34,6 +35,7 @@ export async function createApplication(backend, net = new Net()) {
   control.subscribeNavigation(media.observeNavigation.bind(media), 'MEDIA');
   control.subscribeNavigation(search.observeNavigation.bind(search), 'SEARCH');
   control.subscribeNavigation(feed.observeNavigation.bind(feed), 'FEED');
+  feed.subscribeQueueAvailability(media.observeQueueAvailability.bind(media), error => report('MEDIA', error));
   media.subscribeSession(feed.observeMedia.bind(feed), error => report('FEED', error));
   media.observeNavigation(control.navigationSnapshot());
   control.publishBack();

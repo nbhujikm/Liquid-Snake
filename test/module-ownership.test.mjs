@@ -425,5 +425,5 @@ test('feature modules offer entry actions and may withdraw them independently of
   assert.equal((await run('PLAY', 'VID1')).accepted, true);
   assert.equal(command('BACK').provider, 'CONTROL');
   assert.equal(command('SETTINGS'), undefined);
-  assert.equal(command('NEXT').provider, 'FEED');
+  assert.equal(command('NEXT').provider, 'MEDIA');
 });

@@ -5,7 +5,7 @@ const labels = {
   HOME: 'Главная', SUBSCRIPTIONS: 'Подписки', LOAD_MORE: 'Подгрузить', REFRESH: 'Обновить', SHORTS: 'Shorts', SEARCH: 'Открыть поиск', SETTINGS: 'Настройки',
   OPEN_COMMENTS: 'Открыть комментарии', CLOSE_COMMENTS: 'Закрыть комментарии', LOAD_MORE_COMMENTS: 'Ещё комментарии', RETRY_COMMENTS: 'Повторить загрузку комментариев',
   NEXT: 'Следующий ролик', PREVIOUS: 'Предыдущий ролик',
-  BACK: 'Назад', PAUSE: 'Пауза', RESUME: 'Продолжить', STOP: 'Остановить',
+  RETRY_STREAM: 'Повторить загрузку потока', BACK: 'Назад', PAUSE: 'Пауза', RESUME: 'Продолжить', STOP: 'Остановить',
   EXPAND: 'Развернуть плеер', RESTORE: 'Вернуть предыдущее видео',
 };
 
@@ -40,7 +40,7 @@ async function start() {
   function sessionView() {
     const session = media.session;
     if (!session) return null;
-    return { ...session, title: feed.metadata(session.id)?.title ?? session.id };
+    return { ...session, playbackError: media.playbackError, title: feed.metadata(session.id)?.title ?? session.id };
   }
   registry.register('UI', mountUI(control, {
     context: document.querySelector('#context'), commands: document.querySelector('#commands'),

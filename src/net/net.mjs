@@ -55,12 +55,28 @@ function commentsFor(id) {
   }));
 }
 
+function searchRows(query) {
+  const term = query.trim().toLowerCase();
+  return all.filter(row => (row.id + ' ' + row.title).toLowerCase().includes(term));
+}
+
 function collection(context) {
   switch (context.kind) {
     case 'home': return catalog;
     case 'home_tab': return context.section==='discover'?catalog.filter((_,i)=>i%2===0):[];
     case 'subscriptions': return [...catalog].reverse();
     case 'shorts': return shorts;
+    case 'short_library': {
+      const current = shorts.find(item => item.id === context.contentId);
+      if (!current) throw Error('Unknown Shorts library context');
+      const source = context.sourceContext;
+      let rows = [current];
+      if (source?.kind === 'shorts') rows = shorts;
+      if (source?.kind === 'channel_tab') rows = channelTab(source).filter(row => row.kind === 'short');
+      if (source?.kind === 'search') rows = searchRows(source.query).filter(row => row.kind === 'short');
+      const index = rows.findIndex(row => row.id === current.id);
+      return index < 0 ? [current] : [...rows.slice(index), ...rows.slice(0, index)];
+    }
     case 'comments': return commentsFor(context.contentId);
     case 'channel_tab': return channelTab(context);
     case 'channel': {
@@ -113,8 +129,7 @@ export class Net {
     if (source === 'FEED' && operation === 'collection') return page(value.context);
     if (source === 'FEED' && operation === 'continuation') return page(value.context, value.continuation);
     if (source === 'SEARCH' && operation === 'query') {
-      const term = value.trim().toLowerCase();
-      return all.filter(row => (row.id + ' ' + row.title).toLowerCase().includes(term));
+      return searchRows(value);
     }
     if (source === 'MEDIA' && operation === 'stream') {
       const id = typeof value === 'string' ? value : value.id;

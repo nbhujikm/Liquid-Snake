@@ -1,6 +1,6 @@
 import { accepted, offer, rejected } from '../infrastructure/runtime.mjs';
 
-const commands = Object.fromEntries(['PAUSE', 'RESUME', 'SEEK', 'STOP', 'RESTORE']
+const commands = Object.fromEntries(['PAUSE', 'RESUME', 'SEEK', 'STOP', 'RESTORE', 'NEXT', 'PREVIOUS']
   .map(action => [action, offer('PLAYER', action, 'MEDIA')]));
 
 export class Media {
@@ -11,6 +11,8 @@ export class Media {
   #savedStream=null;
   #offerSession=null;
   #sessionOffers={};
+  #availability = null;
+  #retry = null;
   #session = null;
   #saved = null;
   #cache = new Map();
@@ -18,7 +20,8 @@ export class Media {
   #nav=null;
   #sessionListeners=new Map();
 
-  constructor(net,storage,publish,{readLaunch=()=>null,report=()=>{},record=report,batch=fn=>fn()}={}) {
+  constructor(net,storage,publish,{readLaunch=()=>null,requestAdjacent,report=()=>{},record=report,batch=fn=>fn()}={}) {
+    this.requestAdjacent = requestAdjacent;
     this.net = net;
     this.storage = storage;
     this.publish = publish;
@@ -95,7 +98,7 @@ export class Media {
   async play(id, kind = 'video', restore = null, playbackContext = null, source = null, _step = null, scope = null) {
     const dispatch = Object.freeze({});
     try {
-      const launch = {contentId: id, kind, playbackContext, queueId: source?.id ?? null, scope};
+      const launch = {contentId: id, kind, streamRequest: playbackContext ? {id, context: playbackContext} : id, queueId: source?.id ?? null, scope};
       const result = await this.#start(launch, () => this.#emit('direct-play', {dispatch}), {
         restore, onStarting: () => this.#emit('direct-starting', {dispatch})
       });
@@ -108,7 +111,7 @@ export class Media {
   }
 
   async #start(launch, onCommit, {restore, onStarting, isCurrent} = {}) {
-    const {contentId: id, kind, playbackContext, queueId, scope} = launch;
+    const {contentId: id, kind, streamRequest, queueId, scope} = launch;
     if(kind==='short' && !scope)return rejected('Shorts requires a viewing context');
     if(kind==='video'&&!this.config.pip&&this.#nav?.context!=='WATCH')return rejected('Video requires WATCH when PiP is disabled');
     onStarting?.();
@@ -120,11 +123,11 @@ export class Media {
       let stream = this.#cache.get(id);
       if (!stream) {
         try {
-          stream = await this.net.request('MEDIA', 'stream', playbackContext ? {id, context: playbackContext} : id, request.signal);
+          stream = await this.net.request('MEDIA', 'stream', streamRequest, request.signal);
         } catch (error) {
-          if (request.signal.aborted) return rejected('Запуск заменён');
+          if (request.signal.aborted || (isCurrent && !isCurrent())) return rejected('Запуск заменён');
           this.record('MEDIA', error, {operation: 'stream', contentId: id});
-          return rejected(error.message);
+          return {...rejected(error.message), retryable: true};
         }
       }
       if (request !== this.#request || (isCurrent && !isCurrent())) return rejected('Запуск заменён');
@@ -147,6 +150,11 @@ export class Media {
     }
   }
 
+  observeQueueAvailability(availability) {
+    this.#availability = availability;
+    this.#update();
+  }
+
   #update() {
     const session = this.#session;
     const actions = [];
@@ -154,11 +162,17 @@ export class Media {
       if (session.state === 'PLAYING') actions.push('PAUSE');
       else if (this.#canPlay(session.kind)) actions.push('RESUME');
       actions.push('SEEK', 'STOP');
+      if (this.#availability?.sessionId === session.sessionId) {
+        if (this.#availability.next) actions.push('NEXT');
+        if (this.#availability.previous) actions.push('PREVIOUS');
+      }
     }
     if (this.#saved) actions.push('RESTORE');
     const identity=session?.sessionId??null;
     if(identity!==this.#offerSession){this.#offerSession=identity;this.#sessionOffers={};}
-    this.publish('MEDIA',actions.map(action=>this.#sessionOffers[action]??=Object.freeze({...commands[action], binding: identity})));
+    const offers = actions.map(action => this.#sessionOffers[action] ??= Object.freeze({...commands[action], binding: identity}));
+    if (this.#retry) offers.push(this.#retry.offer);
+    this.publish('MEDIA', offers);
   }
 
   // A Shorts session is bound to its viewing scope. Ordinary video is not.
@@ -183,32 +197,76 @@ export class Media {
     return result;
   }
 
-  async #executePlay(dispatch) {
+  get playbackError() {
+    return this.#retry && {contentId: this.#retry.launch.contentId, message: this.#retry.reason};
+  }
+
+  #clearRetry = () => {
+    if (!this.#retry) return;
+    this.#retry.launch.signal.removeEventListener('abort', this.#clearRetry);
+    this.#retry = null;
+    this.#update();
+  };
+
+  async #advance(action, sessionId) {
+    const dispatch = Object.freeze({});
+    let launch;
+    try { launch = await this.requestAdjacent(action, sessionId, dispatch); }
+    catch (error) { return rejected(error.message); }
+    return this.#executePlay(dispatch, launch);
+  }
+
+  async #executePlay(dispatch, candidate) {
     let result;
     try {
-      const launch = this.readLaunch(dispatch);
-      if (!launch || (launch.sessionId && launch.sessionId !== this.#session?.sessionId)) {
+      const launch = candidate ?? this.readLaunch(dispatch);
+      const isCurrent = candidate
+        ? () => !candidate.signal.aborted && candidate.sessionId === this.#session?.sessionId
+        : () => this.readLaunch(dispatch) === launch;
+      if (!launch || !isCurrent()) {
         result = rejected('Obsolete PLAY context');
       } else {
         result = await this.#start(launch, () => this.#emit('play-settled', {dispatch, result: accepted}),
-          {isCurrent: () => this.readLaunch(dispatch) === launch});
+          {isCurrent});
       }
     } catch (error) {
       this.report('MEDIA', error);
       result = rejected(error.message);
     }
-    if (!result.accepted) this.#emit('play-settled', {dispatch, result});
+    if (!result.accepted) {
+      if (result.retryable && candidate && !candidate.signal.aborted && candidate.sessionId === this.#session?.sessionId) {
+        this.#retry = {dispatch, launch: candidate, reason: result.reason,
+          offer: Object.freeze({...offer('PLAYER', 'RETRY_STREAM', 'MEDIA'), binding: Object.freeze({sessionId: candidate.sessionId})})};
+        candidate.signal.addEventListener('abort', this.#clearRetry, {once: true});
+        this.#update();
+      }
+      this.#emit('play-settled', {dispatch, result});
+    }
     return result;
   }
 
   execute(action,value,command,dispatch) {
     if(action==='PLAY')return this.#executePlay(dispatch);
     const session = this.#session;
-    if (command && (!session || command.binding !== session.sessionId)) return rejected('Obsolete media session');
+    if (command && action !== 'RETRY_STREAM' && (!session || command.binding !== session.sessionId)) return rejected('Obsolete media session');
     if (action === 'RESTORE' && this.#saved) {this.leaveShorts(null,true,'explicit');return accepted;}
     if(action==='STOP'&&session?.kind==='short'){this.leaveShorts(null,true,'explicit');return accepted;}
     if (!session) return rejected('Нет активной сессии');
     switch (action) {
+      case 'RETRY_STREAM': {
+        const retry = this.#retry;
+        if (!retry || (command && command.binding !== retry.offer.binding) || retry.launch.signal.aborted || retry.launch.sessionId !== session.sessionId)
+          return rejected('Запрос потока уже заменён');
+        this.#clearRetry();
+        return this.#executePlay(retry.dispatch, retry.launch);
+      }
+      case 'NEXT':
+      case 'PREVIOUS': {
+        const available = this.#availability;
+        if (available?.sessionId !== session.sessionId || !(action === 'NEXT' ? available.next : available.previous))
+          return rejected('Переход по очереди недоступен');
+        return this.#advance(action, session.sessionId);
+      }
       case 'PAUSE':
         if (session.state !== 'PLAYING') return rejected('Уже на паузе');
         session.state = 'PAUSED';

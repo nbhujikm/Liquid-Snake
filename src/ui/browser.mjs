@@ -16,12 +16,13 @@ const paths = {
   RESUME: 'M8 4l13 8-13 8z',
   STOP: 'M6 6l12 12M18 6 6 18',
   EXPAND: 'M8 3H3v5M16 3h5v5M3 16v5h5M21 16v5h-5',
+  RETRY_STREAM: 'M3 10a9 9 0 1 1 2 8M3 4v6h6',
   RESTORE: 'M3 10a9 9 0 1 1 2 8M3 4v6h6',
 };
 
 function isPlayerCommand(command) {
   return command.provider === 'MEDIA' ||
-    (command.provider === 'FEED' && ['NEXT', 'PREVIOUS', 'EXPAND'].includes(command.action));
+    (command.provider === 'FEED' && command.action === 'EXPAND');
 }
 
 function element(tag, className = '', text = '') {
@@ -518,7 +519,7 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
       const matching=session?.kind==='short' && session.id===short.id;
       if (!matching) {
         playerTitle.textContent=short.title || 'Shorts';
-        playerBadge.textContent=short.loading?'Загрузка · заглушка':'Тестовый плеер';
+        playerBadge.textContent=(short.loading || short.selecting)?'Загрузка · заглушка':'Тестовый плеер';
         playerCenter.replaceChildren();
         playerTrack.replaceChildren(element('div','ls-player-empty-track'));
         playerTime.textContent='0:00 / —';
@@ -538,7 +539,7 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
       }
       const refresh=all.find(c=>c.action==='REFRESH');
       if(refresh) shortsCaption.append(button(refresh,'ls-shorts-refresh',false));
-      if(!matching && !short.loading && short.id){
+      if(!matching && !short.loading && !short.selecting && short.id){
         const play=plays.find(c=>c.contentId===short.id);
         if(play){
           const resume=element('button','ls-player-button ls-player-playback');
@@ -546,6 +547,11 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
           resume.addEventListener('click',()=>{void activate(play);});playerCenter.append(resume);
         }
       }
+    }
+    if (session?.playbackError) {
+      const {contentId, message} = session.playbackError;
+      playerBadge.textContent = 'Не удалось запустить ' + contentId + ' · ' + message;
+      if (player) player.textContent = playerBadge.textContent;
     }
   });
   return ui;
