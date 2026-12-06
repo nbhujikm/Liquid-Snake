@@ -12,7 +12,7 @@ export class UI {
       this.#view = control.snapshot();
       if (this.#visible) render(this.#view);
     };
-    this.#unsubscribe = control.subscribe(update);
+    this.#unsubscribe = control.subscribe(update, 'UI');
     try {
       update();
     } catch (error) {

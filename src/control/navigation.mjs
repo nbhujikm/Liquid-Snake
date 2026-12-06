@@ -13,8 +13,8 @@ export class NavigationControl {
   #modal = null;
   #targets;
   #providers = new Map();
-  #listeners = new Set();
-  #navigationListeners=new Set();
+  #listeners = new Map();
+  #navigationListeners = new Map();
   #views=new Map();
   #returns=new Map();
   #modalReturn=null;
@@ -25,7 +25,8 @@ export class NavigationControl {
   #visitedRoots = new Set();
 
 
-  constructor(root, targets = new Map()) {
+  constructor(root, targets = new Map(), report = () => {}) {
+    this.report = report;
     this.#path = [identifier(root)];
     this.#visitedRoots.add(root);
     this.#targets = new Map(targets);
@@ -57,8 +58,8 @@ export class NavigationControl {
     };
   }
 
-  subscribe(onChange) {
-    this.#listeners.add(onChange);
+  subscribe(onChange, owner = 'CONTROL') {
+    this.#listeners.set(onChange, owner);
     return () => this.#listeners.delete(onChange);
   }
 
@@ -69,8 +70,8 @@ export class NavigationControl {
       revision:this.#revision});
   }
 
-  subscribeNavigation(listener) {
-    this.#navigationListeners.add(listener);
+  subscribeNavigation(listener, owner = 'CONTROL') {
+    this.#navigationListeners.set(listener, owner);
     return ()=>this.#navigationListeners.delete(listener);
   }
 
@@ -88,9 +89,12 @@ export class NavigationControl {
   #navigationChanged(previous) {
     const revision=++this.#revision,next=this.navigationSnapshot();
     const tasks=[];
-    for(const listener of this.#navigationListeners){
-      try{tasks.push(Promise.resolve(listener(next,previous)));}
-      catch(error){tasks.push(Promise.resolve(rejected(error.message)));}
+    for (const [listener, owner] of this.#navigationListeners) {
+      const notify = async () => {
+        try { return await listener(next, previous); }
+        catch (error) { this.report(owner, error); return rejected(error.message); }
+      };
+      tasks.push(notify());
     }
     const task=Promise.all(tasks).then(results=>results.find(r=>r?.accepted===false)??accepted,
       error=>rejected(error.message));
@@ -195,18 +199,30 @@ export class NavigationControl {
     if (command.recipients) {
       const [offer] = selected;
       const dispatch = Object.freeze({});
-      const deliver = () => Promise.all(command.recipients.map(async recipient => {
-        try {
-          return [recipient.target, await this.#targets.get(recipient.target)(
-            recipient.action ?? command.action, recipient.parameters, command, dispatch)];
-        } catch (error) {
-          return [recipient.target, { accepted: false, reason: error.message }];
+      const deliver = async () => {
+        const replies = new Map();
+        const deliveries = new Map();
+        for (const recipient of command.recipients) {
+          const send = async () => {
+            let result;
+            try {
+              result = await this.#targets.get(recipient.target)(
+                recipient.action ?? command.action, recipient.parameters, command, dispatch);
+            } catch (error) { result = rejected(error.message); }
+            replies.set(recipient.target, result);
+            return result;
+          };
+          deliveries.set(recipient.target, send());
         }
-      })).then(pairs => {
-        const results = Object.fromEntries(pairs);
-        const failed = pairs.find(([, result]) => !result.accepted);
-        return failed ? { accepted: false, reason: failed[1].reason, results } : { accepted: true, results };
-      });
+        let outcome;
+        if (command.resultTarget) {
+          outcome = await deliveries.get(command.resultTarget);
+        } else {
+          const results = await Promise.all(deliveries.values());
+          outcome = results.find(result => !result.accepted) ?? accepted;
+        }
+        return {...outcome, results: Object.fromEntries(replies)};
+      };
       try {
         const ready = offer.prepare?.(command, dispatch);
         return ready?.then ? ready.then(deliver, error => rejected(error.message)) : deliver();
@@ -231,6 +247,10 @@ export class NavigationControl {
         });
         if (new Set(recipients.map(r => r.target)).size !== recipients.length) throw new TypeError('Duplicate recipient');
         delivery = { recipients: Object.freeze(recipients) };
+        if (offer.resultTarget !== undefined) {
+          if (!recipients.some(r => r.target === offer.resultTarget)) throw new TypeError('Unknown result target');
+          delivery.resultTarget = offer.resultTarget;
+        }
       } else {
         const target = identifier(offer.target);
         if (typeof this.#targets.get(target) !== 'function') throw new TypeError('Unknown command target: ' + target);
@@ -238,7 +258,7 @@ export class NavigationControl {
       }
       const old = previous?.get(offer);
       const unchanged = old && old.group === group && old.action === action &&
-        old.target === delivery.target && old.contentId === offer.contentId && old.binding === offer.binding &&
+        old.resultTarget === delivery.resultTarget && old.target === delivery.target && old.contentId === offer.contentId && old.binding === offer.binding &&
         JSON.stringify(old.recipients) === JSON.stringify(delivery.recipients);
       commands.set(offer, unchanged ? old : Object.freeze({ provider, group, action, ...delivery,
         ...(offer.binding === undefined ? {} : { binding: offer.binding }),
@@ -265,6 +285,9 @@ export class NavigationControl {
 
   #notify() {
     if(this.#batchDepth){this.#dirty=true;return;}
-    for (const listener of this.#listeners) listener();
+    for (const [listener, owner] of this.#listeners) {
+      try { Promise.resolve(listener()).catch(error => this.report(owner, error)); }
+      catch (error) { this.report(owner, error); }
+    }
   }
 }

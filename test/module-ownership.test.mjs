@@ -266,19 +266,24 @@ test('already retried collection does not cause another reload or host restart',
   assert.equal(media.session.id, 'VID1');
 });
 
-test('PLAY can confirm MEDIA before FEED receives its command', async () => {
+test('PLAY reports MEDIA confirmation even while FEED delivery is held', async () => {
   const {feed, media, control, run} = await setup();
-  let release;
-  const gate = new Promise(resolve => { release = resolve; });
+  const gate = Promise.withResolvers(), delivered = Promise.withResolvers();
   const execute = feed.execute.bind(feed);
-  feed.execute = async (...args) => { await gate; return execute(...args); };
-  const confirmed = new Promise(resolve => media.subscribeSession(resolve));
-  const play = run('PLAY', 'VID1');
-  const event = await confirmed;
-  assert.equal(event.result.accepted, true);
+  feed.execute = async (...args) => {
+    await gate.promise;
+    const result = await execute(...args);
+    delivered.resolve(result);
+    return result;
+  };
+  const result = await run('PLAY', 'VID1');
+  assert.equal(result.accepted, true);
+  assert.equal(result.results.MEDIA.accepted, true);
+  assert.equal(result.results.FEED, undefined);
   assert.equal(feed.playContext.contentId, 'VID1');
-  release();
-  assert.equal((await play).accepted, true);
+  gate.resolve();
+  assert.equal((await delivered.promise).accepted, true);
+  await new Promise(resolve => setImmediate(resolve));
   assert.equal(control.context, 'WATCH');
   assert.equal(feed.collection().loadState, 'READY');
   assert.equal(feed.playContext.queueId, media.session.queueId);
@@ -286,12 +291,20 @@ test('PLAY can confirm MEDIA before FEED receives its command', async () => {
 
 test('failed queue preparation releases tentative PLAY before a late FEED delivery', async () => {
   const {feed, media, control, run} = await setup();
+  const gate = Promise.withResolvers(), delivered = Promise.withResolvers();
   const execute = feed.execute.bind(feed);
-  feed.execute = async (...args) => { await Promise.resolve(); return execute(...args); };
+  feed.execute = async (...args) => {
+    await gate.promise;
+    const result = await execute(...args);
+    delivered.resolve(result);
+    return result;
+  };
   media.readLaunch = () => null;
   const result = await run('PLAY', 'VID1');
+  assert.equal(result.accepted, false);
   assert.equal(result.results.MEDIA.accepted, false);
-  assert.equal(result.results.FEED.accepted, false);
+  gate.resolve();
+  assert.equal((await delivered.promise).accepted, false);
   assert.equal(control.context, 'HOME');
   assert.equal(media.session, null);
   assert.equal(feed.playContext, null);

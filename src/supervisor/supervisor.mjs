@@ -19,16 +19,22 @@ export class Supervisor {
     }
   }
 
-  report(module, error) {
-    const entry = { module, message: error.message, time: Date.now() };
+  record(module, error, details = {}) {
+    const entry = { ...details, module, message: error?.message ?? String(error), time: Date.now() };
     this.errors.push(entry);
-    this.#faults.set(module, {error});
     if (this.errors.length > 100) this.errors.shift();
   }
 
+  report(module, error) {
+    this.record(module, error);
+    this.#faults.set(module, {error});
+  }
+
   lifecycle(visible) {
-    for (const [, module] of this.registry.entries()) {
-      if (module !== this) module.lifecycle?.(visible);
+    for (const [name, module] of this.registry.entries()) {
+      if (module === this) continue;
+      try { module.lifecycle?.(visible); }
+      catch (error) { this.report(name, error); }
     }
   }
 
@@ -47,6 +53,7 @@ export class Supervisor {
   }
 
   async #recover(name, fault, restart) {
+    if (this.#faults.get(name) !== fault) return rejected('Ошибка уже заменена');
     try {
       const module = this.registry.get(name);
       if (module === this) throw new Error('Требуется перезапуск приложения');

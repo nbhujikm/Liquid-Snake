@@ -11,14 +11,15 @@ export async function createApplication(backend, net = new Net()) {
   const registry = new ModuleRegistry();
   const supervisor = new Supervisor(registry);
   const report=supervisor.report.bind(supervisor);
+  const record = supervisor.record.bind(supervisor);
   const storage=registry.register('PERSISTENT_STORAGE',new PersistentStorage(backend));
   registry.register('NET',net);
-  const control=registry.register('CONTROL',new NavigationControl('HOME'));
+  const control=registry.register('CONTROL',new NavigationControl('HOME', undefined, report));
   const publish=control.publish.bind(control);
-  const feed=registry.register('FEED',new Feed(net,control,report));
+  const feed=registry.register('FEED',new Feed(net,control,report,record));
   const media=registry.register('MEDIA',new Media(net,storage,publish,{
     readLaunch:feed.readLaunch.bind(feed),
-    report,batch:control.batch.bind(control)
+    report,record,batch:control.batch.bind(control)
   }));
   const search=registry.register('SEARCH',new Search(net,feed,publish));
   const settings=registry.register('SETTINGS',new Settings(storage,media,publish));
@@ -30,9 +31,9 @@ export async function createApplication(backend, net = new Net()) {
       catch (error) { report(name, error); return rejected(error.message); }
     });
   }
-  control.subscribeNavigation(media.observeNavigation.bind(media));
-  control.subscribeNavigation(search.observeNavigation.bind(search));
-  control.subscribeNavigation(feed.observeNavigation.bind(feed));
+  control.subscribeNavigation(media.observeNavigation.bind(media), 'MEDIA');
+  control.subscribeNavigation(search.observeNavigation.bind(search), 'SEARCH');
+  control.subscribeNavigation(feed.observeNavigation.bind(feed), 'FEED');
   media.subscribeSession(feed.observeMedia.bind(feed), error => report('FEED', error));
   media.observeNavigation(control.navigationSnapshot());
   control.publishBack();

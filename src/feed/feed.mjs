@@ -1,5 +1,6 @@
 import { accepted, navigationOffer, offer, rejected } from '../infrastructure/runtime.mjs';
 
+const maxQueuePagesPerStep = 8;
 const roots = ['HOME', 'SUBSCRIPTIONS', 'SHORTS'];
 const browseLinks = roots.map(id => navigationOffer(id, 'SELECT_ROOT'));
 const expandOffer=offer('PLAYER','EXPAND','FEED');
@@ -23,11 +24,13 @@ export class Feed {
   #search = null;
   #shortModalSource=null;
   #serial = 0;
+  #playIntent = 0;
 
-  constructor(net, control, report = () => {}) {
+  constructor(net, control, report = () => {}, record = report) {
     this.net = net;
     this.control = control;
     this.report = report;
+    this.record = record;
   }
 
   #create(id, requestContext, permanent = false, parent = null) {
@@ -107,6 +110,7 @@ export class Feed {
     const id='PLAY:QUEUE:'+ ++this.#serial;
     const queue=this.#create(id,source.requestContext,false,source.queueKind?source.parent:source.id);
     queue.queueKind=value.kind;
+    queue.readCursors = new Set();
     queue.items=source.items.filter(row=>(row.kind??'video')===value.kind);
     queue.entries=source.entries.filter(entry=>entry.recipients[0].parameters.kind===value.kind).map(entry=>Object.freeze({...entry,group:id}));
     this.#updateChannelOffers(queue);
@@ -162,20 +166,22 @@ export class Feed {
     const target = index + (command.action === 'NEXT' ? 1 : -1);
     if (index < 0 || target < 0) throw new Error('Нет предыдущего ролика');
     const step = {dispatch, queue, play};
+    this.#playIntent++;
     this.#step = step;
     this.#publish();
     try {
-      const visited = new Set();
+      let pages = 0;
       while (target >= queue.items.length && queue.continuation !== null) {
-        const cursor = JSON.stringify(queue.continuation);
-        if (visited.has(cursor)) throw new Error('Источник повторил продолжение очереди');
-        visited.add(cursor);
+        if (pages === maxQueuePagesPerStep)
+          throw new Error('Подходящий ролик пока не найден. Нажмите «Следующий», чтобы продолжить поиск.');
+        pages++;
         if (queue.request) throw new Error('Очередь уже загружается');
         const loading = this.#load(queue, true);
         step.request = queue.request;
         const result = await loading;
         if (this.#step !== step) throw new Error('Переход по очереди отменён');
         if (!result.accepted) throw new Error(result.reason);
+        if (target >= queue.items.length && queue.error) throw new Error(queue.error);
       }
       const row = queue.items[target];
       if (!row) throw new Error('Конец очереди');
@@ -200,6 +206,7 @@ export class Feed {
     for(const id of new Set([play.queueId,play.containerId])){
       if(id&&!protectedIds.has(id))this.#dropCollection(id);
     }
+    this.#pruneSearches();
     this.#pruneMetadata();
   }
 
@@ -345,7 +352,7 @@ export class Feed {
       if (row.channelId && row.channelName) this.#channels.set(row.channelId, {...this.#channels.get(row.channelId), id: row.channelId, name: row.channelName});
       if (!seen.has(row.id)) {
         items.push(Object.freeze(item));
-        if (kind === 'video' || kind === 'short') entries.push(Object.freeze({ group: c.id, action: 'PLAY', contentId: row.id, prepare: this.#preparePlay,
+        if (kind === 'video' || kind === 'short') entries.push(Object.freeze({ group: c.id, action: 'PLAY', contentId: row.id, prepare: this.#preparePlay, resultTarget: 'MEDIA',
           recipients: Object.freeze([
             Object.freeze({ target: 'FEED', parameters: Object.freeze({ contentId: row.id, kind,
               collectionContext: row.collectionContext ?? null }) }),
@@ -375,11 +382,16 @@ export class Feed {
       Object.freeze({group: c.id, action: 'OPEN_CHANNEL', target: 'FEED', contentId: id})]));
   }
 
-  async #load(c, append = false) {
-    if (append && (c.request || c.continuation === null)) return rejected('No continuation available');
+  #load(c, append = false) {
+    if (append && (c.request || c.continuation === null)) return Promise.resolve(rejected('No continuation available'));
     c.request?.abort();
     const request = new AbortController();
     c.request = request;
+    c.loading = this.#readPage(c, request, append);
+    return c.loading;
+  }
+
+  async #readPage(c, request, append) {
     c.loadState = 'LOADING';
     c.error = null;
     this.#publish();
@@ -406,7 +418,14 @@ export class Feed {
           c.comments.preview = data.preview;
         }
       }
+      if (append && c.queueKind) c.readCursors.add(JSON.stringify(c.continuation));
       c.continuation = response.continuation ?? null;
+      if (c.queueKind && c.continuation !== null && c.readCursors.has(JSON.stringify(c.continuation))) {
+        const error = new Error('Источник повторил продолжение очереди');
+        c.continuation = null;
+        c.error = error.message;
+        this.record('FEED', error);
+      }
       c.loadState = 'READY';
       return accepted;
     } catch (error) {
@@ -422,6 +441,7 @@ export class Feed {
     } finally {
       if (c.request === request && this.#collections.get(c.id) === c) {
         c.request = null;
+        c.loading = null;
         this.#publish();
       }
     }
@@ -532,14 +552,12 @@ export class Feed {
       return accepted;
     }
     if(next.context==='SHORT_VIEW'){this.#publish();return accepted;}
-    const loaded=await this.ensureActive();
-    if(loaded.accepted&&scope&&scope===this.shortScope&&
-      next.revision===this.control.navigationSnapshot().revision&&
-      !['WATCH','SHORT_VIEW'].includes(previous?.context)){
-      const started=await this.startShorts();
-      if(!started.accepted)return started;
-    }
-    return loaded;
+    const intent = this.#playIntent;
+    const result = await this.ensureActive();
+    if (result.accepted && scope && intent === this.#playIntent &&
+        next.revision === this.control.navigationSnapshot().revision &&
+        !['WATCH', 'SHORT_VIEW'].includes(previous?.context)) return this.startShorts();
+    return result;
   }
 
   observeMedia(event){
@@ -559,6 +577,7 @@ export class Feed {
         return this.settlePlay(event.dispatch, event.result, event.active);
       }
       case 'direct-starting':
+        this.#playIntent++;
         this.#cancelStep();
         this.#directLaunch = event.dispatch;
         // Transfer provisional resources so a superseded stream cannot roll back the newer launch.
@@ -585,10 +604,12 @@ export class Feed {
         return loading;
       }
       case 'shorts-closed':
+        this.#playIntent++;
         this.onShortsClosed(event);
         if(event.reason==='explicit'&&this.control.context==='SHORT_VIEW')this.control.back();
         return;
       case 'stopped':
+        this.#playIntent++;
         this.#directLaunch = null;
         return this.onMediaStopped();
       case 'video-ended':return this.onVideoEnded(event);
@@ -603,9 +624,18 @@ export class Feed {
   ensureActive() {
     if (this.control.context !== 'WATCH') this.#closeComments();
     const c = this.#collections.get(this.activeContainer);
+    if (this.shortScope && c?.loading && c.loadState === 'LOADING') return c.loading;
     if (c?.loadState === 'IDLE' && c.requestContext.kind !== 'search') return this.#load(c);
     this.#publish();
     return Promise.resolve(accepted);
+  }
+
+  #pruneSearches() {
+    const keep = new Set([this.#search, this.#playContext?.sourceId, this.#savedPlayContext?.sourceId,
+      this.#pending?.sourceId]);
+    for (const c of this.#collections.values()) {
+      if (c.requestContext.kind === 'search' && !c.queueKind && !keep.has(c.id)) this.#dropCollection(c.id);
+    }
   }
 
   replace(context, rows, requestContext = {}) {
@@ -613,6 +643,7 @@ export class Feed {
     const id = 'SEARCH:' + ++this.#serial;
     const c = this.#create(id, { kind: 'search', ...requestContext });
     this.#search = id;
+    this.#pruneSearches();
     this.#setRows(c, rows, false);
     c.loadState = 'READY';
     this.#publish();
@@ -628,16 +659,14 @@ export class Feed {
       if (!this.#collections.has(prepared.queue.id)) return rejected('Obsolete PLAY context');
       if (!prepared.watch) return accepted;
       const watch = this.#collections.get(prepared.watch);
-      return watch ? this.#load(watch) : rejected('Obsolete WATCH context');
+      if (!watch) return rejected('Obsolete WATCH context');
+      // FEED acknowledges the launch. Recommendations have their own load state and retry.
+      void this.#load(watch).catch(error => this.report('FEED', error));
+      return accepted;
     }
     if (action === 'EXPAND') return this.expand();
     if(c && (action==='SELECT_CHANNEL_TAB'||action==='SELECT_SECTION'))return this.#selectSection(c,value,command?.group);
     if (!c || command?.group !== c.id) return rejected('Inactive collection');
-    if (action==='REFRESH' && this.#isShorts(c)) {
-      const result=await this.#load(c);
-      if (!result.accepted || this.activeContainer!==c.id) return result;
-      return this.startShorts();
-    }
     if (action === 'OPEN_CHANNEL') {
       if (!c.channelOffers.has(value)) return rejected('Channel unavailable');
       return this.#openChannel(c, value);
@@ -685,6 +714,7 @@ export class Feed {
     const value = command.recipients.find(recipient => recipient.target === 'FEED')?.parameters;
     if (!source || source.id !== command.group || !source.entries.some(e => e.contentId === value?.contentId))
       throw new Error('Inactive PLAY selection');
+    this.#playIntent++;
     this.#cancelStep();
     this.#directLaunch = null;
     this.#closeComments();

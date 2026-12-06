@@ -18,18 +18,29 @@ export class Media {
   #nav=null;
   #sessionListeners=new Map();
 
-  constructor(net,storage,publish,{readLaunch=()=>null,report=()=>{},batch=fn=>fn()}={}) {
+  constructor(net,storage,publish,{readLaunch=()=>null,report=()=>{},record=report,batch=fn=>fn()}={}) {
     this.net = net;
     this.storage = storage;
     this.publish = publish;
-    this.readLaunch=readLaunch;this.report=report;this.batch=batch;
+    this.readLaunch=readLaunch;this.report=report;this.record=record;this.batch=batch;
   }
 
   init() {
     this.#saved = null;
-    const config = {background:true,pip:true,...(this.storage.load('MEDIA')??{})};
+    const defaults = {background: true, pip: true};
+    let config = defaults;
+    try {
+      const saved = this.storage.load('MEDIA');
+      if (saved !== null && saved !== undefined) {
+        const merged = {...defaults, ...saved};
+        if (typeof saved !== 'object' || Array.isArray(saved) || !this.validateConfig(merged))
+          throw new Error('Некорректные сохранённые настройки MEDIA');
+        config = merged;
+      }
+    } catch (error) {
+      this.record('MEDIA', error, {operation: 'load-config'});
+    }
     this.applyConfig(config);
-    this.#update();
   }
 
   validateConfig(config) {return typeof config?.background==='boolean'&&typeof config?.pip==='boolean';}
@@ -37,6 +48,7 @@ export class Media {
     if (!this.validateConfig(config)) throw new Error('Некорректная настройка MEDIA');
     this.config = Object.freeze({background:config.background,pip:config.pip});
     this.#enforceNavigation();
+    this.#applyVisibility();
   }
 
   subscribeSession(listener, reportError = error => this.report('MEDIA', error)) {
@@ -105,7 +117,16 @@ export class Media {
     this.#request = request;
     this.#requestKind=kind;this.#requestScope=scope;
     try {
-      const stream = this.#cache.get(id) ?? await this.net.request('MEDIA', 'stream', playbackContext ? { id, context: playbackContext } : id, request.signal);
+      let stream = this.#cache.get(id);
+      if (!stream) {
+        try {
+          stream = await this.net.request('MEDIA', 'stream', playbackContext ? {id, context: playbackContext} : id, request.signal);
+        } catch (error) {
+          if (request.signal.aborted) return rejected('Запуск заменён');
+          this.record('MEDIA', error, {operation: 'stream', contentId: id});
+          return rejected(error.message);
+        }
+      }
       if (request !== this.#request || (isCurrent && !isCurrent())) return rejected('Запуск заменён');
       if (kind === 'short' && this.#session?.kind === 'video') {
         this.#saved = this.session;this.#savedStream=this.#cache.get(this.#session.id);
@@ -115,7 +136,7 @@ export class Media {
       this.#cache.set(id, stream);
       this.#session = restore ?? { id, kind, sessionId:'MEDIA:'+ ++this.#serial,queueId,scope:kind==='short'?scope:null, duration: stream.duration, position: 0,
         state: 'PLAYING' };
-      if (!this.#visible && (!this.config.background||kind==='short')) this.#session.state = 'PAUSED';
+      if (!this.#canPlay(kind)) this.#session.state = 'PAUSED';
       this.batch(() => { onCommit(); this.#update(); });
       return accepted;
     } catch (error) {
@@ -130,7 +151,9 @@ export class Media {
     const session = this.#session;
     const actions = [];
     if (session) {
-      actions.push(session.state === 'PLAYING' ? 'PAUSE' : 'RESUME', 'SEEK', 'STOP');
+      if (session.state === 'PLAYING') actions.push('PAUSE');
+      else if (this.#canPlay(session.kind)) actions.push('RESUME');
+      actions.push('SEEK', 'STOP');
     }
     if (this.#saved) actions.push('RESTORE');
     const identity=session?.sessionId??null;
@@ -191,6 +214,7 @@ export class Media {
         session.state = 'PAUSED';
         break;
       case 'RESUME':
+        if (!this.#canPlay(session.kind)) return rejected('Фоновое воспроизведение недоступно');
         if (session.state !== 'PAUSED') return rejected('Уже воспроизводится');
         session.state = 'PLAYING';
         break;
@@ -207,9 +231,19 @@ export class Media {
     return accepted;
   }
 
+  #canPlay(kind) {
+    return this.#visible || (kind === 'video' && this.config.background);
+  }
+
+  #applyVisibility() {
+    if (this.#session && !this.#canPlay(this.#session.kind)) this.#session.state = 'PAUSED';
+    this.#update();
+  }
+
   lifecycle(visible) {
+    if (visible === this.#visible) return;
     this.#visible = visible;
-    if (!visible && (!this.config.background||this.#session?.kind==='short') && this.#session?.state === 'PLAYING') this.execute('PAUSE');
+    this.#applyVisibility();
   }
 
   dispose() {

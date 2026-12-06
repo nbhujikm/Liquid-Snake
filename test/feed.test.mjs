@@ -121,7 +121,8 @@ test('media failure restores the source without refreshing it; recommendations f
   const failed = await run('PLAY', 'VID1');
   assert.equal(failed.results.MEDIA.accepted, false);
   // The rejected media launch destroys the provisional WATCH and cancels its load.
-  assert.equal(failed.results.FEED.accepted, false);
+  assert.equal(failed.results.FEED.accepted, true);
+  assert.equal(failed.accepted, false);
   assert.equal(feed.snapshot().containers.some(c=>c.id.startsWith('WATCH:')||c.id.startsWith('PLAY:QUEUE:')),false);
   assert.deepEqual(feed.collection(), home);
   assert.equal(media.session, null);
@@ -130,7 +131,8 @@ test('media failure restores the source without refreshing it; recommendations f
   net.failFeed = true;
   const partial = await run('PLAY', 'VID2');
   assert.equal(partial.results.MEDIA.accepted, true);
-  assert.equal(partial.results.FEED.accepted, false);
+  assert.equal(partial.results.FEED.accepted, true);
+  assert.equal(partial.accepted, true);
   assert.equal(media.session.id, 'VID2');
   assert.equal(feed.collection().loadState, 'ERROR');
   net.failFeed = false;
