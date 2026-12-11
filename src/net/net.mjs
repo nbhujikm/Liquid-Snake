@@ -1,4 +1,4 @@
-import { normalizeCollection, normalizeSearch, normalizeStream } from './normalize.mjs';
+import { normalizeCollection, normalizeSearch, normalizeStream, normalizeShortSeed } from './normalize.mjs';
 import { jsonResponse } from './http-response.mjs';
 
 export const contextKey = c => JSON.stringify([c.kind,c.contentId,c.channelId,c.section,c.params,c.initialToken,c.sequenceParams]);
@@ -19,14 +19,17 @@ function collectionRequest(c, token) {
   switch(c.kind) {
     case 'home': return ['browse',{browseId:'FEwhat_to_watch'}];
     case 'subscriptions': return ['browse',{browseId:'FEsubscriptions'}];
-    case 'shorts': throw Error('Anonymous Shorts entry point was not established by the captured requests');
+    case 'shorts': return ['navigation/resolve_url',{url:'https://www.youtube.com/shorts'}];
     case 'channel': return ['browse',{browseId:c.channelId}];
     case 'channel_tab': return ['browse',{browseId:c.channelId,params:c.params}];
     case 'home_tab': return ['browse',{browseId:'FEwhat_to_watch',params:c.params}];
     case 'watch': return ['next',{videoId:c.contentId,...(c.providerContext?.playlistId?{playlistId:c.providerContext.playlistId}:{})}];
     case 'comments': return [c.endpoint??'next',{continuation:c.initialToken}];
-    case 'short_library': return c.sequenceParams ? ['reel/reel_watch_sequence',{sequenceParams:c.sequenceParams}] :
-      (()=>{throw Error('Shorts sequence context unavailable');})();
+    case 'short_library': {
+      const sequenceParams=c.providerContext?.sequenceParams??c.sequenceParams;
+      if(!/^[\w-]{11}$/.test(c.contentId??''))throw Error('Invalid Short ID');
+      return sequenceParams?['reel/reel_watch_sequence',{sequenceParams}]:['navigation/resolve_url',{url:'https://www.youtube.com/shorts/'+c.contentId}];
+    }
     default: throw Error('Unknown collection context');
   }
 }
@@ -87,11 +90,27 @@ export class Net {
       if(source==='FEED'&&operation==='collection'&&value.context.kind==='watch'){
         endpoint='get_watch';body=watchBody(value.context.contentId,value.context.providerContext);
       }
-      const response=await this.#exchange(endpoint,body,controller.signal);
+      let response=await this.#exchange(endpoint,body,controller.signal);
+      if(endpoint==='navigation/resolve_url'&&source==='FEED'&&['shorts','short_library'].includes(value.context.kind)){
+        controller.signal.throwIfAborted();
+        const reel=response.endpoint?.reelWatchEndpoint;
+        if(!reel)throw Error('YouTube Shorts entry unavailable');
+        if(value.context.kind==='short_library'){
+          if(!reel.sequenceParams)throw Error('YouTube Shorts sequence unavailable');
+          endpoint='reel/reel_watch_sequence';
+          response=await this.#exchange(endpoint,{sequenceParams:reel.sequenceParams},controller.signal);
+        }else{
+          endpoint='reel/reel_item_watch';
+          response=await this.#exchange(endpoint,reel,controller.signal);
+        }
+      }
       controller.signal.throwIfAborted();
       if(generation!==this.#session)throw new DOMException('Network session changed','AbortError');
       if(source==='SEARCH')return normalizeSearch(response);
       if(source==='MEDIA')return normalizeStream(response,body.playerRequest.videoId);
+      if(endpoint==='reel/reel_item_watch'){
+        return normalizeShortSeed(response,value.context);
+      }
       const collectionResponse=endpoint==='get_watch'&&Array.isArray(response)?
         response.find(x=>x.watchNextResponse)?.watchNextResponse:response;
       if(!collectionResponse)throw Error('Watch context unavailable');

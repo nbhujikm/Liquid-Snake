@@ -32,6 +32,15 @@ function element(tag, className = '', text = '') {
   return node;
 }
 
+function setAvatar(node,name,url) {
+  node.textContent=(name??'').slice(0,2).toUpperCase();
+  if(!url)return node;
+  let source;try{source=new URL(url,location.origin);}catch{return node;}
+  if(source.protocol!=='https:')return node;
+  const img=element('img','ls-avatar-image');img.alt='';img.loading='lazy';img.decoding='async';
+  img.addEventListener('error',()=>img.remove(),{once:true});img.src=source.href;node.append(img);return node;
+}
+
 function icon(action) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '0 0 24 24');
@@ -286,7 +295,7 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
       author.setAttribute('aria-label', 'Открыть канал ' + channelName);
       author.addEventListener('click', () => { void activate(channelCommand); });
     }
-    author.append(element('span', 'ls-avatar', channelName.slice(0,2).toUpperCase()));
+    author.append(setAvatar(element('span','ls-avatar'),channelName,descriptor.channelAvatar));
     const copy = element('div', 'ls-video-copy');
     const titleLink = makeTrigger(command, descriptor, 'ls-video-title-link');
     titleLink.addEventListener('click', event => { event.preventDefault(); void activate(command, descriptor.parameters); });
@@ -333,7 +342,7 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
     if (isWatch) {
       const name = details?.channelName ?? 'Канал не указан';
       watchTitle.textContent = details?.title ?? 'Видео';
-      watchAvatar.textContent = name.slice(0,2).toUpperCase();
+      setAvatar(watchAvatar,name,details?.channelAvatar);
       channelName.textContent = name;
 
     }
@@ -349,7 +358,7 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
       const data = channelView();
       const name = data?.name ?? 'Канал';
       const hero = element('div', 'ls-channel-hero');
-      const avatar = element('span', 'ls-avatar ls-channel-avatar', name.slice(0,2).toUpperCase());
+      const avatar = setAvatar(element('span','ls-avatar ls-channel-avatar'),name,data?.avatar);
       const info = element('div', 'ls-channel-copy');
       info.append(element('h1','ls-watch-title',name), element('p','ls-watch-note',data?.handle ?? ''),
         element('p','ls-watch-note',data?.subscribers == null ? '' : data.subscribers.toLocaleString('ru-RU') + ' подписчиков · заглушка'));

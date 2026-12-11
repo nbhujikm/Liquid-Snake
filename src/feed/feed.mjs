@@ -398,10 +398,10 @@ export class Feed {
         // Only shared, intrinsic attributes are normalized; provider-specific
         // context and unknown fields remain with the occurrence.
         for(const key of ['title','channelId','channelName','description','duration','thumbnail','videoCount','text'])
-          if(Object.hasOwn(row,key)){metadata[key]=row[key];delete item[key];}
+          if(Object.hasOwn(row,key)){if(row[key]!=null&&row[key]!=='')metadata[key]=row[key];delete item[key];}
         this.#metadata.set(row.id,Object.freeze({...this.#metadata.get(row.id),...metadata}));
       }
-      if (row.channelId && row.channelName) this.#channels.set(row.channelId, {...this.#channels.get(row.channelId), id: row.channelId, name: row.channelName});
+      if (row.channelId && (row.channelName||row.channelAvatar)) this.#channels.set(row.channelId, {...this.#channels.get(row.channelId), id: row.channelId, ...(row.channelName?{name:row.channelName}:{}), ...(row.channelAvatar?{avatar:row.channelAvatar}:{})});
       if (!seen.has(row.id)) {
         items.push(Object.freeze(item));
         if (kind === 'video' || kind === 'short') entries.push(Object.freeze({ group: c.id, action: 'PLAY', contentId: row.id, prepare: this.#preparePlay, resultTarget: 'MEDIA',
@@ -454,7 +454,7 @@ export class Feed {
       if(!append && Array.isArray(response.sections)) this.#setSections(c,response);
       this.#setRows(c, response.rows, append);
       if (c.requestContext.kind === 'channel' && !append && response.channel?.id === c.requestContext.channelId) {
-        this.#channels.set(response.channel.id, {...response.channel});
+        this.#channels.set(response.channel.id, {...this.#channels.get(response.channel.id),...Object.fromEntries(Object.entries(response.channel).filter(([,v])=>v!=null&&v!==''))});
       }
       if (!append && c.requestContext.kind === 'watch' && response.comments) {
         const data = response.comments;

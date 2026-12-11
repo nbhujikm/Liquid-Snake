@@ -26,7 +26,7 @@ export class BrowserUI {
         case 'PLAY': {
           const data = feed.metadata(command.contentId);
           return { label: data.title + ' · ' + command.contentId, channelId: data.channelId,
-            channelName: data.channelName, kind: data.kind, thumbnail: data.thumbnail, href: '#video-' + command.contentId };
+            channelName: data.channelName, channelAvatar:feed.channelInfo(data.channelId)?.avatar, kind: data.kind, thumbnail: data.thumbnail, href: '#video-' + command.contentId };
         }
         case 'NEXT':
         case 'PREVIOUS':
@@ -58,7 +58,7 @@ export class BrowserUI {
     }, describe, sessionView, () => feed.activeContainer, () => {
       const id = feed.collection()?.requestContext.contentId;
       return id ? { id, title: (feed.metadata(id)?.title ?? id) + ' · ' + id,
-        sessionId: media.session?.id, comments: feed.comments(), channelId: feed.metadata(id)?.channelId, channelName: feed.metadata(id)?.channelName } : null;
+        sessionId: media.session?.id, comments: feed.comments(), channelId: feed.metadata(id)?.channelId, channelName: feed.metadata(id)?.channelName, channelAvatar:feed.channelInfo(feed.metadata(id)?.channelId)?.avatar } : null;
     }, () => feed.channel(), () => feed.shortsView(), () => feed.sectionMenus());
     media.attachSurface(this.ui.mediaSurface);
     this.unsubscribeMedia = media.subscribeSession(event => {
