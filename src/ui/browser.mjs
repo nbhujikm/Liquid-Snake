@@ -1,7 +1,8 @@
 import { UI } from './ui.mjs';
 
 const names = { SHORT_VIEW:'Shorts', HOME: 'Главная', SUBSCRIPTIONS: 'Подписки', SHORTS: 'Shorts', SETTINGS: 'Настройки', SEARCH: 'Поиск', WATCH: 'Видео' };
-const roots = ['HOME', 'SHORTS', 'SUBSCRIPTIONS', 'SETTINGS'];
+// Visual order only, never an allowlist. Unfamiliar entries are rendered too.
+const tabOrder = new Map(['HOME','SHORTS','SUBSCRIPTIONS','SEARCH','SETTINGS'].map((id,index)=>[id,index]));
 const paths = {
   HOME: 'M3 10 12 3l9 7v11h-6v-7H9v7H3z',
   SHORTS: 'M10 3 19 8a4 4 0 0 1 0 7l-9 6a4 4 0 0 1-6-4V7a4 4 0 0 1 6-4z M10 8l5 4-5 4z',
@@ -474,26 +475,28 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
     const navigation = all.filter(command => command.group === 'NAV');
     const find = action => navigation.find(command => command.action === action);
     const back = find('BACK');
-    const search = find('SEARCH');
     topControls.replaceChildren(...(back ? [button(back, 'ls-button ls-circle')] : []));
-    searchControls.replaceChildren(...(search ? [button(search, 'ls-button ls-circle')] : []));
+    searchControls.replaceChildren();
     const query = all.find(command => command.action === 'QUERY');
     if (query) searchControls.append(field(query, 'ls-search-form'));
 
-    const tabItems = roots.flatMap(root => {
-      const command = find(root);
-      if (command) return [button(command, 'ls-tab')];
-      if (root !== view.root) return [];
-      const current = element('span', 'ls-tab ls-active');
-      current.setAttribute('aria-current', 'page');
-      current.append(icon(root), element('span', '', names[root]));
-      return [current];
+    const tabs = all.filter(command=>command.group==='NAV_BAR');
+    const entries=tabs.map(command=>({action:command.action,command}));
+    if(tabs.length&&!entries.some(entry=>entry.action===view.context))entries.push({action:view.context});
+    entries.sort((a,b)=>(tabOrder.get(a.action)??Infinity)-(tabOrder.get(b.action)??Infinity));
+    const tabItems=entries.map(({action,command})=>{
+      if(command&&action!==view.context)return button(command,'ls-tab',!!paths[action]);
+      const current=element('span','ls-tab ls-active');
+      current.setAttribute('aria-current','page');
+      if(paths[action])current.append(icon(action));
+      current.append(element('span','',names[action]??(command?describe(command).label:action)));
+      return current;
     });
     nav.replaceChildren(...tabItems);
-    nav.hidden = !navigation.some(command => roots.includes(command.action));
+    nav.hidden=!tabs.length;
 
     const plays = all.filter(command => command.action === 'PLAY');
-    const sectionCommands = all.filter(command => command.group !== 'NAV' &&
+    const sectionCommands = all.filter(command => command.group !== 'NAV' && command.group !== 'NAV_BAR' &&
       !isPlayerCommand(command) && command.action !== 'PLAY' && command.action !== 'PLAY_PLAYLIST' && command.action !== 'QUERY' && !commentActions.includes(command.action) && command.action !== 'OPEN_CHANNEL' && command.action !== 'SELECT_CHANNEL_TAB' && command.action !== 'SELECT_SECTION');
     commands.replaceChildren(...(isShorts?[]:plays.map((command,index)=>card(command,index,channelCommands))), ...sectionCommands.map(command => {
       const item = element('li', 'ls-setting');

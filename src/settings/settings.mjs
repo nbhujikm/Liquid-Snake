@@ -9,9 +9,9 @@ export class Settings {
   init() {
     const edits=this.owner.settingActions.map(action=>offer('SETTINGS',action));
     const open = navigationOffer('SETTINGS', 'SELECT_ROOT');
-    this.commandOffers.publish((context, {atRoot}) => {
+    this.commandOffers.publish((context, {canSelectRoot}) => {
       if (context === 'SETTINGS') return edits;
-      return atRoot ? [open] : [];
+      return canSelectRoot ? [open] : [];
     });
   }
 
