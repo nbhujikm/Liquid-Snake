@@ -25,7 +25,7 @@ real('real anonymous search, watch context, continuation, and comments',async()=
   if(watch.comments){
     const comments=await client.request('FEED','collection',{context:watch.comments.requestContext});
     assert.ok(comments.rows.length>0);
-    assert.equal(comments.rows[0].kind,'comment');
+    assert.ok(comments.rows.every(row=>row.kind==='comment'&&row.author&&row.text));
   }
 });
 real('real anonymous home and subscriptions report service limits',async()=>{
@@ -102,4 +102,17 @@ test('continuation cannot be reused for another playlist occurrence of the same 
   const first=await client.request('FEED','collection',{context});
   assert.ok(first.continuation);
   await assert.rejects(client.request('FEED','continuation',{context:{...context,providerContext:{playlistId:'PLexample',index:4}},continuation:first.continuation}),/Invalid continuation context/);
+});
+
+real('real comments hydrate entities and load the next top-level page',async()=>{
+  const client=net();
+  const watch=await client.request('FEED','collection',{context:{kind:'watch',contentId:'jNQXAC9IVRw'}});
+  assert.ok(watch.comments?.requestContext);
+  const context=watch.comments.requestContext;
+  const first=await client.request('FEED','collection',{context});
+  assert.ok(first.rows.length>0&&first.rows.every(row=>row.author&&row.text));
+  assert.ok(first.count>=first.rows.length);assert.ok(first.continuation);
+  const more=await client.request('FEED','continuation',{context,continuation:first.continuation});
+  assert.ok(more.rows.some(row=>!first.rows.some(old=>old.id===row.id)));
+  assert.ok(more.rows.every(row=>row.author&&row.text));
 });

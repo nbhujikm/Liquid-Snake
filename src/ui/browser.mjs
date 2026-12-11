@@ -123,7 +123,7 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
   const commentsHeader = element('div', 'ls-comments-header');
   const commentsList = element('ul', 'ls-comment-list');
   const commentsActions = element('div', 'ls-comments-actions');
-  commentsPanel.append(commentsHeader, element('p', 'ls-watch-note', 'Популярные · демонстрационные данные'), commentsList, commentsActions);
+  commentsPanel.append(commentsHeader, commentsList, commentsActions);
   comments.append(commentsPreview, commentsPanel);
   watchDetails.append(watchTitle, watchChannel, comments);
   const recommended = element('h2', 'ls-section-title ls-recommended-title', 'Рекомендованные видео');
@@ -438,28 +438,29 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
       trigger.type = 'button';
       trigger.setAttribute('aria-label', 'Открыть комментарии');
       const header = element('div', 'ls-comments-card-header');
-      header.append(element('strong', '', 'Комментарии'), element('span', 'ls-comment-count', String(commentData.count)), icon('OPEN_COMMENTS'));
+      header.append(element('strong', '', 'Комментарии'), element('span', 'ls-comment-count', commentData.count==null?'':String(commentData.count)), icon('OPEN_COMMENTS'));
       trigger.append(header);
       if (preview) {
         const snippet = element('div', 'ls-comments-snippet');
-        snippet.append(element('span', 'ls-avatar ls-comment-avatar', preview.author.slice(0,1)), element('span', 'ls-comment-teaser', preview.text));
+        snippet.append(setAvatar(element('span','ls-avatar ls-comment-avatar'),preview.author,preview.avatar), element('span', 'ls-comment-teaser', preview.text));
         trigger.append(snippet);
       }
       trigger.addEventListener('click', () => { void activate(openComments); });
       commentsPreview.append(trigger);
     }
     if (expandedComments) {
-      commentsHeader.replaceChildren(element('h2', 'ls-section-title', 'Комментарии · ' + commentData.count), button(closeComments, 'ls-button', false));
+      commentsHeader.replaceChildren(element('h2', 'ls-section-title', 'Комментарии' + (commentData.count==null?'':' · '+commentData.count)), button(closeComments, 'ls-button', false));
       commentsList.replaceChildren(...commentData.rows.map(comment => {
         const item = element('li', 'ls-comment');
-        const avatar = element('span', 'ls-avatar ls-comment-avatar', comment.author.slice(0,1));
+        const avatar = setAvatar(element('span','ls-avatar ls-comment-avatar'),comment.author,comment.avatar);
         const copy = element('div', 'ls-comment-copy');
-        copy.append(element('strong', '', comment.author), element('p', '', comment.text), element('small', 'ls-watch-note', 'Нравится: ' + comment.likes));
+        copy.append(element('strong', '', comment.author), element('p', '', comment.text), element('small', 'ls-watch-note', [comment.published,'Нравится: '+(comment.likes||0)].filter(Boolean).join(' · ')));
         item.append(avatar, copy);
         return item;
       }));
       commentsActions.replaceChildren();
       if (commentData.loadState === 'LOADING') commentsActions.append(element('p', 'ls-watch-note', 'Загрузка комментариев…'));
+      if(commentData.loadState==='READY'&&!commentData.rows.length)commentsActions.append(element('p','ls-watch-note','Нет комментариев.'));
       if (commentData.loadState === 'ERROR') commentsActions.append(element('p', 'ls-watch-note', 'Не удалось загрузить комментарии.'));
       for (const action of ['LOAD_MORE_COMMENTS','RETRY_COMMENTS']) {
         const command = findComment(action);

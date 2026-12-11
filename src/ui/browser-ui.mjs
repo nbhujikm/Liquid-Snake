@@ -25,7 +25,7 @@ export class BrowserUI {
       switch (command.action) {
         case 'PLAY': {
           const data = feed.metadata(command.contentId);
-          return { label: data.title + ' · ' + command.contentId, channelId: data.channelId,
+          return { label: data?.title || 'Видео', channelId: data.channelId,
             channelName: data.channelName, channelAvatar:feed.channelInfo(data.channelId)?.avatar, kind: data.kind, thumbnail: data.thumbnail, href: '#video-' + command.contentId };
         }
         case 'NEXT':
@@ -49,14 +49,14 @@ export class BrowserUI {
     function sessionView() {
       const session = media.session;
       if (!session) return media.playbackError && {id:media.playbackError.contentId, state:'ERROR', playbackError:media.playbackError};
-      return { ...session, playbackError: media.playbackError, title: feed.metadata(session.id)?.title ?? session.id };
+      return { ...session, playbackError: media.playbackError, title: feed.metadata(session.id)?.title || 'Видео' };
     }
     this.ui = mountUI(control, {
       context: document.querySelector('#context'), commands: document.querySelector('#commands'),
       result: document.querySelector('#result'), player: document.querySelector('#player'),
     }, describe, sessionView, () => feed.activeContainer, () => {
       const id = feed.collection()?.requestContext.contentId;
-      return id ? { id, title: (feed.metadata(id)?.title ?? id) + ' · ' + id,
+      return id ? { id, title: feed.metadata(id)?.title || 'Видео',
         sessionId: media.session?.id, comments: feed.comments(), channelId: feed.metadata(id)?.channelId, channelName: feed.metadata(id)?.channelName, channelAvatar:feed.channelInfo(feed.metadata(id)?.channelId)?.avatar } : null;
     }, () => feed.channel(), () => feed.shortsView(), () => feed.sectionMenus());
     media.attachSurface(this.ui.mediaSurface);

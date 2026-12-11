@@ -74,9 +74,6 @@ function toRow(node){
   }
   const reel=node.command?.reelWatchEndpoint;
   if(reel?.videoId)return reelRow(reel);
-  const comment=node.commentRenderer??node.commentViewModel;
-  if(comment?.commentId)return {id:comment.commentId,kind:'comment',author:label(comment.authorText),
-    text:label(comment.contentText??comment.content),likes:Number(label(comment.voteCount))||0};
   return null;
 }
 function rows(root){const out=[],seen=new Set();walk(root,node=>{const row=toRow(node);if(row&&!seen.has(row.id)){out.push(row);seen.add(row.id);}});return out;}
@@ -87,11 +84,6 @@ function playbackTarget(endpoint){
   const context={videoId,playlistId,index,params,playerParams};
   return {id:videoId,kind:'video',collectionContext:context};
 }
-function tokens(root){const out=[];walk(root,node=>{
-  const endpoint=node.continuationEndpoint,token=endpoint?.continuationCommand?.token;
-  if(token)out.push({value:token,endpoint:endpoint.commandMetadata?.webCommandMetadata?.apiUrl?.split('/youtubei/v1/')[1]});
-  if(node.nextContinuationData?.continuation)out.push({value:node.nextContinuationData.continuation});
-});return out;}
 function pageToken(root){
   const lists=[];
   const add=node=>{if(Array.isArray(node))lists.push(node);};
@@ -113,7 +105,51 @@ function pageToken(root){
   }
   return null;
 }
+// YouTube's comment view models reference entities delivered in frameworkUpdates.
+// Join only the entities referenced by the current top-level thread page.
+function commentCount(header){
+  const text=label(header?.countText);
+  const match=text.match(/^([\d,]+)\s*(?:comments?)?$/i);
+  return match?Number(match[1].replaceAll(',','')):null;
+}
+function normalizeComments(response,context,endpoint){
+  const entities=new Map();
+  for(const mutation of response.frameworkUpdates?.entityBatchUpdate?.mutations??[]){
+    const entity=mutation.payload?.commentEntityPayload;
+    if(entity)entities.set(entity.key??mutation.entityKey,entity);
+  }
+  const commands=[...(response.onResponseReceivedEndpoints??[]),...(response.onResponseReceivedActions??[]),...(response.onResponseReceivedCommands??[])];
+  const pages=commands.map(x=>x.reloadContinuationItemsCommand??x.appendContinuationItemsAction)
+    .filter(x=>x&&(!x.targetId||x.targetId==='comments-section')).map(x=>x.continuationItems??[]);
+  const content=response.continuationContents?.itemSectionContinuation;
+  if(content?.contents)pages.push(content.contents);
+  const rows=[],seen=new Set();
+  let next=null,count=null,unresolved=0;
+  for(const page of pages)for(const item of page){
+    if(item.commentsHeaderRenderer)count=commentCount(item.commentsHeaderRenderer)??count;
+    const cursor=item.continuationItemRenderer?.continuationEndpoint;
+    if(cursor?.continuationCommand?.token)next={value:cursor.continuationCommand.token,endpoint:cursor.commandMetadata?.webCommandMetadata?.apiUrl?.split('/youtubei/v1/')[1]??endpoint};
+    const thread=item.commentThreadRenderer??item;
+    const legacy=thread.comment?.commentRenderer??thread.commentRenderer;
+    const view=thread.commentViewModel?.commentViewModel??thread.commentViewModel;
+    const entity=entities.get(view?.commentKey);
+    const id=entity?.properties?.commentId??view?.commentId??legacy?.commentId;
+    if(!id||seen.has(id))continue;
+    const author=entity?.author?.displayName??label(legacy?.authorText);
+    const text=label(entity?.properties?.content??legacy?.contentText);
+    if(!author||!text){unresolved++;continue;}
+    seen.add(id);
+    rows.push({id,kind:'comment',author,text,likes:entity?.toolbar?.likeCountNotliked??(label(legacy?.voteCount)||'0'),
+      avatar:entity?.author?.avatarThumbnailUrl??image(legacy?.authorThumbnail),
+      published:entity?.properties?.publishedTime??label(legacy?.publishedTimeText)});
+  }
+  if(unresolved&&!rows.length)throw Error('YouTube comment entities unavailable');
+  if(!pages.length)throw Error('YouTube comments response unavailable');
+  if(!next&&content?.continuations?.[0]?.nextContinuationData?.continuation)next={value:content.continuations[0].nextContinuationData.continuation,endpoint};
+  return {rows,continuation:next?{kind:context.kind,key:contextKey(context),...next}:null,...(count!==null?{count}:{})};
+}
 export function normalizeCollection(response,context,{endpoint,continuation}){
+  if(context.kind==='comments')return normalizeComments(response,context,endpoint);
   if(context.kind==='home'&&!continuation&&JSON.stringify(response.contents??{}).includes('feedNudgeRenderer'))
     throw Error('YouTube did not provide an anonymous home feed');
   if(context.kind==='subscriptions'&&!continuation&&JSON.stringify(response.contents??{}).includes('backgroundPromoRenderer'))
@@ -121,8 +157,7 @@ export function normalizeCollection(response,context,{endpoint,continuation}){
   const content=continuation?(response.onResponseReceivedActions??response.onResponseReceivedCommands??response.onResponseReceivedEndpoints??response):
     context.kind==='watch'?(response.contents?.twoColumnWatchNextResults?.secondaryResults??response):
     response.contents?.twoColumnBrowseResultsRenderer?.tabs?.find(t=>t.tabRenderer?.selected)?.tabRenderer?.content??response.contents??response;
-  const list=(endpoint==='reel/reel_watch_sequence' ? (response.entries??[]).map(entry=>entry.command?.reelWatchEndpoint).filter(reel=>reel?.videoId).map(reel=>reelRow(reel)) : rows(content)).filter(row=>context.kind==='comments'?row.kind==='comment':
-    ['shorts','short_library'].includes(context.kind)?row.kind==='short':
+  const list=(endpoint==='reel/reel_watch_sequence' ? (response.entries??[]).map(entry=>entry.command?.reelWatchEndpoint).filter(reel=>reel?.videoId).map(reel=>reelRow(reel)) : rows(content)).filter(row=>['shorts','short_library'].includes(context.kind)?row.kind==='short':
     context.kind==='channel_tab'&&context.section==='playlists'?row.kind==='playlist':
     context.kind==='channel_tab'&&['posts','community'].includes(context.section)?row.kind==='post':row.kind!=='comment');
   const next=endpoint==='reel/reel_watch_sequence' ? (response.continuationEndpoint?.continuationCommand?.token ? {value:response.continuationEndpoint.continuationCommand.token,endpoint} : null) : pageToken(content);
@@ -151,8 +186,9 @@ export function normalizeCollection(response,context,{endpoint,continuation}){
     const info=primary.find(x=>x.videoPrimaryInfoRenderer)?.videoPrimaryInfoRenderer;
     const owner=primary.find(x=>x.videoSecondaryInfoRenderer)?.videoSecondaryInfoRenderer?.owner?.videoOwnerRenderer;
     if(info||owner)result.current={id:context.contentId,kind:'video',title:label(info?.title),channelName:label(owner?.title),channelId:owner?.navigationEndpoint?.browseEndpoint?.browseId??owner?.title?.runs?.[0]?.navigationEndpoint?.browseEndpoint?.browseId,channelAvatar:image(owner?.thumbnail)};
-    const comment=tokens(primary.find(x=>x.itemSectionRenderer?.sectionIdentifier==='comment-item-section')??{}).at(-1);
-    if(comment)result.comments={count:1,preview:null,requestContext:{kind:'comments',contentId:context.contentId,
+    const section=primary.find(x=>x.itemSectionRenderer?.sectionIdentifier==='comment-item-section')?.itemSectionRenderer;
+    const comment=pageToken({itemSectionRenderer:section});
+    if(comment)result.comments={count:commentCount(section?.header?.commentsHeaderRenderer),preview:null,requestContext:{kind:'comments',contentId:context.contentId,
       initialToken:comment.value,endpoint:comment.endpoint??'next'}};
   }
   return result;

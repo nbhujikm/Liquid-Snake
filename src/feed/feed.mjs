@@ -496,7 +496,7 @@ export class Feed {
       }
       if (!append && c.requestContext.kind === 'watch' && response.comments) {
         const data = response.comments;
-        if (!c.comments && data.requestContext && data.count > 0) {
+        if (!c.comments && data.requestContext && data.count !== 0) {
           const child=this.#create(c.id+':COMMENTS',data.requestContext,false,c.id,'child');
           child.ownerId=c.id;
           child.count=data.count;child.preview=data.preview;child.open=false;
@@ -504,9 +504,14 @@ export class Feed {
           child.more=offer(c.id,'LOAD_MORE_COMMENTS','FEED');child.retry=offer(c.id,'RETRY_COMMENTS','FEED');
           c.comments=child;
         } else if (c.comments) {
-          c.comments.count = data.count;
-          c.comments.preview = data.preview;
+          if(data.count!=null)c.comments.count=data.count;
+          if(data.preview)c.comments.preview=data.preview;
         }
+      }
+      if(c.requestContext.kind==='comments'){
+        if(response.count!=null)c.count=response.count;
+        if(!append&&c.items.length)c.preview=c.items[0];
+        if(c.count==null&&response.continuation==null)c.count=c.items.length;
       }
       if (append && c.sequenceMode==='shorts') c.readCursors.add(JSON.stringify(c.continuation));
       c.continuation = response.continuation ?? null;
