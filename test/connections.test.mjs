@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createApplication} from '../src/application.mjs';
+import {createApplication} from './support/test-application.mjs';
 import {CommandOffers, ModuleRegistry, accepted, offer} from '../src/infrastructure/runtime.mjs';
 import {NavigationControl} from '../src/control/navigation.mjs';
 import {Supervisor} from '../src/supervisor/supervisor.mjs';

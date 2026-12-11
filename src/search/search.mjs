@@ -2,7 +2,8 @@ import { CommandOffers, accepted, navigationOffer, offer, rejected } from '../in
 
 export class Search {
   #request;
-  query = '';
+  #query = '';
+  get query(){return this.#query;}
 
   commandOffers = new CommandOffers();
   #unsubscribeNavigation;
@@ -29,7 +30,7 @@ export class Search {
     this.cancel();
     const request = new AbortController();
     this.#request = request;
-    this.query = text.trim();
+    this.#query = text.trim();
     try {
       const rows = await this.net.request('SEARCH', 'query', this.query, request.signal);
       if (request !== this.#request) return rejected('Запрос заменён');

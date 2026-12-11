@@ -33,7 +33,7 @@ real('real anonymous home and subscriptions report service limits',async()=>{
   await assert.rejects(client.request('FEED','collection',{context:{kind:'home'}}),/anonymous home feed/);
   await assert.rejects(client.request('FEED','collection',{context:{kind:'subscriptions'}}),/require sign-in/);
 });
-real('real channel and playback status are normalized without fixtures',async()=>{
+real('real channel tabs are normalized without fixtures',async()=>{
   const client=net();
   const found=await client.request('SEARCH','query','nature documentary');
   const first=found.find(row=>row.channelId);
@@ -51,13 +51,7 @@ real('real channel and playback status are normalized without fixtures',async()=
       assert.ok(more.rows.length>0);
     }
   }
-  try {
-    const stream=await client.request('MEDIA','stream',first.id);
-    assert.ok(stream.formats.length>0);
-    assert.ok(stream.duration>0);
-  } catch(error) {
-    assert.match(error.message,/page needs to be reloaded|unavailable|No directly available media formats/i);
-  }
+
 });
 
 test('NET keeps independent requests and rejects obsolete network sessions',async()=>{
@@ -91,36 +85,16 @@ test('aborting one NET operation leaves an unrelated one active',async()=>{
   await assert.rejects(search,/AbortError|aborted/);
   assert.deepEqual((await watch).rows,[]);
 });
-test('FEED requests only next; direct stream requests only player; independent cancellation',async()=>{
-  const pending=[];
-  const client=new Net((endpoint,body,signal)=>new Promise(resolve=>pending.push({endpoint,body,resolve,signal})));
-  const cancel=new AbortController();
-  const context={kind:'watch',contentId:'JkaxUblCGz0',providerContext:{playlistId:'PLexample',index:2,params:'opaque',playerParams:'player-opaque'}};
-  const media=client.request('MEDIA','stream',context.contentId,cancel.signal);
-  const feed=client.request('FEED','collection',{context});
-  assert.deepEqual(pending.map(x=>x.endpoint),['player','next']);
-  assert.equal(pending[1].body.index,2);assert.equal(pending[1].body.playlistId,'PLexample');
-  assert.equal(pending[1].body.playerParams,'player-opaque');assert.equal(pending[1].body.params,'opaque');
-  cancel.abort();
-  assert.equal(pending[0].signal.aborted,true);assert.equal(pending[1].signal.aborted,false);
-  pending[0].resolve({});pending[1].resolve({contents:{twoColumnWatchNextResults:{secondaryResults:{secondaryResults:{results:[
-    {videoRenderer:{videoId:'bbOmdbJdMa8',title:{simpleText:'Next'}}}]}}}}});
-  await assert.rejects(media,/AbortError|aborted/);
-  assert.equal((await feed).rows[0].title,'Next');
-});
-test('an unplayable stream does not discard an independent next response',async()=>{
+test('FEED requests next with the complete provider context; obsolete stream requests are rejected',async()=>{
   const calls=[];
-  const client=new Net(async endpoint=>{calls.push(endpoint);return endpoint==='player'?{playabilityStatus:{status:'UNPLAYABLE',reason:'Playback unavailable'}}:
-    {contents:{twoColumnWatchNextResults:{secondaryResults:{secondaryResults:{results:[
-      {videoRenderer:{videoId:'bbOmdbJdMa8',title:{simpleText:'Recommendation'}}}]}}}}};});
-  const context={kind:'watch',contentId:'JkaxUblCGz0'};
-  const [library,stream]=await Promise.allSettled([
-    client.request('FEED','collection',{context}),client.request('MEDIA','stream',context.contentId)]);
-  assert.deepEqual(calls,['next','player']);
-  assert.equal(library.status,'fulfilled');
-  assert.equal(library.value.rows[0].title,'Recommendation');
-  assert.equal(stream.status,'rejected');
-  assert.match(stream.reason.message,/Playback unavailable/);
+  const client=new Net(async(endpoint,body)=>{calls.push({endpoint,body});return {contents:{}};});
+  const context={kind:'watch',contentId:'JkaxUblCGz0',providerContext:{playlistId:'PLexample',index:2,params:'opaque',playerParams:'player-opaque'}};
+  await client.request('FEED','collection',{context});
+  assert.deepEqual(calls.map(x=>x.endpoint),['next']);
+  assert.equal(calls[0].body.index,2);assert.equal(calls[0].body.playlistId,'PLexample');
+  assert.equal(calls[0].body.playerParams,'player-opaque');assert.equal(calls[0].body.params,'opaque');
+  await assert.rejects(client.request('MEDIA','stream',context.contentId),/Unknown NET request/);
+  assert.equal(calls.length,1);
 });
 test('continuation cannot be reused for another playlist occurrence of the same video',async()=>{
   const context={kind:'watch',contentId:'JkaxUblCGz0',providerContext:{playlistId:'PLexample',index:2}};

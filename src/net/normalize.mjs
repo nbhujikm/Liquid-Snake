@@ -1,4 +1,4 @@
-import { contextKey } from './net.mjs';
+import { contextKey } from './context.mjs';
 
 const label = x => typeof x==='string'?x:x?.simpleText??x?.content??x?.runs?.map(v=>v.text).join('')??'';
 const image = x => {
@@ -8,7 +8,7 @@ const image = x => {
 const reelRow = (reel, details=reel.unserializedPrefetchData?.playerResponse?.videoDetails??{}) => {
   const {videoId,params,playerParams,sequenceParams}=reel;
   const context={videoId,params,playerParams,sequenceParams};
-  return {id:videoId,kind:'short',title:details.title,channelName:details.author,channelId:details.channelId,thumbnail:image(reel.thumbnail)??image(details.thumbnail),playbackContext:context,collectionContext:context};
+  return {id:videoId,kind:'short',title:details.title,channelName:details.author,channelId:details.channelId,thumbnail:image(reel.thumbnail)??image(details.thumbnail),collectionContext:context};
 };
 function walk(value,fn) {
   if(!value||typeof value!=='object')return;
@@ -26,7 +26,7 @@ function toRow(node){
     channelName:label(video.ownerText??video.shortBylineText??video.longBylineText),
     channelId:video.ownerText?.runs?.[0]?.navigationEndpoint?.browseEndpoint?.browseId??
       video.shortBylineText?.runs?.[0]?.navigationEndpoint?.browseEndpoint?.browseId,
-    thumbnail:image(video.thumbnail),channelAvatar:image(video.channelThumbnailSupportedRenderers?.channelThumbnailWithLinkRenderer?.thumbnail),playbackContext:video.navigationEndpoint?.watchEndpoint};
+    thumbnail:image(video.thumbnail),channelAvatar:image(video.channelThumbnailSupportedRenderers?.channelThumbnailWithLinkRenderer?.thumbnail),collectionContext:video.navigationEndpoint?.watchEndpoint};
   const lock=node.lockupViewModel;
   const playlist=node.playlistRenderer??node.gridPlaylistRenderer??node.compactPlaylistRenderer;
   if(playlist?.playlistId)return {id:playlist.playlistId,kind:'playlist',title:label(playlist.title),
@@ -63,7 +63,7 @@ function toRow(node){
       channelId,
       thumbnail:image(lock.contentImage?.thumbnailViewModel?.image)??image(lock.contentImage?.collectionThumbnailViewModel?.primaryThumbnail?.thumbnailViewModel?.image),
       channelAvatar:image(meta?.image?.decoratedAvatarViewModel?.avatar?.avatarViewModel?.image)??image(meta?.image?.avatarViewModel?.image),
-      playbackContext:action?.watchEndpoint??action?.reelWatchEndpoint,collectionContext:action?.watchEndpoint};
+      collectionContext:action?.watchEndpoint??action?.reelWatchEndpoint};
   }
   const short=node.shortsLockupViewModel??node.reelItemRenderer;
   const shortEndpoint=short?.onTap?.innertubeCommand?.reelWatchEndpoint??short?.navigationEndpoint?.reelWatchEndpoint;
@@ -85,7 +85,7 @@ function playbackTarget(endpoint){
   if(!/^[\w-]{11}$/.test(watch?.videoId??''))return null;
   const {videoId,playlistId,index,params,playerParams}=watch;
   const context={videoId,playlistId,index,params,playerParams};
-  return {id:videoId,kind:'video',playbackContext:context,collectionContext:context};
+  return {id:videoId,kind:'video',collectionContext:context};
 }
 function tokens(root){const out=[];walk(root,node=>{
   const endpoint=node.continuationEndpoint,token=endpoint?.continuationCommand?.token;
@@ -166,11 +166,3 @@ export function normalizeShortSeed(response,context){
   return {rows:[reelRow({...reel,videoId:id},details??{})],continuation:typeof token==='string'&&token?{kind:context.kind,key:contextKey(context),value:token,endpoint:'reel/reel_watch_sequence'}:null};
 }
 export function normalizeSearch(response){return rows(response.contents??response).filter(x=>['video','short'].includes(x.kind));}
-export function normalizeStream(response,id){
-  const player=response?.playerResponse??response;
-  if(player?.playabilityStatus?.status!=='OK')throw Error(player?.playabilityStatus?.reason||'Video unavailable');
-  const formats=[...(player.streamingData?.formats??[]),...(player.streamingData?.adaptiveFormats??[])]
-    .filter(x=>x.url).map(x=>({itag:x.itag,mimeType:x.mimeType,bitrate:x.bitrate,width:x.width,height:x.height,url:x.url}));
-  if(!formats.length)throw Error('No directly available media formats');
-  return {id,duration:Number(player.videoDetails?.lengthSeconds)||0,formats};
-}

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createApplication} from '../src/application.mjs';
+import {createApplication} from './support/test-application.mjs';
 import {Net} from './support/demo-net.mjs';
 
 async function setup(net=new Net(),pip=true){
@@ -87,7 +87,7 @@ test('root Shorts reuses its cached collection and preserves ordinary PLAY on ex
 test('a rejected replacement removes only provisional PLAY and keeps confirmed PLAY',async()=>{
   class FailingNet extends Net{
     async request(source,operation,value,signal){
-      if(source==='MEDIA'&&(typeof value==='string'?value:value.id)==='VID2')throw Error('stream unavailable');
+      if(source==='IFRAME'&&(typeof value==='string'?value:value.id)==='VID2')throw Error('stream unavailable');
       return super.request(source,operation,value,signal);
     }
   }

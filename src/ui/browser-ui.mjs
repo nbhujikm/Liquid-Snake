@@ -41,9 +41,6 @@ export class BrowserUI {
           return {label:media.config.autoplay?'Отключить автовоспроизведение рекомендаций':'Включить автовоспроизведение рекомендаций',parameters:!media.config.autoplay};
         case 'PIP_ENABLED':
           return {label:media.config.pip?'Отключить мини-плеер':'Включить мини-плеер',parameters:!media.config.pip};
-        case 'BACKGROUND':
-          return { label: media.config.background ? 'Отключить фоновое воспроизведение' : 'Включить фоновое воспроизведение',
-            parameters: !media.config.background };
         default:
           return { label: labels[command.action] ?? command.action };
       }

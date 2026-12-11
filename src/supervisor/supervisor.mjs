@@ -1,7 +1,8 @@
-import { accepted, rejected } from '../infrastructure/runtime.mjs';
+import { accepted, rejected, immutableData } from '../infrastructure/runtime.mjs';
 
 export class Supervisor {
-  errors = [];
+  #errors = [];
+  get errors(){return immutableData(this.#errors);}
   #faults = new Map();
   #recoveries = new Map();
 
@@ -71,8 +72,8 @@ export class Supervisor {
 
   record(module, error, details = {}) {
     const entry = { ...details, module, message: error?.message ?? String(error), time: Date.now() };
-    this.errors.push(entry);
-    if (this.errors.length > 100) this.errors.shift();
+    this.#errors.push(immutableData(entry));
+    if(this.#errors.length>100)this.#errors.shift();
   }
 
   report(module, error) {

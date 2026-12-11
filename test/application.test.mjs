@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createApplication } from '../src/application.mjs';
+import { createApplication } from './support/test-application.mjs';
 import { Net } from './support/demo-net.mjs';
 import { UI } from '../src/ui/ui.mjs';
 
@@ -108,6 +108,7 @@ test('latest search and latest media request win independently even if NET ignor
   const next = control.snapshot().commands.find(c=>c.action==='PLAY'&&c.contentId==='VID4');
   assert.ok(next);
   const newPlay = control.activate(next);
+  await new Promise(resolve=>setImmediate(resolve));
   net.pending[3]();
   net.pending[1]();
   await Promise.all([second, newPlay]);
@@ -127,21 +128,23 @@ test('settings persist, owner reacts to background and failures reach SUPERVISOR
   await run('PLAY');
   await run('BACK');
   await run('SETTINGS');
-  await run('BACKGROUND', false);
+  assert.equal(commandForBackground(),undefined);
+  function commandForBackground(){return media.settingActions.find(a=>a==='BACKGROUND');}
+  await run('AUTOPLAY',false);
   supervisor.lifecycle(false);
   assert.equal(media.session.state, 'PAUSED');
-  assert.equal((await setup(storage)).media.config.background, false);
+  assert.equal((await setup(storage)).media.config.autoplay,false);
   storage.setItem = () => { throw new Error('Storage full'); };
-  assert.equal((await run('BACKGROUND', true)).accepted, false);
-  assert.equal(media.config.background, false);
-  assert.equal(supervisor.status('SETTINGS').errors.at(-1).message, 'Storage full');
+  assert.equal((await run('AUTOPLAY',true)).accepted,false);
+  assert.equal(media.config.autoplay,false);
+  assert.equal(supervisor.status('MEDIA').errors.at(-1).message, 'Storage full');
   const paused = media.session;
   assert.equal((await supervisor.recover('MEDIA')).accepted, false);
   assert.deepEqual(media.session, paused);
   supervisor.report('MEDIA', new Error('test decoder fault'));
   assert.equal((await supervisor.recover('MEDIA')).accepted, true);
   assert.equal(media.session, null);
-  assert.equal(media.config.background, false);
+  assert.equal(media.config.autoplay,false);
 });
 
 test('failed module recovery requests a full reinitialization through the host', async () => {

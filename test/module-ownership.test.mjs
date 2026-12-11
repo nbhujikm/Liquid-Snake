@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createApplication} from '../src/application.mjs';
+import {createApplication} from './support/test-application.mjs';
 import {Net} from './support/demo-net.mjs';
 
 function storage(initial={}){
@@ -39,10 +39,10 @@ test('navigation observers are not notified by command publication or media seek
   await run('SEEK',undefined,35);
   await run('PAUSE');
   assert.equal(navigation.length,1);
-  assert.equal(sessions.length,1);
+  assert.deepEqual(sessions,['play-settled','position','playback-state']);
   await run('BACK');
   assert.deepEqual(navigation.at(-1),['WATCH','HOME']);
-  assert.equal(sessions.length,1);
+  assert.equal(sessions.length,3);
   offNav();offMedia();
 });
 test('direct CONTROL navigation changes drive MEDIA and FEED independently of command executor',async()=>{
@@ -61,11 +61,11 @@ test('PiP setting migrates old configuration, persists, and BACK closes ordinary
   const backend=storage({'liquid-snake.MEDIA':JSON.stringify({background:false})});
   const {control,feed,media,run,command}=await setup(backend);
   assert.equal(media.config.pip,true);
-  assert.equal(media.config.background,false);
+  assert.equal(media.capabilities.background,false);
   await run('SETTINGS');
   await run('PIP_ENABLED',undefined,false);
   assert.equal(media.config.pip,false);
-  assert.deepEqual(JSON.parse(backend.getItem('liquid-snake.MEDIA')),{background:false,pip:false,autoplay:true});
+  assert.deepEqual(JSON.parse(backend.getItem('liquid-snake.MEDIA')),{pip:false,autoplay:true});
   assert.equal((await setup(backend)).media.config.pip,false);
   await run('HOME');
   await run('PLAY','VID1');
@@ -110,13 +110,14 @@ test('PiP disabled: BACK cancels pending media and late response cannot resurrec
   class LateNet extends Net{
     release;
     async request(source,operation,value,signal){
-      if(source==='MEDIA')await new Promise(r=>{this.release=r;});
+      if(source==='IFRAME')await new Promise(r=>{this.release=r;});
       return super.request(source,operation,value);
     }
   }
   const net=new LateNet();
   const {control,feed,media,run}=await setup(storage({'liquid-snake.MEDIA':JSON.stringify({background:true,pip:false})}),net);
   const play=run('PLAY','VID1');
+  await new Promise(resolve=>setImmediate(resolve));
   assert.equal(typeof net.release,'function');
   await run('BACK');
   net.release();
@@ -393,7 +394,7 @@ test('late failure of superseded PLAY cannot close WATCH during a newer PLAY wit
   class GatedStreams extends Net {
     waiting = new Map();
     async request(source, operation, value, signal) {
-      if (source === 'MEDIA') await new Promise(resolve => this.waiting.set(value, resolve));
+      if (source === 'IFRAME') await new Promise(resolve => this.waiting.set(value, resolve));
       return super.request(source, operation, value, signal);
     }
   }

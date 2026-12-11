@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createApplication } from '../src/application.mjs';
+import { createApplication } from './support/test-application.mjs';
 import { Net } from './support/demo-net.mjs';
 
 class RecordingNet extends Net {
@@ -94,6 +94,7 @@ test('WATCH from channel tab returns on PIP; Shorts suspends and RESTORE restore
   assert.equal(media.session.kind,'short');
   assert.equal(media.session.id,'SHORT1');
   await run('RESTORE');
+  await new Promise(resolve=>setImmediate(resolve));
   assert.deepEqual(media.session,session);
   const calls=net.calls.length;
   await run('EXPAND');

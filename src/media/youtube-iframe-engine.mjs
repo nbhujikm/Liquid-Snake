@@ -39,7 +39,8 @@ const states = {[-1]: 'LOADING', 0: 'ENDED', 1: 'PLAYING', 2: 'PAUSED', 3: 'BUFF
 export class YouTubeIframeEngine {
   #flight;
   #muted = true;
-  constructor(onEvent) { this.onEvent = onEvent; }
+  #api;
+  constructor(onEvent, api = iframeApi) { this.onEvent = onEvent; this.#api=api; }
   mount(surface) { this.surface = surface; this.host = surface.parentElement; }
   #snapshot(state) {
     const player = this.player;
@@ -88,7 +89,7 @@ export class YouTubeIframeEngine {
         if (this.#flight === flight) this.destroy(Error('YouTube playback timed out'));
       }, 30000);
       signal?.addEventListener('abort', flight.abort, {once:true});
-      void iframeApi().then(YT => {
+      void this.#api().then(YT => {
         if (this.#flight !== flight) return;
         this.player = new YT.Player(this.surface, {
           width:'100%', height:'100%', videoId:id,
@@ -99,7 +100,6 @@ export class YouTubeIframeEngine {
               flight.ready = true;
               try {
                 if (this.#muted) this.player.mute(); else this.player.unMute?.();
-                if (this.#muted) this.player.mute();
                 if(playlist)this.player.loadPlaylist({listType:'playlist',list:playlist.id,index:playlist.index,startSeconds:position});
                 else this.player.loadVideoById({videoId:id,startSeconds:position});
               } catch(error) { this.destroy(error); }
@@ -120,7 +120,6 @@ export class YouTubeIframeEngine {
   pause() { this.player?.pauseVideo(); }
   resume() { this.player?.playVideo(); }
   seek(position) { this.player?.seekTo(position, true); }
-  stop() { this.destroy(); }
   snapshot() { return this.#snapshot(states[this.player?.getPlayerState?.()]??null); }
   next() { this.player?.nextVideo(); }
   previous() { this.player?.previousVideo(); }

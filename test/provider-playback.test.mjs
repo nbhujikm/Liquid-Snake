@@ -1,17 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createApplication} from '../src/application.mjs';
+import {createApplication} from './support/test-application.mjs';
 import {Net as DemoNet} from './support/demo-net.mjs';
 import {normalizeCollection} from '../src/net/normalize.mjs';
 
-const video=(id,tag)=>({id,kind:'video',title:'Title '+id,playbackContext:{params:tag??id},collectionContext:{params:tag??id}});
+const video=(id,tag)=>({id,kind:'video',title:'Title '+id,collectionContext:{params:tag??id}});
 const short=id=>({id,kind:'short',title:'Title '+id});
 class ProviderNet extends DemoNet {
   calls=[];
   fail=null;
   async request(source,op,value,signal){
     this.calls.push({source,op,value});
-    if(source==='MEDIA'&&this.fail===(typeof value==='string'?value:value.id))throw Error('unavailable');
+    if(source==='IFRAME'&&this.fail===(typeof value==='string'?value:value.id))throw Error('unavailable');
     const c=value?.context;
     if(c?.kind==='watch'){
       const next={VID1:'VID7',VID7:'VID8',VID8:'VID9'}[c.contentId];
@@ -98,7 +98,7 @@ test('MEDIA advances on confirmed end; user can disable autoplay',async()=>{
     await app.run('HOME');await flush();
     player.emit(0);await new Promise(r=>setTimeout(r,50));
     assert.equal(app.media.session.id,'VID7');assert.equal(app.media.session.state,'ENDED');
-    assert.equal(app.net.calls.filter(c=>c.source==='MEDIA').length,0);
+    assert.equal(app.net.calls.filter(c=>c.source==='IFRAME').length,0);
   }finally{
     app?.media.detachSurface();app?.media.dispose();globalThis.document=oldDocument;globalThis.location=oldLocation;globalThis.YT=oldYT;
   }

@@ -29,8 +29,8 @@ export class CommandOffers {
   #listeners = new Set();
 
   publish(source) {
-    this.#source = source;
-    for (const listener of this.#listeners) listener(source);
+    this.#source = Array.isArray(source)?freezeData([...source]):source;
+    for (const listener of this.#listeners) listener(this.#source);
   }
 
   subscribe(listener) {
@@ -59,8 +59,21 @@ export function offer(group, action, target = group) {
 
 export function navigationOffer(context, operation) {
   return Object.freeze({group: 'NAV', action: context,
-    recipients: [{target: 'CONTROL', action: operation, parameters: {context}}]});
+    recipients: immutableData([{target: 'CONTROL', action: operation, parameters: {context}}])});
 }
 
 export const accepted = Object.freeze({ accepted: true });
 export const rejected = reason => ({ accepted: false, reason });
+
+// Value snapshots at block boundaries; no module state or registrations.
+export function freezeData(value,seen=new WeakSet()) {
+  if(!value||typeof value!=='object'||seen.has(value))return value;
+  const prototype=Object.getPrototypeOf(value);
+  if(!Array.isArray(value)&&prototype!==Object.prototype&&prototype!==null)return value;
+  seen.add(value);
+  for(const child of Object.values(value))freezeData(child,seen);
+  return Object.freeze(value);
+}
+export function immutableData(value) {
+  return value&&typeof value==='object'?freezeData(structuredClone(value)):value;
+}

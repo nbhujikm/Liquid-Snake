@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createApplication } from '../src/application.mjs';
+import { createApplication } from './support/test-application.mjs';
 import { Net } from './support/demo-net.mjs';
 
 class RecordingNet extends Net {

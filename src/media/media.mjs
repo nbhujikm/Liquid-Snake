@@ -1,11 +1,12 @@
-import { CommandOffers, accepted, offer, rejected } from '../infrastructure/runtime.mjs';
+import { CommandOffers, accepted, offer, rejected, immutableData } from '../infrastructure/runtime.mjs';
 import { YouTubeIframeEngine } from './youtube-iframe-engine.mjs';
 
 const commands = Object.fromEntries(['PAUSE', 'RESUME', 'SEEK', 'STOP', 'RESTORE', 'NEXT', 'PREVIOUS']
   .map(action => [action, offer('PLAYER', action, 'MEDIA')]));
 
 export class Media {
-  #engine = typeof document === 'undefined' ? null : new YouTubeIframeEngine(event => this.#engineEvent(event));
+  #engine;
+  constructor({playerApi}={}) {this.#engine=new YouTubeIframeEngine(event=>this.#engineEvent(event),playerApi);}
   #ticker = null;
   #engineError = null;
   #previousState = null;
@@ -13,7 +14,6 @@ export class Media {
   #requestKind=null;
   #requestScope=null;
   #serial=0;
-  #savedStream=null;
   #offerSession=null;
   #sessionOffers={};
   #availability = null;
@@ -22,7 +22,6 @@ export class Media {
   #autoplayAttempt = null;
   #session = null;
   #saved = null;
-  #cache = new Map();
   #visible = true;
   #config;
   get config(){return this.#config;}
@@ -34,7 +33,6 @@ export class Media {
   #unsubscribeQueue;
 
   connect(registry) {
-    this.net = registry.get('NET');
     this.storage = registry.get('PERSISTENT_STORAGE');
     this.control = registry.get('CONTROL');
     const feed = registry.get('FEED');
@@ -54,13 +52,12 @@ export class Media {
 
   init() {
     this.#saved = null;
-    const defaults = {background: !this.#engine, pip: true, autoplay:true};
+    const defaults = {pip:true,autoplay:true};
     let config = defaults;
     try {
       const saved = this.storage.load('MEDIA');
       if (saved !== null && saved !== undefined) {
         const merged = {...defaults, ...saved};
-        if (this.#engine && merged.background === true) merged.background = false;
         if (typeof saved !== 'object' || Array.isArray(saved) || !this.#validateConfig(merged))
           throw new Error('Некорректные сохранённые настройки MEDIA');
         config = merged;
@@ -71,31 +68,33 @@ export class Media {
     this.#applyConfig(config);
   }
 
-  get capabilities() { return Object.freeze({background: !this.#engine, pip: true}); }
+  get capabilities() { return Object.freeze({background:false, pip: true}); }
   attachSurface(surface) {
-    if (!this.#engine) return;
     this.#engine.mount(surface);
     if (!this.#ticker) this.#ticker = setInterval(() => this.#syncEngine(), 500);
   }
   detachSurface() {
-    if (!this.#engine) return;
     clearInterval(this.#ticker); this.#ticker = null;
     this.#engine.destroy();
   }
-  get settingActions(){return Object.freeze([...(this.capabilities.background?['BACKGROUND']:[]),...(this.capabilities.pip?['PIP_ENABLED']:[]),'AUTOPLAY']);}
+  get settingActions(){return Object.freeze(['PIP_ENABLED','AUTOPLAY']);}
   updateSetting(action,value){
-    const key={BACKGROUND:'background',PIP_ENABLED:'pip',AUTOPLAY:'autoplay'}[action];
+    const key={PIP_ENABLED:'pip',AUTOPLAY:'autoplay'}[action];
     if(!key||!this.settingActions.includes(action))return rejected('Настройка недоступна');
     const old=this.config,draft={...old,[key]:value};
     if(!this.#validateConfig(draft))return rejected('Некорректная настройка');
-    this.storage.save('MEDIA',draft);
-    try{this.#applyConfig(draft);}catch(error){this.storage.save('MEDIA',old);throw error;}
+    try {this.storage.save('MEDIA',draft);}catch(error){this.supervisor.record('MEDIA',error,{operation:'save-config'});return rejected(error.message);}
+    try {this.#applyConfig(draft);}catch(error){
+      this.#config=old;
+      try{this.storage.save('MEDIA',old);}catch(rollback){this.supervisor.record('MEDIA',rollback,{operation:'rollback-config'});}
+      this.supervisor.report('MEDIA',error);return rejected(error.message);
+    }
     return accepted;
   }
-  #validateConfig(config) {return typeof config?.background==='boolean'&&typeof config?.pip==='boolean'&&typeof config?.autoplay==='boolean'&&(!this.#engine||!config.background);}
+  #validateConfig(config) {return typeof config?.pip==='boolean'&&typeof config?.autoplay==='boolean';}
   #applyConfig(config) {
     if (!this.#validateConfig(config)) throw new Error('Некорректная настройка MEDIA');
-    this.#config = Object.freeze({background:config.background,pip:config.pip,autoplay:config.autoplay});
+    this.#config = Object.freeze({pip:config.pip,autoplay:config.autoplay});
     this.#enforceNavigation();
     this.#applyVisibility();
   }
@@ -106,7 +105,7 @@ export class Media {
   }
 
   #emit(type,data={}){
-    const event=Object.freeze({type,...data,active:this.session,suspended:this.#saved&&{...this.#saved}});
+    const event=Object.freeze({type,...data,...(data.result?{result:immutableData(data.result)}:{}),active:this.session,suspended:immutableData(this.#saved)});
     for (const [listener, reportError] of this.#sessionListeners) {
       try { Promise.resolve(listener(event)).catch(reportError); }
       catch (error) { reportError(error); }
@@ -128,25 +127,24 @@ export class Media {
     const cancelVideo=this.#requestKind==='video'&&!inScope(this.#requestScope);
     if(endVideo||cancelVideo){
       this.control.batch(()=>{
-        const ended=endVideo?this.session:null;
-        const cancelled=cancelVideo;
+                const cancelled=cancelVideo;
         if(cancelled){this.#request?.abort();this.#request=undefined;this.#requestKind=this.#requestScope=null;}
-        if(ended){this.#session=null;this.#cache.clear();this.#engine?.destroy();}
-        this.#emit('video-ended',{ended,cancelled});
+        if(endVideo){this.#session=null;this.#engine.destroy();}
+        this.#emit('sessions-changed',{cause:'video-ended',cancelledKind:cancelled?'video':null});
         this.#update();
       });
     } else if(this.#saved&&!inScope(this.#saved.viewScope)){
-      this.#saved=this.#savedStream=null;
-      this.#emit('suspended-ended');
+      this.#saved=null;
+      this.#emit('sessions-changed',{cause:'suspended-ended'});
       this.#update();
     }
   }
 
-  get session() { return this.#session && { ...this.#session, ...(this.#session.playlist?{playlist:{...this.#session.playlist}}:{}) }; }
+  get session() { return immutableData(this.#session); }
 
   #syncEngine() {
     const session = this.#session;
-    if (!session || !this.#engine || this.#requestKind) return;
+    if (!session || this.#requestKind) return;
     const current = this.#engine.snapshot();
     if(session.playlist&&current.playlist&&(current.id!==session.id||current.playlist.index!==session.playlist.index)&&['PLAYING','PAUSED','CUED'].includes(current.state)){this.#engineEvent(current);return;}
     if (current.id !== session.id) return;
@@ -177,7 +175,7 @@ export class Media {
       session.state = 'ERROR';
       this.supervisor.record('MEDIA', event.error, {operation:'playback', contentId:session.id});
     } else if (['PLAYING','PAUSED','BUFFERING','ENDED','CUED'].includes(event.state)) {
-      if (event.state === 'PLAYING' && !this.#canPlay(session.kind)) {
+      if (event.state === 'PLAYING' && !this.#canPlay()) {
         this.#engine.pause(); return;
       }
       session.state = event.state === 'CUED' ? 'PAUSED' : event.state;
@@ -191,73 +189,60 @@ export class Media {
   }
 
   async #start(launch, onCommit, {isCurrent} = {}) {
-    const {contentId: id, kind, streamRequest, containerId,playlist} = launch;
+    const {contentId: id, kind, containerId,playlist} = launch;
     const scope=launch.scope??(kind==='video'&&containerId===this.#session?.containerId?this.#session.viewScope:null);
-    if(playlist&&!this.#engine)return rejected('Нативный плейлист требует IFrame Player');
     if(kind==='short' && !scope)return rejected('Shorts requires a viewing context');
     if(kind==='video'&&!this.config.pip&&(!scope||scope!==this.#nav?.scope))return rejected('Video requires its playback scope when PiP is disabled');
     this.#request?.abort();
-    this.#engine?.cancel();
+    this.#engine.cancel();
     const request = new AbortController();
     this.#request = request;
     this.#requestKind=kind;this.#requestScope=scope;
     clearTimeout(this.#autoplayTimer);this.#autoplayTimer=null;
     try {
-      let stream = this.#cache.get(id);
-      if (this.#engine) {
-        const previous = this.#session;
-        const previousState = this.#previousState?.session === previous ? this.#previousState.state : previous?.state;
-        this.#previousState = previous ? {session:previous,state:previousState} : null;
-        if (previous) {
-          const snapshot = this.#engine.snapshot();
-          if (snapshot.id === previous.id) {
-            previous.position = snapshot.position;
-            previous.duration = snapshot.duration || previous.duration;
-          }
-          previous.state = 'BUFFERING';
-          this.#emit('playback-state');
-          this.#update();
+      let started;
+      const previous = this.#session;
+      const previousState = this.#previousState?.session === previous ? this.#previousState.state : previous?.state;
+      this.#previousState = previous ? {session:previous,state:previousState} : null;
+      if (previous) {
+        const snapshot = this.#engine.snapshot();
+        if (snapshot.id === previous.id) {
+          previous.position = snapshot.position;
+          previous.duration = snapshot.duration || previous.duration;
         }
-        try {
-          const started = await this.#engine.load(id, 0, request.signal,playlist);
-          stream = {duration: started.duration, state: started.state === 'PLAYING' ? 'PLAYING' : 'PAUSED', position: started.position,playlist:started.playlist};
-        } catch (error) {
-          if (request.signal.aborted || (isCurrent && !isCurrent())) return rejected('Запуск заменён');
-          this.#engineError = {contentId:id, message:error.message};
-          this.supervisor.record('MEDIA', error, {operation:'playback', contentId:id});
-          if (previous && this.#session === previous) this.#restoreEngine(previous, previousState, request);
-          else this.#engine.destroy();
-          this.#emit('playback-state');
-          this.#update();
-          return {...rejected(error.message), retryable:true};
-        }
-      } else if (!stream) {
-        try {
-          stream = await this.net.request('MEDIA', 'stream', streamRequest, request.signal);
-        } catch (error) {
-          if (request.signal.aborted || (isCurrent && !isCurrent())) return rejected('Запуск заменён');
-          this.supervisor.record('MEDIA', error, {operation: 'stream', contentId: id});
-          return {...rejected(error.message), retryable: true};
-        }
+        previous.state = 'BUFFERING';
+        this.#emit('playback-state');
+        this.#update();
+      }
+      try {
+        started = await this.#engine.load(id, 0, request.signal,playlist);
+      } catch (error) {
+        if (request.signal.aborted || (isCurrent && !isCurrent())) return rejected('Запуск заменён');
+        this.#engineError = {contentId:id, message:error.message};
+        this.supervisor.record('MEDIA', error, {operation:'playback', contentId:id});
+        if (previous && this.#session === previous) this.#restoreEngine(previous, previousState, request);
+        else this.#engine.destroy();
+        this.#emit('playback-state');
+        this.#update();
+        return {...rejected(error.message), retryable:true};
       }
       if (request !== this.#request || (isCurrent && !isCurrent())) {
-        if (this.#engine && request === this.#request) {
+        if (request === this.#request) {
           if (this.#session) this.#restoreEngine(this.#session, this.#previousState?.state, request);
           else this.#engine.destroy();
         }
         return rejected('Запуск заменён');
       }
       if (kind === 'short' && this.#session?.kind === 'video') {
-        this.#saved = this.session;this.#savedStream=this.#cache.get(this.#session.id);
-        if (this.#engine && this.#previousState?.session === this.#session) this.#saved.state = this.#previousState.state;
+        this.#saved = structuredClone(this.#session);
+        if (this.#previousState?.session === this.#session) this.#saved.state = this.#previousState.state;
       }
-      if (kind === 'video') {this.#saved = null;this.#savedStream=null;}
-      this.#cache.clear();
-      this.#cache.set(id, stream);
-      this.#session = { id, kind, sessionId:'MEDIA:'+ ++this.#serial,containerId,scope:kind==='short'?scope:null,...(kind==='video'?{viewScope:scope}:{}), duration: stream.duration, position: stream.position ?? 0,
-        state: stream.state ?? 'PLAYING',...(playlist?{playlist:stream.playlist??playlist}:{}) };
+      if (kind === 'video') {this.#saved = null;}
+
+      this.#session = { id, kind, sessionId:'MEDIA:'+ ++this.#serial,containerId,scope:kind==='short'?scope:null,...(kind==='video'?{viewScope:scope}:{}), duration:started.duration,position:started.position??0,
+        state:started.state==='PLAYING'?'PLAYING':'PAUSED',...(playlist?{playlist:started.playlist??playlist}:{}) };
       this.#engineError = null;
-      if (!this.#canPlay(kind)) { this.#engine?.pause(); this.#session.state = 'PAUSED'; }
+      if (!this.#canPlay()) { this.#engine.pause(); this.#session.state = 'PAUSED'; }
       this.#previousState = null;
       this.#requestKind=this.#requestScope=null;
       this.control.batch(() => { onCommit(); this.#update(); });
@@ -275,14 +260,14 @@ export class Media {
     const request = owner ?? new AbortController();
     this.#request = request;
     session.state = 'BUFFERING';
-    const paused = state === 'PAUSED' || state === 'ENDED' || !this.#canPlay(session.kind);
+    const paused = state === 'PAUSED' || state === 'ENDED' || !this.#canPlay();
     void this.#engine.load(session.id, session.position, request.signal,session.playlist).then(started => {
       if (this.#session !== session || request !== this.#request || request.signal.aborted) return;
       if(session.playlist&&started.playlist)session.playlist={...started.playlist};
       session.duration = started.duration || session.duration;
       session.position = started.position;
       session.state = started.state === 'PLAYING' ? 'PLAYING' : 'PAUSED';
-      if (paused || !this.#canPlay(session.kind)) { this.#engine.pause(); session.state = 'PAUSED'; }
+      if (paused || !this.#canPlay()) { this.#engine.pause(); session.state = 'PAUSED'; }
       this.#previousState = null;
       this.#emit('playback-state'); this.#update();
     }).catch(error => {
@@ -319,8 +304,8 @@ export class Media {
     const actions = [];
     if (session) {
       if (session.state === 'PLAYING') actions.push('PAUSE');
-      else if (['PAUSED','ENDED','ERROR'].includes(session.state) && this.#canPlay(session.kind)) actions.push('RESUME');
-      if (!this.#engine || !this.#requestKind && session.state !== 'BUFFERING') actions.push('SEEK');
+      else if (['PAUSED','ENDED','ERROR'].includes(session.state) && this.#canPlay()) actions.push('RESUME');
+      if (!this.#requestKind && session.state !== 'BUFFERING') actions.push('SEEK');
       actions.push('STOP');
       if(session.playlist&&!this.#requestKind){
         if(session.playlist.index+1<session.playlist.length)actions.push('NEXT');
@@ -350,23 +335,22 @@ export class Media {
     if(active){
       const saved=this.#saved;
       this.#session=saved;
-      this.#cache.clear();
-      if(saved&&this.#savedStream)this.#cache.set(saved.id,this.#savedStream);
-      this.#saved=this.#savedStream=null;
-      if(this.#session&&!this.#visible&&!this.config.background)this.#session.state='PAUSED';
-      if (this.#engine && saved) this.#restoreEngine(saved, saved.state);
-      else this.#engine?.destroy();
-    } else if (this.#engine && pending) {
+
+      this.#saved=null;
+      if(this.#session&&!this.#visible)this.#session.state='PAUSED';
+      if (saved) this.#restoreEngine(saved, saved.state);
+      else this.#engine.destroy();
+    } else if (pending) {
       if (this.#session) this.#restoreEngine(this.#session, this.#previousState?.state);
       else this.#engine.destroy();
     }
     const result={closed:active,restored:active&&!!this.#session,cancelled:pending,reason};
-    this.control.batch(()=>{this.#emit('shorts-closed',result);this.#update();});
+    this.control.batch(()=>{this.#emit('sessions-changed',{cause:'shorts-closed',closed:active,cancelledKind:pending?'short':null,reason});this.#update();});
     return result;
   }
 
   get playbackError() {
-    return this.#engineError ?? (this.#retry && {contentId: this.#retry.launch.contentId, message: this.#retry.reason});
+    return immutableData(this.#engineError ?? (this.#retry && {contentId:this.#retry.launch.contentId,message:this.#retry.reason}));
   }
 
   #clearRetry = () => {
@@ -404,7 +388,7 @@ export class Media {
     if (!result.accepted) {
       if (result.retryable && candidate && !candidate.signal.aborted && candidate.sessionId === this.#session?.sessionId) {
         this.#retry = {dispatch, launch: candidate, reason: result.reason,
-          offer: Object.freeze({...offer('PLAYER', 'RETRY_STREAM', 'MEDIA'), binding: Object.freeze({sessionId: candidate.sessionId})})};
+          offer: Object.freeze({...offer('PLAYER', 'RETRY_STREAM', 'MEDIA'), binding: Object.freeze({sessionId: candidate.sessionId,attempt:++this.#serial})})};
         candidate.signal.addEventListener('abort', this.#clearRetry, {once: true});
         this.#update();
       }
@@ -423,7 +407,7 @@ export class Media {
     switch (action) {
       case 'RETRY_STREAM': {
         const retry = this.#retry;
-        if (!retry || (command && command.binding !== retry.offer.binding) || retry.launch.signal.aborted || retry.launch.sessionId !== session.sessionId)
+        if (!retry || (command && (command.binding?.sessionId !== retry.offer.binding.sessionId||command.binding?.attempt !== retry.offer.binding.attempt)) || retry.launch.signal.aborted || retry.launch.sessionId !== session.sessionId)
           return rejected('Запрос потока уже заменён');
         this.#clearRetry();
         return this.#executePlay(retry.dispatch, retry.launch);
@@ -442,20 +426,19 @@ export class Media {
       }
       case 'PAUSE':
         if (session.state !== 'PLAYING') return rejected('Уже на паузе');
-        if (this.#engine) this.#engine.pause(); else session.state = 'PAUSED';
+        this.#engine.pause();
         break;
       case 'RESUME':
-        if (!this.#canPlay(session.kind)) return rejected('Фоновое воспроизведение недоступно');
+        if (!this.#canPlay()) return rejected('Фоновое воспроизведение недоступно');
         if (!['PAUSED','ENDED','ERROR'].includes(session.state)) return rejected('Уже воспроизводится');
-        if (this.#engine) {
-          if (session.state === 'ENDED') {clearTimeout(this.#autoplayTimer);this.#autoplayTimer=null;this.#autoplayAttempt=null;this.#engine.seek(0);}
-          this.#engine.resume();
-        } else session.state = 'PLAYING';
+        if(session.state==='ENDED'){clearTimeout(this.#autoplayTimer);this.#autoplayTimer=null;this.#autoplayAttempt=null;this.#engine.seek(0);}
+        this.#engine.resume();
         break;
       case 'SEEK':
-        if (this.#engine && (this.#requestKind || session.state === 'BUFFERING')) return rejected('Видео загружается');
+        if (this.#requestKind || session.state === 'BUFFERING') return rejected('Видео загружается');
         if (!Number.isFinite(value) || value < 0 || value > session.duration) return rejected('Некорректная позиция');
-        if (this.#engine) this.#engine.seek(value); else session.position = value;
+        this.#engine.seek(value);
+        this.#syncEngine();
         break;
       case 'STOP':
         this.dispose();
@@ -466,13 +449,11 @@ export class Media {
     return accepted;
   }
 
-  #canPlay(kind) {
-    return this.#visible || (kind === 'video' && this.config.background);
-  }
+  #canPlay() { return this.#visible; }
 
   #applyVisibility() {
-    if (this.#session && !this.#canPlay(this.#session.kind)) {
-      if (this.#engine) this.#engine.pause(); else this.#session.state = 'PAUSED';
+    if (this.#session && !this.#canPlay()) {
+      this.#engine.pause();
     }
     this.#update();
   }
@@ -487,12 +468,12 @@ export class Media {
     clearTimeout(this.#autoplayTimer);this.#autoplayTimer=null;this.#autoplayAttempt=null;
     this.#request?.abort();
     this.#request = undefined;
-    this.#requestKind=this.#requestScope=null;this.#savedStream=null;
+    this.#requestKind=this.#requestScope=null;
     this.#session = null;
     this.#saved = null;
-    this.#cache.clear();
-    this.#engine?.destroy();
+
+    this.#engine.destroy();
     this.#engineError = null;this.#previousState = null;
-    this.control.batch(()=>{this.#emit('stopped');this.#update();});
+    this.control.batch(()=>{this.#emit('sessions-changed',{cause:'stopped'});this.#update();});
   }
 }

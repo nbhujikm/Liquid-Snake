@@ -1,4 +1,4 @@
-import {accepted,offer,rejected} from '../infrastructure/runtime.mjs';
+import {accepted,offer,rejected,immutableData,freezeData} from '../infrastructure/runtime.mjs';
 
 function identifier(value) {
   if (typeof value !== 'string' || value.trim() === '') {
@@ -217,7 +217,7 @@ export class NavigationControl {
   // supplies a pure selector that returns its current offers for the context.
   publish(provider, offers) {
     identifier(provider);
-    const source = typeof offers === 'function' ? offers : [...offers];
+    const source = typeof offers === 'function' ? offers : freezeData([...offers]);
     const previous = this.#providers.get(provider)?.commands;
     const commands = this.#read(provider, source, this.context, previous);
     this.#providers.set(provider, { source, commands });
@@ -269,6 +269,7 @@ export class NavigationControl {
     const offers = typeof source === 'function' ? source(context, {atRoot}) : source;
     const commands = new Map();
     for (const offer of offers) {
+      freezeData(offer);
       const group = identifier(offer.group);
       const action = identifier(offer.action);
       let delivery;
@@ -277,7 +278,7 @@ export class NavigationControl {
         const recipients = offer.recipients.map(r => {
           const target = identifier(r.target);
           if (typeof this.#targets.get(target) !== 'function') throw new TypeError('Unknown command target: ' + target);
-          return Object.freeze({ target, ...(r.action ? {action: identifier(r.action)} : {}), parameters: Object.freeze({ ...r.parameters }) });
+          return Object.freeze({ target, ...(r.action ? {action: identifier(r.action)} : {}), parameters: immutableData({...r.parameters}) });
         });
         if (new Set(recipients.map(r => r.target)).size !== recipients.length) throw new TypeError('Duplicate recipient');
         delivery = { recipients: Object.freeze(recipients) };
@@ -292,10 +293,10 @@ export class NavigationControl {
       }
       const old = previous?.get(offer);
       const unchanged = old && old.group === group && old.action === action &&
-        old.resultTarget === delivery.resultTarget && old.target === delivery.target && old.contentId === offer.contentId && old.binding === offer.binding &&
+        old.resultTarget === delivery.resultTarget && old.target === delivery.target && old.contentId === offer.contentId && JSON.stringify(old.binding) === JSON.stringify(offer.binding) &&
         JSON.stringify(old.recipients) === JSON.stringify(delivery.recipients);
       commands.set(offer, unchanged ? old : Object.freeze({ provider, group, action, ...delivery,
-        ...(offer.binding === undefined ? {} : { binding: offer.binding }),
+        ...(offer.binding === undefined ? {} : { binding: immutableData(offer.binding) }),
         ...(offer.contentId === undefined ? {} : { contentId: identifier(offer.contentId) }),
       }));
     }

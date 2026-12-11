@@ -130,7 +130,7 @@ export class Net {
     if (source === 'SEARCH' && operation === 'query') {
       return searchRows(value);
     }
-    if (source === 'MEDIA' && operation === 'stream') {
+    if (source === 'IFRAME' && operation === 'load') {
       const id = typeof value === 'string' ? value : value.id;
       if (!all.some(row => row.id === id)) throw new Error('Неизвестное видео');
       return { id, duration: 120 };

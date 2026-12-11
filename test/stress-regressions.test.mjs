@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createApplication} from '../src/application.mjs';
+import {createApplication} from './support/test-application.mjs';
 import {Net} from './support/demo-net.mjs';
 import {UI} from '../src/ui/ui.mjs';
 
@@ -47,7 +47,7 @@ test('re-entering Shorts shares the first request and autoplays exactly once', a
   const gate = Promise.withResolvers();
   let collections = 0, streams = 0;
   const app = await setup(async (source, op, value) => {
-    if (source === 'MEDIA') streams++;
+    if (source === 'IFRAME') streams++;
     if (value?.context?.kind === 'shorts') { collections++; await gate.promise; }
   });
   const first = app.run('SHORTS');
@@ -113,7 +113,7 @@ test('PLAY completes while recommendations are outstanding and their failure is 
 test('a failed stream is recorded against its item and cannot restart a working decoder', async () => {
   let fail = true;
   const app = await setup((source, op, value) => {
-    if (fail && source === 'MEDIA' && value === 'VID2') throw Error('offline');
+    if (fail && source === 'IFRAME' && value === 'VID2') throw Error('offline');
   });
   await app.run('PLAY', 'VID1');
   assert.equal((await app.run('NEXT')).accepted, false);
@@ -169,7 +169,7 @@ test('new search releases obsolete results while PLAY remains independently usab
 for (const data of ['{', '{"pip":"off"}']) {
   test('application can start with invalid MEDIA settings: ' + data, async () => {
     const app = await setup(undefined, {getItem:() => data, setItem() {}});
-    assert.deepEqual(app.media.config, {background:true, pip:true, autoplay:true});
+    assert.deepEqual(app.media.config, {pip:true,autoplay:true});
     assert.equal(app.supervisor.errors.at(-1).operation, 'load-config');
     assert.equal((await app.supervisor.recover('MEDIA')).accepted, false);
     assert.equal((await app.run('PLAY', 'VID1')).accepted, true);

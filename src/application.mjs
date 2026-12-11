@@ -7,12 +7,12 @@ import { Search } from './search/search.mjs';
 import { Settings } from './settings/settings.mjs';
 import { Supervisor } from './supervisor/supervisor.mjs';
 
-export async function createApplication(backend, net = new Net(), {modules = [], visibility} = {}) {
+export async function createApplication(backend, net = new Net(), {modules = [], visibility, media: mediaBlock = new Media()} = {}) {
   const registry = new ModuleRegistry();
   registry.register('PERSISTENT_STORAGE', new PersistentStorage(backend));
   registry.register('NET', net);
   const control = registry.register('CONTROL', new NavigationControl('HOME'));
-  const media = registry.register('MEDIA', new Media());
+  const media = registry.register('MEDIA', mediaBlock);
   const feed = registry.register('FEED', new Feed());
   const search = registry.register('SEARCH', new Search());
   const settings = registry.register('SETTINGS', new Settings());

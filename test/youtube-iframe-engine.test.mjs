@@ -39,7 +39,7 @@ test('IFrame adapter mutes before loading and reports actual player events', asy
     const started = await engine.load('dQw4w9WgXcQ', 12);
     assert.equal(started.state, 'PLAYING');
     assert.equal(started.position, 12);
-    assert.deepEqual(player.actions.slice(0,3), ['mute','mute','load']);
+    assert.deepEqual(player.actions.slice(0,3), ['mute','load']);
     engine.pause(); engine.seek(30); engine.resume();
     assert.deepEqual(events.map(event=>event.state), ['PLAYING','PAUSED','PLAYING']);
     assert.equal(engine.snapshot().position, 30);

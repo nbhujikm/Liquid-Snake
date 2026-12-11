@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createApplication } from '../src/application.mjs';
+import { createApplication } from './support/test-application.mjs';
 import { Net } from './support/demo-net.mjs';
 
 class RecordingNet extends Net {
@@ -110,7 +110,7 @@ test('media failure restores the source without refreshing it; recommendations f
     failMedia = true;
     failFeed = false;
     async request(source, operation, value, signal) {
-      if (source === 'MEDIA' && this.failMedia) throw Error('stream unavailable');
+      if (source === 'IFRAME' && this.failMedia) throw Error('stream unavailable');
       if (source === 'FEED' && this.failFeed && value.context.kind === 'watch') throw Error('recommendations unavailable');
       return super.request(source, operation, value, signal);
     }
@@ -147,16 +147,18 @@ test('competing PLAYs cannot bind a stale media result to a newer WATCH containe
   class DelayedNet extends RecordingNet {
     pending = [];
     async request(source, operation, value) {
-      if (source === 'MEDIA') await new Promise(resolve => this.pending.push(resolve));
+      if (source === 'IFRAME') await new Promise(resolve => this.pending.push(resolve));
       return super.request(source, operation, value);
     }
   }
   const net = new DelayedNet();
   const { feed, media, run, command } = await setup(net);
   const first = run('PLAY','VID1');
+  await new Promise(resolve=>setImmediate(resolve));
   for(let i=0;i<10 && !command('PLAY','VID2');i++) await Promise.resolve();
   assert.ok(command('PLAY','VID2'));
   const second = run('PLAY','VID2');
+  await new Promise(resolve=>setImmediate(resolve));
   net.pending[1]();
   assert.equal((await second).accepted,true);
   net.pending[0]();

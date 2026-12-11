@@ -1,11 +1,12 @@
-import { normalizeCollection, normalizeSearch, normalizeStream, normalizeShortSeed } from './normalize.mjs';
+import { normalizeCollection, normalizeSearch, normalizeShortSeed } from './normalize.mjs';
 import { jsonResponse } from './http-response.mjs';
 
-export const contextKey = c => JSON.stringify([c.kind,c.contentId,c.channelId,c.section,c.params,c.initialToken,c.sequenceParams,c.providerContext??null]);
+import { contextKey } from './context.mjs';
+
 function videoBody(id,context){
   const request={videoId:id,racyCheckOk:true,contentCheckOk:true,
     ...(context?.params?{params:context.params}:{}),...(context?.playlistId?{playlistId:context.playlistId}:{}),
-    ...(Number.isInteger(context?.index??context?.playlistIndex)?{index:context.index??context.playlistIndex}:{}),
+    ...(Number.isInteger(context?.index)?{index:context.index}:{}),
     ...(context?.playerParams?{playerParams:context.playerParams}:{})};
   return request;
 }
@@ -57,11 +58,7 @@ export class Net {
       if(source==='SEARCH'&&operation==='query') [endpoint,body]=['search',{query:value,params:'EgA%3D'}];
       else if(source==='FEED'&&['collection','continuation'].includes(operation))
         [endpoint,body]=collectionRequest(value.context,operation==='continuation'?value.continuation:null);
-      else if(source==='MEDIA'&&operation==='stream') {
-        const id=typeof value==='string'?value:value?.id;
-        if(typeof id!=='string'||! /^[\w-]{11}$/.test(id))throw Error('Invalid video ID');
-        [endpoint,body]=['player',videoBody(id,typeof value==='object'?value.context:null)];
-      } else throw Error('Unknown NET request');
+      else throw Error('Unknown NET request');
       let response=await this.transport(endpoint,body,controller.signal);
       if(endpoint==='navigation/resolve_url'&&source==='FEED'&&['shorts','short_library'].includes(value.context.kind)){
         controller.signal.throwIfAborted();
@@ -79,7 +76,6 @@ export class Net {
       controller.signal.throwIfAborted();
       if(generation!==this.#session)throw new DOMException('Network session changed','AbortError');
       if(source==='SEARCH')return normalizeSearch(response);
-      if(source==='MEDIA')return normalizeStream(response,body.videoId);
       if(endpoint==='reel/reel_item_watch'){
         return normalizeShortSeed(response,value.context);
       }

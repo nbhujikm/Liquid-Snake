@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 const fromRepo = path => import(pathToFileURL(resolve(path)));
-const {createApplication} = await fromRepo('src/application.mjs');
+const {createApplication} = await fromRepo('test/support/test-application.mjs');
 const {Net} = await fromRepo('test/support/demo-net.mjs');
 const {UI} = await fromRepo('src/ui/ui.mjs');
 const flush = () => new Promise(resolve => setImmediate(resolve));
@@ -84,7 +84,7 @@ class ScriptedNet extends Net {
 {
   let fail = true;
   const app = await setup(new ScriptedNet((s, op, v) => {
-    if (s === 'MEDIA' && (v.id ?? v) === 'VID2' && fail) throw Error('bad stream');
+    if (s === 'IFRAME' && (v.id ?? v) === 'VID2' && fail) throw Error('bad stream');
   }));
   await app.run('PLAY','VID1');
   const bad = await app.run('NEXT');
@@ -247,7 +247,7 @@ for(let seed=1;seed<=campaign.seeds;seed++) {
     for(let i=0;i<burst;i++) {
       const commands=app.commands();
       const c=commands[rand(commands.length)];
-      const p=({QUERY:'VID',SEEK:42,PIP_ENABLED:!app.media.config.pip,BACKGROUND:!app.media.config.background,AUTOPLAY:!app.media.config.autoplay})[c.action];
+      const p=({QUERY:'VID',SEEK:42,PIP_ENABLED:!app.media.config.pip,AUTOPLAY:!app.media.config.autoplay})[c.action];
       trace.push([c.action,c.contentId].filter(Boolean).join(' '));
       tasks.push(Promise.resolve(app.control.activate(c,p)));
       campaign.commands++;

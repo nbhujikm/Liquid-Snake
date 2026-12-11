@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createApplication } from '../src/application.mjs';
+import { createApplication } from './support/test-application.mjs';
 import { Net } from './support/demo-net.mjs';
 
 class RecordingNet extends Net {
@@ -55,13 +55,13 @@ test('leaving root Shorts restores the original ordinary session and queue witho
   assert.equal((await control.activate(videoPause)).accepted,false);
   await run('NEXT');
   const shortPause=command('PAUSE');
-  const streams=net.calls.filter(c=>c.source==='MEDIA').length;
+  const streams=net.calls.filter(c=>c.source==='IFRAME').length;
   await run('SETTINGS');
   assert.deepEqual(media.session,video);
   assert.deepEqual(feed.collection(play.containerId),queue);
   assert.deepEqual(feed.playContext,play);
   assert.equal(shortQueue,'SHORTS');assert.ok(feed.collection(shortQueue));
-  assert.equal(net.calls.filter(c=>c.source==='MEDIA').length,streams);
+  assert.equal(net.calls.filter(c=>c.source==='IFRAME').length,streams);
   assert.ok(command('EXPAND'));
   assert.equal((await control.activate(shortPause)).accepted,false);
 });
@@ -105,7 +105,7 @@ test('leaving during a pending short stream rejects its late response',async()=>
   class LateNet extends RecordingNet {
     release;
     async request(source,operation,value,signal){
-      if(source==='MEDIA'&&(typeof value==='string'?value:value.id)==='SHORT1')
+      if(source==='IFRAME'&&(typeof value==='string'?value:value.id)==='SHORT1')
         await new Promise(r=>{this.release=r;});
       return super.request(source,operation,value); // deliberately ignores abort
     }
@@ -145,9 +145,9 @@ test('leaving during NEXT continuation cannot resurrect the short session',async
   assert.equal(feed.playContext,null);
   assert.equal(id,'SHORTS');assert.ok(feed.collection(id));
 });
-test('Shorts pause in background regardless of ordinary background setting',async()=>{
+test('Shorts pause when the browser becomes hidden',async()=>{
   const {media,run,supervisor}=await setup();
-  assert.equal(media.config.background,true);
+  assert.equal(media.capabilities.background,false);
   await run('SHORTS');
   supervisor.lifecycle(false);
   assert.equal(media.session.state,'PAUSED');

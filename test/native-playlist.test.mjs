@@ -45,6 +45,7 @@ test('native playlist stays in one iframe and one FEED collection; engine owns p
     assert.equal((await run('PLAY_PLAYLIST')).accepted,true);await flush();
     const container=app.feed.activeContainer,firstPlayer=player;
     assert.equal(app.media.session.id,'VID1');assert.equal(app.media.session.playlist.index,0);
+    assert.throws(()=>{app.media.session.playlist.index=99;},TypeError);
     assert.equal(app.feed.playContext.containerId,container);
     assert.equal(command('PREVIOUS'),undefined);
     await run('NEXT');await flush();assert.equal(player,firstPlayer);assert.equal(app.media.session.id,'VID2');assert.equal(app.feed.activeContainer,container);
@@ -58,7 +59,9 @@ test('native playlist stays in one iframe and one FEED collection; engine owns p
     assert.equal(calls.filter(c=>c==='next').length,manualNextCount);assert.equal(app.media.session.id,'VID3');assert.equal(app.feed.playContext.contentId,'VID3');assert.equal(app.feed.activeContainer,container);
     assert.equal(command('NEXT'),undefined);
     app.media.execute('SEEK',42);await run('PAUSE');
+    let suspended;const off=app.media.subscribeSession(event=>{if(event.suspended)suspended=event.suspended;});
     await run('BACK');await run('SHORTS');await flush();assert.equal(app.media.session.kind,'short');
+    assert.equal(suspended.playlist.index,2);assert.throws(()=>{suspended.playlist.index=99;},TypeError);off();
     await run('HOME');await flush();assert.equal(app.media.session.id,'VID3');assert.equal(app.media.session.playlist.index,2);assert.equal(app.media.session.position,42);assert.equal(app.media.session.state,'PAUSED');
     assert.ok(calls.some(c=>Array.isArray(c)&&c[0]==='loadPlaylist'&&c[1]===2&&c[2]===42));
     assert.equal(net.requests.filter(c=>c.source==='MEDIA').length,0);
