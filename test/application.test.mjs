@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createApplication } from '../src/application.mjs';
-import { Net } from '../src/net/net.mjs';
+import { Net } from './support/demo-net.mjs';
 import { UI } from '../src/ui/ui.mjs';
 
 function memoryStorage() {
@@ -9,7 +9,7 @@ function memoryStorage() {
   return { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
 }
 
-async function setup(storage = memoryStorage(), net) {
+async function setup(storage = memoryStorage(), net = new Net()) {
   const app = await createApplication(storage, net);
   const ui = new UI(app.control);
   const command = action => ui.view.commands.find(c => c.action === action);

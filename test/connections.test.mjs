@@ -4,7 +4,7 @@ import {createApplication} from '../src/application.mjs';
 import {CommandOffers, ModuleRegistry, accepted, offer} from '../src/infrastructure/runtime.mjs';
 import {NavigationControl} from '../src/control/navigation.mjs';
 import {Supervisor} from '../src/supervisor/supervisor.mjs';
-import {Net} from '../src/net/net.mjs';
+import {Net} from './support/demo-net.mjs';
 
 const backend = {getItem: () => null, setItem() {}};
 

@@ -1,141 +1,102 @@
-const channels = ['Горизонт', 'ТехноЛаб', 'Мастерская'].map((name, i) => Object.freeze({
-  id: 'CHANNEL' + (i + 1), name, handle: '@channel' + (i + 1),
-  description: 'Демонстрационный канал ' + name, subscribers: (i + 1) * 1200,
-}));
-function author(index) {
-  const channel = channels[index % channels.length];
-  return { channelId: channel.id, channelName: channel.name };
-}
-const catalog = Array.from({ length: 12 }, (_, i) => Object.freeze({
-  id: 'VID' + (i + 1), title: 'Видео ' + (i + 1), kind: 'video', ...author(i),
-}));
-const shorts = Array.from({ length: 12 }, (_, i) => Object.freeze({
-  id: 'SHORT' + (i + 1), title: 'Shorts ' + (i + 1), kind: 'short', ...author(i % 2 === 0 ? 0 : 2),
-}));
-const all = [...catalog, ...shorts];
+import { normalizeCollection, normalizeSearch, normalizeStream } from './normalize.mjs';
 
-// The adapter supplies available tabs and their request contexts, not the UI.
-function channelSections(channelId) {
-  if (!channels.some(c => c.id === channelId)) throw Error('Unknown channel context');
-  const available = channelId === 'CHANNEL1' ? ['home','videos','shorts','playlists','posts'] :
-    channelId === 'CHANNEL2' ? ['home','videos','playlists'] : ['home','videos','shorts'];
-  const labels = {home:'Главная', videos:'Видео', shorts:'Shorts', playlists:'Плейлисты', posts:'Записи'};
-  return available.map(id => ({id, label: labels[id], presentation:id==='shorts'?'shorts':null, requestContext: id === 'home' ?
-    {kind:'channel',channelId} : {kind:'channel_tab',channelId,section:id}}));
-}
-function channelTab(context) {
-  const {channelId,section} = context;
-  if (!channelSections(channelId).some(tab => tab.id === section && section !== 'home'))
-    throw Error('Unknown channel section');
-  const videos = catalog.filter(row => row.channelId === channelId);
-  if (section === 'videos') return videos;
-  if (section === 'shorts') return shorts.filter(row => row.channelId === channelId);
-  if (section === 'playlists') return Array.from({length:2}, (_,i) => ({
-    id: channelId + ':PLAYLIST:' + (i+1), kind:'playlist', title:'Подборка ' + (i+1),
-    channelId, videoCount:2, channelName:channels.find(c=>c.id===channelId).name
-  }));
-  if (section === 'posts') return Array.from({length:4}, (_,i) => ({
-    id: channelId + ':POST:' + (i+1), kind:'post', title:'Запись ' + (i+1),
-    text:['Новый выпуск готовится.','Спасибо за поддержку!','Какие темы вам интересны?','Скоро новая подборка.'][i],
-    channelId, channelName:channels.find(c=>c.id===channelId).name
-  }));
-  return [];
+export const contextKey = c => JSON.stringify([c.kind,c.contentId,c.channelId,c.section,c.params,c.initialToken,c.sequenceParams]);
+function watchBody(id,context){
+  const request={videoId:id,racyCheckOk:true,contentCheckOk:true,
+    ...(context?.params?{params:context.params}:{}),...(context?.playlistId?{playlistId:context.playlistId}:{}),
+    ...(Number.isInteger(context?.playlistIndex)?{playlistIndex:context.playlistIndex}:{})};
+  return {playerRequest:request,watchNextRequest:request};
 }
 
-// Local TOP fixture: ordered by likes for this prototype, not a real YouTube ranking.
-const authors = ['Анна','Илья','Мария','Денис','Ольга','Артём'];
-const messages = ['Интересный выпуск!','Спасибо за объяснение.','Хорошая подборка.','Хочу увидеть продолжение.','Отличная работа.','Сохранил на потом.'];
-function commentsFor(id) {
-  const index = catalog.findIndex(row => row.id === id);
-  if (index < 0) throw new Error('Unknown comments context');
-  return Array.from({length: 6}, (_, i) => ({
-    id: id + ':COMMENT:' + (i + 1), author: authors[(index + i) % authors.length],
-    text: messages[(index + i * 2) % messages.length] + ' · ' + id,
-    likes: (6 - i) * 17 + index,
-  }));
-}
-
-function searchRows(query) {
-  const term = query.trim().toLowerCase();
-  return all.filter(row => (row.id + ' ' + row.title).toLowerCase().includes(term));
-}
-
-function collection(context) {
-  switch (context.kind) {
-    case 'home': return catalog;
-    case 'home_tab': return context.section==='discover'?catalog.filter((_,i)=>i%2===0):[];
-    case 'subscriptions': return [...catalog].reverse();
-    case 'shorts': return shorts;
-    case 'short_library': {
-      const current = shorts.find(item => item.id === context.contentId);
-      if (!current) throw Error('Unknown Shorts library context');
-      const source = context.sourceContext;
-      let rows = [current];
-      if (source?.kind === 'shorts') rows = shorts;
-      if (source?.kind === 'channel_tab') rows = channelTab(source).filter(row => row.kind === 'short');
-      if (source?.kind === 'search') rows = searchRows(source.query).filter(row => row.kind === 'short');
-      const index = rows.findIndex(row => row.id === current.id);
-      return index < 0 ? [current] : [...rows.slice(index), ...rows.slice(0, index)];
-    }
-    case 'comments': return commentsFor(context.contentId);
-    case 'channel_tab': return channelTab(context);
-    case 'channel': {
-      if (!channels.some(c => c.id === context.channelId)) throw Error('Unknown channel context');
-      return catalog.filter(row => row.channelId === context.channelId);
-    }
-    case 'watch': {
-      const at = catalog.findIndex(row => row.id === context.contentId);
-      if (at < 0) throw new Error('Unknown recommendation context');
-      return [...catalog.slice(at + 1), ...catalog.slice(0, at)];
-    }
-    default: throw new Error('Unknown collection context');
+function collectionRequest(c, token) {
+  if (!c || typeof c !== 'object') throw Error('Invalid collection context');
+  if (token != null) {
+    if (token.kind !== c.kind || token.key !== contextKey(c) || !token.value || !['browse','next','search','reel/reel_watch_sequence'].includes(token.endpoint))
+      throw Error('Invalid continuation context');
+    return [token.endpoint,{continuation:token.value}];
+  }
+  switch(c.kind) {
+    case 'home': return ['browse',{browseId:'FEwhat_to_watch'}];
+    case 'subscriptions': return ['browse',{browseId:'FEsubscriptions'}];
+    case 'shorts': throw Error('Anonymous Shorts entry point was not established by the captured requests');
+    case 'channel': return ['browse',{browseId:c.channelId}];
+    case 'channel_tab': return ['browse',{browseId:c.channelId,params:c.params}];
+    case 'home_tab': return ['browse',{browseId:'FEwhat_to_watch',params:c.params}];
+    case 'watch': return ['next',{videoId:c.contentId,...(c.providerContext?.playlistId?{playlistId:c.providerContext.playlistId}:{})}];
+    case 'comments': return [c.endpoint??'next',{continuation:c.initialToken}];
+    case 'short_library': return c.sequenceParams ? ['reel/reel_watch_sequence',{sequenceParams:c.sequenceParams}] :
+      (()=>{throw Error('Shorts sequence context unavailable');})();
+    default: throw Error('Unknown collection context');
   }
 }
 
-function page(context, continuation) {
-  const rows = collection(context);
-  const prefix = context.kind + ':' + (context.contentId ?? context.channelId ?? '') + ':' + (context.section ? context.section + ':' : '');
-  let offset = 0;
-  if (continuation !== undefined) {
-    if (typeof continuation !== 'string' || !continuation.startsWith(prefix)) throw new Error('Invalid continuation context');
-    offset = Number(continuation.slice(prefix.length));
-    if (!Number.isInteger(offset) || offset < 0 || offset >= rows.length) throw new Error('Invalid continuation offset');
-  }
-  const next = offset + 3;
-  const result = { rows: rows.slice(offset, next), continuation: next < rows.length ? prefix + next : null };
-  if(context.kind==='home' && continuation===undefined){
-    result.sections=[{id:'all',label:'Все',requestContext:{kind:'home'}},
-      {id:'discover',label:'Подборка',requestContext:{kind:'home_tab',section:'discover'}}];
-    result.defaultSection='all';
-  }
-  if (context.kind === 'channel' && continuation === undefined) {
-    result.channel = channels.find(c => c.id === context.channelId);
-    result.sections = channelSections(context.channelId);
-    result.defaultSection = result.sections[0].id;
-  }
-  if (context.kind === 'watch' && continuation === undefined) {
-    const comments = commentsFor(context.contentId);
-    result.comments = { count: comments.length, preview: comments[0],
-      requestContext: { kind: 'comments', contentId: context.contentId, sort: 'TOP' } };
-  }
-  return result;
+async function browserTransport(endpoint, body, signal) {
+  const response = await fetch('/api/net/'+endpoint,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body),signal});
+  const payload = await response.json();
+  if (!response.ok) throw Error(payload.error || `Network error ${response.status}`);
+  return payload;
 }
 
-// Local adapter: no external service, authentication or media stream.
 export class Net {
-  async request(source, operation, value, signal) {
-    await Promise.resolve();
+  #session = 1;
+  #active = new Set();
+  #watchFlights = new Map();
+  constructor(transport = browserTransport) { this.transport = transport; }
+  get session() { return Object.freeze({id:`anonymous:${this.#session}`,authenticated:false}); }
+  resetSession() { this.#session++; for(const controller of this.#active) controller.abort(); this.#active.clear(); return this.session; }
+  dispose() { this.resetSession(); }
+  #exchange(endpoint,body,signal){
+    if(endpoint!=='get_watch')return this.transport(endpoint,body,signal);
+    const key=JSON.stringify(body),old=this.#watchFlights.get(key);
+    const flight=old&&!old.controller.signal.aborted?old:{controller:new AbortController(),users:0};
+    if(flight!==old){
+      flight.promise=Promise.resolve().then(()=>this.transport(endpoint,body,flight.controller.signal));
+      this.#watchFlights.set(key,flight);
+      flight.promise.then(()=>{if(this.#watchFlights.get(key)===flight)this.#watchFlights.delete(key);},
+        ()=>{if(this.#watchFlights.get(key)===flight)this.#watchFlights.delete(key);});
+    }
+    flight.users++;
+    return new Promise((resolve,reject)=>{
+      let settled=false;
+      const finish=(fn,value)=>{
+        if(settled)return;
+        settled=true;signal.removeEventListener('abort',abort);
+        if(--flight.users===0&&!flight.controller.signal.aborted)flight.controller.abort();
+        fn(value);
+      };
+      const abort=()=>finish(reject,new DOMException('Request aborted','AbortError'));
+      signal.addEventListener('abort',abort,{once:true});
+      if(signal.aborted){abort();return;}
+      flight.promise.then(value=>finish(resolve,value),error=>finish(reject,error));
+    });
+  }
+  async request(source,operation,value,signal) {
     signal?.throwIfAborted();
-    if (source === 'FEED' && operation === 'collection') return page(value.context);
-    if (source === 'FEED' && operation === 'continuation') return page(value.context, value.continuation);
-    if (source === 'SEARCH' && operation === 'query') {
-      return searchRows(value);
-    }
-    if (source === 'MEDIA' && operation === 'stream') {
-      const id = typeof value === 'string' ? value : value.id;
-      if (!all.some(row => row.id === id)) throw new Error('Неизвестное видео');
-      return { id, duration: 120 };
-    }
-    throw new Error('Неизвестный запрос NET');
+    const generation=this.#session, controller=new AbortController();
+    this.#active.add(controller);
+    const abort=()=>controller.abort(); signal?.addEventListener('abort',abort,{once:true});
+    try {
+      let endpoint,body;
+      if(source==='SEARCH'&&operation==='query') [endpoint,body]=['search',{query:value,params:'EgA%3D'}];
+      else if(source==='FEED'&&['collection','continuation'].includes(operation))
+        [endpoint,body]=collectionRequest(value.context,operation==='continuation'?value.continuation:null);
+      else if(source==='MEDIA'&&operation==='stream') {
+        const id=typeof value==='string'?value:value?.id;
+        if(typeof id!=='string'||! /^[\w-]{11}$/.test(id))throw Error('Invalid video ID');
+        [endpoint,body]=['get_watch',watchBody(id,typeof value==='object'?value.context:null)];
+      } else throw Error('Unknown NET request');
+      if(source==='FEED'&&operation==='collection'&&value.context.kind==='watch'){
+        endpoint='get_watch';body=watchBody(value.context.contentId,value.context.providerContext);
+      }
+      const response=await this.#exchange(endpoint,body,controller.signal);
+      controller.signal.throwIfAborted();
+      if(generation!==this.#session)throw new DOMException('Network session changed','AbortError');
+      if(source==='SEARCH')return normalizeSearch(response);
+      if(source==='MEDIA')return normalizeStream(response,body.playerRequest.videoId);
+      const collectionResponse=endpoint==='get_watch'&&Array.isArray(response)?
+        response.find(x=>x.watchNextResponse)?.watchNextResponse:response;
+      if(!collectionResponse)throw Error('Watch context unavailable');
+      return normalizeCollection(collectionResponse,value.context,{endpoint,continuation:operation==='continuation'});
+    } finally {signal?.removeEventListener('abort',abort);this.#active.delete(controller);}
   }
 }

@@ -1,0 +1,104 @@
+import { contextKey } from './net.mjs';
+
+const label = x => typeof x==='string'?x:x?.simpleText??x?.content??x?.runs?.map(v=>v.text).join('')??'';
+const image = x => x?.thumbnails?.at(-1)?.url??x?.sources?.at(-1)?.url;
+function walk(value,fn) {
+  if(!value||typeof value!=='object')return;
+  if(Array.isArray(value)){for(const item of value)walk(item,fn);return;}
+  fn(value);
+  for(const child of Object.values(value))if(child&&typeof child==='object')walk(child,fn);
+}
+function toRow(node){
+  const video=node.videoRenderer??node.compactVideoRenderer??node.gridVideoRenderer;
+  if(video?.videoId)return {id:video.videoId,kind:'video',title:label(video.title),
+    channelName:label(video.ownerText??video.shortBylineText??video.longBylineText),
+    channelId:video.ownerText?.runs?.[0]?.navigationEndpoint?.browseEndpoint?.browseId??
+      video.shortBylineText?.runs?.[0]?.navigationEndpoint?.browseEndpoint?.browseId,
+    thumbnail:image(video.thumbnail),playbackContext:video.navigationEndpoint?.watchEndpoint};
+  const lock=node.lockupViewModel;
+  if(lock?.contentId&&/^[\w-]{11}$/.test(lock.contentId)){
+    const meta=lock.metadata?.lockupMetadataViewModel;
+    const action=lock.rendererContext?.commandContext?.onTap?.innertubeCommand;
+    let channelId;
+    walk(meta?.image,node=>{channelId??=node.browseEndpoint?.browseId;});
+    return {id:lock.contentId,kind:lock.contentType?.includes('SHORT')?'short':'video',title:label(meta?.title),
+      channelName:meta?.metadata?.contentMetadataViewModel?.metadataRows?.[0]?.metadataParts?.[0]?.text?.content??'',
+      channelId,
+      thumbnail:image(lock.contentImage?.collectionThumbnailViewModel?.primaryThumbnail?.thumbnailViewModel?.image),
+      playbackContext:action?.watchEndpoint??action?.reelWatchEndpoint,collectionContext:action?.watchEndpoint};
+  }
+  const short=node.shortsLockupViewModel??node.reelItemRenderer;
+  if(short?.videoId)return {id:short.videoId,kind:'short',title:label(short.overlayMetadata?.primaryText??short.headline),
+    thumbnail:image(short.thumbnail),playbackContext:short.navigationEndpoint?.reelWatchEndpoint};
+  const reel=node.command?.reelWatchEndpoint;
+  if(reel?.videoId)return {id:reel.videoId,kind:'short',title:'',thumbnail:image(reel.thumbnail),playbackContext:reel};
+  const comment=node.commentRenderer??node.commentViewModel;
+  if(comment?.commentId)return {id:comment.commentId,kind:'comment',author:label(comment.authorText),
+    text:label(comment.contentText??comment.content),likes:Number(label(comment.voteCount))||0};
+  return null;
+}
+function rows(root){const out=[],seen=new Set();walk(root,node=>{const row=toRow(node);if(row&&!seen.has(row.id)){out.push(row);seen.add(row.id);}});return out;}
+function tokens(root){const out=[];walk(root,node=>{
+  const endpoint=node.continuationEndpoint,token=endpoint?.continuationCommand?.token;
+  if(token)out.push({value:token,endpoint:endpoint.commandMetadata?.webCommandMetadata?.apiUrl?.split('/youtubei/v1/')[1]});
+  if(node.nextContinuationData?.continuation)out.push({value:node.nextContinuationData.continuation});
+});return out;}
+function pageToken(root){
+  const lists=[];
+  const add=node=>{if(Array.isArray(node))lists.push(node);};
+  const visit=node=>{
+    add(node?.richGridRenderer?.contents);add(node?.sectionListRenderer?.contents);
+    add(node?.itemSectionRenderer?.contents);add(node?.secondaryResults?.results);
+    add(node?.appendContinuationItemsAction?.continuationItems);
+    add(node?.reloadContinuationItemsCommand?.continuationItems);
+  };
+  if(Array.isArray(root))for(const item of root)visit(item);else visit(root);
+  for(const list of [...lists])for(const item of list){
+    if(item.itemSectionRenderer)visit(item);
+    if(item.richItemRenderer?.content?.continuationItemRenderer)visit(item.richItemRenderer.content);
+  }
+  for(const list of lists)for(const item of list){
+    const endpoint=item.continuationItemRenderer?.continuationEndpoint??item.richItemRenderer?.content?.continuationItemRenderer?.continuationEndpoint;
+    if(endpoint?.continuationCommand?.token)return {value:endpoint.continuationCommand.token,
+      endpoint:endpoint.commandMetadata?.webCommandMetadata?.apiUrl?.split('/youtubei/v1/')[1]};
+  }
+  return null;
+}
+export function normalizeCollection(response,context,{endpoint,continuation}){
+  if(context.kind==='home'&&!continuation&&JSON.stringify(response.contents??{}).includes('feedNudgeRenderer'))
+    throw Error('YouTube did not provide an anonymous home feed');
+  if(context.kind==='subscriptions'&&!continuation&&JSON.stringify(response.contents??{}).includes('backgroundPromoRenderer'))
+    throw Error('YouTube subscriptions require sign-in');
+  const content=continuation?(response.onResponseReceivedActions??response.onResponseReceivedCommands??response.onResponseReceivedEndpoints??response):
+    context.kind==='watch'?(response.contents?.twoColumnWatchNextResults?.secondaryResults??response):
+    response.contents?.twoColumnBrowseResultsRenderer?.tabs?.find(t=>t.tabRenderer?.selected)?.tabRenderer?.content??response.contents??response;
+  const list=rows(content).filter(row=>context.kind==='comments'?row.kind==='comment':
+    ['shorts','short_library'].includes(context.kind)?row.kind==='short':row.kind!=='comment');
+  const next=pageToken(content);
+  const result={rows:list,continuation:next?{kind:context.kind,key:contextKey(context),value:next.value,endpoint:next.endpoint??endpoint}:null};
+  if(context.kind==='channel'&&!continuation){
+    result.channel={id:context.channelId,name:label(response.metadata?.channelMetadataRenderer?.title??response.header?.c4TabbedHeaderRenderer?.title)};
+    const tabs=response.contents?.twoColumnBrowseResultsRenderer?.tabs??[];
+    result.sections=tabs.map(x=>x.tabRenderer).filter(x=>x?.title&&x?.endpoint?.browseEndpoint).map((tab,i)=>({
+      id:i===0?'home':tab.title.toLowerCase(),label:tab.title,presentation:/shorts/i.test(tab.title)?'shorts':null,
+      requestContext:i===0?{kind:'channel',channelId:context.channelId}:{kind:'channel_tab',channelId:context.channelId,
+        section:tab.title.toLowerCase(),params:tab.endpoint.browseEndpoint.params}}));
+    result.defaultSection=result.sections[0]?.id;
+  }
+  if(context.kind==='watch'&&!continuation){
+    const primary=response.contents?.twoColumnWatchNextResults?.results?.results?.contents??[];
+    const comment=tokens(primary.find(x=>x.itemSectionRenderer?.sectionIdentifier==='comment-item-section')??{}).at(-1);
+    if(comment)result.comments={count:1,preview:null,requestContext:{kind:'comments',contentId:context.contentId,
+      initialToken:comment.value,endpoint:comment.endpoint??'next'}};
+  }
+  return result;
+}
+export function normalizeSearch(response){return rows(response.contents??response).filter(x=>['video','short'].includes(x.kind));}
+export function normalizeStream(response,id){
+  const player=Array.isArray(response)?response.find(x=>x.playerResponse)?.playerResponse:response.playerResponse??response;
+  if(player?.playabilityStatus?.status!=='OK')throw Error(player?.playabilityStatus?.reason||'Video unavailable');
+  const formats=[...(player.streamingData?.formats??[]),...(player.streamingData?.adaptiveFormats??[])]
+    .filter(x=>x.url).map(x=>({itag:x.itag,mimeType:x.mimeType,bitrate:x.bitrate,width:x.width,height:x.height,url:x.url}));
+  if(!formats.length)throw Error('No directly available media formats');
+  return {id,duration:Number(player.videoDetails?.lengthSeconds)||0,formats};
+}

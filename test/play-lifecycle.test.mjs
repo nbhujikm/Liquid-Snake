@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createApplication} from '../src/application.mjs';
-import {Net} from '../src/net/net.mjs';
+import {Net} from './support/demo-net.mjs';
 
 async function setup(net=new Net(),pip=true){
   const app=await createApplication({getItem:()=>JSON.stringify({background:true,pip}),setItem:()=>{}},net);
