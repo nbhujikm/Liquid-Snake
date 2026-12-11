@@ -83,17 +83,12 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
   playerInfo.append(playerTitle, playerBadge);
   const playerActions = element('div', 'ls-player-actions');
   playerTop.append(playerInfo, playerActions);
-  const playerCenter = element('div', 'ls-player-center');
-  const playerBottom = element('div', 'ls-player-bottom');
-  const playerTime = element('span', 'ls-player-time');
-  const playerTrack = element('div', 'ls-player-track');
-  playerBottom.append(playerTime, playerTrack);
   const shortsControls=element('div','ls-shorts-controls');
   const shortsCaption=element('div','ls-shorts-caption');
   const shortsNav=element('div','ls-shorts-nav');
   shortsControls.append(shortsCaption,shortsNav);
   shortsControls.hidden=true;
-  surface.append(playerTop, engineHost, playerCenter, shortsControls, playerBottom);
+  surface.append(playerTop, engineHost, shortsControls);
   playerPanel.append(surface);
   if (player) {
     player.className = 'ls-player-status';
@@ -224,11 +219,6 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
     return trigger;
   }
 
-  function clock(seconds) {
-    const value = Math.max(0, Math.floor(seconds || 0));
-    return Math.floor(value / 60) + ':' + String(value % 60).padStart(2, '0');
-  }
-
   function renderPlayer(session, mediaCommands, isWatch, details) {
     const find = action => mediaCommands.find(c => c.action === action);
     const waiting = isWatch && details && session?.id !== details.id;
@@ -240,33 +230,6 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
       session ? 'YouTube · ' + session.id + ' · ' + session.state + ' · ' + current + ' / ' + duration + ' с' : '';
     const actions = ['EXPAND','RESTORE','STOP'].map(find).filter(Boolean);
     playerActions.replaceChildren(...actions.map(command => playerButton(command)));
-    const playback = find('PAUSE') ?? find('RESUME');
-    playerCenter.replaceChildren(...(playback ? [playerButton(playback, 'ls-player-playback')] : []));
-    playerTime.textContent = clock(current) + ' / ' + clock(duration);
-    const seek = find('SEEK');
-    playerTrack.replaceChildren();
-    if (seek && duration > 0) {
-      const slider = element('input', 'ls-player-range');
-      slider.type = 'range';
-      slider.min = '0';
-      slider.max = String(duration);
-      slider.step = 'any';
-      slider.value = String(current);
-      slider.setAttribute('aria-label', 'Позиция воспроизведения');
-      const preview = () => {
-        const position = slider.valueAsNumber;
-        slider.style.setProperty('--progress', (position / duration * 100) + '%');
-        slider.setAttribute('aria-valuetext', clock(position) + ' из ' + clock(duration));
-        playerTime.textContent = clock(position) + ' / ' + clock(duration);
-      };
-      slider.addEventListener('input', () => { slider.dataset.editing = 'true'; preview(); });
-      slider.addEventListener('blur', () => { delete slider.dataset.editing; });
-      slider.addEventListener('change', () => { delete slider.dataset.editing; void activate(seek, slider.valueAsNumber); });
-      preview();
-      playerTrack.append(slider);
-    } else {
-      playerTrack.append(element('div', 'ls-player-empty-track'));
-    }
     const handled = new Set(['EXPAND','RESTORE','STOP','PAUSE','RESUME','SEEK']);
     playerActions.append(...mediaCommands.filter(c => !handled.has(c.action)).map(c => playerButton(c)));
   }
@@ -532,9 +495,6 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
       if (!matching) {
         playerTitle.textContent=short.title || 'Shorts';
         playerBadge.textContent=(short.loading || short.selecting)?'Загрузка видео':'YouTube';
-        playerCenter.replaceChildren();
-        playerTrack.replaceChildren(element('div','ls-player-empty-track'));
-        playerTime.textContent='0:00 / —';
         // A restored ordinary video can still be expanded using its existing command.
       }
       const author=channelCommands.get(short.channelId);
@@ -554,9 +514,9 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
       if(!matching && !short.loading && !short.selecting && short.id){
         const play=plays.find(c=>c.contentId===short.id);
         if(play){
-          const resume=element('button','ls-player-button ls-player-playback');
+          const resume=element('button','ls-player-button');
           resume.type='button';resume.setAttribute('aria-label','Воспроизвести Shorts');resume.append(icon('PLAY'));
-          resume.addEventListener('click',()=>{void activate(play);});playerCenter.append(resume);
+          resume.addEventListener('click',()=>{void activate(play);});shortsNav.append(resume);
         }
       }
     }
@@ -570,15 +530,7 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
     if (document.hidden) return;
     const session = sessionView();
     if (!session || session.playbackError || (session.kind === 'short' && !shortsActive)) return;
-    const slider = playerTrack.querySelector('.ls-player-range');
-    if (!slider && session.duration > 0) { ui.refresh(); return; }
     if (player) player.textContent = 'YouTube · ' + session.id + ' · ' + session.state + ' · ' + session.position + ' / ' + session.duration + ' с';
-    if (!slider || slider.matches(':active') || document.activeElement === slider && slider.dataset.editing === 'true') return;
-    slider.max = String(session.duration);
-    slider.value = String(session.position);
-    slider.style.setProperty('--progress', (session.duration ? session.position/session.duration*100 : 0) + '%');
-    slider.setAttribute('aria-valuetext', clock(session.position) + ' из ' + clock(session.duration));
-    playerTime.textContent = clock(session.position) + ' / ' + clock(session.duration);
   };
   ui.mediaSurface = engineSlot;
   return ui;
