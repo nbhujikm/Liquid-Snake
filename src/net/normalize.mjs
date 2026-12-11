@@ -1,7 +1,10 @@
 import { contextKey } from './net.mjs';
 
 const label = x => typeof x==='string'?x:x?.simpleText??x?.content??x?.runs?.map(v=>v.text).join('')??'';
-const image = x => [...(x?.thumbnails??x?.sources??[])].reverse().find(v=>typeof v.url==='string')?.url;
+const image = x => {
+  const url=[...(x?.thumbnails??x?.sources??[])].reverse().find(v=>typeof v.url==='string')?.url;
+  return url?.startsWith('//')?'https:'+url:url;
+};
 const reelRow = (reel, details=reel.unserializedPrefetchData?.playerResponse?.videoDetails??{}) => {
   const {videoId,params,playerParams,sequenceParams}=reel;
   const context={videoId,params,playerParams,sequenceParams};
@@ -21,6 +24,29 @@ function toRow(node){
       video.shortBylineText?.runs?.[0]?.navigationEndpoint?.browseEndpoint?.browseId,
     thumbnail:image(video.thumbnail),channelAvatar:image(video.channelThumbnailSupportedRenderers?.channelThumbnailWithLinkRenderer?.thumbnail),playbackContext:video.navigationEndpoint?.watchEndpoint};
   const lock=node.lockupViewModel;
+  const playlist=node.playlistRenderer??node.gridPlaylistRenderer??node.compactPlaylistRenderer;
+  if(playlist?.playlistId)return {id:playlist.playlistId,kind:'playlist',title:label(playlist.title),
+    thumbnail:image(playlist.thumbnail)??image(playlist.thumbnails?.[0]),
+    videoCountText:label(playlist.videoCountText??playlist.videoCountShortText??playlist.videoCount)};
+  if(lock?.contentId&&/PLAYLIST|PODCAST|SHOW/.test(lock.contentType??'')){
+    const thumb=lock.contentImage?.collectionThumbnailViewModel?.primaryThumbnail?.thumbnailViewModel;
+    let videoCountText='';
+    walk(thumb?.overlays,node=>{if(!videoCountText&&node.thumbnailBadgeViewModel?.text)videoCountText=label(node.thumbnailBadgeViewModel.text);});
+    return {id:lock.contentId,kind:'playlist',title:label(lock.metadata?.lockupMetadataViewModel?.title),
+      thumbnail:image(thumb?.image)??image(lock.contentImage?.thumbnailViewModel?.image),videoCountText};
+  }
+  const post=node.backstagePostRenderer??node.postRenderer??node.communityPostRenderer;
+  if(post?.postId){
+    const images=new Set();
+    walk(post.backstageAttachment??post.attachment,node=>{
+      const source=image(node.backstageImageRenderer?.image)??image(node.image);
+      if(source)images.add(source);
+    });
+    return {id:post.postId,kind:'post',title:label(post.authorText),text:label(post.contentText),
+      channelId:post.authorEndpoint?.browseEndpoint?.browseId??post.authorText?.runs?.[0]?.navigationEndpoint?.browseEndpoint?.browseId,
+      channelName:label(post.authorText),channelAvatar:image(post.authorThumbnail),published:label(post.publishedTimeText),
+      images:[...images]};
+  }
   if(lock?.contentId&&/^[\w-]{11}$/.test(lock.contentId)){
     const meta=lock.metadata?.lockupMetadataViewModel;
     const action=lock.rendererContext?.commandContext?.onTap?.innertubeCommand;
@@ -57,15 +83,15 @@ function pageToken(root){
   const lists=[];
   const add=node=>{if(Array.isArray(node))lists.push(node);};
   const visit=node=>{
-    add(node?.richGridRenderer?.contents);add(node?.sectionListRenderer?.contents);
+    add(node?.richGridRenderer?.contents);add(node?.sectionListRenderer?.contents);add(node?.gridRenderer?.items);
     add(node?.itemSectionRenderer?.contents);add(node?.secondaryResults?.results);
     add(node?.appendContinuationItemsAction?.continuationItems);
     add(node?.reloadContinuationItemsCommand?.continuationItems);
   };
   if(Array.isArray(root))for(const item of root)visit(item);else visit(root);
-  for(const list of [...lists])for(const item of list){
-    if(item.itemSectionRenderer)visit(item);
-    if(item.richItemRenderer?.content?.continuationItemRenderer)visit(item.richItemRenderer.content);
+  for(let i=0;i<lists.length;i++)for(const item of lists[i]){
+    if(item.itemSectionRenderer||item.gridRenderer||item.sectionListRenderer||item.richGridRenderer)visit(item);
+    if(item.richItemRenderer?.content?.gridRenderer)visit(item.richItemRenderer.content);
   }
   for(const list of lists)for(const item of list){
     const endpoint=item.continuationItemRenderer?.continuationEndpoint??item.richItemRenderer?.content?.continuationItemRenderer?.continuationEndpoint;
@@ -83,7 +109,9 @@ export function normalizeCollection(response,context,{endpoint,continuation}){
     context.kind==='watch'?(response.contents?.twoColumnWatchNextResults?.secondaryResults??response):
     response.contents?.twoColumnBrowseResultsRenderer?.tabs?.find(t=>t.tabRenderer?.selected)?.tabRenderer?.content??response.contents??response;
   const list=(endpoint==='reel/reel_watch_sequence' ? (response.entries??[]).map(entry=>entry.command?.reelWatchEndpoint).filter(reel=>reel?.videoId).map(reel=>reelRow(reel)) : rows(content)).filter(row=>context.kind==='comments'?row.kind==='comment':
-    ['shorts','short_library'].includes(context.kind)?row.kind==='short':row.kind!=='comment');
+    ['shorts','short_library'].includes(context.kind)?row.kind==='short':
+    context.kind==='channel_tab'&&context.section==='playlists'?row.kind==='playlist':
+    context.kind==='channel_tab'&&['posts','community'].includes(context.section)?row.kind==='post':row.kind!=='comment');
   const next=endpoint==='reel/reel_watch_sequence' ? (response.continuationEndpoint?.continuationCommand?.token ? {value:response.continuationEndpoint.continuationCommand.token,endpoint} : null) : pageToken(content);
   const result={rows:list,continuation:next?{kind:context.kind,key:contextKey(context),value:next.value,endpoint:next.endpoint??endpoint}:null};
   if(context.kind==='channel'&&!continuation){
@@ -91,11 +119,15 @@ export function normalizeCollection(response,context,{endpoint,continuation}){
     result.channel={id:context.channelId,name:label(metadata?.title??response.header?.c4TabbedHeaderRenderer?.title),
       avatar:image(metadata?.avatar)??image(response.header?.pageHeaderRenderer?.content?.pageHeaderViewModel?.image?.decoratedAvatarViewModel?.avatar?.avatarViewModel?.image),description:metadata?.description};
     const tabs=response.contents?.twoColumnBrowseResultsRenderer?.tabs??[];
-    result.sections=tabs.map(x=>x.tabRenderer).filter(x=>x?.title&&x?.endpoint?.browseEndpoint).map((tab,i)=>({
-      id:i===0?'home':tab.title.toLowerCase(),label:tab.title,presentation:/shorts/i.test(tab.title)?'shorts':null,
-      requestContext:i===0?{kind:'channel',channelId:context.channelId}:{kind:'channel_tab',channelId:context.channelId,
-        section:tab.title.toLowerCase(),params:tab.endpoint.browseEndpoint.params}}));
-    result.defaultSection=result.sections[0]?.id;
+    const available=tabs.map(x=>x.tabRenderer).filter(x=>x?.title&&x?.endpoint?.browseEndpoint);
+    const selected=available.find(t=>t.selected)??available[0];
+    result.sections=available.map(tab=>{
+      const slug=tab.endpoint.commandMetadata?.webCommandMetadata?.url?.split('?')[0].split('/').at(-1);
+      const id=['featured','home'].includes(slug)?'home':(['videos','shorts','streams','playlists','posts','community','shows','podcasts','releases','courses'].includes(slug)?slug:tab.title.toLowerCase());
+      return {id,label:tab.title,presentation:id==='shorts'?'shorts':null,
+        requestContext:tab===selected?{kind:'channel',channelId:context.channelId}:{kind:'channel_tab',channelId:context.channelId,section:id,params:tab.endpoint.browseEndpoint.params}};
+    });
+    result.defaultSection=result.sections[available.indexOf(selected)]?.id;
   }
   if(context.kind==='watch'&&!continuation){
     const primary=response.contents?.twoColumnWatchNextResults?.results?.results?.contents??[];

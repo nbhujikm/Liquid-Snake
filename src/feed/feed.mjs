@@ -1,4 +1,5 @@
 import { CommandOffers, accepted, navigationOffer, offer, rejected } from '../infrastructure/runtime.mjs';
+import { MetadataCache } from './metadata.mjs';
 
 function streamRequest(id, context) {
   return context ? Object.freeze({id, context}) : id;
@@ -11,8 +12,7 @@ const expandOffer=offer('PLAYER','EXPAND','FEED');
 
 export class Feed {
   #collections = new Map();
-  #metadata = new Map();
-  #channels = new Map();
+  #catalog = new MetadataCache();
   #selected = new Map();
   #playContext = null;
   #savedPlayContext = null;
@@ -49,8 +49,8 @@ export class Feed {
     this.#unsubscribeSession?.();
   }
 
-  #create(id, requestContext, permanent = false, parent = null) {
-    const c = { id, requestContext: Object.freeze({ ...requestContext }), permanent, parent,
+  #create(id, requestContext, permanent = false, parent = null, retention = permanent ? 'cache' : 'session') {
+    const c = { id, requestContext: Object.freeze({ ...requestContext }), permanent, parent, retention, ownerId:null,
       entries: [], items: [], sections: [], defaultSection: null, tabOffers: new Map(), channelOffers: new Map(), continuation: null, loadState: 'IDLE', request: null, error: null,
       more: offer(id, 'LOAD_MORE', 'FEED'), refresh: offer(id, 'REFRESH', 'FEED') };
     this.#collections.set(id, c);
@@ -117,7 +117,7 @@ export class Feed {
   }
 
   items(id = this.activeContainer) {
-    return (this.#collections.get(id)?.items ?? []).map(row => ({...this.#metadata.get(row.id),...row}));
+    return (this.#collections.get(id)?.items ?? []).map(row => ({...this.#catalog.get(row.id),...row}));
   }
 
   shortsView() {
@@ -247,24 +247,26 @@ export class Feed {
     }
   }
 
-  // Ownership is explicit: sourceId/parent links to a browsing collection
-  // or an earlier WATCH are provenance, never ownership of that collection.
-  #releasePlay(play) {
-    if(!play)return;
-    const protectedIds=new Set([
-      this.#playContext?.queueId,this.#playContext?.containerId,
-      this.#savedPlayContext?.queueId,this.#savedPlayContext?.containerId,
-      this.#pending?.queue?.id,this.#pending?.watch
-    ]);
-    for(const id of new Set([play.queueId,play.containerId])){
-      if(id&&!protectedIds.has(id))this.#dropCollection(id);
+  // Browsing provenance (parent/sourceId) is not ownership. Cached roots
+  // survive browsing; source collections survive while selected or pinned.
+  // Session resources survive only while a confirmed or provisional context owns them.
+  #collectUnused() {
+    const retained=new Set([this.#search]);
+    const keep=(context)=>{
+      if(!context)return;
+      retained.add(context.queueId);
+      retained.add(context.containerId);
+      if(this.#collections.get(context.sourceId)?.retention==='source')retained.add(context.sourceId);
+    };
+    keep(this.#playContext);keep(this.#savedPlayContext);
+    const pending=this.#pending;
+    if(pending)keep({queueId:pending.queue?.id,containerId:pending.watch,sourceId:pending.sourceId});
+    const step=this.#step;
+    if(step)keep({queueId:step.queue.id,containerId:step.library?.id});
+    for(const c of [...this.#collections.values()]){
+      if((c.retention==='session'||c.retention==='source')&&!retained.has(c.id))this.#dropCollection(c.id);
     }
-    this.#pruneSearches();
     this.#pruneMetadata();
-  }
-
-  #releasePending(pending) {
-    if(pending)this.#releasePlay({queueId:pending.queue?.id,containerId:pending.watch});
   }
 
   #itemLibrary(item, parent, sourceContext) {
@@ -278,7 +280,6 @@ export class Feed {
 
   #confirmItem(queueId, sourceId, item, sessionId, library = null) {
     this.#closeComments(this.#confirmedWatch);
-    const old = this.#playContext;
     this.#playContext = {queueId, sourceId, sessionId, contentId: item.contentId, kind: item.kind, containerId: null};
     if (item.kind==='video') {
       const previous=this.#collections.get(this.#confirmedWatch);
@@ -286,12 +287,12 @@ export class Feed {
       this.#confirmedWatch=watch.id;
       this.#playContext.containerId=watch.id;
       this.#updateChannelOffers(watch);
-      this.#releasePlay(old);
+      this.#collectUnused();
       this.#publish();
       return library ? accepted : this.#load(watch);
     }
     this.#playContext.containerId = library?.id ?? queueId;
-    this.#releasePlay(old);
+    this.#collectUnused();
     this.#publish();
     return accepted;
   }
@@ -309,11 +310,8 @@ export class Feed {
       containers: [...this.#collections.keys()].map(id => this.collection(id)) };
   }
 
-  metadata(id) { return this.#metadata.get(id); }
-  channelInfo(id) {
-    const data = this.#channels.get(id);
-    return data ? {...data} : null;
-  }
+  metadata(id) { return this.#catalog.get(id); }
+  channelInfo(id) { return this.#catalog.channel(id); }
   channel(id = this.activeContainer) {
     const c = this.#collections.get(id);
     if (!c || (c.requestContext.kind !== 'channel' && c.channelId == null)) return null;
@@ -350,11 +348,10 @@ export class Feed {
     this.#deliveries = new WeakMap();
     for (const c of this.#collections.values()) { c.request?.abort(); c.comments?.request?.abort(); }
     this.#channelRoutes.clear();
-    this.#channels.clear();
     this.#selected.clear();this.#shortModalSource=null;
     this.#playContext=this.#savedPlayContext=null;
     this.#collections.clear();
-    this.#metadata.clear();
+    this.#catalog.clear();
     this.#confirmedWatch = this.#search = null;
     this.#publish();
   }
@@ -404,16 +401,7 @@ export class Feed {
     for (const row of rows) {
       const kind=row.kind??c.queueKind??(c.requestContext.kind==='comments'?'comment':this.#isShorts(c)?'short':'video');
       if(c.queueKind && kind!==c.queueKind)continue;
-      const item=kind==='comment'?{...row}:{...row,kind};
-      if(kind!=='comment'){
-        const metadata={id:row.id,kind};
-        // Only shared, intrinsic attributes are normalized; provider-specific
-        // context and unknown fields remain with the occurrence.
-        for(const key of ['title','channelId','channelName','description','duration','thumbnail','videoCount','text'])
-          if(Object.hasOwn(row,key)){if(row[key]!=null&&row[key]!=='')metadata[key]=row[key];delete item[key];}
-        this.#metadata.set(row.id,Object.freeze({...this.#metadata.get(row.id),...metadata}));
-      }
-      if (row.channelId && (row.channelName||row.channelAvatar)) this.#channels.set(row.channelId, {...this.#channels.get(row.channelId), id: row.channelId, ...(row.channelName?{name:row.channelName}:{}), ...(row.channelAvatar?{avatar:row.channelAvatar}:{})});
+      const item=this.#catalog.store(row,kind);
       if (!seen.has(row.id)) {
         items.push(Object.freeze(item));
         if (kind === 'video' || kind === 'short') entries.push(Object.freeze({ group: c.id, action: 'PLAY', contentId: row.id, prepare: this.#preparePlay, resultTarget: 'MEDIA',
@@ -434,12 +422,12 @@ export class Feed {
   #pruneMetadata(){
     const retained = new Set([...this.#collections.values()].flatMap(x => x.items.map(e => e.id)));
     for (const x of this.#collections.values()) if (x.requestContext.kind === 'watch') retained.add(x.requestContext.contentId);
-    for (const id of this.#metadata.keys()) if (!retained.has(id)) this.#metadata.delete(id);
+    this.#catalog.retain(retained);
   }
 
   #updateChannelOffers(c) {
-    const ids = new Set([...c.entries.map(e => this.#metadata.get(e.contentId)?.channelId),
-      this.#metadata.get(c.requestContext.contentId)?.channelId].filter(Boolean));
+    const ids = new Set([...c.entries.map(e => this.#catalog.get(e.contentId)?.channelId),
+      this.#catalog.get(c.requestContext.contentId)?.channelId].filter(Boolean));
     ids.delete(c.requestContext.channelId);
     c.channelOffers = new Map([...ids].map(id => [id, c.channelOffers.get(id) ??
       Object.freeze({group: c.id, action: 'OPEN_CHANNEL', target: 'FEED', contentId: id})]));
@@ -466,12 +454,13 @@ export class Feed {
       if(!append && Array.isArray(response.sections)) this.#setSections(c,response);
       this.#setRows(c, response.rows, append);
       if (c.requestContext.kind === 'channel' && !append && response.channel?.id === c.requestContext.channelId) {
-        this.#channels.set(response.channel.id, {...this.#channels.get(response.channel.id),...Object.fromEntries(Object.entries(response.channel).filter(([,v])=>v!=null&&v!==''))});
+        this.#catalog.mergeChannel(response.channel);
       }
       if (!append && c.requestContext.kind === 'watch' && response.comments) {
         const data = response.comments;
         if (!c.comments && data.requestContext && data.count > 0) {
-          const child=this.#create(c.id+':COMMENTS',data.requestContext,false,c.id);
+          const child=this.#create(c.id+':COMMENTS',data.requestContext,false,c.id,'child');
+          child.ownerId=c.id;
           child.count=data.count;child.preview=data.preview;child.open=false;
           child.show=offer(c.id,'OPEN_COMMENTS','FEED');child.close=offer(c.id,'CLOSE_COMMENTS','FEED');
           child.more=offer(c.id,'LOAD_MORE_COMMENTS','FEED');child.retry=offer(c.id,'RETRY_COMMENTS','FEED');
@@ -538,7 +527,7 @@ export class Feed {
   #dropCollection(id) {
     const c=this.#collections.get(id);
     if(!c)return;
-    for(const child of [...this.#collections.values()])if(child.parent===id && (child.sectionOwner===id || child===c.comments))this.#dropCollection(child.id);
+    for(const child of [...this.#collections.values()])if(child.ownerId===id)this.#dropCollection(child.id);
     c.request?.abort();this.#selected.delete(id);this.#collections.delete(id);
   }
 
@@ -552,7 +541,7 @@ export class Feed {
         action:c.requestContext.kind==='channel'?'SELECT_CHANNEL_TAB':'SELECT_SECTION',
         sections:c.sections.map(({id,label})=>({id,label})),
         activeSection:child?.sectionId??c.defaultSection});
-      child=c;c=this.#collections.get(c.sectionOwner);
+      child=c;c=this.#collections.get(c.ownerId);
     }
     return menus;
   }
@@ -572,13 +561,12 @@ export class Feed {
       let ancestor=owner;
       while(ancestor){
         if(JSON.stringify(ancestor.requestContext)===JSON.stringify(tab.requestContext))return rejected('Cyclic collection context');
-        ancestor=this.#collections.get(ancestor.sectionOwner);
+        ancestor=this.#collections.get(ancestor.ownerId);
       }
-      const child=this.#create(id,tab.requestContext,false,owner.id);
-      child.sectionOwner=owner.id;child.sectionId=tab.id;child.presentation=tab.presentation;
+      const child=this.#create(id,tab.requestContext,false,owner.id,'child');
+      child.ownerId=owner.id;child.sectionId=tab.id;child.presentation=tab.presentation;
       if(owner.requestContext.kind==='channel'||owner.channelId){
         child.channelId=owner.channelId??owner.requestContext.channelId;
-        child.channelTabId=owner.channelTabId??tab.id;
       }
     }
     if(route && owner.id==='CHANNEL:'+route.channelId)route.id=id;
@@ -665,15 +653,14 @@ export class Feed {
         return this.onMediaStopped();
       case 'video-ended':return this.onVideoEnded(event);
       case 'suspended-ended':{
-        const saved=this.#savedPlayContext;
         this.#savedPlayContext=null;this.#confirmedWatch=null;
-        this.#releasePlay(saved);this.#publish();
+        this.#collectUnused();this.#publish();
       }
     }
   }
 
   #confirmDirect({active, suspended, dispatch}) {
-    const pending = this.#pending?.dispatch === dispatch ? this.#takePending() : null;
+    if(this.#pending?.dispatch===dispatch)this.#takePending();
     const saved = this.#savedPlayContext;
     this.#savedPlayContext = suspended
       ? (this.#playContext?.kind === 'video' ? this.#playContext : saved)
@@ -682,8 +669,6 @@ export class Feed {
     const source = this.#collections.get(active.queueId);
     const queue = source?.queueKind === active.kind ? source : null;
     const loading = this.#confirmItem(queue?.id ?? null, queue?.parent ?? this.globalContainer, item, active.sessionId);
-    this.#releasePending(pending);
-    this.#releasePlay(saved);
     if (active.kind === 'video') this.control.dismissModal('SHORT_VIEW');
     return loading;
   }
@@ -697,20 +682,12 @@ export class Feed {
     return Promise.resolve(accepted);
   }
 
-  #pruneSearches() {
-    const keep = new Set([this.#search, this.#playContext?.sourceId, this.#savedPlayContext?.sourceId,
-      this.#pending?.sourceId]);
-    for (const c of this.#collections.values()) {
-      if (c.requestContext.kind === 'search' && !c.queueKind && !keep.has(c.id)) this.#dropCollection(c.id);
-    }
-  }
-
   replace(context, rows, requestContext = {}) {
     if (context !== 'SEARCH') throw new Error('Only SEARCH may supply a result collection');
     const id = 'SEARCH:' + ++this.#serial;
-    const c = this.#create(id, { kind: 'search', ...requestContext });
+    const c = this.#create(id, { kind: 'search', ...requestContext },false,null,'source');
     this.#search = id;
-    this.#pruneSearches();
+    this.#collectUnused();
     this.#setRows(c, rows, false);
     c.loadState = 'READY';
     this.#publish();
@@ -736,7 +713,7 @@ export class Feed {
     if (!c || command?.group !== c.id) return rejected('Inactive collection');
     if (action === 'OPEN_CHANNEL') {
       if (!c.channelOffers.has(value)) return rejected('Channel unavailable');
-      return this.#openChannel(c, value);
+      return this.#openChannel(value);
     }
     if (['OPEN_COMMENTS','CLOSE_COMMENTS','LOAD_MORE_COMMENTS','RETRY_COMMENTS'].includes(action)) {
       const state = c.comments;
@@ -758,10 +735,10 @@ export class Feed {
     return rejected('Unknown FEED action');
   }
 
-  #openChannel(source, channelId) {
+  #openChannel(channelId) {
     // A channel collection is cached by author ID; a route has its own return context.
     const id = 'CHANNEL:' + channelId;
-    const channel = this.#collections.get(id) ?? this.#create(id, {kind: 'channel', channelId});
+    if(!this.#collections.has(id))this.#create(id,{kind:'channel',channelId},false,null,'cache');
     const fromWatch = this.control.context === 'WATCH';
     const fromShort = this.control.context === 'SHORT_VIEW';
     const routeId = id + ':' + ++this.#serial;
@@ -781,12 +758,12 @@ export class Feed {
     const value = command.recipients.find(recipient => recipient.target === 'FEED')?.parameters;
     if (!source || source.id !== command.group || !source.entries.some(e => e.contentId === value?.contentId))
       throw new Error('Inactive PLAY selection');
+    // Snapshot the selected source before cancelling its provisional library.
     const queue=this.#createPlaybackQueue(source,value);
     this.#playIntent++;
     this.#cancelStep();
     this.#closeComments();
     const fromWatch = source.requestContext.kind === 'watch';
-    const previous=this.#pending;
     const operation = {type:'selection', dispatch, fromWatch, kind: value.kind, contentId:value.contentId,sourceId:source.id,queue };
     this.#operation = operation;
     const delivery = {contentId:value.contentId,sourceId:source.id,queueId:queue.id,watchId:null};
@@ -794,7 +771,7 @@ export class Feed {
     const row = source.items.find(item => item.id === value.contentId);
     const playback = {contentId: row.id, kind: value.kind, streamRequest: streamRequest(row.id, row.playbackContext)};
 
-    this.#releasePending(previous);
+    this.#collectUnused();
     if (value.kind === 'short') {
       this.#pending.shortContainer=source.id;
       this.#pending.shortId=value.contentId;
@@ -827,15 +804,14 @@ export class Feed {
     this.#takePending();
     if (result.accepted) {
       const old=this.#playContext;
-      const saved=this.#savedPlayContext;
       if(pending.kind==='short'&&old?.kind==='video')this.#savedPlayContext=old;
       if(pending.kind==='video')this.#savedPlayContext=null;
       this.#playContext={queueId:pending.queue.id,sourceId:pending.queue.parent,sessionId:session.sessionId,
         contentId:pending.contentId,kind:pending.kind,containerId:pending.watch??pending.queue.id};
-      this.#releasePlay(old);this.#releasePlay(saved);
+      this.#collectUnused();
       if (pending.kind === 'video') this.#confirmedWatch = pending.watch;
     } else {
-      this.#releasePending(pending);
+      this.#collectUnused();
       if(this.control.context==='SHORT_VIEW'&&this.#playContext?.kind==='short')this.#shortModalSource=this.#playContext.queueId;
       if(pending.kind==='short' && this.control.context==='SHORT_VIEW' && this.#playContext?.kind!=='short')this.control.back();
       if (this.control.context === 'WATCH' && !(pending.fromWatch && this.#confirmedWatch && this.#playContext?.kind === 'video'))
@@ -852,13 +828,12 @@ export class Feed {
   }
 
   onShortsClosed({closed,restored,cancelled}) {
-    if(cancelled&&this.#pending?.kind==='short'){const p=this.#takePending();this.#releasePending(p);}
+    if(cancelled&&this.#pending?.kind==='short'){this.#takePending();this.#collectUnused();}
     if(closed){
       if(restored)this.onMediaRestored();
       else{
-        const old=this.#playContext;
         this.#playContext=null;
-        this.#releasePlay(old);
+        this.#collectUnused();
       }
     }
     this.#publish();
@@ -870,22 +845,21 @@ export class Feed {
     const old=this.#playContext;
     if(old?.kind==='video'&&(!ended||old.queueId===ended.queueId)){
       this.#playContext=null;
-      this.#releasePlay(old);
+      this.#collectUnused();
     }
-    if(cancelled&&this.#pending?.kind==='video'){const p=this.#takePending();this.#releasePending(p);}
+    if(cancelled&&this.#pending?.kind==='video'){this.#takePending();this.#collectUnused();}
     this.#closeComments();
     this.#confirmedWatch=null;
     this.#publish();
   }
 
   onMediaStopped() {
-    const old=this.#playContext,saved=this.#savedPlayContext;
     this.#playContext=this.#savedPlayContext=null;
-    const pending=this.#takePending();
-    this.#releasePlay(old);this.#releasePlay(saved);this.#releasePending(pending);
+    this.#cancelStep();
+    this.#operation=null;
+    this.#collectUnused();
     this.#closeComments();
     this.#confirmedWatch=null;
-    this.#operation=null;
     this.control.dismissModal('WATCH');
     this.control.dismissModal('SHORT_VIEW');
     this.#shortModalSource=null;
@@ -893,8 +867,8 @@ export class Feed {
   }
 
   onMediaRestored() {
-    const old=this.#playContext;this.#playContext=this.#savedPlayContext;this.#savedPlayContext=null;
-    const pending=this.#takePending();this.#releasePlay(old);this.#releasePending(pending);
+    this.#playContext=this.#savedPlayContext;this.#savedPlayContext=null;
+    this.#takePending();this.#collectUnused();
     this.#publish();
   }
 }

@@ -441,3 +441,29 @@ test('playing a recommendation after a stream failure revokes retry and preserve
   assert.equal(net.calls.length, calls);
   assert.equal(media.playbackError, null);
 });
+
+
+test('channel tabs remain cached independently of temporary media collections',async()=>{
+  const {feed,run,command,media,net}=await setup();
+  await run('PLAY','VID1');
+  const ordinary=feed.playContext;
+  await run('OPEN_CHANNEL','CHANNEL1');
+  await run('SELECT_CHANNEL_TAB','playlists');
+  const playlists=feed.activeContainer;
+  assert.ok(feed.channel().items.length>0);
+  assert.ok(feed.channel().items.every(row=>row.kind==='playlist'));
+  await run('SELECT_CHANNEL_TAB','posts');
+  const posts=feed.activeContainer;
+  assert.ok(feed.channel().items.every(row=>row.kind==='post'));
+  const reads=net.calls.filter(c=>c.value?.context?.kind==='channel_tab').length;
+  await run('SELECT_CHANNEL_TAB','playlists');
+  assert.equal(feed.activeContainer,playlists);
+  assert.equal(net.calls.filter(c=>c.value?.context?.kind==='channel_tab').length,reads);
+  await run('STOP');
+  assert.equal(media.session,null);
+  assert.equal(feed.collection(ordinary.queueId),null);
+  assert.equal(feed.collection(ordinary.containerId),null);
+  assert.ok(feed.collection(playlists));assert.ok(feed.collection(posts));
+  assert.equal(feed.activeContainer,playlists);
+  assert.ok(command('SELECT_CHANNEL_TAB','posts'));
+});

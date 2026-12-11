@@ -383,11 +383,25 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
       }
       if (tabs.childElementCount) channelHeader.append(tabs);
       const items = data?.items ?? [];
+      const imageCard = (url, alt) => {
+        let source;try{source=new URL(url,location.origin);}catch{return null;}
+        if(source.protocol!=='https:')return null;
+        const img=element('img','ls-channel-item-image');img.alt=alt;img.loading='lazy';img.decoding='async';
+        img.addEventListener('error',()=>img.remove(),{once:true});img.src=source.href;return img;
+      };
       for (const item of items) {
-        const panel = element('article','ls-channel-item');
+        const panel = element('article','ls-channel-item ls-channel-'+item.kind);
         panel.append(element('strong','',item.title));
-        if (item.kind==='playlist') panel.append(element('p','ls-watch-note',item.videoCount+' видео · демонстрационный плейлист'));
-        if (item.kind==='post') panel.append(element('p','',item.text));
+        if (item.kind==='playlist') {
+          if(item.thumbnail){const img=imageCard(item.thumbnail,'Обложка плейлиста');if(img)panel.prepend(img);}
+          const count=item.videoCountText??(item.videoCount==null?'':item.videoCount+' видео');
+          if(count)panel.append(element('p','ls-watch-note',count));
+        }
+        if (item.kind==='post') {
+          if(item.published)panel.append(element('small','ls-watch-note',item.published));
+          if(item.text)panel.append(element('p','ls-channel-post-text',item.text));
+          for(const url of item.images??[]){const img=imageCard(url,'Изображение записи');if(img)panel.append(img);}
+        }
         channelHeader.append(panel);
       }
     }
@@ -483,9 +497,9 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
       item.append(describe(command).field ? field(command, 'ls-field') : button(command, 'ls-setting-button', false));
       return item;
     }));
-    if (!plays.length && !sectionCommands.length) {
+    if (!plays.length && !(isChannel&&channelView()?.items?.length) && !sectionCommands.some(c=>!['REFRESH','LOAD_MORE'].includes(c.action))) {
       const message = view.context === 'SEARCH' ? 'Введите запрос для поиска видео.' :
-        view.context === 'WATCH' ? 'Управление воспроизведением находится в плеере.' : 'Нет доступного содержимого.';
+        view.context === 'WATCH' ? 'Управление воспроизведением находится в плеере.' : isChannel&&channelView()?.loadState==='LOADING'?'Загрузка…':isChannel&&channelView()?.loadState==='ERROR'?'Не удалось загрузить раздел.':'Нет доступного содержимого.';
       commands.append(element('li', 'ls-empty', message));
     }
     body.scrollTop = changed ? (scrollPositions.get(collection) ?? 0) : previousScroll;
