@@ -49,13 +49,13 @@ test('direct CONTROL navigation changes drive MEDIA and FEED independently of co
   const {control,feed,media}=await setup();
   assert.equal(control.selectRoot('SHORTS'),true);
   await control.navigationSettled();
-  const queue=feed.playContext.queueId;
+  const queue=feed.playContext.containerId;
   assert.equal(media.session.kind,'short');
   assert.equal(control.selectRoot('HOME'),true);
   await control.navigationSettled();
   assert.equal(media.session,null);
   assert.equal(feed.playContext,null);
-  assert.equal(feed.collection(queue),null);
+  assert.equal(queue,'SHORTS');assert.ok(feed.collection(queue));
 });
 test('PiP setting migrates old configuration, persists, and BACK closes ordinary session when disabled',async()=>{
   const backend=storage({'liquid-snake.MEDIA':JSON.stringify({background:false})});
@@ -69,7 +69,7 @@ test('PiP setting migrates old configuration, persists, and BACK closes ordinary
   assert.equal((await setup(backend)).media.config.pip,false);
   await run('HOME');
   await run('PLAY','VID1');
-  const queue=feed.playContext.queueId;
+  const queue=feed.playContext.containerId;
   await run('BACK');
   assert.equal(control.context,'HOME');
   assert.equal(media.session,null);
@@ -81,7 +81,7 @@ test('disabling PiP while ordinary video is minimized ends session immediately',
   const {control,feed,media,run,command}=await setup();
   await run('PLAY','VID1');
   await run('BACK');
-  const queue=feed.playContext.queueId;
+  const queue=feed.playContext.containerId;
   assert.equal(media.session.id,'VID1');
   await run('SETTINGS');
   await run('PIP_ENABLED',undefined,false);
@@ -148,7 +148,7 @@ test('PiP disabled: a Short opened from WATCH survives ending the ordinary video
   }
   const {control,feed,media,run}=await setup(storage({'liquid-snake.MEDIA':JSON.stringify({background:true,pip:false})}),new MixedNet());
   await run('PLAY','VID1');
-  const old=feed.playContext.queueId;
+  const old=feed.playContext.containerId;
   assert.equal((await run('PLAY','SHORT1')).accepted,true);
   assert.equal(control.context,'SHORT_VIEW');
   assert.equal(media.session.kind,'short');
@@ -234,7 +234,7 @@ for (const pip of [true, false]) {
     assert.ok(command('OPEN_COMMENTS'));
     for (let i = 0; i < 3; i++) assert.equal((await run('NEXT')).accepted, true);
     assert.equal(media.session.id, 'VID4');
-    assert.equal(feed.playContext.queueId, play.queueId);
+    assert.equal(feed.playContext.containerId, play.containerId);
   });
 }
 
@@ -286,7 +286,7 @@ test('PLAY reports MEDIA confirmation even while FEED delivery is held', async (
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(control.context, 'WATCH');
   assert.equal(feed.collection().loadState, 'READY');
-  assert.equal(feed.playContext.queueId, media.session.queueId);
+  assert.equal(feed.playContext.containerId, media.session.containerId);
 });
 
 test('failed queue preparation releases tentative PLAY before a late FEED delivery', async () => {
@@ -329,7 +329,7 @@ test('delayed delivery of PLAY cannot start a Short after leaving its viewing co
   assert.ok(feed.snapshot().containers.every(c => !c.id.startsWith('PLAY:')));
 });
 
-test('slow WATCH leaves MEDIA free to take another queue step and discards the late rows', async () => {
+test('slow recommendations do not block PREVIOUS; late rows cannot overwrite the current container', async () => {
   let release;
   const gate = new Promise(resolve => { release = resolve; });
   class SlowWatch extends Net {
@@ -349,15 +349,17 @@ test('slow WATCH leaves MEDIA free to take another queue step and discards the l
     assert.equal(media.session.id, 'VID2');
     const obsolete = feed.activeContainer;
     assert.equal(feed.collection().loadState, 'LOADING');
-    assert.ok(command('NEXT'));
+    assert.equal(command('NEXT'),undefined);
     assert.ok(command('PREVIOUS'));
     assert.equal((await first).accepted, true);
-    assert.equal((await run('NEXT')).accepted, true);
+    assert.equal((await run('PREVIOUS')).accepted, true);
     release();
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(media.session.id, 'VID3');
-    assert.equal(feed.playContext.contentId, 'VID3');
-    assert.equal(feed.collection(obsolete), null);
+    assert.equal(media.session.id, 'VID1');
+    assert.equal(feed.playContext.contentId, 'VID1');
+    assert.equal(feed.activeContainer,obsolete);
+    assert.equal(feed.collection(obsolete).requestContext.contentId,'VID1');
+    assert.deepEqual(feed.collection(obsolete).contentIds,['VID2','VID3','VID4']);
   } finally { release(); }
 });
 
@@ -380,7 +382,7 @@ test('MEDIA rejects delayed player commands at delivery after a new PLAY', async
   assert.equal(feed.playContext.contentId, 'VID3');
   assert.equal(feed.collection().requestContext.contentId, 'VID3');
   assert.equal(feed.collection(oldPlay.containerId), null);
-  assert.equal(feed.collection(oldPlay.queueId), null);
+  assert.equal(feed.collection(oldPlay.containerId), null);
   assert.equal(control.context, 'WATCH');
   await run('BACK');
   assert.equal((await run('EXPAND')).accepted, true);
@@ -410,8 +412,8 @@ test('late failure of superseded PLAY cannot close WATCH during a newer PLAY wit
   assert.equal(media.session.id, 'VID3');
   assert.equal(feed.playContext.contentId, 'VID3');
   assert.equal(feed.collection().requestContext.contentId, 'VID3');
-  const queues=feed.snapshot().containers.filter(c=>c.id.startsWith('PLAY:QUEUE:'));
-  assert.deepEqual(queues.map(c=>c.id),[feed.playContext.queueId]);
+  const queues=feed.snapshot().containers.filter(c=>c.requestContext.kind==='watch');
+  assert.deepEqual(queues.map(c=>c.id),[feed.playContext.containerId]);
 });
 
 test('feature modules offer entry actions and may withdraw them independently of UI and navigation', async () => {

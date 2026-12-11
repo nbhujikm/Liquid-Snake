@@ -79,14 +79,13 @@ function toRow(node){
     text:label(comment.contentText??comment.content),likes:Number(label(comment.voteCount))||0};
   return null;
 }
-function providerRow(row){return ['video','short'].includes(row.kind)?{...row,sequenceMode:row.kind==='short'?'shorts':'recommended'}:row;}
-function rows(root){const out=[],seen=new Set();walk(root,node=>{const row=toRow(node);if(row&&!seen.has(row.id)){out.push(providerRow(row));seen.add(row.id);}});return out;}
+function rows(root){const out=[],seen=new Set();walk(root,node=>{const row=toRow(node);if(row&&!seen.has(row.id)){out.push(row);seen.add(row.id);}});return out;}
 function playbackTarget(endpoint){
   const watch=endpoint?.watchEndpoint;
   if(!/^[\w-]{11}$/.test(watch?.videoId??''))return null;
   const {videoId,playlistId,index,params,playerParams}=watch;
   const context={videoId,playlistId,index,params,playerParams};
-  return {id:videoId,kind:'video',sequenceMode:'recommended',playbackContext:context,collectionContext:context};
+  return {id:videoId,kind:'video',playbackContext:context,collectionContext:context};
 }
 function tokens(root){const out=[];walk(root,node=>{
   const endpoint=node.continuationEndpoint,token=endpoint?.continuationCommand?.token;
@@ -122,7 +121,7 @@ export function normalizeCollection(response,context,{endpoint,continuation}){
   const content=continuation?(response.onResponseReceivedActions??response.onResponseReceivedCommands??response.onResponseReceivedEndpoints??response):
     context.kind==='watch'?(response.contents?.twoColumnWatchNextResults?.secondaryResults??response):
     response.contents?.twoColumnBrowseResultsRenderer?.tabs?.find(t=>t.tabRenderer?.selected)?.tabRenderer?.content??response.contents??response;
-  const list=(endpoint==='reel/reel_watch_sequence' ? (response.entries??[]).map(entry=>entry.command?.reelWatchEndpoint).filter(reel=>reel?.videoId).map(reel=>providerRow(reelRow(reel))) : rows(content)).filter(row=>context.kind==='comments'?row.kind==='comment':
+  const list=(endpoint==='reel/reel_watch_sequence' ? (response.entries??[]).map(entry=>entry.command?.reelWatchEndpoint).filter(reel=>reel?.videoId).map(reel=>reelRow(reel)) : rows(content)).filter(row=>context.kind==='comments'?row.kind==='comment':
     ['shorts','short_library'].includes(context.kind)?row.kind==='short':
     context.kind==='channel_tab'&&context.section==='playlists'?row.kind==='playlist':
     context.kind==='channel_tab'&&['posts','community'].includes(context.section)?row.kind==='post':row.kind!=='comment');
@@ -164,11 +163,11 @@ export function normalizeShortSeed(response,context){
   const id=reel?.videoId??details?.videoId;
   if(!/^[\w-]{11}$/.test(id??''))throw Error('YouTube did not provide an initial Short');
   const token=response.sequenceContinuation;
-  return {rows:[providerRow(reelRow({...reel,videoId:id},details??{}))],continuation:typeof token==='string'&&token?{kind:context.kind,key:contextKey(context),value:token,endpoint:'reel/reel_watch_sequence'}:null};
+  return {rows:[reelRow({...reel,videoId:id},details??{})],continuation:typeof token==='string'&&token?{kind:context.kind,key:contextKey(context),value:token,endpoint:'reel/reel_watch_sequence'}:null};
 }
 export function normalizeSearch(response){return rows(response.contents??response).filter(x=>['video','short'].includes(x.kind));}
 export function normalizeStream(response,id){
-  const player=Array.isArray(response)?response.find(x=>x.playerResponse)?.playerResponse:response.playerResponse??response;
+  const player=response?.playerResponse??response;
   if(player?.playabilityStatus?.status!=='OK')throw Error(player?.playabilityStatus?.reason||'Video unavailable');
   const formats=[...(player.streamingData?.formats??[]),...(player.streamingData?.adaptiveFormats??[])]
     .filter(x=>x.url).map(x=>({itag:x.itag,mimeType:x.mimeType,bitrate:x.bitrate,width:x.width,height:x.height,url:x.url}));

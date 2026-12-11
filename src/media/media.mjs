@@ -191,8 +191,8 @@ export class Media {
   }
 
   async #start(launch, onCommit, {isCurrent} = {}) {
-    const {contentId: id, kind, streamRequest, queueId,playlist} = launch;
-    const scope=launch.scope??(kind==='video'&&queueId===this.#session?.queueId?this.#session.viewScope:null);
+    const {contentId: id, kind, streamRequest, containerId,playlist} = launch;
+    const scope=launch.scope??(kind==='video'&&containerId===this.#session?.containerId?this.#session.viewScope:null);
     if(playlist&&!this.#engine)return rejected('Нативный плейлист требует IFrame Player');
     if(kind==='short' && !scope)return rejected('Shorts requires a viewing context');
     if(kind==='video'&&!this.config.pip&&(!scope||scope!==this.#nav?.scope))return rejected('Video requires its playback scope when PiP is disabled');
@@ -254,7 +254,7 @@ export class Media {
       if (kind === 'video') {this.#saved = null;this.#savedStream=null;}
       this.#cache.clear();
       this.#cache.set(id, stream);
-      this.#session = { id, kind, sessionId:'MEDIA:'+ ++this.#serial,queueId,scope:kind==='short'?scope:null,...(kind==='video'?{viewScope:scope}:{}), duration: stream.duration, position: stream.position ?? 0,
+      this.#session = { id, kind, sessionId:'MEDIA:'+ ++this.#serial,containerId,scope:kind==='short'?scope:null,...(kind==='video'?{viewScope:scope}:{}), duration: stream.duration, position: stream.position ?? 0,
         state: stream.state ?? 'PLAYING',...(playlist?{playlist:stream.playlist??playlist}:{}) };
       this.#engineError = null;
       if (!this.#canPlay(kind)) { this.#engine?.pause(); this.#session.state = 'PAUSED'; }

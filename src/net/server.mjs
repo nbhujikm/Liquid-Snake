@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { jsonResponse } from './http-response.mjs';
 
 const root=resolve(fileURLToPath(new URL('../../',import.meta.url)));
-const allowed=new Set(['browse','search','next','player','get_watch','reel/reel_item_watch','reel/reel_watch_sequence','navigation/resolve_url']);
+const allowed=new Set(['browse','search','next','player','reel/reel_item_watch','reel/reel_watch_sequence','navigation/resolve_url']);
 let session=null;
 const userAgent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
 function field(html,key){return html.match(new RegExp('"'+key+'":"([^"]+)"'))?.[1];}

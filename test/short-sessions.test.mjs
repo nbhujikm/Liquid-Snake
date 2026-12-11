@@ -19,10 +19,10 @@ async function setup(net=new RecordingNet()) {
 test('root Shorts has a scoped session and never becomes PiP when leaving',async()=>{
   const {feed,media,run,command,control}=await setup();
   await run('SHORTS');
-  const first=media.session,queue=feed.playContext.queueId;
+  const first=media.session,queue=feed.playContext.containerId;
   assert.equal(first.kind,'short');
   assert.equal(first.scope,feed.shortScope);
-  assert.equal(first.queueId,queue);
+  assert.equal(first.containerId,queue);
   assert.ok(first.sessionId);
   assert.equal(command('PIP'),undefined);
   assert.equal(command('EXPAND'),undefined);
@@ -34,7 +34,7 @@ test('root Shorts has a scoped session and never becomes PiP when leaving',async
   await run('HOME');
   assert.equal(media.session,null);
   assert.equal(feed.playContext,null);
-  assert.equal(feed.collection(queue),null);
+  assert.equal(queue,'SHORTS');assert.ok(feed.collection(queue));
   assert.equal(command('NEXT'),undefined);
   assert.equal(command('EXPAND'),undefined);
   await run('SHORTS');
@@ -46,21 +46,21 @@ test('leaving root Shorts restores the original ordinary session and queue witho
   await run('PLAY','VID1');
   await run('SEEK',undefined,42);
   await run('PAUSE');
-  const video=media.session,play=feed.playContext,queue=feed.collection(play.queueId);
+  const video=media.session,play=feed.playContext,queue=feed.collection(play.containerId);
   const videoPause=command('RESUME');
   assert.equal(video.scope,null);
   await run('BACK');
   await run('SHORTS');
-  const shortQueue=feed.playContext.queueId;
+  const shortQueue=feed.playContext.containerId;
   assert.equal((await control.activate(videoPause)).accepted,false);
   await run('NEXT');
   const shortPause=command('PAUSE');
   const streams=net.calls.filter(c=>c.source==='MEDIA').length;
   await run('SETTINGS');
   assert.deepEqual(media.session,video);
-  assert.deepEqual(feed.collection(play.queueId),queue);
+  assert.deepEqual(feed.collection(play.containerId),queue);
   assert.deepEqual(feed.playContext,play);
-  assert.equal(feed.collection(shortQueue),null);
+  assert.equal(shortQueue,'SHORTS');assert.ok(feed.collection(shortQueue));
   assert.equal(net.calls.filter(c=>c.source==='MEDIA').length,streams);
   assert.ok(command('EXPAND'));
   assert.equal((await control.activate(shortPause)).accepted,false);
@@ -123,7 +123,8 @@ test('leaving during a pending short stream rejects its late response',async()=>
   assert.equal(control.context,'HOME');
   assert.deepEqual(media.session,original);
   assert.deepEqual(feed.playContext,play);
-  assert.equal(feed.snapshot().containers.filter(c=>c.id.startsWith('PLAY:QUEUE:')).length,1);
+  assert.equal(feed.snapshot().containers.filter(c=>c.requestContext.kind==='watch').length,1);
+  assert.equal(feed.playContext.containerId,play.containerId);
 });
 test('leaving during NEXT continuation cannot resurrect the short session',async()=>{
   class LateNet extends RecordingNet{
@@ -136,13 +137,13 @@ test('leaving during NEXT continuation cannot resurrect the short session',async
   }
   const net=new LateNet(),{feed,media,run}=await setup(net);
   await run('SHORTS');await run('NEXT');await run('NEXT');
-  const id=feed.playContext.queueId,pending=run('NEXT');
+  const id=feed.playContext.containerId,pending=run('NEXT');
   assert.equal(typeof net.release,'function');
   await run('HOME');net.release();
   assert.equal((await pending).accepted,false);
   assert.equal(media.session,null);
   assert.equal(feed.playContext,null);
-  assert.equal(feed.collection(id),null);
+  assert.equal(id,'SHORTS');assert.ok(feed.collection(id));
 });
 test('Shorts pause in background regardless of ordinary background setting',async()=>{
   const {media,run,supervisor}=await setup();

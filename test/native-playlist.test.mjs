@@ -45,7 +45,7 @@ test('native playlist stays in one iframe and one FEED collection; engine owns p
     assert.equal((await run('PLAY_PLAYLIST')).accepted,true);await flush();
     const container=app.feed.activeContainer,firstPlayer=player;
     assert.equal(app.media.session.id,'VID1');assert.equal(app.media.session.playlist.index,0);
-    assert.equal(app.feed.playContext.queueId,container);assert.equal(app.feed.playContext.containerId,container);
+    assert.equal(app.feed.playContext.containerId,container);
     assert.equal(command('PREVIOUS'),undefined);
     await run('NEXT');await flush();assert.equal(player,firstPlayer);assert.equal(app.media.session.id,'VID2');assert.equal(app.feed.activeContainer,container);
     assert.equal(app.feed.collection(container).requestContext.contentId,'VID2');

@@ -12,7 +12,7 @@ async function setup(net=new Net(),pip=true){
 const owned=feed=>feed.snapshot().containers.filter(c=>c.id.startsWith('WATCH:')||c.id.startsWith('PLAY:QUEUE:'));
 function absent(feed,play){
   assert.equal(feed.collection(play.containerId),null);
-  assert.equal(feed.collection(play.queueId),null);
+  assert.equal(feed.collection(play.containerId),null);
   assert.equal(feed.collection(play.containerId+':COMMENTS'),null);
 }
 async function videoWithComments(app){
@@ -54,29 +54,30 @@ test('BACK with PiP disabled deletes recommendations, comments and queue',async(
   assert.deepEqual(owned(feed),[]);
   assert.equal(feed.activeContainer,'HOME');
 });
-test('NEXT replaces the current video tree without dropping its continuing queue',async()=>{
+test('NEXT replaces the contents of the same PLAY and deletes obsolete comments',async()=>{
   const app=await setup(),{feed,media,run}=app;
   const play=await videoWithComments(app);
   await run('NEXT');
   assert.equal(media.session.id,'VID2');
-  assert.equal(feed.collection(play.containerId),null);
-  assert.equal(feed.collection(play.containerId+':COMMENTS'),null);
-  assert.equal(feed.playContext.queueId,play.queueId);
-  assert.ok(feed.collection(play.queueId));
+  assert.equal(feed.collection(play.containerId).requestContext.contentId,'VID2');
+  assert.equal(feed.comments(play.containerId).open,false);
+  assert.deepEqual(feed.comments(play.containerId).rows,[]);
+  assert.equal(feed.playContext.containerId,play.containerId);
+  assert.ok(feed.collection(play.containerId));
   await run('PREVIOUS');
   assert.equal(media.session.id,'VID1');
-  assert.notEqual(feed.playContext.containerId,play.containerId);
+  assert.equal(feed.playContext.containerId,play.containerId);
   await run('STOP');
   assert.deepEqual(owned(feed),[]);
 });
-test('temporary Shorts preserves ordinary PLAY and deletes only its own PLAY on exit',async()=>{
+test('root Shorts reuses its cached collection and preserves ordinary PLAY on exit',async()=>{
   const app=await setup(),{feed,media,run}=app;
   const video=await videoWithComments(app);
   const watch=feed.collection(),comments=feed.collection(watch.id+':COMMENTS');
   await run('BACK');await run('SHORTS');
   const short=feed.playContext;
   await run('NEXT');await run('HOME');
-  absent(feed,short);
+  assert.equal(short.containerId,'SHORTS');assert.ok(feed.collection(short.containerId));
   assert.deepEqual(feed.playContext,video);
   assert.deepEqual(feed.collection(watch.id),watch);
   assert.deepEqual(feed.collection(comments.id),comments);

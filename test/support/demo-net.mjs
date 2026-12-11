@@ -69,11 +69,7 @@ function collection(context) {
     case 'short_library': {
       const current = shorts.find(item => item.id === context.contentId);
       if (!current) throw Error('Unknown Shorts library context');
-      const source = context.sourceContext;
-      let rows = [current];
-      if (source?.kind === 'shorts') rows = shorts;
-      if (source?.kind === 'channel_tab') rows = channelTab(source).filter(row => row.kind === 'short');
-      if (source?.kind === 'search') rows = searchRows(source.query).filter(row => row.kind === 'short');
+      const rows = shorts;
       const index = rows.findIndex(row => row.id === current.id);
       return index < 0 ? [current] : [...rows.slice(index), ...rows.slice(0, index)];
     }
@@ -114,6 +110,9 @@ function page(context, continuation) {
     result.defaultSection = result.sections[0].id;
   }
   if (context.kind === 'watch' && continuation === undefined) {
+    const at=catalog.findIndex(row=>row.id===context.contentId);
+    result.current=catalog[at];
+    result.playback={next:catalog[at+1]??null,previous:catalog[at-1]??null,delaySeconds:5};
     const comments = commentsFor(context.contentId);
     result.comments = { count: comments.length, preview: comments[0],
       requestContext: { kind: 'comments', contentId: context.contentId, sort: 'TOP' } };

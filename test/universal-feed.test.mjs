@@ -68,26 +68,27 @@ test('GLOBAL and PLAY are independent; MEDIA owns NEXT and PREVIOUS even in sett
   const globalCalls=net.calls.filter(c=>c.value?.context?.kind==='home').length;
   await run('NEXT');
   assert.equal(media.session.id,'VID2');
-  assert.equal(feed.playContext.queueId,play.queueId);
+  assert.equal(feed.playContext.containerId,play.containerId);
   assert.equal(feed.playContext.contentId,'VID2');
   assert.equal(control.context,'SETTINGS');
   await run('NEXT');
   await run('NEXT');
   assert.equal(media.session.id,'VID4');
   assert.equal(feed.playContext.contentId,'VID4');
-  assert.equal(net.calls.filter(c=>c.value?.context?.kind==='home').length,globalCalls+1);
+  assert.equal(net.calls.filter(c=>c.value?.context?.kind==='home').length,globalCalls);
   assert.deepEqual(feed.collection('HOME'),home);
   await run('PREVIOUS');
   assert.equal(media.session.id,'VID3');
   await run('EXPAND');
-  assert.match(feed.activeContainer,/^WATCH:VID3:/);
+  assert.equal(feed.activeContainer,play.containerId);
+  assert.equal(feed.collection().requestContext.contentId,'VID3');
   await run('STOP');
   assert.equal(feed.playContext,null);
-  assert.equal(feed.collection(play.queueId),null);
+  assert.equal(feed.collection(play.containerId),null);
   assert.equal(media.session,null);
   assert.equal(control.context,'SETTINGS');
 });
-test('root Shorts autoplays first and FEED advances the independent paginated queue',async()=>{
+test('root Shorts autoplays first and extends the original paginated sequence',async()=>{
   const {feed,media,run,command,net}=await setup();
   await run('SHORTS');
   assert.equal(media.session.id,'SHORT1');
@@ -96,7 +97,7 @@ test('root Shorts autoplays first and FEED advances the independent paginated qu
   assert.equal(command('PREVIOUS'),undefined);
   assert.equal(command('NEXT').provider,'MEDIA');
   const root=feed.collection();
-  const queueId=feed.playContext.queueId;
+  const containerId=feed.playContext.containerId;
   for(let i=2;i<=12;i++){
     assert.equal((await run('NEXT')).accepted,true);
     assert.equal(media.session.id,'SHORT'+i);
@@ -104,12 +105,13 @@ test('root Shorts autoplays first and FEED advances the independent paginated qu
   }
   assert.equal(command('NEXT'),undefined);
   assert.equal(feed.shortsView().count,12);
-  assert.deepEqual(feed.collection('SHORTS'),root);
+  assert.equal(feed.collection('SHORTS').id,root.id);
+  assert.equal(feed.collection('SHORTS').contentIds.length,12);
   assert.equal(net.calls.filter(c=>c.source==='FEED'&&c.operation==='continuation'&&c.value.context.kind==='shorts').length,3);
   await run('PREVIOUS');
   assert.equal(media.session.id,'SHORT11');
   await run('STOP');
-  assert.equal(feed.collection(queueId),null);
+  assert.equal(containerId,'SHORTS');assert.ok(feed.collection(containerId));
   assert.equal(command('NEXT'),undefined);
 });
 test('channel Shorts uses author sequence; restored video retains original queue and position',async()=>{
@@ -168,7 +170,7 @@ test('obsolete continuation cannot resurrect a stopped PLAY',async()=>{
   const {feed,media,run,command}=await setup(net);
   await run('SHORTS');
   await run('NEXT');await run('NEXT');
-  const queue=feed.playContext.queueId;
+  const queue=feed.playContext.containerId;
   const pending=run('NEXT');
   assert.equal(command('NEXT'),undefined);
   await run('STOP');
@@ -176,7 +178,7 @@ test('obsolete continuation cannot resurrect a stopped PLAY',async()=>{
   assert.equal((await pending).accepted,false);
   assert.equal(media.session,null);
   assert.equal(feed.playContext,null);
-  assert.equal(feed.collection(queue),null);
+  assert.equal(queue,'SHORTS');assert.ok(feed.collection(queue));
 });
 test('COMMENTS is a real child collection loaded with the common FEED loader',async()=>{
   const {feed,run}=await setup();
@@ -192,16 +194,16 @@ test('COMMENTS is a real child collection loaded with the common FEED loader',as
   assert.equal(feed.activeContainer,watch);
 });
 
-test('one MEDIA NEXT skips unrelated, empty and duplicate-only pages in SETTINGS', async () => {
+test('one MEDIA NEXT skips unrelated, empty and duplicate-only Shorts pages', async () => {
   class MixedPages extends Net {
     cursors = [];
     streams = [];
     async request(source, operation, value, signal) {
       if (source === 'MEDIA') this.streams.push(value);
-      if (value?.context?.kind !== 'home') return super.request(source, operation, value, signal);
+      if (value?.context?.kind !== 'shorts') return super.request(source, operation, value, signal);
       const pages = [
-        [{id: 'VID1', kind: 'video'}], [{id: 'SHORT1', kind: 'short'}], [],
-        [{id: 'VID1', kind: 'video'}], [{id: 'VID2', kind: 'video', playbackContext: {stream: 2}}]
+        [{id: 'SHORT1', kind: 'short'}], [{id: 'VID1', kind: 'video'}], [],
+        [{id: 'SHORT1', kind: 'short'}], [{id: 'SHORT2', kind: 'short', playbackContext: {stream: 2}}]
       ];
       const page = value.continuation ?? 0;
       this.cursors.push(page);
@@ -210,10 +212,8 @@ test('one MEDIA NEXT skips unrelated, empty and duplicate-only pages in SETTINGS
   }
   const net = new MixedPages();
   const {run, command, feed, media, control} = await setup(net);
-  await run('PLAY', 'VID1');
-  const {queueId} = feed.playContext;
-  await run('BACK');
-  await run('SETTINGS');
+  await run('SHORTS');
+  const {containerId} = feed.playContext;
   const calls = [];
   const execute = media.execute.bind(media);
   media.execute = (...args) => { calls.push(args[0]); return execute(...args); };
@@ -223,23 +223,23 @@ test('one MEDIA NEXT skips unrelated, empty and duplicate-only pages in SETTINGS
   assert.equal((await control.activate(old)).accepted, true);
   assert.deepEqual(calls, ['NEXT']);
   assert.deepEqual(net.cursors, [0, 1, 2, 3, 4]);
-  assert.equal(control.context, 'SETTINGS');
-  assert.equal(media.session.id, 'VID2');
-  assert.equal(feed.playContext.queueId, queueId);
+  assert.equal(control.context, 'SHORTS');
+  assert.equal(media.session.id, 'SHORT2');
+  assert.equal(feed.playContext.containerId, containerId);
   assert.equal(command('NEXT'), undefined);
   assert.equal((await control.activate(old)).accepted, false);
   assert.equal((await run('PREVIOUS')).accepted, true);
-  assert.equal(media.session.id, 'VID1');
+  assert.equal(media.session.id, 'SHORT1');
   assert.deepEqual(calls, ['NEXT', 'PREVIOUS']);
-  assert.deepEqual(net.streams, ['VID1', {id: 'VID2', context: {stream: 2}}, 'VID1']);
+  assert.deepEqual(net.streams, ['SHORT1', {id: 'SHORT2', context: {stream: 2}}, 'SHORT1']);
 });
 
 test('a repeating continuation fails the step without replacing the confirmed item', async () => {
   class Cyclic extends Net {
     reads = 0;
     async request(source, operation, value, signal) {
-      if (value?.context?.kind !== 'home') return super.request(source, operation, value, signal);
-      if (operation === 'collection') return {rows: [{id:'VID1',kind:'video'}], continuation:'p'};
+      if (value?.context?.kind !== 'shorts') return super.request(source, operation, value, signal);
+      if (operation === 'collection') return {rows: [{id:'SHORT1',kind:'short'}], continuation:'p'};
       this.reads++;
       if (this.reads > 2) throw Error('too many reads');
       return {rows: [], continuation: 'p'};
@@ -247,14 +247,14 @@ test('a repeating continuation fails the step without replacing the confirmed it
   }
   const net = new Cyclic();
   const {run, media, feed} = await setup(net);
-  await run('PLAY', 'VID1');
+  await run('SHORTS');
   const before = feed.playContext;
   const result = await run('NEXT');
   assert.equal(result.accepted, false);
   assert.match(result.reason, /повторил/);
   assert.equal(net.reads, 1);
   assert.deepEqual(feed.playContext, before);
-  assert.equal(media.session.id, 'VID1');
+  assert.equal(media.session.id, 'SHORT1');
 });
 
 test('late candidate stream cannot undo STOP or replace a newer PLAY', async () => {
@@ -287,21 +287,21 @@ test('late candidate stream cannot undo STOP or replace a newer PLAY', async () 
     assert.equal((await pending).accepted, false);
     assert.equal(media.session?.id, replace ? 'VID3' : undefined);
     assert.equal(feed.playContext?.contentId, replace ? 'VID3' : undefined);
-    assert.equal(feed.collection(before.queueId), null);
+    assert.equal(feed.collection(before.containerId), null);
   }
 });
 
 test('exhausting pages without a suitable item withdraws NEXT and keeps the confirmed session', async () => {
   class LastShortPage extends Net {
     async request(source, operation, value, signal) {
-      if (value?.context?.kind !== 'home') return super.request(source, operation, value, signal);
+      if (value?.context?.kind !== 'shorts') return super.request(source, operation, value, signal);
       return operation === 'collection'
-        ? {rows: [{id:'VID1',kind:'video'}], continuation:'p'}
-        : {rows: [{id:'SHORT1',kind:'short'}], continuation:null};
+        ? {rows: [{id:'SHORT1',kind:'short'}], continuation:'p'}
+        : {rows: [{id:'VID1',kind:'video'}], continuation:null};
     }
   }
   const {run, media, feed, command} = await setup(new LastShortPage());
-  await run('PLAY','VID1');
+  await run('SHORTS');
   const before = media.session;
   assert.equal((await run('NEXT')).accepted, false);
   assert.deepEqual(media.session, before);
@@ -312,7 +312,7 @@ test('exhausting pages without a suitable item withdraws NEXT and keeps the conf
 
 for (const kind of ['video', 'short']) {
   for (const action of ['NEXT', 'PREVIOUS']) {
-    test(action + ' switches the ' + kind + ' library independently and retries only the stream', async () => {
+    test(action + ' retains confirmed ' + kind + ' collection and retries only the stream', async () => {
       const stream = Promise.withResolvers();
       class SplitNet extends RecordingNet {
         blocked = false;
@@ -332,25 +332,22 @@ for (const kind of ['video', 'short']) {
       if (action === 'PREVIOUS') await run('NEXT');
       const before = media.session;
       const id = (kind === 'video' ? 'VID' : 'SHORT') + (action === 'NEXT' ? 2 : 1);
-      const old = feed.selectedLibrary;
+      const old = feed.playContext.containerId;
       net.calls.length = 0;
       net.blocked = true;
       const pending = run(action);
       await new Promise(resolve => setImmediate(resolve));
-      const selected = feed.selectedLibrary;
-      assert.notEqual(selected, old);
-      assert.equal(feed.collection(selected).requestContext.contentId, id);
-      assert.equal(feed.collection(selected).loadState, 'READY');
-      if (kind === 'video') assert.equal(feed.activeContainer, selected);
-      else assert.equal(feed.shortsView().id, id);
-      assert.deepEqual(media.session, before);
-      assert.deepEqual(net.calls.map(c=>[c.source,c.operation]), [['FEED','collection'],['MEDIA','stream']]);
-      assert.equal(net.calls[0].value.context.sourceContext.kind, kind === 'video' ? 'home' : 'shorts');
-      assert.equal(net.calls[1].value, id);
+      const selected = feed.playContext.containerId;
+      assert.equal(selected,old);
+      assert.equal(feed.collection(selected).loadState,'READY');
+      assert.deepEqual(media.session,before);
+      if(kind==='video')assert.equal(feed.collection(selected).requestContext.contentId,before.id);
+      assert.deepEqual(net.calls.map(c=>[c.source,c.operation]),[['MEDIA','stream']]);
+      assert.equal(net.calls[0].value,id);
       stream.resolve();
       assert.equal((await pending).accepted, false);
       assert.deepEqual(media.playbackError, {contentId:id, message:'test stream failure'});
-      assert.equal(feed.selectedLibrary, selected);
+      assert.equal(feed.playContext.containerId, selected);
       assert.deepEqual(media.session, before);
       const retry = command('RETRY_STREAM');
       assert.equal(retry.provider, 'MEDIA');
@@ -358,7 +355,7 @@ for (const kind of ['video', 'short']) {
       assert.equal((await control.activate(retry)).accepted, false);
       net.blocked = false;
       assert.equal((await run('RETRY_STREAM')).accepted, true);
-      assert.deepEqual(net.calls.map(c=>c.source), ['FEED','MEDIA','MEDIA','MEDIA']);
+      assert.deepEqual(net.calls.map(c=>c.source),kind==='video'?['MEDIA','MEDIA','MEDIA','FEED']:['MEDIA','MEDIA','MEDIA']);
       assert.equal(media.playbackError, null);
       assert.equal(command('RETRY_STREAM'), undefined);
       assert.equal(media.session.id, id);
@@ -390,7 +387,7 @@ test('library failure belongs to FEED and leaves successful stream and selection
   assert.equal(media.session.id, 'VID2');
 });
 
-test('closing a failed Shorts transition revokes retry and discards a late library reply', async () => {
+test('closing a failed Shorts transition revokes retry and preserves the cached sequence', async () => {
   const gate = Promise.withResolvers();
   class DelayedLibrary extends RecordingNet {
     async request(source, operation, value, signal) {
@@ -402,13 +399,13 @@ test('closing a failed Shorts transition revokes retry and discards a late libra
   const {run, command, control, media, feed} = await setup(new DelayedLibrary());
   await run('SHORTS');
   assert.equal((await run('NEXT')).accepted, false);
-  const retry = command('RETRY_STREAM'), library = feed.selectedLibrary;
+  const retry = command('RETRY_STREAM'), library = feed.playContext.containerId;
   await run('HOME');
   assert.equal(command('RETRY_STREAM'), undefined);
   assert.equal((await control.activate(retry)).accepted, false);
   gate.resolve();
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(feed.collection(library), null);
+  assert.equal(library,'SHORTS');assert.ok(feed.collection(library));
   assert.equal(media.playbackError, null);
   assert.equal(media.session, null);
 });
@@ -418,8 +415,8 @@ test('playing a recommendation after a stream failure revokes retry and preserve
     async request(source, operation, value, signal) {
       if (source === 'MEDIA' && value === 'VID2') throw Error('stream unavailable');
       const result = await super.request(source, operation, value, signal);
-      if (value?.context?.kind === 'watch' && value.context.contentId === 'VID2') {
-        result.rows = [{id: 'VID9', kind: 'video', title: 'Recommendation', playbackContext: {from: 'VID2'}}];
+      if (value?.context?.kind === 'watch' && value.context.contentId === 'VID1') {
+        result.rows = [{id: 'VID9', kind: 'video', title: 'Recommendation', playbackContext: {from: 'VID1'}}];
       }
       return result;
     }
@@ -428,14 +425,14 @@ test('playing a recommendation after a stream failure revokes retry and preserve
   await run('PLAY', 'VID1');
   assert.equal((await run('NEXT')).accepted, false);
   const retry = command('RETRY_STREAM');
-  const library = feed.selectedLibrary;
+  const library = feed.playContext.containerId;
   assert.ok(retry);
   assert.equal((await run('PLAY', 'VID9', undefined, library)).accepted, true);
   assert.equal(media.session.id, 'VID9');
   assert.equal(feed.playContext.contentId, 'VID9');
-  assert.equal(feed.metadata('VID9').title, 'Recommendation');
+  assert.equal(feed.metadata('VID9').title, 'Видео 9'); // confirmed current metadata supersedes card title
   assert.deepEqual(net.calls.filter(call => call.source === 'MEDIA').at(-1).value,
-    {id: 'VID9', context: {from: 'VID2'}});
+    {id: 'VID9', context: {from: 'VID1'}});
   const calls = net.calls.length;
   assert.equal((await control.activate(retry)).accepted, false);
   assert.equal(net.calls.length, calls);
@@ -461,7 +458,7 @@ test('channel tabs remain cached independently of temporary media collections',a
   assert.equal(net.calls.filter(c=>c.value?.context?.kind==='channel_tab').length,reads);
   await run('STOP');
   assert.equal(media.session,null);
-  assert.equal(feed.collection(ordinary.queueId),null);
+  assert.equal(feed.collection(ordinary.containerId),null);
   assert.equal(feed.collection(ordinary.containerId),null);
   assert.ok(feed.collection(playlists));assert.ok(feed.collection(posts));
   assert.equal(feed.activeContainer,playlists);

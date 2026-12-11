@@ -116,13 +116,13 @@ class ScriptedNet extends Net {
 for (const mode of ['finite','cycle']) {
   let pages = 0;
   const app = await setup(new ScriptedNet((s,op,v) => {
-    if (s !== 'FEED' || v.context.kind !== 'home') return;
-    if (op === 'collection') return {rows:[{id:'VID1',kind:'video'}],continuation:'p0'};
+    if (s !== 'FEED' || v.context.kind !== 'shorts') return;
+    if (op === 'collection') return {rows:[{id:'SHORT1',kind:'short'}],continuation:'p0'};
     pages++;
     const token = Number(v.continuation.slice(1));
     return {rows:[], continuation:mode==='cycle'?'p0': token<255?'p'+(token+1):null};
   }));
-  await app.run('PLAY','VID1');
+  await app.run('SHORTS');
   const result = await app.run('NEXT');
   const again = app.cmd('NEXT') ? await app.run('NEXT') : null;
   records['pagination_' + mode] = {pages, first:result.reason, retry:again?.reason ?? null,
@@ -139,21 +139,15 @@ for (const mode of ['finite','cycle']) {
   records.searchRetention = {queries:200, retained:searches.length, rows:searches.reduce((n,c)=>n+c.contentIds.length,0)};
 }
 
-// A delayed refresh races with a later, successful manual selection or stop.
-for (const action of ['NEXT', 'STOP']) {
-  const gate = defer();
-  let block = false;
-  const app = await setup(new ScriptedNet(async(s,op,v) => {
-    if (block && s === 'FEED' && v.context.kind === 'shorts' && op === 'collection') await gate.promise;
-  }));
+// An active Shorts sequence cannot be replaced by refresh.
+for(const action of ['NEXT','STOP']){
+  const app=await setup();
   await app.run('SHORTS');
-  block = true;
-  const refresh = app.run('REFRESH');
-  const step = await app.run(action);
-  const before = app.media.session?.id ?? null;
-  gate.resolve();
-  const result = await refresh;
-  records['refreshThen' + action] = {commandAccepted:step.accepted, before, refresh:result.accepted, after:app.media.session?.id ?? null};
+  assert.equal(app.cmd('REFRESH'),undefined);
+  const step=await app.run(action);
+  assert.equal(step.accepted,true);
+  assert.equal(app.media.session?.id??null,action==='NEXT'?'SHORT2':null);
+  records['activeShorts'+action]={accepted:step.accepted,session:app.media.session?.id??null};
 }
 
 // Check if bad persisted preferences isolate MEDIA or prevent all startup.
@@ -179,7 +173,7 @@ for (const action of ['NEXT', 'STOP']) {
   await app.run('PLAY','VID1');
   await app.run('SEEK',null,42);
   await app.run('PAUSE');
-  const before = app.media.session, queue = app.feed.playContext.queueId;
+  const before = app.media.session, queue = app.feed.playContext.containerId;
   const unsolicited = await app.supervisor.recover('FEED');
   await app.run('LOAD_MORE');
   fail = false;
@@ -187,7 +181,7 @@ for (const action of ['NEXT', 'STOP']) {
   gate.resolve();
   await Promise.all([a,b]);
   assert.deepEqual(app.media.session,before);
-  assert.equal(app.feed.playContext.queueId,queue);
+  assert.equal(app.feed.playContext.containerId,queue);
   records.feedRecovery = {withoutFault:unsolicited.accepted,attemptsIncludingFailure:attempts,
     recoveryShared:a===b,context:app.control.context,state:before.state,position:before.position};
 }
@@ -209,18 +203,17 @@ class ControlledNet extends Net {
 class ProviderControlledNet extends ControlledNet {
   async request(src,op,v,signal){
     const result=await super.request(src,op,v,signal);
-    const adapt=row=>row.kind==='video'?{...row,sequenceMode:'recommended'}:row.kind==='short'?{...row,sequenceMode:'shorts'}:row;
-    if(Array.isArray(result))return result.map(adapt);
+    if(Array.isArray(result))return result;
     if(!result?.rows)return result;
-    const out={...result,rows:result.rows.map(adapt)};
+    const out={...result};
     if(v?.context?.kind==='watch'&&op==='collection'){
       const n=Number(v.context.contentId.slice(3));
       const next='VID'+((n+5)%12+1);
-      out.playback={next:adapt({id:next,kind:'video',title:next}),previous:null,delaySeconds:5};
+      out.playback={next:{id:next,kind:'video',title:next},previous:null,delaySeconds:5};
     }
     if(v?.context?.kind==='short_library'&&op==='collection'){
       const n=Number(v.context.contentId.slice(5));
-      out.rows=Array.from({length:5},(_,i)=>adapt({id:'SHORT'+((n+i)%12+1),kind:'short',title:'Short '+(i+1)}));
+      out.rows=Array.from({length:5},(_,i)=>({id:'SHORT'+((n+i)%12+1),kind:'short',title:'Short '+(i+1)}));
       out.continuation=null;
     }
     return out;
@@ -266,15 +259,15 @@ for(let seed=1;seed<=campaign.seeds;seed++) {
     const m=app.media.session, f=app.feed.playContext, ctx=app.control.context, snap=app.feed.snapshot();
     const note=(type) => {campaign.violations[type]=(campaign.violations[type]??0)+1;
       campaign.first[type]??={seed,batch,trace,ctx,media:m,feed:f};};
-    if (app.cmd('RETRY_STREAM') && (!m || (provider ? !app.media.playbackError?.contentId : app.feed.collection(app.feed.selectedLibrary)?.requestContext.contentId !== app.media.playbackError?.contentId))) note('staleRetry');
-    if(provider&&f&&f.queueId!==f.containerId)note('duplicatePlaybackContainer');
+    if (app.cmd('RETRY_STREAM') && (!m || !app.media.playbackError?.contentId)) note('staleRetry');
+    if(f&&m&&f.containerId!==m.containerId)note('containerMismatch');
     if (!m && snap.containers.some(c=>c.id.startsWith('SHORT_LIBRARY:'))) note('orphanShortLibrary');
     if ((m?.sessionId??null)!==(f?.sessionId??null) || m?.id!==f?.contentId) note('mediaFeedMismatch');
     if (m?.kind==='short' && (!app.feed.shortScope||m.scope!==app.feed.shortScope)) note('shortOutsideScope');
     if (!app.media.config.pip && m?.kind==='video' && ctx!=='WATCH') note('videoOutsideWatch');
     if(ctx==='WATCH'&&(!m||m.kind!=='video'||!app.feed.collection()))note('emptyWatch');
-    if(f?.queueId&&!app.feed.collection(f.queueId))note('missingQueue');
-    if(!m&&snap.containers.some(c=>c.id.startsWith('PLAY:QUEUE:')||c.id.startsWith('WATCH:')))note('orphanPlay');
+    if(f?.containerId&&!app.feed.collection(f.containerId))note('missingQueue');
+    if(!m&&snap.containers.some(c=>c.id.startsWith('WATCH:')))note('orphanPlay');
     if(app.commands().filter(c=>c.action==='BACK').length!==Number(app.control.snapshot().canGoBack))note('backCount');
   }
 }

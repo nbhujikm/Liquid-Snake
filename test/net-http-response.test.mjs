@@ -4,7 +4,7 @@ import { jsonResponse } from '../src/net/http-response.mjs';
 
 test('NET rejects HTML and malformed JSON without exposing response bodies', async () => {
   await assert.rejects(jsonResponse(new Response('<html>private</html>',
-    {headers:{'content-type':'text/html'}}), 'get_watch'), /expected JSON, received text\/html/);
+    {headers:{'content-type':'text/html'}}), 'next'), /expected JSON, received text\/html/);
   await assert.rejects(jsonResponse(new Response('{',
     {headers:{'content-type':'application\/json'}}), 'browse'), /invalid JSON/);
 });

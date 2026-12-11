@@ -26,19 +26,19 @@ async function setup(intercept = () => {}, backend = storage) {
 }
 
 for (const action of ['NEXT', 'STOP', 'PAUSE', 'PLAY']) {
-  test('late Shorts REFRESH preserves a newer ' + action, async () => {
+  test('active Shorts disallows replacement refresh and preserves ' + action, async () => {
     let refresh;
     const app = await setup(async (source, op, value) => {
       if (source === 'FEED' && value.context.kind === 'shorts') await refresh?.promise;
     });
     await app.run('SHORTS');
     refresh = Promise.withResolvers();
-    const loading = app.run('REFRESH');
-    await app.run(action, action === 'PLAY' ? 'SHORT3' : undefined);
-    const expected = app.media.session;
+    assert.equal(app.command('REFRESH'),undefined);
+    assert.equal((await app.run(action, action === 'PLAY' ? 'SHORT3' : undefined)).accepted,true);
     refresh.resolve();
-    assert.equal((await loading).accepted, true);
-    assert.deepEqual(app.media.session, expected);
+    const expected=action==='STOP'?null:action==='NEXT'?'SHORT2':action==='PLAY'?'SHORT3':'SHORT1';
+    assert.equal(app.media.session?.id??null,expected);
+    if(action==='PAUSE')assert.equal(app.media.session.state,'PAUSED');
     assert.equal(app.feed.collection().loadState, 'READY');
   });
 }
@@ -128,27 +128,27 @@ for (const cyclic of [false, true]) {
   test('bounded NEXT continues at the saved cursor; cycle=' + cyclic, async () => {
     const cursors = [];
     const app = await setup((source, op, value) => {
-      if (value?.context?.kind !== 'home') return;
-      if (op === 'collection') return {rows: [{id:'VID1'}], continuation:'0'};
+      if (value?.context?.kind !== 'shorts') return;
+      if (op === 'collection') return {rows: [{id:'SHORT1'}], continuation:'0'};
       const n = Number(value.continuation);
       cursors.push(n);
-      if (n === 10) return cyclic ? {rows: [], continuation:'2'} : {rows:[{id:'VID2'}], continuation:null};
+      if (n === 10) return cyclic ? {rows: [], continuation:'2'} : {rows:[{id:'SHORT2'}], continuation:null};
       return {rows:[], continuation:String(n+1)};
     });
-    await app.run('PLAY', 'VID1');
+    await app.run('SHORTS');
     assert.equal((await app.run('NEXT')).accepted, false);
     assert.equal(cursors.length, 8);
-    assert.equal(app.media.session.id, 'VID1');
+    assert.equal(app.media.session.id, 'SHORT1');
     const next = await app.run('NEXT');
     assert.equal(next.accepted, !cyclic);
-    assert.equal(app.media.session.id, cyclic ? 'VID1' : 'VID2');
+    assert.equal(app.media.session.id, cyclic ? 'SHORT1' : 'SHORT2');
     assert.deepEqual(cursors, Array.from({length:11}, (_, i) => i));
     assert.equal(app.command('NEXT'), undefined);
-    if (cyclic) assert.match(app.feed.collection(app.feed.playContext.queueId).error, /повторил/);
+    if (cyclic) assert.match(app.feed.collection(app.feed.playContext.containerId).error, /повторил/);
   });
 }
 
-test('new search replaces obsolete results while the current playback source stays pinned', async () => {
+test('new search releases obsolete results while PLAY remains independently usable', async () => {
   const app = await setup();
   await app.run('SEARCH');
   await app.run('QUERY', undefined, 'VID');
@@ -157,8 +157,8 @@ test('new search replaces obsolete results while the current playback source sta
   await app.run('BACK');
   for (let i = 0; i < 200; i++) await app.run('QUERY', undefined, 'SHORT');
   const searches = () => app.feed.snapshot().containers.filter(c => c.id.startsWith('SEARCH:'));
-  assert.equal(searches().length, 2);
-  assert.ok(app.feed.collection(source));
+  assert.equal(searches().length, 1);
+  assert.equal(app.feed.collection(source),null);
   await app.run('NEXT');
   assert.equal(app.media.session.id, 'VID2');
   await app.run('STOP');

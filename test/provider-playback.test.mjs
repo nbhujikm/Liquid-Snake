@@ -4,8 +4,8 @@ import {createApplication} from '../src/application.mjs';
 import {Net as DemoNet} from './support/demo-net.mjs';
 import {normalizeCollection} from '../src/net/normalize.mjs';
 
-const video=(id,tag)=>({id,kind:'video',title:'Title '+id,sequenceMode:'recommended',playbackContext:{params:tag??id},collectionContext:{params:tag??id}});
-const short=id=>({id,kind:'short',title:'Title '+id,sequenceMode:'shorts'});
+const video=(id,tag)=>({id,kind:'video',title:'Title '+id,playbackContext:{params:tag??id},collectionContext:{params:tag??id}});
+const short=id=>({id,kind:'short',title:'Title '+id});
 class ProviderNet extends DemoNet {
   calls=[];
   fail=null;
@@ -19,8 +19,6 @@ class ProviderNet extends DemoNet {
     }
     if(c?.kind==='short_library')return {rows:[short('SHORT2'),short('SHORT3')],continuation:null};
     const result=await super.request(source,op,value,signal);
-    if(Array.isArray(result))return result.map(r=>r.kind==='short'?{...r,sequenceMode:'shorts'}:{...r,sequenceMode:'recommended'});
-    if(result?.rows)result.rows=result.rows.map(r=>r.kind==='video'?{...r,sequenceMode:'recommended'}:r.kind==='short'?{...r,sequenceMode:'shorts'}:r);
     return result;
   }
 }
@@ -38,7 +36,7 @@ test('provider recommendations replace the same dynamic PLAY container, not the 
   assert.equal((await run('PLAY','VID1')).accepted,true);
   await flush();
   const id=feed.activeContainer;
-  assert.equal(feed.playContext.queueId,id);assert.equal(feed.playContext.containerId,id);
+  assert.equal(feed.playContext.containerId,id);
   assert.equal(transient(feed).length,1);assert.ok(!feed.snapshot().containers.some(c=>c.id.startsWith('PLAY:QUEUE:')));
   await run('NEXT');await flush();
   assert.equal(media.session.id,'VID7');assert.equal(feed.activeContainer,id);assert.equal(feed.playContext.containerId,id);
@@ -63,7 +61,7 @@ test('provider Shorts retains one paginated sequence and restores ordinary dynam
   const {feed,media,run,net}=await setup();
   await run('PLAY','VID1');await flush();const saved=feed.playContext;
   await run('BACK');await run('SHORTS');await flush();const shortId=feed.playContext.containerId;
-  assert.equal(feed.playContext.queueId,shortId);
+  assert.equal(feed.playContext.containerId,shortId);
   await run('NEXT');await flush();assert.equal(media.session.id,'SHORT2');
   assert.equal(feed.playContext.containerId,shortId);
   assert.equal(net.calls.filter(c=>c.value?.context?.kind==='short_library').length,0);
@@ -76,7 +74,7 @@ test('provider Short chosen from mixed search loads its own sequence once',async
   await run('SEARCH');await run('QUERY',undefined,'SHORT');await run('PLAY','SHORT1');await flush();
   const id=feed.playContext.containerId;
   assert.equal(feed.collection(id).requestContext.kind,'short_library');
-  assert.equal(feed.playContext.queueId,id);
+  assert.equal(feed.playContext.containerId,id);
   await run('NEXT');await flush();
   assert.notEqual(media.session.id,'SHORT1');assert.equal(feed.playContext.containerId,id);
   assert.equal(net.calls.filter(c=>c.op==='collection'&&c.value?.context?.kind==='short_library').length,1);
@@ -115,4 +113,25 @@ test('MEDIA advances on confirmed end; user can disable autoplay',async()=>{
   }finally{
     app?.media.detachSurface();app?.media.dispose();globalThis.document=oldDocument;globalThis.location=oldLocation;globalThis.YT=oldYT;
   }
+});
+
+test('no provider transition means no NEXT, even when GLOBAL has more videos',async()=>{
+  class NoTransition extends ProviderNet {
+    async request(source,op,value,signal){
+      const result=await super.request(source,op,value,signal);
+      if(value?.context?.kind==='watch'&&op==='collection')return {...result,playback:{next:null,previous:null,delaySeconds:null}};
+      return result;
+    }
+  }
+  const {feed,media,run,command}=await setup(new NoTransition());
+  const home=feed.collection('HOME');
+  assert.ok(home.contentIds.length>1);
+  await run('PLAY','VID1');await flush();
+  assert.equal(command('NEXT'),undefined);
+  assert.equal(media.session.containerId,feed.playContext.containerId);
+  assert.equal(Object.hasOwn(media.session,'queueId'),false);
+  assert.equal(Object.hasOwn(feed.playContext,'queueId'),false);
+  assert.deepEqual(feed.collection('HOME'),home);
+  assert.equal(transient(feed).length,1);
+  await run('STOP');
 });
