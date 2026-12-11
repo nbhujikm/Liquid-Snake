@@ -124,7 +124,7 @@ test('PiP disabled: BACK cancels pending media and late response cannot resurrec
   assert.equal(control.context,'HOME');
   assert.equal(media.session,null);
   assert.equal(feed.playContext,null);
-  assert.equal(feed.snapshot().containers.filter(c=>c.id.startsWith('PLAY:QUEUE:')).length,0);
+  assert.equal(feed.snapshot().containers.filter(c=>['watch','short_library'].includes(c.requestContext.kind)).length,0);
 });
 test('Shorts close independently of PiP configuration',async()=>{
   const {feed,media,run}=await setup(storage({'liquid-snake.MEDIA':JSON.stringify({background:true,pip:false})}));
@@ -289,7 +289,7 @@ test('PLAY reports MEDIA confirmation even while FEED delivery is held', async (
   assert.equal(feed.playContext.containerId, media.session.containerId);
 });
 
-test('failed queue preparation releases tentative PLAY before a late FEED delivery', async () => {
+test('failed playback preparation releases tentative PLAY before a late FEED delivery', async () => {
   const {feed, media, control, run} = await setup();
   const gate = Promise.withResolvers(), delivered = Promise.withResolvers();
   const execute = feed.execute.bind(feed);
@@ -381,7 +381,6 @@ test('MEDIA rejects delayed player commands at delivery after a new PLAY', async
   assert.equal(media.session.state, 'PLAYING');
   assert.equal(feed.playContext.contentId, 'VID3');
   assert.equal(feed.collection().requestContext.contentId, 'VID3');
-  assert.equal(feed.collection(oldPlay.containerId), null);
   assert.equal(feed.collection(oldPlay.containerId), null);
   assert.equal(control.context, 'WATCH');
   await run('BACK');

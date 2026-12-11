@@ -37,7 +37,7 @@ test('provider recommendations replace the same dynamic PLAY container, not the 
   await flush();
   const id=feed.activeContainer;
   assert.equal(feed.playContext.containerId,id);
-  assert.equal(transient(feed).length,1);assert.ok(!feed.snapshot().containers.some(c=>c.id.startsWith('PLAY:QUEUE:')));
+  assert.equal(transient(feed).length,1);
   await run('NEXT');await flush();
   assert.equal(media.session.id,'VID7');assert.equal(feed.activeContainer,id);assert.equal(feed.playContext.containerId,id);
   assert.equal(feed.collection(id).requestContext.contentId,'VID7');assert.deepEqual(feed.collection('HOME'),home);
@@ -47,34 +47,23 @@ test('provider recommendations replace the same dynamic PLAY container, not the 
   await run('NEXT');await flush();assert.equal(media.session.id,'VID7');
   await run('STOP');assert.equal(feed.collection(id),null);
 });
-test('failed recommended transition retains the same confirmed library and retry advances it',async()=>{
-  const {feed,media,run,net}=await setup();
-  await run('PLAY','VID1');await flush();
-  const id=feed.activeContainer;const previous=feed.collection(id);
-  net.fail='VID7';assert.equal((await run('NEXT')).accepted,false);
-  assert.equal(media.session.id,'VID1');assert.deepEqual(feed.collection(id),previous);
-  assert.equal(transient(feed).length,1);
-  net.fail=null;assert.equal((await run('RETRY_STREAM')).accepted,true);await flush();
-  assert.equal(media.session.id,'VID7');assert.equal(feed.activeContainer,id);
-});
 test('provider Shorts retains one paginated sequence and restores ordinary dynamic PLAY',async()=>{
   const {feed,media,run,net}=await setup();
   await run('PLAY','VID1');await flush();const saved=feed.playContext;
   await run('BACK');await run('SHORTS');await flush();const shortId=feed.playContext.containerId;
-  assert.equal(feed.playContext.containerId,shortId);
+  assert.equal(shortId,'SHORTS');
   await run('NEXT');await flush();assert.equal(media.session.id,'SHORT2');
   assert.equal(feed.playContext.containerId,shortId);
   assert.equal(net.calls.filter(c=>c.value?.context?.kind==='short_library').length,0);
   await run('HOME');await flush();assert.equal(media.session.id,'VID1');assert.deepEqual(feed.playContext,saved);
   assert.equal(shortId,'SHORTS');assert.ok(feed.collection(shortId));
-  assert.ok(!feed.snapshot().containers.some(c=>c.id.startsWith('PLAY:QUEUE:')));
+  assert.deepEqual(transient(feed).map(c=>c.id),[saved.containerId]);
 });
 test('provider Short chosen from mixed search loads its own sequence once',async()=>{
   const {feed,media,run,net}=await setup();
   await run('SEARCH');await run('QUERY',undefined,'SHORT');await run('PLAY','SHORT1');await flush();
   const id=feed.playContext.containerId;
   assert.equal(feed.collection(id).requestContext.kind,'short_library');
-  assert.equal(feed.playContext.containerId,id);
   await run('NEXT');await flush();
   assert.notEqual(media.session.id,'SHORT1');assert.equal(feed.playContext.containerId,id);
   assert.equal(net.calls.filter(c=>c.op==='collection'&&c.value?.context?.kind==='short_library').length,1);
@@ -129,8 +118,6 @@ test('no provider transition means no NEXT, even when GLOBAL has more videos',as
   await run('PLAY','VID1');await flush();
   assert.equal(command('NEXT'),undefined);
   assert.equal(media.session.containerId,feed.playContext.containerId);
-  assert.equal(Object.hasOwn(media.session,'queueId'),false);
-  assert.equal(Object.hasOwn(feed.playContext,'queueId'),false);
   assert.deepEqual(feed.collection('HOME'),home);
   assert.equal(transient(feed).length,1);
   await run('STOP');

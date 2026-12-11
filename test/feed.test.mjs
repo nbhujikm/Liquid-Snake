@@ -123,7 +123,7 @@ test('media failure restores the source without refreshing it; recommendations f
   // The rejected media launch destroys the provisional WATCH and cancels its load.
   assert.equal(failed.results.FEED.accepted, true);
   assert.equal(failed.accepted, false);
-  assert.equal(feed.snapshot().containers.some(c=>c.id.startsWith('WATCH:')||c.id.startsWith('PLAY:QUEUE:')),false);
+  assert.equal(feed.snapshot().containers.some(c=>['watch','short_library'].includes(c.requestContext.kind)),false);
   assert.deepEqual(feed.collection(), home);
   assert.equal(media.session, null);
   assert.equal(command('EXPAND'), undefined);

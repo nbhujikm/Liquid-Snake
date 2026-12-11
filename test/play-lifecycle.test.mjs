@@ -9,9 +9,8 @@ async function setup(net=new Net(),pip=true){
   const run=(action,id,value)=>app.control.activate(command(action,id),value);
   return {...app,command,run};
 }
-const owned=feed=>feed.snapshot().containers.filter(c=>c.id.startsWith('WATCH:')||c.id.startsWith('PLAY:QUEUE:'));
+const owned=feed=>feed.snapshot().containers.filter(c=>['watch','short_library'].includes(c.requestContext.kind));
 function absent(feed,play){
-  assert.equal(feed.collection(play.containerId),null);
   assert.equal(feed.collection(play.containerId),null);
   assert.equal(feed.collection(play.containerId+':COMMENTS'),null);
 }
@@ -47,7 +46,7 @@ test('BACK keeps the entire PLAY with PiP enabled; disabling PiP removes it',asy
   absent(feed,play);
   assert.deepEqual(owned(feed),[]);
 });
-test('BACK with PiP disabled deletes recommendations, comments and queue',async()=>{
+test('BACK with PiP disabled deletes the playback collection and comments',async()=>{
   const app=await setup(new Net(),false),{feed,run}=app;
   const play=await videoWithComments(app);
   await run('BACK');absent(feed,play);

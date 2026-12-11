@@ -61,13 +61,14 @@ test('tab selection binds server context and independent cached continuation; ro
   assert.deepEqual(feed.collection('SHORTS'),shorts);
 });
 
-test('posts and playlists are typed non-playable rows with independent pagination',async()=>{
+test('posts and playlists without a launch endpoint do not offer playback; pagination remains independent',async()=>{
   const {feed,run,command,media}=await setup();
   await run('OPEN_CHANNEL','CHANNEL1');
   await run('SELECT_CHANNEL_TAB','playlists');
   assert.equal(feed.items().length,2);
   assert.ok(feed.items().every(row=>row.kind==='playlist'));
   assert.equal(command('PLAY'),undefined);
+  assert.equal(command('PLAY_PLAYLIST'),undefined);
   assert.equal(media.session,null);
   await run('SELECT_CHANNEL_TAB','posts');
   assert.ok(feed.items().every(row=>row.kind==='post'));

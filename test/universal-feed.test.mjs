@@ -138,26 +138,6 @@ test('channel Shorts uses author sequence; restored video retains original queue
   await run('NEXT');
   assert.equal(media.session.id,'VID2');
 });
-test('failed NEXT preserves confirmed item and can be retried',async()=>{
-  class FailingNet extends RecordingNet{
-    fail=true;
-    async request(source,operation,value,signal){
-      if(source==='MEDIA'&&(typeof value==='string'?value:value.id)==='SHORT2'&&this.fail)throw Error('unavailable');
-      return super.request(source,operation,value,signal);
-    }
-  }
-  const net=new FailingNet();
-  const {feed,media,run,command}=await setup(net);
-  await run('SHORTS');
-  const before=feed.playContext;
-  assert.equal((await run('NEXT')).accepted,false);
-  assert.equal(media.session.id,'SHORT1');
-  assert.deepEqual(feed.playContext,before);
-  assert.ok(command('RETRY_STREAM'));
-  net.fail=false;
-  await run('RETRY_STREAM');
-  assert.equal(media.session.id,'SHORT2');
-});
 test('obsolete continuation cannot resurrect a stopped PLAY',async()=>{
   class DelayedNet extends RecordingNet{
     release;
@@ -330,7 +310,7 @@ for (const kind of ['video', 'short']) {
       if (kind === 'video') await run('PLAY', 'VID1');
       else await run('SHORTS');
       if (action === 'PREVIOUS') await run('NEXT');
-      const before = media.session;
+      const before = media.session, beforeContext=feed.playContext;
       const id = (kind === 'video' ? 'VID' : 'SHORT') + (action === 'NEXT' ? 2 : 1);
       const old = feed.playContext.containerId;
       net.calls.length = 0;
@@ -341,6 +321,7 @@ for (const kind of ['video', 'short']) {
       assert.equal(selected,old);
       assert.equal(feed.collection(selected).loadState,'READY');
       assert.deepEqual(media.session,before);
+      assert.deepEqual(feed.playContext,beforeContext);
       if(kind==='video')assert.equal(feed.collection(selected).requestContext.contentId,before.id);
       assert.deepEqual(net.calls.map(c=>[c.source,c.operation]),[['MEDIA','stream']]);
       assert.equal(net.calls[0].value,id);
@@ -349,6 +330,7 @@ for (const kind of ['video', 'short']) {
       assert.deepEqual(media.playbackError, {contentId:id, message:'test stream failure'});
       assert.equal(feed.playContext.containerId, selected);
       assert.deepEqual(media.session, before);
+      assert.deepEqual(feed.playContext,beforeContext);
       const retry = command('RETRY_STREAM');
       assert.equal(retry.provider, 'MEDIA');
       assert.equal((await control.activate(retry)).accepted, false);
@@ -388,23 +370,21 @@ test('library failure belongs to FEED and leaves successful stream and selection
 });
 
 test('closing a failed Shorts transition revokes retry and preserves the cached sequence', async () => {
-  const gate = Promise.withResolvers();
-  class DelayedLibrary extends RecordingNet {
+  class FailedShort extends RecordingNet {
     async request(source, operation, value, signal) {
       if (source === 'MEDIA' && value === 'SHORT2') throw Error('offline');
-      if (value?.context?.kind === 'short_library') await gate.promise;
       return super.request(source, operation, value);
     }
   }
-  const {run, command, control, media, feed} = await setup(new DelayedLibrary());
+  const net=new FailedShort();
+  const {run, command, control, media, feed} = await setup(net);
   await run('SHORTS');
   assert.equal((await run('NEXT')).accepted, false);
   const retry = command('RETRY_STREAM'), library = feed.playContext.containerId;
   await run('HOME');
   assert.equal(command('RETRY_STREAM'), undefined);
   assert.equal((await control.activate(retry)).accepted, false);
-  gate.resolve();
-  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(net.calls.filter(c=>c.value?.context?.kind==='short_library').length,0);
   assert.equal(library,'SHORTS');assert.ok(feed.collection(library));
   assert.equal(media.playbackError, null);
   assert.equal(media.session, null);

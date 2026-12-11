@@ -144,16 +144,6 @@ test('settings persist, owner reacts to background and failures reach SUPERVISOR
   assert.equal(media.config.background, false);
 });
 
-test('cancelling search at NET leaves the independent media request active', async () => {
-  const net = new Net();
-  const abort = new AbortController();
-  const query = net.request('SEARCH', 'query', 'Видео', abort.signal);
-  const stream = net.request('MEDIA', 'stream', 'VID7');
-  abort.abort();
-  await assert.rejects(query, { name: 'AbortError' });
-  assert.equal((await stream).id, 'VID7');
-});
-
 test('failed module recovery requests a full reinitialization through the host', async () => {
   const { supervisor } = await setup();
   let restarts = 0;

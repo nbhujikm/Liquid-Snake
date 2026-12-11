@@ -62,7 +62,7 @@ test('native playlist stays in one iframe and one FEED collection; engine owns p
     await run('HOME');await flush();assert.equal(app.media.session.id,'VID3');assert.equal(app.media.session.playlist.index,2);assert.equal(app.media.session.position,42);assert.equal(app.media.session.state,'PAUSED');
     assert.ok(calls.some(c=>Array.isArray(c)&&c[0]==='loadPlaylist'&&c[1]===2&&c[2]===42));
     assert.equal(net.requests.filter(c=>c.source==='MEDIA').length,0);
-    assert.ok(!app.feed.snapshot().containers.some(c=>c.id.startsWith('PLAY:QUEUE:')));
+    assert.deepEqual(app.feed.snapshot().containers.filter(c=>['watch','short_library'].includes(c.requestContext.kind)).map(c=>c.id),[container]);
     await run('STOP');assert.equal(app.feed.collection(container),null);
   }finally{app?.media.detachSurface();app?.media.dispose();Object.assign(globalThis,old);}
 });
