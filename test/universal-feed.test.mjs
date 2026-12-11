@@ -59,7 +59,7 @@ test('GLOBAL and PLAY are independent; MEDIA owns NEXT and PREVIOUS even in sett
   assert.equal(play.sourceId,'HOME');
   assert.equal(play.contentId,'VID1');
   assert.equal(play.containerId,feed.activeContainer);
-  assert.equal(command('NEXT').target, 'MEDIA');
+  assert.equal(command('NEXT').recipients[0].target, 'MEDIA');
   assert.equal(command('NEXT').provider,'MEDIA');
   assert.equal(command('PREVIOUS'),undefined);
   await run('BACK');
@@ -121,7 +121,7 @@ test('channel Shorts uses author sequence; restored video retains original queue
   await run('PAUSE');
   const session=media.session,play=feed.playContext;
   await run('OPEN_CHANNEL','CHANNEL1');
-  await run('SELECT_CHANNEL_TAB','shorts');
+  await run('SELECT_SECTION','shorts');
   assert.equal(media.session.id,'SHORT1');
   assert.equal(feed.playContext.sourceId,'CHANNEL:CHANNEL1:TAB:shorts');
   await run('NEXT');
@@ -238,7 +238,7 @@ test('a repeating continuation fails the step without replacing the confirmed it
   assert.equal(media.session.id, 'SHORT1');
 });
 
-test('late candidate stream cannot undo STOP or replace a newer PLAY', async () => {
+test('late candidate player load cannot undo STOP or replace a newer PLAY', async () => {
   class SlowCandidate extends Net {
     async request(source, operation, value, signal) {
       if (source === 'IFRAME' && value === 'VID2') {
@@ -293,7 +293,7 @@ test('exhausting pages without a suitable item withdraws NEXT and keeps the conf
 
 for (const kind of ['video', 'short']) {
   for (const action of ['NEXT', 'PREVIOUS']) {
-    test(action + ' retains confirmed ' + kind + ' collection and retries only the stream', async () => {
+    test(action + ' retains confirmed ' + kind + ' collection and retries only playback', async () => {
       const stream = Promise.withResolvers();
       class SplitNet extends RecordingNet {
         blocked = false;
@@ -301,7 +301,7 @@ for (const kind of ['video', 'short']) {
           const result = await super.request(source, operation, value, signal);
           if (this.blocked && source === 'IFRAME') {
             await stream.promise;
-            throw new Error('test stream failure');
+            throw new Error('test player load failure');
           }
           return result;
         }
@@ -334,23 +334,23 @@ for (const kind of ['video', 'short']) {
       await new Promise(resolve=>setImmediate(resolve));
       assert.deepEqual(media.session,before);
       assert.deepEqual(feed.playContext,beforeContext);
-      const retry = command('RETRY_STREAM');
+      const retry = command('RETRY_PLAYBACK');
       assert.equal(retry.provider, 'MEDIA');
       assert.equal((await control.activate(retry)).accepted, false);
       assert.equal((await control.activate(retry)).accepted,false);
       await new Promise(resolve=>setImmediate(resolve));
       net.blocked = false;
-      assert.equal((await run('RETRY_STREAM')).accepted, true);
+      assert.equal((await run('RETRY_PLAYBACK')).accepted, true);
       assert.deepEqual(net.calls.map(c=>c.source),kind==='video'?['IFRAME','IFRAME','IFRAME','FEED']:['IFRAME','IFRAME','IFRAME']);
       assert.equal(media.playbackError, null);
-      assert.equal(command('RETRY_STREAM'), undefined);
+      assert.equal(command('RETRY_PLAYBACK'), undefined);
       assert.equal(media.session.id, id);
       assert.equal(feed.playContext.containerId, selected);
     });
   }
 }
 
-test('library failure belongs to FEED and leaves successful stream and selection intact', async () => {
+test('library failure belongs to FEED and leaves successful playback and selection intact', async () => {
   const gate = Promise.withResolvers();
   class OfflineWatch extends RecordingNet {
     async request(source, operation, value, signal) {
@@ -369,7 +369,7 @@ test('library failure belongs to FEED and leaves successful stream and selection
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(feed.collection().loadState, 'ERROR');
   assert.equal(supervisor.errors.at(-1).module, 'FEED');
-  assert.equal(command('RETRY_STREAM'), undefined);
+  assert.equal(command('RETRY_PLAYBACK'), undefined);
   assert.equal(media.session.id, 'VID2');
 });
 
@@ -384,9 +384,9 @@ test('closing a failed Shorts transition revokes retry and preserves the cached 
   const {run, command, control, media, feed} = await setup(net);
   await run('SHORTS');
   assert.equal((await run('NEXT')).accepted, false);
-  const retry = command('RETRY_STREAM'), library = feed.playContext.containerId;
+  const retry = command('RETRY_PLAYBACK'), library = feed.playContext.containerId;
   await run('HOME');
-  assert.equal(command('RETRY_STREAM'), undefined);
+  assert.equal(command('RETRY_PLAYBACK'), undefined);
   assert.equal((await control.activate(retry)).accepted, false);
   assert.equal(net.calls.filter(c=>c.value?.context?.kind==='short_library').length,0);
   assert.equal(library,'SHORTS');assert.ok(feed.collection(library));
@@ -394,10 +394,10 @@ test('closing a failed Shorts transition revokes retry and preserves the cached 
   assert.equal(media.session, null);
 });
 
-test('playing a recommendation after a stream failure revokes retry and preserves its launch context', async () => {
+test('playing a recommendation after a player load failure revokes retry and preserves its launch context', async () => {
   class OfflineVideo extends RecordingNet {
     async request(source, operation, value, signal) {
-      if (source === 'IFRAME' && value === 'VID2') throw Error('stream unavailable');
+      if (source === 'IFRAME' && value === 'VID2') throw Error('player unavailable');
       const result = await super.request(source, operation, value, signal);
       if (value?.context?.kind === 'watch' && value.context.contentId === 'VID1') {
         result.rows = [{id: 'VID9', kind: 'video', title: 'Recommendation', collectionContext: {from: 'VID1'}}];
@@ -408,7 +408,7 @@ test('playing a recommendation after a stream failure revokes retry and preserve
   const {run, command, control, media, feed, net} = await setup(new OfflineVideo());
   await run('PLAY', 'VID1');
   assert.equal((await run('NEXT')).accepted, false);
-  const retry = command('RETRY_STREAM');
+  const retry = command('RETRY_PLAYBACK');
   const library = feed.playContext.containerId;
   assert.ok(retry);
   assert.equal((await run('PLAY', 'VID9', undefined, library)).accepted, true);
@@ -429,15 +429,15 @@ test('channel tabs remain cached independently of temporary media collections',a
   await run('PLAY','VID1');
   const ordinary=feed.playContext;
   await run('OPEN_CHANNEL','CHANNEL1');
-  await run('SELECT_CHANNEL_TAB','playlists');
+  await run('SELECT_SECTION','playlists');
   const playlists=feed.activeContainer;
   assert.ok(feed.channel().items.length>0);
   assert.ok(feed.channel().items.every(row=>row.kind==='playlist'));
-  await run('SELECT_CHANNEL_TAB','posts');
+  await run('SELECT_SECTION','posts');
   const posts=feed.activeContainer;
   assert.ok(feed.channel().items.every(row=>row.kind==='post'));
   const reads=net.calls.filter(c=>c.value?.context?.kind==='channel_tab').length;
-  await run('SELECT_CHANNEL_TAB','playlists');
+  await run('SELECT_SECTION','playlists');
   assert.equal(feed.activeContainer,playlists);
   assert.equal(net.calls.filter(c=>c.value?.context?.kind==='channel_tab').length,reads);
   await run('STOP');
@@ -446,5 +446,5 @@ test('channel tabs remain cached independently of temporary media collections',a
   assert.equal(feed.collection(ordinary.containerId),null);
   assert.ok(feed.collection(playlists));assert.ok(feed.collection(posts));
   assert.equal(feed.activeContainer,playlists);
-  assert.ok(command('SELECT_CHANNEL_TAB','posts'));
+  assert.ok(command('SELECT_SECTION','posts'));
 });

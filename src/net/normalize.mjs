@@ -151,6 +151,7 @@ function normalizeComments(response,context,endpoint){
 }
 export function normalizeCollection(response,context,{endpoint,continuation}){
   if(context.kind==='comments')return normalizeComments(response,context,endpoint);
+  if(!response||typeof response!=='object'||!(endpoint==='reel/reel_watch_sequence'?Array.isArray(response.entries):response.contents||response.onResponseReceivedActions||response.onResponseReceivedCommands||response.onResponseReceivedEndpoints||(context.kind==='channel'&&response.metadata?.channelMetadataRenderer)))throw Error('Unrecognized YouTube collection response');
   if(context.kind==='home'&&!continuation&&JSON.stringify(response.contents??{}).includes('feedNudgeRenderer'))
     throw Error('YouTube did not provide an anonymous home feed');
   if(context.kind==='subscriptions'&&!continuation&&JSON.stringify(response.contents??{}).includes('backgroundPromoRenderer'))
@@ -202,18 +203,4 @@ export function normalizeShortSeed(response,context){
   if(!/^[\w-]{11}$/.test(id??''))throw Error('YouTube did not provide an initial Short');
   const token=response.sequenceContinuation;
   return {rows:[reelRow({...reel,videoId:id},details??{})],continuation:typeof token==='string'&&token?{kind:context.kind,key:contextKey(context),value:token,endpoint:'reel/reel_watch_sequence'}:null};
-}
-
-// Official YouTube Data API subscription resources are channel rows, not videos.
-export function normalizeSubscriptions(response,context){
-  if(!Array.isArray(response?.items))throw Error('Invalid subscriptions response');
-  const rows=[],seen=new Set();
-  for(const item of response.items){
-    const data=item.snippet,id=data?.resourceId?.channelId;
-    if(!/^UC[\w-]{22}$/.test(id??'')||seen.has(id))continue;
-    seen.add(id);
-    const avatar=data.thumbnails?.high?.url??data.thumbnails?.medium?.url??data.thumbnails?.default?.url;
-    rows.push({id,kind:'channel',title:data.title,channelId:id,channelName:data.title,channelAvatar:avatar,thumbnail:avatar,description:data.description});
-  }
-  return {rows,continuation:response.nextPageToken?{kind:context.kind,key:contextKey(context),value:response.nextPageToken,endpoint:'account/subscriptions'}:null};
 }

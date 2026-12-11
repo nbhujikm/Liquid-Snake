@@ -4,7 +4,7 @@ const labels = {
   HOME: 'Главная', SUBSCRIPTIONS: 'Подписки', LOAD_MORE: 'Подгрузить', REFRESH: 'Обновить', SHORTS: 'Shorts', SEARCH: 'Поиск', SETTINGS: 'Настройки',
   OPEN_COMMENTS: 'Открыть комментарии', CLOSE_COMMENTS: 'Закрыть комментарии', LOAD_MORE_COMMENTS: 'Ещё комментарии', RETRY_COMMENTS: 'Повторить загрузку комментариев',
   PLAY_PLAYLIST: 'Воспроизвести плейлист', NEXT: 'Следующий ролик', PREVIOUS: 'Предыдущий ролик',
-  RETRY_STREAM: 'Повторить загрузку потока', BACK: 'Назад', PAUSE: 'Пауза', RESUME: 'Продолжить', STOP: 'Остановить',
+  RETRY_PLAYBACK: 'Повторить воспроизведение', BACK: 'Назад', PAUSE: 'Пауза', RESUME: 'Продолжить', STOP: 'Остановить',
   EXPAND: 'Развернуть плеер', RESTORE: 'Вернуть предыдущее видео',
 };
 
@@ -14,12 +14,11 @@ export class BrowserUI {
     this.feed = registry.get('FEED');
     this.media = registry.get('MEDIA');
     this.search = registry.get('SEARCH');
-    this.net = registry.get('NET');
     this.supervisor = registry.get('SUPERVISOR');
   }
 
   init() {
-    const {control, feed, media, search,net} = this;
+    const {control, feed, media, search} = this;
     this.main = document.querySelector('main');
     this.template = this.main.cloneNode(true);
     function describe(command) {
@@ -36,8 +35,6 @@ export class BrowserUI {
           const channel=feed.channelInfo(command.contentId),row=feed.metadata(command.contentId);
           return {label:channel?.name??row?.title??'Канал',kind:row?.kind,channelAvatar:channel?.avatar};
         }
-        case 'AUTH_LOGIN': return {label:net.session?.configured?'Войти через Google':'Войти через Google (требуется настройка OAuth)'};
-        case 'AUTH_LOGOUT': return {label:'Выйти из Google · '+(net.session?.account?.name??'Аккаунт')};
         case 'QUERY':
           return { label: 'Найти', field: { label: 'Поиск по названию или ID', type: 'search', value: search.query } };
         case 'SEEK':

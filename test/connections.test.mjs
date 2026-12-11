@@ -38,6 +38,7 @@ test('subscriptions are attached once across init and recovery, then removed on 
       this.off = registry.get('CONTROL').subscribeNavigation(nav => seen.push(nav.context), 'OBSERVER');
     },
     init() { starts++; },
+    recover() { this.init(); },
     disconnect() { disconnects++; this.off(); }
   };
   const {control, supervisor} = await createApplication(backend, undefined, {modules: [['OBSERVER', observer]]});

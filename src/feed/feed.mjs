@@ -44,9 +44,9 @@ export class Feed {
     this.#unsubscribeSession?.();
   }
 
-  #create(id, requestContext, permanent = false, parent = null, retention = permanent ? 'cache' : 'session') {
-    const c = { id, requestContext: immutableData(requestContext), permanent, parent, retention, ownerId:null,
-      entries: [], items: [], sections: [], defaultSection: null, tabOffers: new Map(), channelOffers: new Map(), continuation: null, loadState: 'IDLE', request: null, error: null,
+  #create(id, requestContext, retention = 'session', parent = null) {
+    const c = { id, requestContext: immutableData(requestContext), parent, retention, ownerId:null,
+      entries: [], items: [], sections: [], defaultSection: null, tabOffers: new Map(), channelOffers: new Map(), continuation: null, readCursors:new Set(), loadState: 'IDLE', request: null, error: null,
       more: offer(id, 'LOAD_MORE', 'FEED'), refresh: offer(id, 'REFRESH', 'FEED') };
     this.#collections.set(id, c);
     return c;
@@ -106,7 +106,7 @@ export class Feed {
 
   collection(id = this.activeContainer) {
     const c = this.#collections.get(id);
-    return c ? immutableData({id:c.id,permanent:c.permanent,parent:c.parent,requestContext:c.requestContext,contentIds:c.items.map(e=>e.id),continuation:c.continuation,loadState:c.loadState,error:c.error}) : null;
+    return c ? immutableData({id:c.id,retention:c.retention,parent:c.parent,requestContext:c.requestContext,contentIds:c.items.map(e=>e.id),continuation:c.continuation,loadState:c.loadState,error:c.error}) : null;
   }
 
   items(id = this.activeContainer) {
@@ -154,13 +154,13 @@ export class Feed {
     if(value.kind==='short'&&this.#isShorts(source)){
       // A provider-owned Shorts sequence is already the browsing collection.
       // Playback refers to it; it does not copy its items or continuation.
-      source.sequenceMode='shorts';source.readCursors??=new Set();
+      source.sequenceMode='shorts';
       return source;
     }
     if(value.kind==='short'&&source.sequenceMode==='shorts')return source;
     if(value.kind==='short'){
       const c=this.#itemLibrary({contentId:row.id,kind:'short',collectionContext:row.collectionContext},source.id);
-      c.sequenceMode='shorts';c.readCursors=new Set();c.seed=row;
+      c.sequenceMode='shorts';c.seed=row;
       this.#setRows(c,[row],false);
       return c;
     }
@@ -285,7 +285,7 @@ export class Feed {
     queue.current=row;
     if(queue.sequenceMode==='recommended')queue.playback=null;
     queue.requestContext=immutableData({kind:'watch',contentId:row.id,...(row.collectionContext?{providerContext:row.collectionContext}:{})});
-    queue.items=[];queue.entries=[];queue.playlistOffers=new Map();queue.continuation=null;queue.error=null;queue.loadState='IDLE';
+    queue.items=[];queue.entries=[];queue.playlistOffers=new Map();queue.continuation=null;queue.readCursors.clear();queue.error=null;queue.loadState='IDLE';
     this.#catalog.store(row,'video');
     this.#reconcileSessions(event.active,event.suspended,{...play,sessionId:event.active.sessionId,contentId:row.id});
     this.#updateChannelOffers(queue);this.#collectUnused();this.#publish();
@@ -316,7 +316,7 @@ export class Feed {
     return this.#create((video ? 'WATCH:' : 'SHORT_LIBRARY:') + item.contentId + ':' + ++this.#serial, {
       kind: video ? 'watch' : 'short_library', contentId: item.contentId,
       ...(item.collectionContext ? {providerContext: item.collectionContext} : {})
-    }, false, parent);
+    }, 'session', parent);
   }
 
   comments(id = this.activeContainer) {
@@ -339,14 +339,14 @@ export class Feed {
     const channelMenu=this.sectionMenus(id).find(menu=>menu.ownerId===info?.id);
     return {...this.channelInfo(c.channelId ?? c.requestContext.channelId), loadState:c.loadState, error:c.error,
       sections: (info?.sections ?? []).map(({id,label})=>({id,label})),
-      activeSection: channelMenu?.activeSection ?? info?.defaultSection,
+      sectionOwner:channelMenu?.ownerId, activeSection: channelMenu?.activeSection ?? info?.defaultSection,
       items: this.items(c.id).filter(row => !['video','short'].includes(row.kind))};
 
   }
 
   async init() {
     for (const id of roots) {
-      if (!this.#collections.has(id)) this.#create(id, {kind: id.toLowerCase()}, true);
+      if (!this.#collections.has(id)) this.#create(id, {kind: id.toLowerCase()}, 'cache');
     }
     return this.ensureActive();
   }
@@ -455,7 +455,8 @@ export class Feed {
       retained.add(x.requestContext.contentId);
       for(const row of [...(x.history??[]),...(x.forward??[])])retained.add(row.id);
     }
-    this.#catalog.retain(retained);
+    const channels=new Set([...this.#collections.values()].flatMap(c=>[c.channelId,c.requestContext.channelId]).filter(Boolean));
+    this.#catalog.retain(retained,channels);
   }
 
   #updateChannelOffers(c) {
@@ -497,7 +498,7 @@ export class Feed {
       if (!append && c.requestContext.kind === 'watch' && response.comments) {
         const data = response.comments;
         if (!c.comments && data.requestContext && data.count !== 0) {
-          const child=this.#create(c.id+':COMMENTS',data.requestContext,false,c.id,'child');
+          const child=this.#create(c.id+':COMMENTS',data.requestContext,'child',c.id);
           child.ownerId=c.id;
           child.count=data.count;child.preview=data.preview;child.open=false;
           child.show=offer(c.id,'OPEN_COMMENTS','FEED');child.close=offer(c.id,'CLOSE_COMMENTS','FEED');
@@ -513,10 +514,11 @@ export class Feed {
         if(!append&&c.items.length)c.preview=c.items[0];
         if(c.count==null&&response.continuation==null)c.count=c.items.length;
       }
-      if (append && c.sequenceMode==='shorts') c.readCursors.add(JSON.stringify(c.continuation));
+      if (append) c.readCursors.add(JSON.stringify(c.continuation));
+      else c.readCursors.clear();
       c.continuation = response.continuation ?? null;
-      if (c.sequenceMode==='shorts' && c.continuation !== null && c.readCursors.has(JSON.stringify(c.continuation))) {
-        const error = new Error('Источник повторил продолжение очереди');
+      if (c.continuation !== null && c.readCursors.has(JSON.stringify(c.continuation))) {
+        const error = new Error('Источник повторил токен продолжения');
         c.continuation = null;
         c.error = error.message;
         this.supervisor.record('FEED', error);
@@ -581,7 +583,7 @@ export class Feed {
     while(c&&!seen.has(c.id)){
       seen.add(c.id);
       if(c.sections.length)menus.unshift({ownerId:c.id,
-        action:c.requestContext.kind==='channel'?'SELECT_CHANNEL_TAB':'SELECT_SECTION',
+        action:'SELECT_SECTION',
         sections:c.sections.map(({id,label})=>({id,label})),
         activeSection:child?.sectionId??c.defaultSection});
       child=c;c=this.#collections.get(c.ownerId);
@@ -606,7 +608,7 @@ export class Feed {
         if(JSON.stringify(ancestor.requestContext)===JSON.stringify(tab.requestContext))return rejected('Cyclic collection context');
         ancestor=this.#collections.get(ancestor.ownerId);
       }
-      const child=this.#create(id,tab.requestContext,false,owner.id,'child');
+      const child=this.#create(id,tab.requestContext,'child',owner.id);
       child.ownerId=owner.id;child.sectionId=tab.id;child.presentation=tab.presentation;
       if(owner.requestContext.kind==='channel'||owner.channelId){
         child.channelId=owner.channelId??owner.requestContext.channelId;
@@ -698,7 +700,7 @@ export class Feed {
   replace(context, page, requestContext = {}) {
     if (context !== 'SEARCH') throw new Error('Only SEARCH may supply a result collection');
     const id = 'SEARCH:' + ++this.#serial;
-    const c = this.#create(id, { kind: 'search', ...requestContext },false,null,'source');
+    const c = this.#create(id, { kind: 'search', ...requestContext },'source');
     this.#search = id;
     this.#collectUnused();
     const data=immutableData(page);
@@ -721,7 +723,7 @@ export class Feed {
       return accepted;
     }
     if (action === 'EXPAND') return this.expand();
-    if(c && (action==='SELECT_CHANNEL_TAB'||action==='SELECT_SECTION'))return this.#selectSection(c,value,command?.group);
+    if(c && action==='SELECT_SECTION')return this.#selectSection(c,value,command?.group);
     if (!c || command?.group !== c.id) return rejected('Inactive collection');
     if (action === 'OPEN_CHANNEL') {
       if (!c.channelOffers.has(value)) return rejected('Channel unavailable');
@@ -750,7 +752,7 @@ export class Feed {
   #openChannel(channelId) {
     // A channel collection is cached by author ID; a route has its own return context.
     const id = 'CHANNEL:' + channelId;
-    if(!this.#collections.has(id))this.#create(id,{kind:'channel',channelId},false,null,'cache');
+    if(!this.#collections.has(id))this.#create(id,{kind:'channel',channelId},'cache');
     const fromWatch = this.control.context === 'WATCH';
     const fromShort = this.control.context === 'SHORT_VIEW';
     const routeId = id + ':' + ++this.#serial;

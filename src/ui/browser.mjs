@@ -17,13 +17,12 @@ const paths = {
   RESUME: 'M8 4l13 8-13 8z',
   STOP: 'M6 6l12 12M18 6 6 18',
   EXPAND: 'M8 3H3v5M16 3h5v5M3 16v5h5M21 16v5h-5',
-  RETRY_STREAM: 'M3 10a9 9 0 1 1 2 8M3 4v6h6',
+  RETRY_PLAYBACK: 'M3 10a9 9 0 1 1 2 8M3 4v6h6',
   RESTORE: 'M3 10a9 9 0 1 1 2 8M3 4v6h6',
 };
 
 function isPlayerCommand(command) {
-  return command.provider === 'MEDIA' ||
-    (command.provider === 'FEED' && command.action === 'EXPAND');
+  return command.group === 'PLAYER';
 }
 
 function element(tag, className = '', text = '') {
@@ -362,7 +361,7 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
       const avatar = setAvatar(element('span','ls-avatar ls-channel-avatar'),name,data?.avatar);
       const info = element('div', 'ls-channel-copy');
       info.append(element('h1','ls-watch-title',name), element('p','ls-watch-note',data?.handle ?? ''),
-        element('p','ls-watch-note',data?.subscribers == null ? '' : data.subscribers.toLocaleString('ru-RU') + ' подписчиков · заглушка'));
+        element('p','ls-watch-note',data?.subscribers == null ? '' : data.subscribers.toLocaleString('ru-RU') + ' подписчиков'));
       hero.append(avatar,info);
       channelHeader.replaceChildren(element('div','ls-channel-banner'),hero);
       if (data?.description) channelHeader.append(element('p','ls-channel-description',data.description));
@@ -371,7 +370,7 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
       const tabs = element('div','ls-channel-tabs');
       tabs.setAttribute('role','group');
       tabs.setAttribute('aria-label','Разделы канала');
-      const tabCommands = new Map(all.filter(c=>c.action==='SELECT_CHANNEL_TAB').map(c=>[c.contentId,c]));
+      const tabCommands = new Map(all.filter(c=>c.action==='SELECT_SECTION'&&c.group===data?.sectionOwner).map(c=>[c.contentId,c]));
       for (const section of data?.sections ?? []) {
         const selected = section.id === data.activeSection;
         const tab = tabCommands.get(section.id);
@@ -408,7 +407,7 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
         channelHeader.append(panel);
       }
     }
-    const sectionMenus=sectionsView()?.filter(menu=>menu.action!=='SELECT_CHANNEL_TAB')??[];
+    const sectionMenus=sectionsView()?.filter(menu=>!isChannel||menu.ownerId!==channelView()?.sectionOwner)??[];
     genericTabs.replaceChildren();
     genericTabs.hidden=!sectionMenus.length;
     for(const menu of sectionMenus){
@@ -501,7 +500,7 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
 
     const plays = all.filter(command => command.action === 'PLAY');
     const sectionCommands = all.filter(command => command.group !== 'NAV' && command.group !== 'NAV_BAR' &&
-      !isPlayerCommand(command) && command.action !== 'PLAY' && command.action !== 'PLAY_PLAYLIST' && command.action !== 'QUERY' && !commentActions.includes(command.action) && command.action !== 'OPEN_CHANNEL' && command.action !== 'SELECT_CHANNEL_TAB' && command.action !== 'SELECT_SECTION');
+      !isPlayerCommand(command) && command.action !== 'PLAY' && command.action !== 'PLAY_PLAYLIST' && command.action !== 'QUERY' && !commentActions.includes(command.action) && command.action !== 'OPEN_CHANNEL' && command.action !== 'SELECT_SECTION');
     const channels=[...channelCommands.values()].filter(command=>describe(command).kind==='channel').map(command=>{
       const descriptor=describe(command),item=element('li','ls-setting'),trigger=button(command,'ls-setting-button',false);
       trigger.prepend(setAvatar(element('span','ls-avatar'),descriptor.label,descriptor.channelAvatar));item.append(trigger);return item;

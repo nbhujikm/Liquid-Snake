@@ -156,8 +156,7 @@ export class NavigationControl {
     let moved;
     if (action === 'BACK') moved = this.back();
     else if (action === 'SELECT_ROOT' && this.#canSelectRoot()) moved = this.selectRoot(parameters.context);
-    else if (action === 'OPEN_CHILD' && this.#modal===null) moved = this.push(parameters.context);
-    else if (action === 'SELECT_ROOT'||action==='OPEN_CHILD') return rejected('Navigation unavailable');
+    else if (action === 'SELECT_ROOT') return rejected('Navigation unavailable');
     else return rejected('Unknown navigation action');
     if(!moved)return rejected('Navigation unavailable');
     await this.navigationSettled();
@@ -229,42 +228,37 @@ export class NavigationControl {
   activate(command, parameters) {
     const commands = this.#providers.get(command?.provider)?.commands;
     const selected = commands && [...commands].find(([, current]) => current === command);
-    if (!selected) {
-      return { accepted: false, reason: 'unavailable' };
-    }
-    if (command.recipients) {
-      const [offer] = selected;
-      const dispatch = Object.freeze({});
-      const deliver = async () => {
-        const replies = new Map();
-        const deliveries = new Map();
-        for (const recipient of command.recipients) {
-          const send = async () => {
+    if (!selected) return rejected('unavailable');
+    const [offer] = selected;
+    const dispatch = Object.freeze({});
+    const send = recipient => this.#targets.get(recipient.target)(
+      recipient.action ?? command.action,
+      recipient.input ? command.contentId ?? parameters : recipient.parameters,
+      command, dispatch);
+    const deliver = () => {
+      if(command.recipients.length===1&&command.recipients[0].input&&!command.resultTarget)
+        return send(command.recipients[0]);
+      return (async()=>{
+        const replies=new Map();
+        const deliveries=new Map(command.recipients.map(recipient=>[
+          recipient.target,(async()=>{
             let result;
-            try {
-              result = await this.#targets.get(recipient.target)(
-                recipient.action ?? command.action, recipient.parameters, command, dispatch);
-            } catch (error) { result = rejected(error.message); }
-            replies.set(recipient.target, result);
+            try{result=await send(recipient);}catch(error){result=rejected(error.message);}
+            replies.set(recipient.target,result);
             return result;
-          };
-          deliveries.set(recipient.target, send());
-        }
-        let outcome;
-        if (command.resultTarget) {
-          outcome = await deliveries.get(command.resultTarget);
-        } else {
-          const results = await Promise.all(deliveries.values());
-          outcome = results.find(result => !result.accepted) ?? accepted;
-        }
-        return {...outcome, results: Object.fromEntries(replies)};
-      };
-      try {
-        const ready = offer.prepare?.(command, dispatch);
-        return ready?.then ? ready.then(deliver, error => rejected(error.message)) : deliver();
-      } catch (error) { return rejected(error.message); }
-    }
-    return this.#targets.get(command.target)(command.action, command.contentId ?? parameters, command);
+          })()
+        ]));
+        const outcome=command.resultTarget?await deliveries.get(command.resultTarget):
+          (await Promise.all(deliveries.values())).find(result=>!result.accepted)??accepted;
+        return {...outcome,results:Object.fromEntries(replies)};
+      })();
+    };
+    try {
+      const ready=offer.prepare?.(command,dispatch);
+      return ready?.then?Promise.resolve(ready).then(
+        ()=>this.#providers.get(command.provider)?.commands.get(offer)===command?deliver():rejected('unavailable'),
+        error=>rejected(error.message)):deliver();
+    } catch(error){return rejected(error.message);}
   }
 
   #read(provider, source, context, previous, atRoot = this.#modal === null && this.#path.length === 1, canSelectRoot=this.#canSelectRoot()) {
@@ -275,32 +269,30 @@ export class NavigationControl {
       const group = identifier(offer.group);
       const action = identifier(offer.action);
       if(group==='NAV_BAR'&&(!canSelectRoot||atRoot&&action===context))continue;
-      let delivery;
+      let declarations;
       if(group==='NAV_BAR'){
-        if(offer.recipients||offer.target||offer.contentId!==undefined||offer.resultTarget!==undefined)throw new TypeError('NAV_BAR declares a root, not a separate delivery');
-        if(typeof this.#targets.get('CONTROL')!=='function')throw new TypeError('Unknown command target: CONTROL');
-        delivery={recipients:immutableData([{target:'CONTROL',action:'SELECT_ROOT',parameters:{context:action}}])};
-      }else if (offer.recipients) {
-        if (!Array.isArray(offer.recipients) || !offer.recipients.length) throw new TypeError('Empty recipients');
-        const recipients = offer.recipients.map(r => {
-          const target = identifier(r.target);
-          if (typeof this.#targets.get(target) !== 'function') throw new TypeError('Unknown command target: ' + target);
-          return Object.freeze({ target, ...(r.action ? {action: identifier(r.action)} : {}), parameters: immutableData({...r.parameters}) });
-        });
-        if (new Set(recipients.map(r => r.target)).size !== recipients.length) throw new TypeError('Duplicate recipient');
-        delivery = { recipients: Object.freeze(recipients) };
-        if (offer.resultTarget !== undefined) {
-          if (!recipients.some(r => r.target === offer.resultTarget)) throw new TypeError('Unknown result target');
-          delivery.resultTarget = offer.resultTarget;
-        }
-      } else {
-        const target = identifier(offer.target);
-        if (typeof this.#targets.get(target) !== 'function') throw new TypeError('Unknown command target: ' + target);
-        delivery = { target };
+        if(offer.recipients||offer.target||offer.contentId!==undefined||offer.resultTarget!==undefined||offer.prepare)throw new TypeError('NAV_BAR declares a root, not a separate delivery');
+        declarations=[{target:'CONTROL',action:'SELECT_ROOT',parameters:{context:action}}];
+      }else{
+        if(offer.recipients&&offer.target)throw new TypeError('Ambiguous recipients');
+        declarations=offer.recipients??[{target:offer.target,input:true}];
+      }
+      if(!Array.isArray(declarations)||!declarations.length)throw new TypeError('Empty recipients');
+      const recipients=declarations.map(r=>{
+        const target=identifier(r.target);
+        if(typeof this.#targets.get(target)!=='function')throw new TypeError('Unknown command target: '+target);
+        return Object.freeze({target,...(r.action?{action:identifier(r.action)}:{}),
+          ...(r.input?{input:true}:{parameters:immutableData({...r.parameters})})});
+      });
+      if(new Set(recipients.map(r=>r.target)).size!==recipients.length)throw new TypeError('Duplicate recipient');
+      const delivery={recipients:Object.freeze(recipients)};
+      if(offer.resultTarget!==undefined){
+        if(!recipients.some(r=>r.target===offer.resultTarget))throw new TypeError('Unknown result target');
+        delivery.resultTarget=offer.resultTarget;
       }
       const old = previous?.get(offer);
       const unchanged = old && old.group === group && old.action === action &&
-        old.resultTarget === delivery.resultTarget && old.target === delivery.target && old.contentId === offer.contentId && JSON.stringify(old.binding) === JSON.stringify(offer.binding) &&
+        old.resultTarget === delivery.resultTarget && old.contentId === offer.contentId && JSON.stringify(old.binding) === JSON.stringify(offer.binding) &&
         JSON.stringify(old.recipients) === JSON.stringify(delivery.recipients);
       commands.set(offer, unchanged ? old : Object.freeze({ provider, group, action, ...delivery,
         ...(offer.binding === undefined ? {} : { binding: immutableData(offer.binding) }),

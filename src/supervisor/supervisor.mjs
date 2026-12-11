@@ -114,10 +114,7 @@ export class Supervisor {
       if (module.recover) {
         await module.recover(fault.error);
       } else {
-        if (!module.init) throw new Error('Требуется перезапуск приложения');
-        await module.dispose?.();
-        if (this.#shutdown) return rejected('Application has been disposed');
-        await module.init();
+        throw new Error('Требуется перезапуск приложения');
       }
       if (this.#shutdown) return rejected('Application has been disposed');
     } catch (error) {

@@ -1,5 +1,7 @@
 // Test-only boundary: the production MEDIA and IFrame adapter are used unchanged.
 // Mock external YT.Player callbacks, not a second media engine.
+// The IFRAME/load route is exclusively a test scenario scheduler, never a production NET contract.
+// Restorations use immediate fixture replies; real iframe reload behavior is checked separately.
 import {createApplication as create} from '../../src/application.mjs';
 import {Media} from '../../src/media/media.mjs';
 import {Net} from './demo-net.mjs';

@@ -27,16 +27,17 @@ export class Search {
     this.cancel();
     const request = new AbortController();
     this.#request = request;
-    this.#query = text.trim();
+    const query = text.trim();
     try {
-      const page = await this.net.request('SEARCH', 'query', this.query, request.signal);
+      const page = await this.net.request('SEARCH', 'query', query, request.signal);
       if (request !== this.#request) return rejected('Запрос заменён');
-      this.feed.replace('SEARCH', page, { query: this.query });
+      this.#query = query;
+      this.feed.replace('SEARCH', page, { query });
       return { ...accepted, message: 'Найдено: ' + page.rows.length };
     } catch (error) {
       if (request.signal.aborted) return rejected('Запрос заменён');
-      throw error;
-    }
+      return rejected(error.message);
+    } finally {if(this.#request===request)this.#request=undefined;}
   }
 
   observeNavigation(next,previous) {
@@ -45,5 +46,6 @@ export class Search {
 
   cancel() { this.#request?.abort(); this.#request = undefined; }
   lifecycle(visible) { if (!visible) this.cancel(); }
+  recover() { this.cancel(); this.init(); }
   dispose() { this.cancel(); }
 }

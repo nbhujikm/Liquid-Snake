@@ -110,7 +110,7 @@ test('PLAY completes while recommendations are outstanding and their failure is 
   assert.deepEqual(app.media.session, before);
 });
 
-test('a failed stream is recorded against its item and cannot restart a working decoder', async () => {
+test('a failed player load is recorded against its item and cannot restart a working player', async () => {
   let fail = true;
   const app = await setup((source, op, value) => {
     if (fail && source === 'IFRAME' && value === 'VID2') throw Error('offline');
@@ -119,7 +119,7 @@ test('a failed stream is recorded against its item and cannot restart a working 
   assert.equal((await app.run('NEXT')).accepted, false);
   assert.equal(app.supervisor.errors.at(-1).contentId, 'VID2');
   fail = false;
-  await app.run('RETRY_STREAM');
+  await app.run('RETRY_PLAYBACK');
   assert.equal((await app.supervisor.recover('MEDIA')).accepted, false);
   assert.equal(app.media.session.id, 'VID2');
 });

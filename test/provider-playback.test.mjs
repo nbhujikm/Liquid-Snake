@@ -29,7 +29,7 @@ async function setup(net=new ProviderNet()){
   return {...app,net,command,run};
 }
 const flush=()=>new Promise(r=>setImmediate(r));
-const transient=feed=>feed.snapshot().containers.filter(c=>!c.permanent&&['watch','short_library'].includes(c.requestContext.kind));
+const transient=feed=>feed.snapshot().containers.filter(c=>c.retention!=='cache'&&['watch','short_library'].includes(c.requestContext.kind));
 test('provider recommendations replace the same dynamic PLAY container, not the source sequence',async()=>{
   const {feed,media,run,net}=await setup();
   const home=feed.collection('HOME');

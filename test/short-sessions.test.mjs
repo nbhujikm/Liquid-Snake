@@ -41,7 +41,7 @@ test('root Shorts has a scoped session and never becomes PiP when leaving',async
   assert.equal(media.session.id,'SHORT1');
   assert.notEqual(media.session.sessionId,first.sessionId);
 });
-test('leaving root Shorts restores the original ordinary session and queue without NET',async()=>{
+test('leaving root Shorts restores the ordinary session and its collection without metadata reload',async()=>{
   const {feed,media,run,command,net,control}=await setup();
   await run('PLAY','VID1');
   await run('SEEK',undefined,42);
@@ -55,13 +55,13 @@ test('leaving root Shorts restores the original ordinary session and queue witho
   assert.equal((await control.activate(videoPause)).accepted,false);
   await run('NEXT');
   const shortPause=command('PAUSE');
-  const streams=net.calls.filter(c=>c.source==='IFRAME').length;
+  const contentRequests=net.calls.filter(c=>c.source==='FEED'||c.source==='SEARCH').length;
   await run('SETTINGS');
   assert.deepEqual(media.session,video);
   assert.deepEqual(feed.collection(play.containerId),queue);
   assert.deepEqual(feed.playContext,play);
   assert.equal(shortQueue,'SHORTS');assert.ok(feed.collection(shortQueue));
-  assert.equal(net.calls.filter(c=>c.source==='IFRAME').length,streams);
+  assert.equal(net.calls.filter(c=>c.source==='FEED'||c.source==='SEARCH').length,contentRequests);
   assert.ok(command('EXPAND'));
   assert.equal((await control.activate(shortPause)).accepted,false);
 });
@@ -70,14 +70,14 @@ test('author Shorts exits on switching tabs and returns to a regular video',asyn
   await run('PLAY','VID1');await run('BACK');
   const original=media.session;
   await run('OPEN_CHANNEL','CHANNEL1');
-  await run('SELECT_CHANNEL_TAB','shorts');
+  await run('SELECT_SECTION','shorts');
   const short=media.session;
   assert.equal(short.kind,'short');
   assert.equal(short.scope,feed.shortScope);
-  await run('SELECT_CHANNEL_TAB','videos');
+  await run('SELECT_SECTION','videos');
   assert.deepEqual(media.session,original);
   assert.ok(command('EXPAND'));
-  await run('SELECT_CHANNEL_TAB','shorts');
+  await run('SELECT_SECTION','shorts');
   assert.equal(media.session.kind,'short');
   assert.notEqual(media.session.sessionId,short.sessionId);
   await run('BACK');
@@ -101,7 +101,7 @@ test('Shorts selected from search uses a separate modal and BACK closes it',asyn
   assert.equal(feed.activeContainer,source);
   assert.equal(media.session,null);
 });
-test('leaving during a pending short stream rejects its late response',async()=>{
+test('leaving during a pending Shorts playback rejects its late response',async()=>{
   class LateNet extends RecordingNet {
     release;
     async request(source,operation,value,signal){

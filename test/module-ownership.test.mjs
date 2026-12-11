@@ -22,7 +22,7 @@ test('BACK has a single owner in every hierarchical context; no separate PIP com
     const backs=control.snapshot().commands.filter(c=>c.action==='BACK');
     assert.equal(backs.length,1);
     assert.equal(backs[0].provider,'CONTROL');
-    assert.equal(backs[0].target,'CONTROL');
+    assert.equal(backs[0].recipients[0].target,'CONTROL');
     assert.equal(command('PIP'),undefined);
     await run('BACK');
     assert.equal(control.context,'HOME');
@@ -115,7 +115,7 @@ test('PiP disabled: BACK cancels pending media and late response cannot resurrec
     }
   }
   const net=new LateNet();
-  const {control,feed,media,run}=await setup(storage({'liquid-snake.MEDIA':JSON.stringify({background:true,pip:false})}),net);
+  const {control,feed,media,run}=await setup(storage({'liquid-snake.MEDIA':JSON.stringify({pip:false})}),net);
   const play=run('PLAY','VID1');
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(typeof net.release,'function');
@@ -128,7 +128,7 @@ test('PiP disabled: BACK cancels pending media and late response cannot resurrec
   assert.equal(feed.snapshot().containers.filter(c=>['watch','short_library'].includes(c.requestContext.kind)).length,0);
 });
 test('Shorts close independently of PiP configuration',async()=>{
-  const {feed,media,run}=await setup(storage({'liquid-snake.MEDIA':JSON.stringify({background:true,pip:false})}));
+  const {feed,media,run}=await setup(storage({'liquid-snake.MEDIA':JSON.stringify({pip:false})}));
   await run('SHORTS');await run('NEXT');await run('HOME');
   assert.equal(media.session,null);
   assert.equal(feed.playContext,null);
@@ -147,7 +147,7 @@ test('PiP disabled: a Short opened from WATCH survives ending the ordinary video
       return result;
     }
   }
-  const {control,feed,media,run}=await setup(storage({'liquid-snake.MEDIA':JSON.stringify({background:true,pip:false})}),new MixedNet());
+  const {control,feed,media,run}=await setup(storage({'liquid-snake.MEDIA':JSON.stringify({pip:false})}),new MixedNet());
   await run('PLAY','VID1');
   const old=feed.playContext.containerId;
   assert.equal((await run('PLAY','SHORT1')).accepted,true);
@@ -212,7 +212,7 @@ for (const pip of [true, false]) {
     }
     const net = new FailingContinuation();
     const {run, control, media, feed, supervisor, command} = await setup(
-      storage({'liquid-snake.MEDIA': JSON.stringify({background: true, pip})}), net);
+      storage({'liquid-snake.MEDIA': JSON.stringify({pip})}), net);
     await run('PLAY', 'VID1');
     await run('SEEK', undefined, 41);
     await run('PAUSE');
@@ -309,7 +309,7 @@ test('failed playback preparation releases tentative PLAY before a late FEED del
   assert.equal(control.context, 'HOME');
   assert.equal(media.session, null);
   assert.equal(feed.playContext, null);
-  assert.ok(feed.snapshot().containers.every(c => c.permanent));
+  assert.ok(feed.snapshot().containers.every(c => c.retention==='cache'));
 });
 
 test('delayed delivery of PLAY cannot start a Short after leaving its viewing context', async () => {
@@ -391,16 +391,16 @@ test('MEDIA rejects delayed player commands at delivery after a new PLAY', async
 });
 
 test('late failure of superseded PLAY cannot close WATCH during a newer PLAY with PiP disabled', async () => {
-  class GatedStreams extends Net {
+  class GatedPlayback extends Net {
     waiting = new Map();
     async request(source, operation, value, signal) {
       if (source === 'IFRAME') await new Promise(resolve => this.waiting.set(value, resolve));
       return super.request(source, operation, value, signal);
     }
   }
-  const net = new GatedStreams();
+  const net = new GatedPlayback();
   const {run, media, feed, control} = await setup(
-    storage({'liquid-snake.MEDIA': JSON.stringify({background: true, pip: false})}), net);
+    storage({'liquid-snake.MEDIA': JSON.stringify({pip: false})}), net);
   const old = run('PLAY', 'VID1');
   await new Promise(resolve=>setImmediate(resolve));
   const newer = run('PLAY','VID3');

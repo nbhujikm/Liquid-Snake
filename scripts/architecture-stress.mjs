@@ -80,7 +80,7 @@ class ScriptedNet extends Net {
   records.hiddenShort = {onHide, resumeOffered:!!resume,accepted:result.accepted,after:app.media.session.state};
 }
 
-// Repeat a real stream failure, then play another item before recovering the module.
+// Repeat a simulated player load failure, then play another item before recovering the module.
 {
   let fail = true;
   const app = await setup(new ScriptedNet((s, op, v) => {
@@ -89,7 +89,7 @@ class ScriptedNet extends Net {
   await app.run('PLAY','VID1');
   const bad = await app.run('NEXT');
   fail = false;
-  await app.run('RETRY_STREAM');
+  await app.run('RETRY_PLAYBACK');
   const before = app.media.session.id;
   const recovered = await app.supervisor.recover('MEDIA');
   records.lateRecovery = {failure:bad.accepted,before,explicitRecovery:recovered.accepted,after:app.media.session?.id ?? null,context:app.control.context};
@@ -259,7 +259,7 @@ for(let seed=1;seed<=campaign.seeds;seed++) {
     const m=app.media.session, f=app.feed.playContext, ctx=app.control.context, snap=app.feed.snapshot();
     const note=(type) => {campaign.violations[type]=(campaign.violations[type]??0)+1;
       campaign.first[type]??={seed,batch,trace,ctx,media:m,feed:f};};
-    if (app.cmd('RETRY_STREAM') && (!m || !app.media.playbackError?.contentId)) note('staleRetry');
+    if (app.cmd('RETRY_PLAYBACK') && (!m || !app.media.playbackError?.contentId)) note('staleRetry');
     if(f&&m&&f.containerId!==m.containerId)note('containerMismatch');
     if (!m && snap.containers.some(c=>c.id.startsWith('SHORT_LIBRARY:'))) note('orphanShortLibrary');
     if ((m?.sessionId??null)!==(f?.sessionId??null) || m?.id!==f?.contentId) note('mediaFeedMismatch');

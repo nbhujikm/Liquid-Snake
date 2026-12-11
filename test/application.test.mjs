@@ -58,7 +58,7 @@ test('PiP reopens the original dynamic collection and returns to the latest orig
   const watch = feed.collection();
   await run('SEEK', 42);
   const session = media.session;
-  assert.equal(command('BACK').target, 'CONTROL');
+  assert.equal(command('BACK').recipients[0].target, 'CONTROL');
   assert.equal('presentation' in session, false);
   await run('BACK');
   await run('SUBSCRIPTIONS');
@@ -141,7 +141,7 @@ test('settings persist, owner reacts to background and failures reach SUPERVISOR
   const paused = media.session;
   assert.equal((await supervisor.recover('MEDIA')).accepted, false);
   assert.deepEqual(media.session, paused);
-  supervisor.report('MEDIA', new Error('test decoder fault'));
+  supervisor.report('MEDIA', new Error('test playback fault'));
   assert.equal((await supervisor.recover('MEDIA')).accepted, true);
   assert.equal(media.session, null);
   assert.equal(media.config.autoplay,false);

@@ -4,7 +4,7 @@ import {createApplication} from './support/test-application.mjs';
 import {Net} from './support/demo-net.mjs';
 
 async function setup(net=new Net(),pip=true){
-  const app=await createApplication({getItem:()=>JSON.stringify({background:true,pip}),setItem:()=>{}},net);
+  const app=await createApplication({getItem:()=>JSON.stringify({pip}),setItem:()=>{}},net);
   const command=(action,id)=>app.control.snapshot().commands.find(c=>c.action===action&&(!id||c.contentId===id));
   const run=(action,id,value)=>app.control.activate(command(action,id),value);
   return {...app,command,run};
@@ -87,7 +87,7 @@ test('root Shorts reuses its cached collection and preserves ordinary PLAY on ex
 test('a rejected replacement removes only provisional PLAY and keeps confirmed PLAY',async()=>{
   class FailingNet extends Net{
     async request(source,operation,value,signal){
-      if(source==='IFRAME'&&(typeof value==='string'?value:value.id)==='VID2')throw Error('stream unavailable');
+      if(source==='IFRAME'&&(typeof value==='string'?value:value.id)==='VID2')throw Error('player unavailable');
       return super.request(source,operation,value,signal);
     }
   }

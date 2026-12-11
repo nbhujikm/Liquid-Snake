@@ -23,11 +23,11 @@ test('channel tabs are provided by NET, lazy and different for each author',asyn
   assert.equal(feed.channel().activeSection,'home');
   assert.equal(net.calls.filter(c=>c.value?.context?.kind==='channel_tab').length,0);
   assert.equal(feed.collection('CHANNEL:CHANNEL1:TAB:videos'),null);
-  const stale=command('SELECT_CHANNEL_TAB','shorts');
+  const stale=command('SELECT_SECTION','shorts');
   await run('BACK');
   await run('OPEN_CHANNEL','CHANNEL2');
   assert.deepEqual(feed.channel().sections.map(t=>t.id),['home','videos','playlists']);
-  assert.equal(command('SELECT_CHANNEL_TAB','shorts'),undefined);
+  assert.equal(command('SELECT_SECTION','shorts'),undefined);
   assert.equal((await control.activate(stale)).accepted,false);
   await run('BACK');
   await run('OPEN_CHANNEL','CHANNEL3');
@@ -39,7 +39,7 @@ test('tab selection binds server context and independent cached continuation; ro
   const home=feed.collection('HOME'), shorts=feed.collection('SHORTS');
   await run('OPEN_CHANNEL','CHANNEL1');
   const channelHome=feed.collection();
-  const videosCommand=command('SELECT_CHANNEL_TAB','videos');
+  const videosCommand=command('SELECT_SECTION','videos');
   await control.activate(videosCommand,'shorts');
   assert.equal(feed.channel().activeSection,'videos');
   const videos=feed.collection();
@@ -47,15 +47,15 @@ test('tab selection binds server context and independent cached continuation; ro
   assert.notEqual(videos.continuation,channelHome.continuation);
   await run('LOAD_MORE');
   const saved=feed.collection();
-  await run('SELECT_CHANNEL_TAB','shorts');
+  await run('SELECT_SECTION','shorts');
   assert.ok(feed.items().every(row=>row.kind==='short'&&row.channelId==='CHANNEL1'));
   const calls=net.calls.length;
-  await run('SELECT_CHANNEL_TAB','videos');
+  await run('SELECT_SECTION','videos');
   assert.deepEqual(feed.collection(),saved);
   assert.equal(net.calls.length,calls);
   await run('REFRESH');
   assert.deepEqual(feed.collection(),videos);
-  await run('SELECT_CHANNEL_TAB','home');
+  await run('SELECT_SECTION','home');
   assert.deepEqual(feed.collection(),channelHome);
   assert.deepEqual(feed.collection('HOME'),home);
   assert.deepEqual(feed.collection('SHORTS'),shorts);
@@ -64,13 +64,13 @@ test('tab selection binds server context and independent cached continuation; ro
 test('posts and playlists without a launch endpoint do not offer playback; pagination remains independent',async()=>{
   const {feed,run,command,media}=await setup();
   await run('OPEN_CHANNEL','CHANNEL1');
-  await run('SELECT_CHANNEL_TAB','playlists');
+  await run('SELECT_SECTION','playlists');
   assert.equal(feed.items().length,2);
   assert.ok(feed.items().every(row=>row.kind==='playlist'));
   assert.equal(command('PLAY'),undefined);
   assert.equal(command('PLAY_PLAYLIST'),undefined);
   assert.equal(media.session,null);
-  await run('SELECT_CHANNEL_TAB','posts');
+  await run('SELECT_SECTION','posts');
   assert.ok(feed.items().every(row=>row.kind==='post'));
   await run('LOAD_MORE');
   assert.equal(feed.items().length,4);
@@ -81,7 +81,7 @@ test('posts and playlists without a launch endpoint do not offer playback; pagin
 test('WATCH from channel tab returns on PIP; Shorts suspends and RESTORE restores video',async()=>{
   const {feed,run,media,net}=await setup();
   await run('OPEN_CHANNEL','CHANNEL1');
-  await run('SELECT_CHANNEL_TAB','videos');
+  await run('SELECT_SECTION','videos');
   const videos=feed.collection();
   await run('PLAY','VID1');
   await run('SEEK',undefined,42);
@@ -89,7 +89,7 @@ test('WATCH from channel tab returns on PIP; Shorts suspends and RESTORE restore
   const session=media.session;
   await run('BACK');
   assert.deepEqual(feed.collection(),videos);
-  await run('SELECT_CHANNEL_TAB','shorts');
+  await run('SELECT_SECTION','shorts');
   const shorts=feed.collection();
   assert.equal(media.session.kind,'short');
   assert.equal(media.session.id,'SHORT1');
@@ -117,8 +117,8 @@ test('late tab response does not replace active tab',async()=>{
   const net=new DelayedNet();
   const {feed,run}=await setup(net);
   await run('OPEN_CHANNEL','CHANNEL1');
-  const pending=run('SELECT_CHANNEL_TAB','videos');
-  await run('SELECT_CHANNEL_TAB','shorts');
+  const pending=run('SELECT_SECTION','videos');
+  await run('SELECT_SECTION','shorts');
   const current=feed.collection();
   net.release();
   await pending;
@@ -145,12 +145,12 @@ test('refresh can withdraw a previously advertised tab',async()=>{
   const net=new ChangingNet();
   const {feed,run,command,control}=await setup(net);
   await run('OPEN_CHANNEL','CHANNEL1');
-  await run('SELECT_CHANNEL_TAB','posts');
-  await run('SELECT_CHANNEL_TAB','home');
-  const old=command('SELECT_CHANNEL_TAB','posts');
+  await run('SELECT_SECTION','posts');
+  await run('SELECT_SECTION','home');
+  const old=command('SELECT_SECTION','posts');
   net.changed=true;
   await run('REFRESH');
-  assert.equal(command('SELECT_CHANNEL_TAB','posts'),undefined);
+  assert.equal(command('SELECT_SECTION','posts'),undefined);
   assert.equal(feed.collection('CHANNEL:CHANNEL1:TAB:posts'),null);
   assert.equal((await control.activate(old)).accepted,false);
 });

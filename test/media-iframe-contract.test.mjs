@@ -5,6 +5,7 @@ import { Net } from './support/demo-net.mjs';
 test('browser MEDIA confirms playback only from engine events and does not request a direct stream', async () => {
   const oldDocument=globalThis.document, oldLocation=globalThis.location, oldYT=globalThis.YT;
   let player;
+  const loads=[];
   globalThis.document={};
   globalThis.location={origin:'http://localhost:8080'};
   globalThis.YT={Player:class {
@@ -16,6 +17,7 @@ test('browser MEDIA confirms playback only from engine events and does not reque
     mute() { this.muted=true; }
     loadVideoById({videoId,startSeconds}) {
       assert.equal(this.muted,true);
+      loads.push({videoId,startSeconds});
       this.id=videoId;this.position=startSeconds;
       queueMicrotask(()=>this.emit(5));
     }
@@ -30,8 +32,8 @@ test('browser MEDIA confirms playback only from engine events and does not reque
     destroy() {}
   }};
   class CountingNet extends Net {
-    mediaCalls=0;
-    request(source,...args) {if(source==='MEDIA')this.mediaCalls++;return super.request(source,...args);}
+    sources=[];
+    request(source,...args) {this.sources.push(source);assert.ok(['FEED','SEARCH'].includes(source),'MEDIA must not call NET');return super.request(source,...args);}
   }
   let app;
   try {
@@ -42,7 +44,7 @@ test('browser MEDIA confirms playback only from engine events and does not reque
     const launched=await app.control.activate(app.control.snapshot().commands.find(c=>c.action==='PLAY'&&c.contentId==='VID1'));
     assert.equal(launched.accepted,true);
     assert.equal(app.media.session.state,'PAUSED');
-    assert.equal(net.mediaCalls,0);
+    assert.ok(net.sources.every(source=>['FEED','SEARCH'].includes(source)));
     assert.ok(app.control.snapshot().commands.some(c=>c.action==='SEEK'));
     player.emit(1);
     assert.equal(app.media.session.state,'PLAYING');
@@ -68,7 +70,13 @@ test('browser MEDIA confirms playback only from engine events and does not reque
     assert.equal(app.media.session.sessionId,oldSession);
     assert.equal(app.media.session.state,'PAUSED');
     assert.equal(app.media.session.position,42);
-    assert.equal(net.mediaCalls,0);
+    assert.deepEqual(loads.map(x=>x.videoId),['VID1','SHORT1','SHORT2','VID1']);
+    assert.equal(loads.at(-1).startSeconds,42);
+    await run('STOP');
+    assert.equal(app.media.session,null);
+    assert.equal((await run('PLAY','VID1')).accepted,true);
+    assert.equal(loads.length,5);
+    assert.ok(net.sources.every(source=>['FEED','SEARCH'].includes(source)));
   } finally {
     app?.media.detachSurface();
     app?.media.dispose();

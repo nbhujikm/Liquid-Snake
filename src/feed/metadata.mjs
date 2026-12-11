@@ -25,6 +25,10 @@ export class MetadataCache {
     if(row.channelId&&(row.channelName||row.channelAvatar))this.mergeChannel({id:row.channelId,name:row.channelName,avatar:row.channelAvatar});
     return immutableData(item);
   }
-  retain(ids){for(const id of this.#items.keys())if(!ids.has(id))this.#items.delete(id);}
+  retain(ids,channels=new Set()){
+    for(const id of this.#items.keys())if(!ids.has(id))this.#items.delete(id);
+    for(const item of this.#items.values())if(item.channelId)channels.add(item.channelId);
+    for(const id of this.#channels.keys())if(!channels.has(id))this.#channels.delete(id);
+  }
   clear(){this.#items.clear();this.#channels.clear();}
 }

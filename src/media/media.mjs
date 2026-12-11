@@ -6,7 +6,7 @@ const commands = Object.fromEntries(['PAUSE', 'RESUME', 'SEEK', 'STOP', 'RESTORE
 
 export class Media {
   #engine;
-  constructor({playerApi}={}) {this.#engine=new YouTubeIframeEngine(event=>this.#engineEvent(event),playerApi);}
+  constructor({playerApi,engineFactory=onEvent=>new YouTubeIframeEngine(onEvent,playerApi)}={}) {this.#engine=engineFactory(event=>this.#engineEvent(event));}
   #ticker = null;
   #engineError = null;
   #previousState = null;
@@ -388,7 +388,7 @@ export class Media {
     if (!result.accepted) {
       if (result.retryable && candidate && !candidate.signal.aborted && candidate.sessionId === this.#session?.sessionId) {
         this.#retry = {dispatch, launch: candidate, reason: result.reason,
-          offer: Object.freeze({...offer('PLAYER', 'RETRY_STREAM', 'MEDIA'), binding: Object.freeze({sessionId: candidate.sessionId,attempt:++this.#serial})})};
+          offer: Object.freeze({...offer('PLAYER', 'RETRY_PLAYBACK', 'MEDIA'), binding: Object.freeze({sessionId: candidate.sessionId,attempt:++this.#serial})})};
         candidate.signal.addEventListener('abort', this.#clearRetry, {once: true});
         this.#update();
       }
@@ -400,15 +400,15 @@ export class Media {
   execute(action,value,command,dispatch) {
     if(action==='PLAY'||action==='PLAY_PLAYLIST')return this.#executePlay(dispatch);
     const session = this.#session;
-    if (command && action !== 'RETRY_STREAM' && (!session || command.binding !== session.sessionId)) return rejected('Obsolete media session');
+    if (command && action !== 'RETRY_PLAYBACK' && (!session || command.binding !== session.sessionId)) return rejected('Obsolete media session');
     if (action === 'RESTORE' && this.#saved) {this.leaveShorts(null,true,'explicit');return accepted;}
     if(action==='STOP'&&session?.kind==='short'){this.leaveShorts(null,true,'explicit');return accepted;}
     if (!session) return rejected('Нет активной сессии');
     switch (action) {
-      case 'RETRY_STREAM': {
+      case 'RETRY_PLAYBACK': {
         const retry = this.#retry;
         if (!retry || (command && (command.binding?.sessionId !== retry.offer.binding.sessionId||command.binding?.attempt !== retry.offer.binding.attempt)) || retry.launch.signal.aborted || retry.launch.sessionId !== session.sessionId)
-          return rejected('Запрос потока уже заменён');
+          return rejected('Запрос воспроизведения уже заменён');
         this.#clearRetry();
         return this.#executePlay(retry.dispatch, retry.launch);
       }
@@ -441,7 +441,7 @@ export class Media {
         this.#syncEngine();
         break;
       case 'STOP':
-        this.dispose();
+        this.stop();
         break;
       default: return rejected('Неизвестная команда');
     }
@@ -464,7 +464,11 @@ export class Media {
     this.#applyVisibility();
   }
 
-  dispose() {
+  recover() { this.stop(); this.init(); }
+
+  dispose() { this.stop(); this.detachSurface(); }
+
+  stop() {
     clearTimeout(this.#autoplayTimer);this.#autoplayTimer=null;this.#autoplayAttempt=null;
     this.#request?.abort();
     this.#request = undefined;
@@ -473,6 +477,7 @@ export class Media {
     this.#saved = null;
 
     this.#engine.destroy();
+    this.#clearRetry();
     this.#engineError = null;this.#previousState = null;
     this.control.batch(()=>{this.#emit('sessions-changed',{cause:'stopped'});this.#update();});
   }

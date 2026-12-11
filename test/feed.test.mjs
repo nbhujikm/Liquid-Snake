@@ -110,7 +110,7 @@ test('media failure restores the source without refreshing it; recommendations f
     failMedia = true;
     failFeed = false;
     async request(source, operation, value, signal) {
-      if (source === 'IFRAME' && this.failMedia) throw Error('stream unavailable');
+      if (source === 'IFRAME' && this.failMedia) throw Error('player unavailable');
       if (source === 'FEED' && this.failFeed && value.context.kind === 'watch') throw Error('recommendations unavailable');
       return super.request(source, operation, value, signal);
     }
