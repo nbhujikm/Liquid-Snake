@@ -166,7 +166,7 @@ export class Media {
     const dispatch = Object.freeze({});
     try {
       const launch = {contentId: id, kind, streamRequest: playbackContext ? {id, context: playbackContext} : id, queueId: source?.id ?? null, scope};
-      const result = await this.#start(launch, () => this.#emit('direct-play', {dispatch}), {
+      const result = await this.#start(launch, () => this.#emit('play-settled', {dispatch, result: accepted}), {
         restore, onStarting: () => this.#emit('direct-starting', {dispatch})
       });
       if (!result.accepted) this.#emit('play-settled', {dispatch, result});

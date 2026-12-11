@@ -17,15 +17,14 @@ export class Feed {
   #playContext = null;
   #savedPlayContext = null;
   #channelRoutes = new Map();
-  #watch = null;
   #confirmedWatch = null;
-  #mediaKind = null;
-  #pending = null;
-  #step = null;
+  // Exactly one playback transition owns provisional collection resources.
+  #operation = null;
+  // CONTROL may deliver FEED after MEDIA has settled. This is a one-shot
+  // delivery receipt, not another owner of a playback transition.
+  #deliveries = new WeakMap();
   #availability = Object.freeze({sessionId: null, next: false, previous: false});
   #queueListeners = new Map();
-  #directLaunch = null;
-  #prepared = new WeakMap();
   #loadErrors = new WeakSet();
   #search = null;
   #shortModalSource=null;
@@ -72,8 +71,21 @@ export class Feed {
     return this.#collections.has(id)?id:null;
   }
 
+  get #pending() {
+    return this.#operation?.type === 'selection' ? this.#operation : this.#operation?.provisional ?? null;
+  }
+
+  get #step() { return this.#operation?.type === 'adjacent' ? this.#operation : null; }
+
+  #takePending() {
+    const pending = this.#pending;
+    if (this.#operation?.type === 'selection') this.#operation = null;
+    else if (this.#operation?.type === 'direct') this.#operation.provisional = null;
+    return pending;
+  }
+
   get #watchContainer() {
-    return this.#step?.item?.kind === 'video' ? this.#step.library?.id ?? this.#watch : this.#watch;
+    return (this.#step?.item?.kind === 'video' ? this.#step.library?.id : null) ?? this.#pending?.watch ?? this.#confirmedWatch;
   }
 
   get selectedLibrary() {
@@ -167,7 +179,7 @@ export class Feed {
   #publishQueueAvailability() {
     const play = this.#playContext;
     const queue = this.#collections.get(play?.queueId);
-    const ready = queue && !this.#step && !this.#pending && !this.#directLaunch;
+    const ready = queue && !this.#operation;
     const index = ready ? queue.items.findIndex(item => item.id === play.contentId) : -1;
     const previous = index > 0;
     const next = index >= 0 && (index + 1 < queue.items.length || queue.continuation !== null);
@@ -180,13 +192,14 @@ export class Feed {
 
   #cancelStep() {
     const step = this.#step;
-    this.#step = null;
-    step?.lifetime.abort();
-    if (step?.library) {
+    if (!step) return;
+    this.#operation = null;
+    step.lifetime.abort();
+    if (step.library) {
       this.#dropCollection(step.library.id);
       this.#pruneMetadata();
     }
-    if (step?.request && step.queue.request === step.request) {
+    if (step.request && step.queue.request === step.request) {
       step.request.abort();
       step.queue.request = null;
       step.queue.loadState = 'READY';
@@ -197,13 +210,13 @@ export class Feed {
     const play = this.#playContext;
     const queue = this.#collections.get(play?.queueId);
     if (!queue || !['NEXT', 'PREVIOUS'].includes(action) || sessionId !== play.sessionId ||
-        this.#step || this.#pending || this.#directLaunch) throw new Error('Очередь недоступна');
+        this.#operation) throw new Error('Очередь недоступна');
     const index = queue.items.findIndex(item => item.id === play.contentId);
     const target = index + (action === 'NEXT' ? 1 : -1);
     if (index < 0 || target < 0) throw new Error('Нет предыдущего ролика');
-    const step = {dispatch, queue, play, lifetime: new AbortController()};
+    const step = {type:'adjacent', dispatch, queue, play, lifetime: new AbortController()};
     this.#playIntent++;
-    this.#step = step;
+    this.#operation = step;
     this.#publish();
     try {
       let pages = 0;
@@ -267,11 +280,10 @@ export class Feed {
     this.#closeComments(this.#confirmedWatch);
     const old = this.#playContext;
     this.#playContext = {queueId, sourceId, sessionId, contentId: item.contentId, kind: item.kind, containerId: null};
-    this.#mediaKind = item.kind;
     if (item.kind==='video') {
       const previous=this.#collections.get(this.#confirmedWatch);
       const watch = library ?? this.#itemLibrary(item, previous?.parent ?? sourceId);
-      this.#watch=this.#confirmedWatch=watch.id;
+      this.#confirmedWatch=watch.id;
       this.#playContext.containerId=watch.id;
       this.#updateChannelOffers(watch);
       this.#releasePlay(old);
@@ -334,8 +346,8 @@ export class Feed {
 
   dispose() {
     this.#cancelStep();
-    this.#directLaunch = null;
-    this.#pending = null;
+    this.#operation = null;
+    this.#deliveries = new WeakMap();
     for (const c of this.#collections.values()) { c.request?.abort(); c.comments?.request?.abort(); }
     this.#channelRoutes.clear();
     this.#channels.clear();
@@ -343,7 +355,7 @@ export class Feed {
     this.#playContext=this.#savedPlayContext=null;
     this.#collections.clear();
     this.#metadata.clear();
-    this.#watch = this.#confirmedWatch = this.#search = this.#mediaKind = null;
+    this.#confirmedWatch = this.#search = null;
     this.#publish();
   }
 
@@ -372,7 +384,7 @@ export class Feed {
         commands.push(c.refresh);
       }
     }
-    if (context === 'WATCH' && c?.id === this.#watchContainer && !this.#pending && this.#mediaKind === 'video' && c.comments) {
+    if (context === 'WATCH' && c?.id === this.#watchContainer && !this.#pending && this.#playContext?.kind === 'video' && c.comments) {
       const state = c.comments;
       if (state.open) {
         commands.push(state.close);
@@ -380,7 +392,7 @@ export class Feed {
         else if (state.loadState === 'READY' && state.continuation !== null) commands.push(state.more);
       } else commands.push(state.show);
     }
-    if(context!=='WATCH'&&context!=='SHORT_VIEW'&&this.#confirmedWatch&&this.#mediaKind==='video'&&!this.#pending)commands.push(expandOffer);
+    if(context!=='WATCH'&&context!=='SHORT_VIEW'&&this.#confirmedWatch&&this.#playContext?.kind==='video'&&!this.#pending)commands.push(expandOffer);
     if (atRoot) commands.push(...browseLinks.filter(link => link.action !== context && this.#collections.has(link.action)));
     return commands;
   };
@@ -612,15 +624,21 @@ export class Feed {
   }
 
   observeMedia(event){
+    if (event.type === 'position' || event.type === 'playback-state') return;
     if (this.#step && this.#step.dispatch !== event.dispatch &&
         this.#step.play.sessionId !== event.active?.sessionId) this.#cancelStep();
     switch(event.type){
       case 'play-settled': {
-        if (this.#directLaunch === event.dispatch) this.#directLaunch = null;
+        if (this.#operation?.type === 'direct' && this.#operation.dispatch === event.dispatch) {
+          const operation = this.#operation;
+          this.#operation = operation.provisional;
+          if (event.result.accepted) return this.#confirmDirect(event);
+          return this.settlePlay(event.dispatch, event.result, event.active);
+        }
         if (this.#step && this.#step.dispatch === event.dispatch) {
           const {play, item, library} = this.#step;
           if (event.result.accepted && this.#playContext === play) {
-            this.#step = null;
+            this.#operation = null;
             return this.#confirmItem(play.queueId, play.sourceId, item, event.active.sessionId, library);
           }
           if (!event.result.retryable) this.#cancelStep();
@@ -632,30 +650,11 @@ export class Feed {
       case 'direct-starting':
         this.#playIntent++;
         this.#cancelStep();
-        this.#directLaunch = event.dispatch;
-        // Transfer provisional resources so a superseded stream cannot roll back the newer launch.
-        if (this.#pending) this.#pending = {...this.#pending, dispatch: event.dispatch};
+        // Preserve ownership of provisional resources while replacing the launch.
+        const pending = this.#pending;
+        this.#operation = {type:'direct', dispatch:event.dispatch, provisional:pending ? {...pending,dispatch:event.dispatch} : null};
         this.#publish();
         return;
-      case 'direct-play': {
-        const {active, suspended, dispatch} = event;
-        if (this.#directLaunch === dispatch) this.#directLaunch = null;
-        const pending = this.#pending?.dispatch === dispatch ? this.#pending : null;
-        const saved = this.#savedPlayContext;
-        if (pending) this.#pending = null;
-        this.#savedPlayContext = suspended
-          ? (this.#playContext?.kind === 'video' ? this.#playContext : saved)
-          : null;
-        const item = {contentId: active.id, kind: active.kind};
-        const source = this.#collections.get(active.queueId);
-        const queue = source?.queueKind === active.kind ? source : null;
-        const loading = this.#confirmItem(queue?.id ?? null, queue?.parent ?? this.globalContainer, item, active.sessionId);
-        if (this.#pending?.watch) this.#watch = this.#pending.watch;
-        this.#releasePending(pending);
-        this.#releasePlay(saved);
-        if (active.kind === 'video') this.control.dismissModal('SHORT_VIEW');
-        return loading;
-      }
       case 'shorts-closed':
         this.#playIntent++;
         this.onShortsClosed(event);
@@ -663,15 +662,30 @@ export class Feed {
         return;
       case 'stopped':
         this.#playIntent++;
-        this.#directLaunch = null;
         return this.onMediaStopped();
       case 'video-ended':return this.onVideoEnded(event);
       case 'suspended-ended':{
         const saved=this.#savedPlayContext;
-        this.#savedPlayContext=null;this.#confirmedWatch=this.#watch=null;
+        this.#savedPlayContext=null;this.#confirmedWatch=null;
         this.#releasePlay(saved);this.#publish();
       }
     }
+  }
+
+  #confirmDirect({active, suspended, dispatch}) {
+    const pending = this.#pending?.dispatch === dispatch ? this.#takePending() : null;
+    const saved = this.#savedPlayContext;
+    this.#savedPlayContext = suspended
+      ? (this.#playContext?.kind === 'video' ? this.#playContext : saved)
+      : null;
+    const item = {contentId: active.id, kind: active.kind};
+    const source = this.#collections.get(active.queueId);
+    const queue = source?.queueKind === active.kind ? source : null;
+    const loading = this.#confirmItem(queue?.id ?? null, queue?.parent ?? this.globalContainer, item, active.sessionId);
+    this.#releasePending(pending);
+    this.#releasePlay(saved);
+    if (active.kind === 'video') this.control.dismissModal('SHORT_VIEW');
+    return loading;
   }
 
   ensureActive() {
@@ -705,13 +719,13 @@ export class Feed {
   async execute(action, value, command, dispatch) {
     const c = this.#collections.get(this.activeContainer);
     if (action === 'PLAY') {
-      const prepared = this.#prepared.get(dispatch);
+      const prepared = this.#deliveries.get(dispatch);
       if (!prepared || prepared.contentId !== value?.contentId || prepared.sourceId !== command?.group)
         return rejected('Unprepared PLAY');
-      this.#prepared.delete(dispatch);
-      if (!this.#collections.has(prepared.queue.id)) return rejected('Obsolete PLAY context');
-      if (!prepared.watch) return accepted;
-      const watch = this.#collections.get(prepared.watch);
+      this.#deliveries.delete(dispatch);
+      if (!this.#collections.has(prepared.queueId)) return rejected('Obsolete PLAY context');
+      if (!prepared.watchId) return accepted;
+      const watch = this.#collections.get(prepared.watchId);
       if (!watch) return rejected('Obsolete WATCH context');
       // FEED acknowledges the launch. Recommendations have their own load state and retry.
       void this.#load(watch).catch(error => this.supervisor.report('FEED', error));
@@ -726,7 +740,7 @@ export class Feed {
     }
     if (['OPEN_COMMENTS','CLOSE_COMMENTS','LOAD_MORE_COMMENTS','RETRY_COMMENTS'].includes(action)) {
       const state = c.comments;
-      if (!state || this.control.context !== 'WATCH' || c.id !== this.#watchContainer || this.#pending || this.#mediaKind !== 'video')
+      if (!state || this.control.context !== 'WATCH' || c.id !== this.#watchContainer || this.#pending || this.#playContext?.kind !== 'video')
         return rejected('Comments unavailable');
       if (action === 'OPEN_COMMENTS' && !state.open) {
         state.open = true;
@@ -755,7 +769,7 @@ export class Feed {
     const route={id,channelId};
     this.#channelRoutes.set(routeId, route);
     if (!this.control.push(routeId,{dismissModal:fromWatch||fromShort,viewKey:id,
-      returnModal:returnWatch?()=>this.#confirmedWatch===returnWatch&&this.#mediaKind==='video'&&!this.#pending:null})) {
+      returnModal:returnWatch?()=>this.#confirmedWatch===returnWatch&&this.#playContext?.kind==='video'&&!this.#pending:null})) {
       this.#channelRoutes.delete(routeId);
       return rejected('Channel navigation unavailable');
     }
@@ -770,15 +784,16 @@ export class Feed {
     const queue=this.#createPlaybackQueue(source,value);
     this.#playIntent++;
     this.#cancelStep();
-    this.#directLaunch = null;
     this.#closeComments();
     const fromWatch = source.requestContext.kind === 'watch';
     const previous=this.#pending;
-    this.#pending = { dispatch, fromWatch, kind: value.kind, contentId:value.contentId,sourceId:source.id,queue };
+    const operation = {type:'selection', dispatch, fromWatch, kind: value.kind, contentId:value.contentId,sourceId:source.id,queue };
+    this.#operation = operation;
+    const delivery = {contentId:value.contentId,sourceId:source.id,queueId:queue.id,watchId:null};
+    this.#deliveries.set(dispatch,delivery);
     const row = source.items.find(item => item.id === value.contentId);
     const playback = {contentId: row.id, kind: value.kind, streamRequest: streamRequest(row.id, row.playbackContext)};
 
-    this.#prepared.set(dispatch, this.#pending);
     this.#releasePending(previous);
     if (value.kind === 'short') {
       this.#pending.shortContainer=source.id;
@@ -799,8 +814,8 @@ export class Feed {
       ...(value.collectionContext ? { providerContext: value.collectionContext } : {}) }, false,
       fromWatch ? source.parent : source.id);
     this.#updateChannelOffers(watch);
-    this.#watch = id;
-    this.#pending.watch = id;
+    operation.watch = id;
+    delivery.watchId = id;
     this.control.openModal('WATCH');
     this.#publish();
   };
@@ -809,7 +824,7 @@ export class Feed {
   settlePlay(dispatch, result, session) {
     const pending = this.#pending;
     if (!pending || pending.dispatch !== dispatch) { this.#publish(); return; }
-    this.#pending = null;
+    this.#takePending();
     if (result.accepted) {
       const old=this.#playContext;
       const saved=this.#savedPlayContext;
@@ -818,15 +833,12 @@ export class Feed {
       this.#playContext={queueId:pending.queue.id,sourceId:pending.queue.parent,sessionId:session.sessionId,
         contentId:pending.contentId,kind:pending.kind,containerId:pending.watch??pending.queue.id};
       this.#releasePlay(old);this.#releasePlay(saved);
-      this.#mediaKind = pending.kind;
       if (pending.kind === 'video') this.#confirmedWatch = pending.watch;
-      this.#watch = this.#confirmedWatch;
     } else {
       this.#releasePending(pending);
-      this.#watch = this.#confirmedWatch;
       if(this.control.context==='SHORT_VIEW'&&this.#playContext?.kind==='short')this.#shortModalSource=this.#playContext.queueId;
-      if(pending.kind==='short' && this.control.context==='SHORT_VIEW' && this.#mediaKind!=='short')this.control.back();
-      if (this.control.context === 'WATCH' && !(pending.fromWatch && this.#watch && this.#mediaKind === 'video'))
+      if(pending.kind==='short' && this.control.context==='SHORT_VIEW' && this.#playContext?.kind!=='short')this.control.back();
+      if (this.control.context === 'WATCH' && !(pending.fromWatch && this.#confirmedWatch && this.#playContext?.kind === 'video'))
         this.control.back();
     }
     this.#publish();
@@ -834,19 +846,18 @@ export class Feed {
 
   expand() {
     const c = this.#collections.get(this.#confirmedWatch);
-    if (!c || this.#mediaKind !== 'video' || this.#pending || this.control.context==='SHORT_VIEW') return rejected('No matching video collection');
-    this.#watch = c.id;
+    if (!c || this.#playContext?.kind !== 'video' || this.#pending || this.control.context==='SHORT_VIEW') return rejected('No matching video collection');
     c.parent = this.activeContainer;
     return this.control.openModal('WATCH') ? accepted : rejected('Already open');
   }
 
   onShortsClosed({closed,restored,cancelled}) {
-    if(cancelled&&this.#pending?.kind==='short'){const p=this.#pending;this.#pending=null;this.#releasePending(p);}
+    if(cancelled&&this.#pending?.kind==='short'){const p=this.#takePending();this.#releasePending(p);}
     if(closed){
       if(restored)this.onMediaRestored();
       else{
         const old=this.#playContext;
-        this.#playContext=null;this.#mediaKind=null;
+        this.#playContext=null;
         this.#releasePlay(old);
       }
     }
@@ -858,22 +869,23 @@ export class Feed {
     // already have opened its own view and must not be cancelled with it.
     const old=this.#playContext;
     if(old?.kind==='video'&&(!ended||old.queueId===ended.queueId)){
-      this.#playContext=null;this.#mediaKind=null;
+      this.#playContext=null;
       this.#releasePlay(old);
     }
-    if(cancelled&&this.#pending?.kind==='video'){const p=this.#pending;this.#pending=null;this.#releasePending(p);}
+    if(cancelled&&this.#pending?.kind==='video'){const p=this.#takePending();this.#releasePending(p);}
     this.#closeComments();
-    this.#confirmedWatch=this.#watch=null;
+    this.#confirmedWatch=null;
     this.#publish();
   }
 
   onMediaStopped() {
     const old=this.#playContext,saved=this.#savedPlayContext;
     this.#playContext=this.#savedPlayContext=null;
-    const pending=this.#pending;this.#pending=null;
+    const pending=this.#takePending();
     this.#releasePlay(old);this.#releasePlay(saved);this.#releasePending(pending);
     this.#closeComments();
-    this.#watch=this.#confirmedWatch=this.#mediaKind=null;
+    this.#confirmedWatch=null;
+    this.#operation=null;
     this.control.dismissModal('WATCH');
     this.control.dismissModal('SHORT_VIEW');
     this.#shortModalSource=null;
@@ -882,9 +894,7 @@ export class Feed {
 
   onMediaRestored() {
     const old=this.#playContext;this.#playContext=this.#savedPlayContext;this.#savedPlayContext=null;
-    const pending=this.#pending;this.#pending=null;this.#releasePlay(old);this.#releasePending(pending);
-    this.#watch = this.#confirmedWatch;
-    this.#mediaKind = 'video';
+    const pending=this.#takePending();this.#releasePlay(old);this.#releasePending(pending);
     this.#publish();
   }
 }
