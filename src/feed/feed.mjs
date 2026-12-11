@@ -397,9 +397,9 @@ export class Feed {
           commands.push(owner.tabOffers.get(key));
         }
       }
-      if(c.requestContext.kind!=='search' && c.loadState!=='LOADING'&&!(c.sequenceMode==='shorts'&&(this.#playContext?.containerId===c.id||this.#pending?.queue?.id===c.id))){
+      if(c.loadState!=='LOADING'&&!(c.sequenceMode==='shorts'&&(this.#playContext?.containerId===c.id||this.#pending?.queue?.id===c.id))){
         if(!this.#isShorts(c)&&c.continuation!==null)commands.push(c.more);
-        commands.push(c.refresh);
+        if(c.requestContext.kind!=='search')commands.push(c.refresh);
       }
     }
     if (context === 'WATCH' && c?.id === this.#watchContainer && !this.#pending && this.#playContext?.kind === 'video' && c.comments) {
@@ -695,13 +695,15 @@ export class Feed {
     return Promise.resolve(accepted);
   }
 
-  replace(context, rows, requestContext = {}) {
+  replace(context, page, requestContext = {}) {
     if (context !== 'SEARCH') throw new Error('Only SEARCH may supply a result collection');
     const id = 'SEARCH:' + ++this.#serial;
     const c = this.#create(id, { kind: 'search', ...requestContext },false,null,'source');
     this.#search = id;
     this.#collectUnused();
-    this.#setRows(c, rows, false);
+    const data=immutableData(page);
+    this.#setRows(c, data.rows, false);
+    c.continuation=data.continuation??null;
     c.loadState = 'READY';
     this.#publish();
   }

@@ -88,6 +88,7 @@ function pageToken(root){
   const lists=[];
   const add=node=>{if(Array.isArray(node))lists.push(node);};
   const visit=node=>{
+    add(node?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents);
     add(node?.richGridRenderer?.contents);add(node?.sectionListRenderer?.contents);add(node?.gridRenderer?.items);
     add(node?.itemSectionRenderer?.contents);add(node?.secondaryResults?.results);
     add(node?.appendContinuationItemsAction?.continuationItems);
@@ -158,6 +159,7 @@ export function normalizeCollection(response,context,{endpoint,continuation}){
     context.kind==='watch'?(response.contents?.twoColumnWatchNextResults?.secondaryResults??response):
     response.contents?.twoColumnBrowseResultsRenderer?.tabs?.find(t=>t.tabRenderer?.selected)?.tabRenderer?.content??response.contents??response;
   const list=(endpoint==='reel/reel_watch_sequence' ? (response.entries??[]).map(entry=>entry.command?.reelWatchEndpoint).filter(reel=>reel?.videoId).map(reel=>reelRow(reel)) : rows(content)).filter(row=>['shorts','short_library'].includes(context.kind)?row.kind==='short':
+    context.kind==='search'?['video','short'].includes(row.kind):
     context.kind==='channel_tab'&&context.section==='playlists'?row.kind==='playlist':
     context.kind==='channel_tab'&&['posts','community'].includes(context.section)?row.kind==='post':row.kind!=='comment');
   const next=endpoint==='reel/reel_watch_sequence' ? (response.continuationEndpoint?.continuationCommand?.token ? {value:response.continuationEndpoint.continuationCommand.token,endpoint} : null) : pageToken(content);
@@ -201,4 +203,3 @@ export function normalizeShortSeed(response,context){
   const token=response.sequenceContinuation;
   return {rows:[reelRow({...reel,videoId:id},details??{})],continuation:typeof token==='string'&&token?{kind:context.kind,key:contextKey(context),value:token,endpoint:'reel/reel_watch_sequence'}:null};
 }
-export function normalizeSearch(response){return rows(response.contents??response).filter(x=>['video','short'].includes(x.kind));}

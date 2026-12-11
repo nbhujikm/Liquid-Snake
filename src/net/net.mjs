@@ -1,4 +1,4 @@
-import { normalizeCollection, normalizeSearch, normalizeShortSeed } from './normalize.mjs';
+import { normalizeCollection, normalizeShortSeed } from './normalize.mjs';
 import { jsonResponse } from './http-response.mjs';
 
 import { contextKey } from './context.mjs';
@@ -75,7 +75,7 @@ export class Net {
       }
       controller.signal.throwIfAborted();
       if(generation!==this.#session)throw new DOMException('Network session changed','AbortError');
-      if(source==='SEARCH')return normalizeSearch(response);
+      if(source==='SEARCH')return normalizeCollection(response,{kind:'search',query:value},{endpoint,continuation:false});
       if(endpoint==='reel/reel_item_watch'){
         return normalizeShortSeed(response,value.context);
       }

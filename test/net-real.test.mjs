@@ -14,9 +14,12 @@ function net(){return new Net(async(endpoint,body,signal)=>{
 real('real anonymous search, watch context, continuation, and comments',async()=>{
   const client=net();
   const search=await client.request('SEARCH','query','nature documentary');
-  assert.ok(search.length>0);
-  assert.match(search[0].id,/^[\w-]{11}$/);
-  const context={kind:'watch',contentId:search[0].id};
+  assert.ok(search.rows.length>0);
+  assert.match(search.rows[0].id,/^[\w-]{11}$/);
+  assert.ok(search.continuation);
+  const nextSearch=await client.request('FEED','continuation',{context:{kind:'search',query:'nature documentary'},continuation:search.continuation});
+  assert.ok(nextSearch.rows.some(row=>!search.rows.some(old=>old.id===row.id)));
+  const context={kind:'watch',contentId:search.rows[0].id};
   const watch=await client.request('FEED','collection',{context});
   assert.ok(watch.rows.length>0);
   assert.ok(watch.continuation);
@@ -36,7 +39,7 @@ real('real anonymous home and subscriptions report service limits',async()=>{
 real('real channel tabs are normalized without fixtures',async()=>{
   const client=net();
   const found=await client.request('SEARCH','query','nature documentary');
-  const first=found.find(row=>row.channelId);
+  const first=found.rows.find(row=>row.channelId);
   assert.ok(first);
   const channel=await client.request('FEED','collection',{context:{kind:'channel',channelId:first.channelId}});
   assert.ok(channel.rows.length>0);
@@ -65,7 +68,7 @@ test('NET keeps independent requests and rejects obsolete network sessions',asyn
   assert.equal(pending.length,2);
   pending[0].resolve({contents:{twoColumnSearchResultsRenderer:{primaryContents:{sectionListRenderer:{contents:[
     {itemSectionRenderer:{contents:[{videoRenderer:{videoId:'JkaxUblCGz0',title:{simpleText:'First'}}}]}}]}}}}});
-  assert.equal((await search)[0].title,'First');
+  assert.equal((await search).rows[0].title,'First');
   client.resetSession();
   pending[1].resolve({contents:{}});
   await assert.rejects(watch,/AbortError|aborted/);

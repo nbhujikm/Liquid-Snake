@@ -32,10 +32,10 @@ export class Search {
     this.#request = request;
     this.#query = text.trim();
     try {
-      const rows = await this.net.request('SEARCH', 'query', this.query, request.signal);
+      const page = await this.net.request('SEARCH', 'query', this.query, request.signal);
       if (request !== this.#request) return rejected('Запрос заменён');
-      this.feed.replace('SEARCH', rows, { query: this.query });
-      return { ...accepted, message: 'Найдено: ' + rows.length };
+      this.feed.replace('SEARCH', page, { query: this.query });
+      return { ...accepted, message: 'Найдено: ' + page.rows.length };
     } catch (error) {
       if (request.signal.aborted) return rejected('Запрос заменён');
       throw error;

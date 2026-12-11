@@ -62,6 +62,7 @@ function searchRows(query) {
 
 function collection(context) {
   switch (context.kind) {
+    case 'search': return searchRows(context.query);
     case 'home': return catalog;
     case 'home_tab': return context.section==='discover'?catalog.filter((_,i)=>i%2===0):[];
     case 'subscriptions': return [...catalog].reverse();
@@ -90,7 +91,7 @@ function collection(context) {
 
 function page(context, continuation) {
   const rows = collection(context);
-  const prefix = context.kind + ':' + (context.contentId ?? context.channelId ?? '') + ':' + (context.section ? context.section + ':' : '');
+  const prefix = context.kind + ':' + (context.contentId ?? context.channelId ?? context.query ?? '') + ':' + (context.section ? context.section + ':' : '');
   let offset = 0;
   if (continuation !== undefined) {
     if (typeof continuation !== 'string' || !continuation.startsWith(prefix)) throw new Error('Invalid continuation context');
@@ -128,7 +129,7 @@ export class Net {
     if (source === 'FEED' && operation === 'collection') return page(value.context);
     if (source === 'FEED' && operation === 'continuation') return page(value.context, value.continuation);
     if (source === 'SEARCH' && operation === 'query') {
-      return searchRows(value);
+      return page({kind:'search',query:value});
     }
     if (source === 'IFRAME' && operation === 'load') {
       const id = typeof value === 'string' ? value : value.id;
