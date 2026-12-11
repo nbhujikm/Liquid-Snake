@@ -43,24 +43,26 @@ test('search continuation is bound to its original query and uses only the top-l
  assert.deepEqual(calls[1],['search',{continuation:'page2'}]);
 });
 
-test('search exposes all root tabs while retaining BACK and resets history on tab selection',async()=>{
+test('search is a root and never adds a BACK entry when switching tabs',async()=>{
  const app=await setup();
  for(const root of ['HOME','SUBSCRIPTIONS','SETTINGS','SHORTS']){
   await app.run('SEARCH');
-  assert.ok(app.command('BACK'));assert.ok(app.command('QUERY'));
+  assert.equal(app.command('BACK'),undefined);assert.ok(app.command('QUERY'));assert.equal(app.control.snapshot().root,'SEARCH');
   for(const action of ['HOME','SHORTS','SUBSCRIPTIONS','SETTINGS'])assert.equal(app.command(action)?.group,'NAV_BAR',action);
   await app.run('QUERY','VID');
   assert.equal((await app.run(root)).accepted,true);
   assert.equal(app.control.context,root);assert.equal(app.command('BACK'),undefined);
  }
- await app.run('SEARCH');await app.run('BACK');assert.equal(app.control.context,'SHORTS');
+ await app.run('SEARCH');assert.equal(app.control.back(),false);assert.equal(app.control.context,'SEARCH');
 });
-test('modal and nested channel retain existing navigation policy; BACK restores search tabs',async()=>{
+test('hierarchical channel keeps root tabs and BACK; modal hides tabs until closed',async()=>{
  const app=await setup();await app.run('SEARCH');await app.run('QUERY','VID');
  const channel=app.command('OPEN_CHANNEL');assert.ok(channel);
- await app.control.activate(channel);assert.equal(app.command('HOME'),undefined);
+ await app.control.activate(channel);assert.ok(app.command('HOME'));assert.ok(app.command('SEARCH'));assert.ok(app.command('BACK'));assert.equal(app.control.snapshot().root,'SEARCH');
  await app.run('BACK');assert.ok(app.command('HOME'));
  const play=app.command('PLAY');await app.control.activate(play);
  assert.equal(app.command('HOME'),undefined);await app.run('BACK');assert.ok(app.command('HOME'));
- await app.run('HOME');assert.equal(app.command('BACK'),undefined);
+ await app.control.activate(app.command('OPEN_CHANNEL'));
+ await app.run('HOME');assert.equal(app.control.context,'HOME');assert.equal(app.command('BACK'),undefined);
+ await app.run('SEARCH');assert.equal(app.control.context,'SEARCH');assert.equal(app.command('BACK'),undefined);
 });

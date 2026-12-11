@@ -17,7 +17,7 @@ async function setup(backend=storage(),net=new Net()){
 test('BACK has a single owner in every hierarchical context; no separate PIP command',async()=>{
   const {control,run,command}=await setup();
   assert.equal(command('BACK'),undefined);
-  for(const open of [()=>run('SEARCH'),()=>run('OPEN_CHANNEL','CHANNEL1'),()=>run('PLAY','VID1')]){
+  for(const open of [()=>run('OPEN_CHANNEL','CHANNEL1'),()=>run('PLAY','VID1')]){
     await open();
     const backs=control.snapshot().commands.filter(c=>c.action==='BACK');
     assert.equal(backs.length,1);

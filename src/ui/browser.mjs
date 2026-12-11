@@ -482,10 +482,14 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
 
     const tabs = all.filter(command=>command.group==='NAV_BAR');
     const entries=tabs.map(command=>({action:command.action,command}));
-    if(tabs.length&&!entries.some(entry=>entry.action===view.context))entries.push({action:view.context});
+    if(tabs.length&&!entries.some(entry=>entry.action===view.root))entries.push({action:view.root});
     entries.sort((a,b)=>(tabOrder.get(a.action)??Infinity)-(tabOrder.get(b.action)??Infinity));
     const tabItems=entries.map(({action,command})=>{
-      if(command&&action!==view.context)return button(command,'ls-tab',!!paths[action]);
+      if(command){
+        const trigger=button(command,'ls-tab'+(action===view.root?' ls-active':''),!!paths[action]);
+        if(action===view.root)trigger.setAttribute('aria-current','page');
+        return trigger;
+      }
       const current=element('span','ls-tab ls-active');
       current.setAttribute('aria-current','page');
       if(paths[action])current.append(icon(action));

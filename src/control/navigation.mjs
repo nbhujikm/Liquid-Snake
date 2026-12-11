@@ -11,7 +11,6 @@ function identifier(value) {
 export class NavigationControl {
   #path;
   #modal = null;
-  #rootSwitchChild = null;
   #targets;
   #providers = new Map();
   #listeners = new Map();
@@ -151,15 +150,13 @@ export class NavigationControl {
     this.publish('CONTROL', (_context, {atRoot}) => atRoot ? [] : [back]);
   }
 
-  #canSelectRoot(path=this.#path,modal=this.#modal,child=this.#rootSwitchChild) {
-    return modal===null&&(path.length===1||path.length===2&&path[1]===child);
-  }
+  #canSelectRoot(modal=this.#modal) { return modal===null; }
 
   async execute(action, parameters) {
     let moved;
     if (action === 'BACK') moved = this.back();
     else if (action === 'SELECT_ROOT' && this.#canSelectRoot()) moved = this.selectRoot(parameters.context);
-    else if (action === 'OPEN_CHILD' && this.#modal===null && this.#path.length===1) moved = this.push(parameters.context,{allowRootSwitch:parameters.allowRootSwitch===true});
+    else if (action === 'OPEN_CHILD' && this.#modal===null) moved = this.push(parameters.context);
     else if (action === 'SELECT_ROOT'||action==='OPEN_CHILD') return rejected('Navigation unavailable');
     else return rejected('Unknown navigation action');
     if(!moved)return rejected('Navigation unavailable');
@@ -180,14 +177,13 @@ export class NavigationControl {
     return moved;
   }
 
-  push(context,{dismissModal=false,viewKey=null,returnModal=null,allowRootSwitch=false}={}) {
+  push(context,{dismissModal=false,viewKey=null,returnModal=null}={}) {
     if(this.#modal!==null&&!dismissModal)return false;
     identifier(context);
     if(viewKey!==null)this.#views.set(context,identifier(viewKey));
     const previousModal=this.#modal;
     if(previousModal&&returnModal)this.#returns.set(context,{context:previousModal,available:returnModal});
-    const child=this.#path.length===1?(allowRootSwitch?context:null):this.#rootSwitchChild;
-    const moved=this.#move([...this.#path,context],null,child);
+    const moved=this.#move([...this.#path,context],null);
     if(moved)this.#modalReturn=null;
     return moved;
   }
@@ -272,14 +268,19 @@ export class NavigationControl {
   }
 
   #read(provider, source, context, previous, atRoot = this.#modal === null && this.#path.length === 1, canSelectRoot=this.#canSelectRoot()) {
-    const offers = typeof source === 'function' ? source(context, {atRoot,canSelectRoot}) : source;
+    const offers = typeof source === 'function' ? source(context, {atRoot}) : source;
     const commands = new Map();
     for (const offer of offers) {
       freezeData(offer);
       const group = identifier(offer.group);
       const action = identifier(offer.action);
+      if(group==='NAV_BAR'&&(!canSelectRoot||atRoot&&action===context))continue;
       let delivery;
-      if (offer.recipients) {
+      if(group==='NAV_BAR'){
+        if(offer.recipients||offer.target||offer.contentId!==undefined||offer.resultTarget!==undefined)throw new TypeError('NAV_BAR declares a root, not a separate delivery');
+        if(typeof this.#targets.get('CONTROL')!=='function')throw new TypeError('Unknown command target: CONTROL');
+        delivery={recipients:immutableData([{target:'CONTROL',action:'SELECT_ROOT',parameters:{context:action}}])};
+      }else if (offer.recipients) {
         if (!Array.isArray(offer.recipients) || !offer.recipients.length) throw new TypeError('Empty recipients');
         const recipients = offer.recipients.map(r => {
           const target = identifier(r.target);
@@ -309,19 +310,15 @@ export class NavigationControl {
     return commands;
   }
 
-  #move(path, modal, rootSwitchChild=this.#rootSwitchChild) {
-    if(path.length===1)rootSwitchChild=null;
+  #move(path, modal) {
     const previousNavigation=this.navigationSnapshot();
     const context = modal ?? path.at(-1);
     const next = new Map(this.#providers);
     for (const [provider, { source, commands }] of this.#providers) {
-      if (typeof source === 'function') {
-        next.set(provider, { source, commands: this.#read(provider, source, context, commands, modal === null && path.length === 1,this.#canSelectRoot(path,modal,rootSwitchChild)) });
-      }
+      next.set(provider, { source, commands: this.#read(provider, source, context, commands, modal === null && path.length === 1,this.#canSelectRoot(modal)) });
     }
     this.#path = path;
     this.#modal = modal;
-    this.#rootSwitchChild=rootSwitchChild;
     this.#providers = next;
     return this.batch(()=>this.#navigationChanged(previousNavigation));
   }

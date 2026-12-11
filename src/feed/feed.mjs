@@ -3,7 +3,7 @@ import { MetadataCache } from './metadata.mjs';
 
 const maxQueuePagesPerStep = 8;
 const roots = ['HOME', 'SUBSCRIPTIONS', 'SHORTS'];
-const browseLinks = roots.map(id => navigationOffer(id, 'SELECT_ROOT'));
+const browseLinks = roots.map(id=>navigationOffer(id));
 const expandOffer=offer('PLAYER','EXPAND','FEED');
 
 export class Feed {
@@ -383,7 +383,7 @@ export class Feed {
     });
   }
 
-  #offers = (context, {canSelectRoot}) => {
+  #offers = (context) => {
     const c = this.#collections.get(this.#resolve(context));
     const commands = c ? [...(context==='SHORT_VIEW'?c.entries.filter(e=>e.recipients[0].parameters.kind==='short'):c.entries), ...c.channelOffers.values()] : [];
     if(c && context!=='SHORT_VIEW'){
@@ -411,7 +411,7 @@ export class Feed {
       } else commands.push(state.show);
     }
     if(context!=='WATCH'&&context!=='SHORT_VIEW'&&this.#confirmedWatch&&this.#playContext?.kind==='video'&&!this.#pending)commands.push(expandOffer);
-    if (canSelectRoot) commands.push(...browseLinks.filter(link => link.action !== context && this.#collections.has(link.action)));
+    commands.push(...browseLinks.filter(link=>this.#collections.has(link.action)));
     return commands;
   };
 

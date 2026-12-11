@@ -57,9 +57,8 @@ export function offer(group, action, target = group) {
   return Object.freeze({ group, action, target });
 }
 
-export function navigationOffer(context, operation, options={}) {
-  return Object.freeze({group: 'NAV_BAR', action: context,
-    recipients: immutableData([{target: 'CONTROL', action: operation, parameters: {...options,context}}])});
+export function navigationOffer(context) {
+  return Object.freeze({group:'NAV_BAR',action:context});
 }
 
 export const accepted = Object.freeze({ accepted: true });

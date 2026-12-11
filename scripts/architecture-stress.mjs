@@ -134,7 +134,7 @@ for (const mode of ['finite','cycle']) {
   const app = await setup();
   await app.run('SEARCH');
   for(let i=0;i<200;i++) await app.run('QUERY',null,'VID1');
-  await app.run('BACK');
+  await app.run('HOME');
   const searches = app.feed.snapshot().containers.filter(c => c.id.startsWith('SEARCH:'));
   records.searchRetention = {queries:200, retained:searches.length, rows:searches.reduce((n,c)=>n+c.contentIds.length,0)};
 }

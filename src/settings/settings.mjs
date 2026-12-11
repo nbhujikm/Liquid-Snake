@@ -8,11 +8,8 @@ export class Settings {
 
   init() {
     const edits=this.owner.settingActions.map(action=>offer('SETTINGS',action));
-    const open = navigationOffer('SETTINGS', 'SELECT_ROOT');
-    this.commandOffers.publish((context, {canSelectRoot}) => {
-      if (context === 'SETTINGS') return edits;
-      return canSelectRoot ? [open] : [];
-    });
+    const open = navigationOffer('SETTINGS');
+    this.commandOffers.publish(context=>context==='SETTINGS'?[open,...edits]:[open]);
   }
 
   execute(action, value) {

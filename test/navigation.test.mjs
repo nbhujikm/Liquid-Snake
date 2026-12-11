@@ -158,3 +158,19 @@ test('a provider rejecting the next context cannot leave navigation half updated
   assert.deepEqual(control.snapshot(), before);
   assert.equal(control.activate(before.commands[0]).accepted, true);
 });
+
+test('NAV_BAR is available throughout hierarchy and suppressed by any modal, including fixed offers',async()=>{
+ const control=new NavigationControl('HOME');
+ control.bindTarget('CONTROL',(a,v)=>control.execute(a,v));
+ control.publishBack();
+ control.publish('EXT',[{group:'NAV_BAR',action:'LIBRARY'}]);
+ const nav=()=>control.snapshot().commands.find(c=>c.group==='NAV_BAR');
+ assert.ok(nav());control.push('CHANNEL');control.push('DETAILS');
+ const fromChild=nav();assert.ok(fromChild);assert.equal(control.snapshot().root,'HOME');
+ control.openModal('PLAYER');assert.equal(nav(),undefined);
+ assert.equal(control.activate(fromChild).accepted,false);
+ assert.equal(control.selectRoot('LIBRARY'),false);
+ control.back();assert.equal(control.context,'DETAILS');assert.ok(nav());
+ assert.equal((await control.activate(nav())).accepted,true);
+ assert.equal(control.context,'LIBRARY');assert.equal(control.snapshot().canGoBack,false);
+});

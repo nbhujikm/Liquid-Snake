@@ -18,11 +18,8 @@ export class Search {
 
   init() {
     const query = offer('SEARCH', 'QUERY');
-    const open = navigationOffer('SEARCH', 'OPEN_CHILD',{allowRootSwitch:true});
-    this.commandOffers.publish((context, {atRoot}) => {
-      if (context === 'SEARCH') return [query];
-      return atRoot ? [open] : [];
-    });
+    const open = navigationOffer('SEARCH');
+    this.commandOffers.publish(context=>context==='SEARCH'?[open,query]:[open]);
   }
 
   async execute(action, text) {
