@@ -68,7 +68,8 @@ test('provider Shorts retains one paginated sequence and restores ordinary dynam
   assert.equal(feed.playContext.containerId,shortId);
   assert.equal(net.calls.filter(c=>c.value?.context?.kind==='short_library').length,0);
   await run('HOME');await flush();assert.equal(media.session.id,'VID1');assert.deepEqual(feed.playContext,saved);
-  assert.equal(feed.collection(shortId),null);
+  assert.equal(shortId,'SHORTS');assert.ok(feed.collection(shortId));
+  assert.ok(!feed.snapshot().containers.some(c=>c.id.startsWith('PLAY:QUEUE:')));
 });
 test('provider Short chosen from mixed search loads its own sequence once',async()=>{
   const {feed,media,run,net}=await setup();

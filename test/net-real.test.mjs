@@ -73,7 +73,7 @@ test('NET keeps independent requests and rejects obsolete network sessions',asyn
     {itemSectionRenderer:{contents:[{videoRenderer:{videoId:'JkaxUblCGz0',title:{simpleText:'First'}}}]}}]}}}}});
   assert.equal((await search)[0].title,'First');
   client.resetSession();
-  pending[1].resolve([{watchNextResponse:{contents:{}}}]);
+  pending[1].resolve({contents:{}});
   await assert.rejects(watch,/AbortError|aborted/);
   assert.equal(client.session.authenticated,false);
 });
@@ -87,39 +87,45 @@ test('aborting one NET operation leaves an unrelated one active',async()=>{
   abort.abort();
   assert.equal(pending[0].signal.aborted,true);
   assert.equal(pending[1].signal.aborted,false);
-  pending[0].resolve({});pending[1].resolve([{watchNextResponse:{contents:{}}}]);
+  pending[0].resolve({});pending[1].resolve({contents:{}});
   await assert.rejects(search,/AbortError|aborted/);
   assert.deepEqual((await watch).rows,[]);
 });
-test('FEED and MEDIA share one watch exchange without sharing cancellation',async()=>{
+test('FEED requests only next; direct stream requests only player; independent cancellation',async()=>{
   const pending=[];
-  const client=new Net((endpoint,body,signal)=>new Promise(resolve=>pending.push({endpoint,resolve,signal})));
+  const client=new Net((endpoint,body,signal)=>new Promise(resolve=>pending.push({endpoint,body,resolve,signal})));
   const cancel=new AbortController();
-  const context={kind:'watch',contentId:'JkaxUblCGz0'};
-  const media=client.request('MEDIA','stream','JkaxUblCGz0',cancel.signal);
+  const context={kind:'watch',contentId:'JkaxUblCGz0',providerContext:{playlistId:'PLexample',index:2,params:'opaque',playerParams:'player-opaque'}};
+  const media=client.request('MEDIA','stream',context.contentId,cancel.signal);
   const feed=client.request('FEED','collection',{context});
-  await Promise.resolve();
-  assert.equal(pending.length,1);
-  assert.equal(pending[0].endpoint,'get_watch');
+  assert.deepEqual(pending.map(x=>x.endpoint),['player','next']);
+  assert.equal(pending[1].body.index,2);assert.equal(pending[1].body.playlistId,'PLexample');
+  assert.equal(pending[1].body.playerParams,'player-opaque');assert.equal(pending[1].body.params,'opaque');
   cancel.abort();
-  assert.equal(pending[0].signal.aborted,false);
-  pending[0].resolve([{watchNextResponse:{contents:{twoColumnWatchNextResults:{secondaryResults:{secondaryResults:{results:[
-    {itemSectionRenderer:{contents:[{videoRenderer:{videoId:'bbOmdbJdMa8',title:{simpleText:'Next'}}}]}}]}}}}}}]);
+  assert.equal(pending[0].signal.aborted,true);assert.equal(pending[1].signal.aborted,false);
+  pending[0].resolve({});pending[1].resolve({contents:{twoColumnWatchNextResults:{secondaryResults:{secondaryResults:{results:[
+    {videoRenderer:{videoId:'bbOmdbJdMa8',title:{simpleText:'Next'}}}]}}}}});
   await assert.rejects(media,/AbortError|aborted/);
   assert.equal((await feed).rows[0].title,'Next');
 });
-test('an unplayable stream does not discard the shared library response',async()=>{
-  let calls=0;
-  const response=[{playerResponse:{playabilityStatus:{status:'UNPLAYABLE',reason:'Playback unavailable'}}},
-    {watchNextResponse:{contents:{twoColumnWatchNextResults:{secondaryResults:{secondaryResults:{results:[
-      {itemSectionRenderer:{contents:[{videoRenderer:{videoId:'bbOmdbJdMa8',title:{simpleText:'Recommendation'}}}]}}]}}}}}}];
-  const client=new Net(async()=>{calls++;await Promise.resolve();return response;});
+test('an unplayable stream does not discard an independent next response',async()=>{
+  const calls=[];
+  const client=new Net(async endpoint=>{calls.push(endpoint);return endpoint==='player'?{playabilityStatus:{status:'UNPLAYABLE',reason:'Playback unavailable'}}:
+    {contents:{twoColumnWatchNextResults:{secondaryResults:{secondaryResults:{results:[
+      {videoRenderer:{videoId:'bbOmdbJdMa8',title:{simpleText:'Recommendation'}}}]}}}}};});
   const context={kind:'watch',contentId:'JkaxUblCGz0'};
   const [library,stream]=await Promise.allSettled([
     client.request('FEED','collection',{context}),client.request('MEDIA','stream',context.contentId)]);
-  assert.equal(calls,1);
+  assert.deepEqual(calls,['next','player']);
   assert.equal(library.status,'fulfilled');
   assert.equal(library.value.rows[0].title,'Recommendation');
   assert.equal(stream.status,'rejected');
   assert.match(stream.reason.message,/Playback unavailable/);
+});
+test('continuation cannot be reused for another playlist occurrence of the same video',async()=>{
+  const context={kind:'watch',contentId:'JkaxUblCGz0',providerContext:{playlistId:'PLexample',index:2}};
+  const client=new Net(async()=>({contents:{twoColumnWatchNextResults:{secondaryResults:{secondaryResults:{results:[{continuationItemRenderer:{continuationEndpoint:{continuationCommand:{token:'next'}}}}]}}}}}));
+  const first=await client.request('FEED','collection',{context});
+  assert.ok(first.continuation);
+  await assert.rejects(client.request('FEED','continuation',{context:{...context,providerContext:{playlistId:'PLexample',index:4}},continuation:first.continuation}),/Invalid continuation context/);
 });

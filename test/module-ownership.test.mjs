@@ -361,7 +361,7 @@ test('slow WATCH leaves MEDIA free to take another queue step and discards the l
   } finally { release(); }
 });
 
-test('MEDIA rejects delayed player commands at delivery and publishes direct session replacements', async () => {
+test('MEDIA rejects delayed player commands at delivery after a new PLAY', async () => {
   const {run, media, feed, command, control} = await setup();
   await run('PLAY', 'VID1');
   const old = command('PAUSE'), oldPlay = feed.playContext;
@@ -373,7 +373,7 @@ test('MEDIA rejects delayed player commands at delivery and publishes direct ses
     return execute(...args);
   };
   const pause = control.activate(old);
-  await media.play('VID3');
+  await run('PLAY','VID3');
   release();
   assert.equal((await pause).accepted, false);
   assert.equal(media.session.state, 'PLAYING');
@@ -388,7 +388,7 @@ test('MEDIA rejects delayed player commands at delivery and publishes direct ses
   assert.equal(feed.playContext, null);
 });
 
-test('late failure of superseded PLAY cannot close WATCH during a direct launch with PiP disabled', async () => {
+test('late failure of superseded PLAY cannot close WATCH during a newer PLAY with PiP disabled', async () => {
   class GatedStreams extends Net {
     waiting = new Map();
     async request(source, operation, value, signal) {
@@ -400,16 +400,18 @@ test('late failure of superseded PLAY cannot close WATCH during a direct launch 
   const {run, media, feed, control} = await setup(
     storage({'liquid-snake.MEDIA': JSON.stringify({background: true, pip: false})}), net);
   const old = run('PLAY', 'VID1');
-  const direct = media.play('VID3');
+  await new Promise(resolve=>setImmediate(resolve));
+  const newer = run('PLAY','VID3');
   net.waiting.get('VID1')();
   assert.equal((await old).results.MEDIA.accepted, false);
   assert.equal(control.context, 'WATCH');
   net.waiting.get('VID3')();
-  assert.equal((await direct).accepted, true);
+  assert.equal((await newer).accepted, true);
   assert.equal(media.session.id, 'VID3');
   assert.equal(feed.playContext.contentId, 'VID3');
   assert.equal(feed.collection().requestContext.contentId, 'VID3');
-  assert.ok(feed.snapshot().containers.every(c => !c.id.startsWith('PLAY:QUEUE:')));
+  const queues=feed.snapshot().containers.filter(c=>c.id.startsWith('PLAY:QUEUE:'));
+  assert.deepEqual(queues.map(c=>c.id),[feed.playContext.queueId]);
 });
 
 test('feature modules offer entry actions and may withdraw them independently of UI and navigation', async () => {

@@ -17,7 +17,6 @@ export class Feed {
   #playContext = null;
   #savedPlayContext = null;
   #channelRoutes = new Map();
-  #confirmedWatch = null;
   // Exactly one playback transition owns provisional collection resources.
   #operation = null;
   // CONTROL may deliver FEED after MEDIA has settled. This is a one-shot
@@ -72,7 +71,7 @@ export class Feed {
   }
 
   get #pending() {
-    return this.#operation?.type === 'selection' ? this.#operation : this.#operation?.provisional ?? null;
+    return this.#operation?.type === 'selection' ? this.#operation : null;
   }
 
   get #step() { return this.#operation?.type === 'adjacent' ? this.#operation : null; }
@@ -80,8 +79,12 @@ export class Feed {
   #takePending() {
     const pending = this.#pending;
     if (this.#operation?.type === 'selection') this.#operation = null;
-    else if (this.#operation?.type === 'direct') this.#operation.provisional = null;
     return pending;
+  }
+
+  get #confirmedWatch() {
+    const context=this.#playContext?.kind==='video'?this.#playContext:this.#savedPlayContext;
+    return context?.kind==='video'?context.containerId:null;
   }
 
   get #watchContainer() {
@@ -157,7 +160,14 @@ export class Feed {
       this.#updateChannelOffers(c);
       return c;
     }
-    if(row.sequenceMode==='shorts'&&value.kind==='short'&&!this.#isShorts(source)&&source.sequenceMode!=='shorts'){
+    if(row.sequenceMode==='shorts'&&value.kind==='short'&&this.#isShorts(source)){
+      // A provider-owned Shorts sequence is already the browsing collection.
+      // Playback refers to it; it does not copy its items or continuation.
+      source.sequenceMode='shorts';source.queueKind='short';source.readCursors??=new Set();
+      return source;
+    }
+    if(row.sequenceMode==='shorts'&&value.kind==='short'&&source.sequenceMode==='shorts')return source;
+    if(row.sequenceMode==='shorts'&&value.kind==='short'){
       const c=this.#itemLibrary({contentId:row.id,kind:'short',collectionContext:row.collectionContext??row.playbackContext},source.id);
       c.queueKind='short';c.sequenceMode='shorts';c.readCursors=new Set();c.seed=row;
       this.#setRows(c,[row],false);
@@ -305,7 +315,6 @@ export class Feed {
     queue.items=[];queue.entries=[];queue.continuation=null;queue.error=null;queue.loadState='IDLE';
     this.#catalog.store(row,'video');
     this.#playContext={...play,sessionId,contentId:row.id};
-    this.#confirmedWatch=queue.id;
     this.#updateChannelOffers(queue);this.#collectUnused();this.#publish();
     void this.#load(queue).catch(error=>this.supervisor.report('FEED',error));
     return accepted;
@@ -343,12 +352,11 @@ export class Feed {
   }
 
   #confirmItem(queueId, sourceId, item, sessionId, library = null) {
-    this.#closeComments(this.#confirmedWatch);
+    const previous=this.#collections.get(this.#confirmedWatch);
+    this.#closeComments(previous?.id);
     this.#playContext = {queueId, sourceId, sessionId, contentId: item.contentId, kind: item.kind, containerId: null};
     if (item.kind==='video') {
-      const previous=this.#collections.get(this.#confirmedWatch);
       const watch = library ?? this.#itemLibrary(item, previous?.parent ?? sourceId);
-      this.#confirmedWatch=watch.id;
       this.#playContext.containerId=watch.id;
       this.#updateChannelOffers(watch);
       this.#collectUnused();
@@ -416,7 +424,7 @@ export class Feed {
     this.#playContext=this.#savedPlayContext=null;
     this.#collections.clear();
     this.#catalog.clear();
-    this.#confirmedWatch = this.#search = null;
+    this.#search = null;
     this.#publish();
   }
 
@@ -441,7 +449,7 @@ export class Feed {
           commands.push(owner.tabOffers.get(key));
         }
       }
-      if(c.requestContext.kind!=='search' && c.loadState!=='LOADING'){
+      if(c.requestContext.kind!=='search' && c.loadState!=='LOADING'&&!(c.sequenceMode==='shorts'&&(this.#playContext?.queueId===c.id||this.#pending?.queue?.id===c.id))){
         if(!this.#isShorts(c)&&c.continuation!==null)commands.push(c.more);
         commands.push(c.refresh);
       }
@@ -706,12 +714,6 @@ export class Feed {
         return this.#replacePlaybackItem(queue,{id:active.id,kind:'video',sequenceMode:'native',playbackContext:context,collectionContext:context},active.sessionId,play);
       }
       case 'play-settled': {
-        if (this.#operation?.type === 'direct' && this.#operation.dispatch === event.dispatch) {
-          const operation = this.#operation;
-          this.#operation = operation.provisional;
-          if (event.result.accepted) return this.#confirmDirect(event);
-          return this.settlePlay(event.dispatch, event.result, event.active);
-        }
         if (this.#step && this.#step.dispatch === event.dispatch) {
           const {play, item, library} = this.#step;
           if (event.result.accepted && this.#playContext === play) {
@@ -724,16 +726,8 @@ export class Feed {
           this.#publish();
           return;
         }
-        return this.settlePlay(event.dispatch, event.result, event.active);
+        return this.settlePlay(event.dispatch, event.result, event.active,event.suspended);
       }
-      case 'direct-starting':
-        this.#playIntent++;
-        this.#cancelStep();
-        // Preserve ownership of provisional resources while replacing the launch.
-        const pending = this.#pending;
-        this.#operation = {type:'direct', dispatch:event.dispatch, provisional:pending ? {...pending,dispatch:event.dispatch} : null};
-        this.#publish();
-        return;
       case 'shorts-closed':
         this.#playIntent++;
         this.onShortsClosed(event);
@@ -744,24 +738,10 @@ export class Feed {
         return this.onMediaStopped();
       case 'video-ended':return this.onVideoEnded(event);
       case 'suspended-ended':{
-        this.#savedPlayContext=null;this.#confirmedWatch=null;
+        this.#savedPlayContext=null;
         this.#collectUnused();this.#publish();
       }
     }
-  }
-
-  #confirmDirect({active, suspended, dispatch}) {
-    if(this.#pending?.dispatch===dispatch)this.#takePending();
-    const saved = this.#savedPlayContext;
-    this.#savedPlayContext = suspended
-      ? (this.#playContext?.kind === 'video' ? this.#playContext : saved)
-      : null;
-    const item = {contentId: active.id, kind: active.kind};
-    const source = this.#collections.get(active.queueId);
-    const queue = source?.queueKind === active.kind ? source : null;
-    const loading = this.#confirmItem(queue?.id ?? null, queue?.parent ?? this.globalContainer, item, active.sessionId);
-    if (active.kind === 'video') this.control.dismissModal('SHORT_VIEW');
-    return loading;
   }
 
   ensureActive() {
@@ -826,7 +806,7 @@ export class Feed {
       return rejected('Comments action unavailable');
     }
     if (action === 'LOAD_MORE') return this.#load(c, true);
-    if (action === 'REFRESH' && c.requestContext.kind !== 'search') return this.#load(c);
+    if (action === 'REFRESH' && c.requestContext.kind !== 'search'&&!(c.sequenceMode==='shorts'&&(this.#playContext?.queueId===c.id||this.#pending?.queue?.id===c.id))) {c.readCursors?.clear();return this.#load(c);}
     return rejected('Unknown FEED action');
   }
 
@@ -881,29 +861,31 @@ export class Feed {
       this.#publish();
       return;
     }
-    this.#pending.launch = Object.freeze({...playback, queueId: queue.id, scope: null});
     const watch = ['recommended','native'].includes(queue.sequenceMode)?queue:this.#itemLibrary({contentId:value.contentId,kind:'video',collectionContext:value.collectionContext},fromWatch?source.parent:source.id);
     const id=watch.id;
     this.#updateChannelOffers(watch);
     operation.watch = id;
     delivery.watchId = id;
     this.control.openModal('WATCH');
+    operation.launch=Object.freeze({...playback,queueId:queue.id,scope:this.control.navigationSnapshot().scope});
     this.#publish();
   };
 
   // Observe the confirmed MEDIA result of the independently dispatched PLAY.
-  settlePlay(dispatch, result, session) {
+  #syncSuspended(suspended) {
+    const known=[this.#playContext,this.#savedPlayContext];
+    this.#savedPlayContext=suspended?known.find(context=>context?.sessionId===suspended.sessionId)??null:null;
+  }
+
+  settlePlay(dispatch, result, session, suspended) {
     const pending = this.#pending;
     if (!pending || pending.dispatch !== dispatch) { this.#publish(); return; }
     this.#takePending();
     if (result.accepted) {
-      const old=this.#playContext;
-      if(pending.kind==='short'&&old?.kind==='video')this.#savedPlayContext=old;
-      if(pending.kind==='video')this.#savedPlayContext=null;
-      this.#playContext={queueId:pending.queue.id,sourceId:pending.queue.parent,sessionId:session.sessionId,
+      this.#syncSuspended(suspended);
+      this.#playContext={queueId:pending.queue.id,sourceId:pending.queue.id===pending.sourceId?pending.sourceId:pending.queue.parent,sessionId:session.sessionId,
         contentId:pending.contentId,kind:pending.kind,containerId:pending.watch??pending.queue.id};
       this.#collectUnused();
-      if (pending.kind === 'video') this.#confirmedWatch = pending.watch;
     } else {
       this.#collectUnused();
       if(this.control.context==='SHORT_VIEW'&&this.#playContext?.kind==='short')this.#shortModalSource=this.#playContext.queueId;
@@ -921,14 +903,14 @@ export class Feed {
     return this.control.openModal('WATCH') ? accepted : rejected('Already open');
   }
 
-  onShortsClosed({closed,restored,cancelled}) {
+  onShortsClosed({closed,active,suspended,cancelled}) {
     if(cancelled&&this.#pending?.kind==='short'){this.#takePending();this.#collectUnused();}
     if(closed){
-      if(restored)this.onMediaRestored();
-      else{
-        this.#playContext=null;
-        this.#collectUnused();
-      }
+      const restored=active&&this.#savedPlayContext?.sessionId===active.sessionId?this.#savedPlayContext:null;
+      this.#playContext=restored;
+      this.#syncSuspended(suspended);
+      if(restored)this.#takePending();
+      this.#collectUnused();
     }
     this.#publish();
   }
@@ -943,7 +925,6 @@ export class Feed {
     }
     if(cancelled&&this.#pending?.kind==='video'){this.#takePending();this.#collectUnused();}
     this.#closeComments();
-    this.#confirmedWatch=null;
     this.#publish();
   }
 
@@ -953,16 +934,10 @@ export class Feed {
     this.#operation=null;
     this.#collectUnused();
     this.#closeComments();
-    this.#confirmedWatch=null;
     this.control.dismissModal('WATCH');
     this.control.dismissModal('SHORT_VIEW');
     this.#shortModalSource=null;
     this.#publish();
   }
 
-  onMediaRestored() {
-    this.#playContext=this.#savedPlayContext;this.#savedPlayContext=null;
-    this.#takePending();this.#collectUnused();
-    this.#publish();
-  }
 }

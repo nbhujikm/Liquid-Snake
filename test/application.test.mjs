@@ -99,12 +99,15 @@ test('latest search and latest media request win independently even if NET ignor
     }
   }
   const net = new DelayedNet();
-  const { run, media, videos } = await setup(memoryStorage(), net);
-  await run('SEARCH');
-  const first = run('QUERY', 'VID1');
-  const second = run('QUERY', 'VID2');
-  const oldPlay = media.play('VID3');
-  const newPlay = media.play('VID4');
+  const { run, media, videos, search, control } = await setup(memoryStorage(), net);
+  // Test independent block requests without introducing a second production playback entry point.
+  const first = search.execute('QUERY','VID1');
+  const second = search.execute('QUERY','VID2');
+  const oldPlay = run('PLAY');
+  await new Promise(resolve=>setImmediate(resolve));
+  const next = control.snapshot().commands.find(c=>c.action==='PLAY'&&c.contentId==='VID4');
+  assert.ok(next);
+  const newPlay = control.activate(next);
   net.pending[3]();
   net.pending[1]();
   await Promise.all([second, newPlay]);
@@ -112,8 +115,10 @@ test('latest search and latest media request win independently even if NET ignor
   net.pending[2]();
   assert.equal((await first).accepted, false);
   assert.equal((await oldPlay).accepted, false);
-  assert.deepEqual(videos(), ['VID2']);
   assert.equal(media.session.id, 'VID4');
+  await run('BACK');
+  await run('SEARCH');
+  assert.deepEqual(videos(), ['VID2']);
 });
 
 test('settings persist, owner reacts to background and failures reach SUPERVISOR', async () => {

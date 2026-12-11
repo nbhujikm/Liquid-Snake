@@ -39,7 +39,7 @@ test('browser MEDIA confirms playback only from engine events and does not reque
     const net=new CountingNet();
     app=await createApplication({getItem:()=>null,setItem:()=>{}},net);
     app.media.attachSurface({isConnected:true,parentElement:{isConnected:false}});
-    const launched=await app.media.play('VID1');
+    const launched=await app.control.activate(app.control.snapshot().commands.find(c=>c.action==='PLAY'&&c.contentId==='VID1'));
     assert.equal(launched.accepted,true);
     assert.equal(app.media.session.state,'PAUSED');
     assert.equal(net.mediaCalls,0);
