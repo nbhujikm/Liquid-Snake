@@ -4,7 +4,7 @@ import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 const fromRepo = path => import(pathToFileURL(resolve(path)));
 const {createApplication} = await fromRepo('src/application.mjs');
-const {Net} = await fromRepo('src/net/net.mjs');
+const {Net} = await fromRepo('test/support/demo-net.mjs');
 const {UI} = await fromRepo('src/ui/ui.mjs');
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const records = {};

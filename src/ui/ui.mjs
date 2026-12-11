@@ -35,6 +35,10 @@ export class UI {
     if (visible) this.#render(this.#view);
   }
 
+  refresh() {
+    if (this.#visible) this.#render(this.#view);
+  }
+
   dispose() {
     this.#unsubscribe();
   }

@@ -71,12 +71,15 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
   const content = element('section', 'ls-content');
   content.setAttribute('aria-label', 'Содержимое раздела');
   const playerPanel = element('section', 'ls-player');
-  playerPanel.setAttribute('aria-label', 'Тестовый плеер');
+  playerPanel.setAttribute('aria-label', 'Плеер YouTube');
   const surface = element('div', 'ls-player-surface');
+  const engineHost = element('div', 'ls-player-engine');
+  const engineSlot = element('div', 'ls-player-engine-slot');
+  engineHost.append(engineSlot);
   const playerTop = element('div', 'ls-player-top');
   const playerInfo = element('div', 'ls-player-info');
   const playerTitle = element('strong', 'ls-player-title');
-  const playerBadge = element('span', 'ls-player-badge', 'Тестовый плеер');
+  const playerBadge = element('span', 'ls-player-badge', 'YouTube');
   playerInfo.append(playerTitle, playerBadge);
   const playerActions = element('div', 'ls-player-actions');
   playerTop.append(playerInfo, playerActions);
@@ -90,7 +93,7 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
   const shortsNav=element('div','ls-shorts-nav');
   shortsControls.append(shortsCaption,shortsNav);
   shortsControls.hidden=true;
-  surface.append(playerTop, playerCenter, shortsControls, playerBottom);
+  surface.append(playerTop, engineHost, playerCenter, shortsControls, playerBottom);
   playerPanel.append(surface);
   if (player) {
     player.className = 'ls-player-status';
@@ -232,9 +235,9 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
     const current = session?.position ?? 0;
     const duration = session?.duration ?? 0;
     playerTitle.textContent = waiting ? details.title : (session?.title ?? details?.title ?? 'Видео');
-    playerBadge.textContent = waiting ? 'Загрузка · заглушка' : 'Тестовый плеер';
+    playerBadge.textContent = waiting ? 'Загрузка видео' : session?.state === 'BUFFERING' ? 'Буферизация' : 'YouTube';
     if (player) player.textContent = waiting ? 'Ожидание медиасессии · ' + details.id :
-      session ? 'Тестовый плеер · ' + session.id + ' · ' + (session.state === 'PAUSED' ? 'Пауза' : 'Воспроизведение') + ' · ' + current + ' / ' + duration + ' с' : '';
+      session ? 'YouTube · ' + session.id + ' · ' + session.state + ' · ' + current + ' / ' + duration + ' с' : '';
     const actions = ['EXPAND','RESTORE','STOP'].map(find).filter(Boolean);
     playerActions.replaceChildren(...actions.map(command => playerButton(command)));
     const playback = find('PAUSE') ?? find('RESUME');
@@ -256,8 +259,9 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
         slider.setAttribute('aria-valuetext', clock(position) + ' из ' + clock(duration));
         playerTime.textContent = clock(position) + ' / ' + clock(duration);
       };
-      slider.addEventListener('input', preview);
-      slider.addEventListener('change', () => { void activate(seek, slider.valueAsNumber); });
+      slider.addEventListener('input', () => { slider.dataset.editing = 'true'; preview(); });
+      slider.addEventListener('blur', () => { delete slider.dataset.editing; });
+      slider.addEventListener('change', () => { delete slider.dataset.editing; void activate(seek, slider.valueAsNumber); });
       preview();
       playerTrack.append(slider);
     } else {
@@ -300,6 +304,16 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
     const preview = element('div', 'ls-thumbnail');
     preview.dataset.palette = String(index % 3);
     preview.append(icon('PLAY'), element('span', '', descriptor.label));
+    if (descriptor.thumbnail) {
+      let url;
+      try { url = new URL(descriptor.thumbnail, location.origin); } catch {}
+      if (url && url.protocol === 'https:') {
+        const image = element('img', 'ls-thumbnail-image');
+        image.alt = ''; image.loading = 'lazy'; image.decoding = 'async';
+        image.addEventListener('error', () => image.remove(), {once:true});
+        image.src = url.href; preview.append(image);
+      }
+    }
     const info = element('div', 'ls-video-info');
     const channelName = descriptor.channelName ?? 'Канал не указан';
     const channelCommand = channelCommands.get(descriptor.channelId);
@@ -350,9 +364,7 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
     const isShorts=short!==null;
     shortsActive=isShorts;shortsSequenceActive=!!short?.active;
     const details = isWatch ? watchView() : null;
-    // Same player DOM is moved, never remounted or restarted.
-    if (isWatch && playerPanel.nextElementSibling !== body) main.insertBefore(playerPanel, body);
-    if (!isWatch && playerPanel.nextElementSibling !== footer) main.insertBefore(playerPanel, footer);
+    // CSS changes the visual order; reparenting an iframe can reload playback.
     watchDetails.hidden = !isWatch;
     recommended.hidden = !isWatch;
     if (isWatch) {
@@ -519,7 +531,7 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
       const matching=session?.kind==='short' && session.id===short.id;
       if (!matching) {
         playerTitle.textContent=short.title || 'Shorts';
-        playerBadge.textContent=(short.loading || short.selecting)?'Загрузка · заглушка':'Тестовый плеер';
+        playerBadge.textContent=(short.loading || short.selecting)?'Загрузка видео':'YouTube';
         playerCenter.replaceChildren();
         playerTrack.replaceChildren(element('div','ls-player-empty-track'));
         playerTime.textContent='0:00 / —';
@@ -554,5 +566,20 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
       if (player) player.textContent = playerBadge.textContent;
     }
   });
+  ui.refreshPosition = () => {
+    if (document.hidden) return;
+    const session = sessionView();
+    if (!session || session.playbackError || (session.kind === 'short' && !shortsActive)) return;
+    const slider = playerTrack.querySelector('.ls-player-range');
+    if (!slider && session.duration > 0) { ui.refresh(); return; }
+    if (player) player.textContent = 'YouTube · ' + session.id + ' · ' + session.state + ' · ' + session.position + ' / ' + session.duration + ' с';
+    if (!slider || slider.matches(':active') || document.activeElement === slider && slider.dataset.editing === 'true') return;
+    slider.max = String(session.duration);
+    slider.value = String(session.position);
+    slider.style.setProperty('--progress', (session.duration ? session.position/session.duration*100 : 0) + '%');
+    slider.setAttribute('aria-valuetext', clock(session.position) + ' из ' + clock(session.duration));
+    playerTime.textContent = clock(session.position) + ' / ' + clock(session.duration);
+  };
+  ui.mediaSurface = engineSlot;
   return ui;
 }

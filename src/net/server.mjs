@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { resolve, extname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { jsonResponse } from './http-response.mjs';
 
 const root=resolve(fileURLToPath(new URL('../../',import.meta.url)));
 const allowed=new Set(['browse','search','next','player','get_watch','reel/reel_item_watch','reel/reel_watch_sequence','navigation/resolve_url']);
@@ -41,8 +42,7 @@ async function upstream(endpoint,body,signal){
     {method:'POST',signal,headers:{'content-type':'application/json','x-youtube-client-name':'1',
       'x-youtube-client-version':current.version,'origin':'https://www.youtube.com','user-agent':userAgent,
       ...(current.visitor?{'x-goog-visitor-id':current.visitor}:{})},body:JSON.stringify({...body,context})});
-  if(!response.ok)throw Error(`YouTube ${endpoint}: HTTP ${response.status}`);
-  return response.json();
+  return jsonResponse(response,endpoint);
 }
 const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8',
   '.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8'};

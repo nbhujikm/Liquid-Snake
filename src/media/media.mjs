@@ -1,9 +1,14 @@
 import { CommandOffers, accepted, offer, rejected } from '../infrastructure/runtime.mjs';
+import { YouTubeIframeEngine } from './youtube-iframe-engine.mjs';
 
 const commands = Object.fromEntries(['PAUSE', 'RESUME', 'SEEK', 'STOP', 'RESTORE', 'NEXT', 'PREVIOUS']
   .map(action => [action, offer('PLAYER', action, 'MEDIA')]));
 
 export class Media {
+  #engine = typeof document === 'undefined' ? null : new YouTubeIframeEngine(event => this.#engineEvent(event));
+  #ticker = null;
+  #engineError = null;
+  #previousState = null;
   #request;
   #requestKind=null;
   #requestScope=null;
@@ -45,12 +50,13 @@ export class Media {
 
   init() {
     this.#saved = null;
-    const defaults = {background: true, pip: true};
+    const defaults = {background: !this.#engine, pip: true};
     let config = defaults;
     try {
       const saved = this.storage.load('MEDIA');
       if (saved !== null && saved !== undefined) {
         const merged = {...defaults, ...saved};
+        if (this.#engine && merged.background === true) merged.background = false;
         if (typeof saved !== 'object' || Array.isArray(saved) || !this.validateConfig(merged))
           throw new Error('Некорректные сохранённые настройки MEDIA');
         config = merged;
@@ -61,7 +67,18 @@ export class Media {
     this.applyConfig(config);
   }
 
-  validateConfig(config) {return typeof config?.background==='boolean'&&typeof config?.pip==='boolean';}
+  get capabilities() { return Object.freeze({background: !this.#engine, pip: true}); }
+  attachSurface(surface) {
+    if (!this.#engine) return;
+    this.#engine.mount(surface);
+    if (!this.#ticker) this.#ticker = setInterval(() => this.#syncEngine(), 500);
+  }
+  detachSurface() {
+    if (!this.#engine) return;
+    clearInterval(this.#ticker); this.#ticker = null;
+    this.#engine.destroy();
+  }
+  validateConfig(config) {return typeof config?.background==='boolean'&&typeof config?.pip==='boolean'&&(!this.#engine||!config.background);}
   applyConfig(config) {
     if (!this.validateConfig(config)) throw new Error('Некорректная настройка MEDIA');
     this.config = Object.freeze({background:config.background,pip:config.pip});
@@ -97,7 +114,7 @@ export class Media {
         const ended=this.#session?.kind==='video'?this.session:null;
         const cancelled=this.#requestKind==='video';
         if(cancelled){this.#request?.abort();this.#request=undefined;this.#requestKind=this.#requestScope=null;}
-        if(ended){this.#session=null;this.#cache.clear();}
+        if(ended){this.#session=null;this.#cache.clear();this.#engine?.destroy();}
         this.#emit('video-ended',{ended,cancelled});
         this.#update();
       });
@@ -109,6 +126,41 @@ export class Media {
   }
 
   get session() { return this.#session && { ...this.#session }; }
+
+  #syncEngine() {
+    const session = this.#session;
+    if (!session || !this.#engine || this.#requestKind) return;
+    const current = this.#engine.snapshot();
+    if (current.id !== session.id) return;
+    const position = Math.max(0, current.position);
+    const duration = current.duration || session.duration;
+    if (Math.abs(position - session.position) > 0.2 || duration !== session.duration) {
+      session.position = position;
+      session.duration = duration;
+      this.#emit('position');
+    }
+  }
+
+  #engineEvent(event) {
+    const session = this.#session;
+    if (!session || this.#requestKind || event.id !== session.id) return;
+    if (event.state === 'ERROR') {
+      this.#engineError = {contentId: session.id, message: event.error.message};
+      session.state = 'ERROR';
+      this.supervisor.record('MEDIA', event.error, {operation:'playback', contentId:session.id});
+    } else if (['PLAYING','PAUSED','BUFFERING','ENDED','CUED'].includes(event.state)) {
+      if (event.state === 'PLAYING' && !this.#canPlay(session.kind)) {
+        this.#engine.pause(); return;
+      }
+      session.state = event.state === 'CUED' ? 'PAUSED' : event.state;
+      if (event.state === 'ENDED') session.position = event.duration || session.position;
+      if (event.state === 'PLAYING') this.#engineError = null;
+    } else return;
+    if (event.duration) session.duration = event.duration;
+    if (Number.isFinite(event.position)) session.position = event.position;
+    this.#emit('playback-state');
+    this.#update();
+  }
 
   async play(id, kind = 'video', restore = null, playbackContext = null, source = null, _step = null, scope = null) {
     const dispatch = Object.freeze({});
@@ -131,12 +183,40 @@ export class Media {
     if(kind==='video'&&!this.config.pip&&this.#nav?.context!=='WATCH')return rejected('Video requires WATCH when PiP is disabled');
     onStarting?.();
     this.#request?.abort();
+    this.#engine?.cancel();
     const request = new AbortController();
     this.#request = request;
     this.#requestKind=kind;this.#requestScope=scope;
     try {
       let stream = this.#cache.get(id);
-      if (!stream) {
+      if (this.#engine) {
+        const previous = this.#session;
+        const previousState = this.#previousState?.session === previous ? this.#previousState.state : previous?.state;
+        this.#previousState = previous ? {session:previous,state:previousState} : null;
+        if (previous) {
+          const snapshot = this.#engine.snapshot();
+          if (snapshot.id === previous.id) {
+            previous.position = snapshot.position;
+            previous.duration = snapshot.duration || previous.duration;
+          }
+          previous.state = 'BUFFERING';
+          this.#emit('playback-state');
+          this.#update();
+        }
+        try {
+          const started = await this.#engine.load(id, restore?.position ?? 0, request.signal);
+          stream = {duration: started.duration, state: started.state === 'PLAYING' ? 'PLAYING' : 'PAUSED', position: started.position};
+        } catch (error) {
+          if (request.signal.aborted || (isCurrent && !isCurrent())) return rejected('Запуск заменён');
+          this.#engineError = {contentId:id, message:error.message};
+          this.supervisor.record('MEDIA', error, {operation:'playback', contentId:id});
+          if (previous && this.#session === previous) this.#restoreEngine(previous, previousState, request);
+          else this.#engine.destroy();
+          this.#emit('playback-state');
+          this.#update();
+          return {...rejected(error.message), retryable:true};
+        }
+      } else if (!stream) {
         try {
           stream = await this.net.request('MEDIA', 'stream', streamRequest, request.signal);
         } catch (error) {
@@ -145,16 +225,27 @@ export class Media {
           return {...rejected(error.message), retryable: true};
         }
       }
-      if (request !== this.#request || (isCurrent && !isCurrent())) return rejected('Запуск заменён');
+      if (request !== this.#request || (isCurrent && !isCurrent())) {
+        if (this.#engine && request === this.#request) {
+          if (this.#session) this.#restoreEngine(this.#session, this.#previousState?.state, request);
+          else this.#engine.destroy();
+        }
+        return rejected('Запуск заменён');
+      }
       if (kind === 'short' && this.#session?.kind === 'video') {
         this.#saved = this.session;this.#savedStream=this.#cache.get(this.#session.id);
+        if (this.#engine && this.#previousState?.session === this.#session) this.#saved.state = this.#previousState.state;
       }
       if (restore || kind === 'video') {this.#saved = null;this.#savedStream=null;}
       this.#cache.clear();
       this.#cache.set(id, stream);
-      this.#session = restore ?? { id, kind, sessionId:'MEDIA:'+ ++this.#serial,queueId,scope:kind==='short'?scope:null, duration: stream.duration, position: 0,
-        state: 'PLAYING' };
-      if (!this.#canPlay(kind)) this.#session.state = 'PAUSED';
+      this.#session = restore ?? { id, kind, sessionId:'MEDIA:'+ ++this.#serial,queueId,scope:kind==='short'?scope:null, duration: stream.duration, position: stream.position ?? 0,
+        state: stream.state ?? 'PLAYING' };
+      if (restore && this.#engine) this.#session.state = stream.state;
+      this.#engineError = null;
+      if (!this.#canPlay(kind)) { this.#engine?.pause(); this.#session.state = 'PAUSED'; }
+      this.#previousState = null;
+      this.#requestKind=this.#requestScope=null;
       this.control.batch(() => { onCommit(); this.#update(); });
       return accepted;
     } catch (error) {
@@ -163,6 +254,29 @@ export class Media {
     } finally {
       if(this.#request===request){this.#requestKind=this.#requestScope=null;}
     }
+  }
+
+  #restoreEngine(session, state, owner = null) {
+    // Restoration belongs to MEDIA and is cancelled by the next launch/STOP.
+    const request = owner ?? new AbortController();
+    this.#request = request;
+    session.state = 'BUFFERING';
+    const paused = state === 'PAUSED' || state === 'ENDED' || !this.#canPlay(session.kind);
+    void this.#engine.load(session.id, session.position, request.signal).then(started => {
+      if (this.#session !== session || request !== this.#request || request.signal.aborted) return;
+      session.duration = started.duration || session.duration;
+      session.position = started.position;
+      session.state = started.state === 'PLAYING' ? 'PLAYING' : 'PAUSED';
+      if (paused || !this.#canPlay(session.kind)) { this.#engine.pause(); session.state = 'PAUSED'; }
+      this.#previousState = null;
+      this.#emit('playback-state'); this.#update();
+    }).catch(error => {
+      if (this.#session !== session || request !== this.#request || request.signal.aborted) return;
+      this.#engineError = {contentId:session.id,message:error.message};
+      session.state = 'ERROR';
+      this.supervisor.record('MEDIA',error,{operation:'restore-playback',contentId:session.id});
+      this.#emit('playback-state'); this.#update();
+    });
   }
 
   observeQueueAvailability(availability) {
@@ -175,8 +289,9 @@ export class Media {
     const actions = [];
     if (session) {
       if (session.state === 'PLAYING') actions.push('PAUSE');
-      else if (this.#canPlay(session.kind)) actions.push('RESUME');
-      actions.push('SEEK', 'STOP');
+      else if (['PAUSED','ENDED','ERROR'].includes(session.state) && this.#canPlay(session.kind)) actions.push('RESUME');
+      if (!this.#engine || !this.#requestKind && session.state !== 'BUFFERING') actions.push('SEEK');
+      actions.push('STOP');
       if (this.#availability?.sessionId === session.sessionId) {
         if (this.#availability.next) actions.push('NEXT');
         if (this.#availability.previous) actions.push('PREVIOUS');
@@ -206,6 +321,11 @@ export class Media {
       if(saved&&this.#savedStream)this.#cache.set(saved.id,this.#savedStream);
       this.#saved=this.#savedStream=null;
       if(this.#session&&!this.#visible&&!this.config.background)this.#session.state='PAUSED';
+      if (this.#engine && saved) this.#restoreEngine(saved, saved.state);
+      else this.#engine?.destroy();
+    } else if (this.#engine && pending) {
+      if (this.#session) this.#restoreEngine(this.#session, this.#previousState?.state);
+      else this.#engine.destroy();
     }
     const result={closed:active,restored:active&&!!this.#session,cancelled:pending,reason};
     this.control.batch(()=>{this.#emit('shorts-closed',result);this.#update();});
@@ -213,7 +333,7 @@ export class Media {
   }
 
   get playbackError() {
-    return this.#retry && {contentId: this.#retry.launch.contentId, message: this.#retry.reason};
+    return this.#engineError ?? (this.#retry && {contentId: this.#retry.launch.contentId, message: this.#retry.reason});
   }
 
   #clearRetry = () => {
@@ -284,16 +404,20 @@ export class Media {
       }
       case 'PAUSE':
         if (session.state !== 'PLAYING') return rejected('Уже на паузе');
-        session.state = 'PAUSED';
+        if (this.#engine) this.#engine.pause(); else session.state = 'PAUSED';
         break;
       case 'RESUME':
         if (!this.#canPlay(session.kind)) return rejected('Фоновое воспроизведение недоступно');
-        if (session.state !== 'PAUSED') return rejected('Уже воспроизводится');
-        session.state = 'PLAYING';
+        if (!['PAUSED','ENDED','ERROR'].includes(session.state)) return rejected('Уже воспроизводится');
+        if (this.#engine) {
+          if (session.state === 'ENDED') this.#engine.seek(0);
+          this.#engine.resume();
+        } else session.state = 'PLAYING';
         break;
       case 'SEEK':
+        if (this.#engine && (this.#requestKind || session.state === 'BUFFERING')) return rejected('Видео загружается');
         if (!Number.isFinite(value) || value < 0 || value > session.duration) return rejected('Некорректная позиция');
-        session.position = value;
+        if (this.#engine) this.#engine.seek(value); else session.position = value;
         break;
       case 'STOP':
         this.dispose();
@@ -309,7 +433,9 @@ export class Media {
   }
 
   #applyVisibility() {
-    if (this.#session && !this.#canPlay(this.#session.kind)) this.#session.state = 'PAUSED';
+    if (this.#session && !this.#canPlay(this.#session.kind)) {
+      if (this.#engine) this.#engine.pause(); else this.#session.state = 'PAUSED';
+    }
     this.#update();
   }
 
@@ -326,6 +452,8 @@ export class Media {
     this.#session = null;
     this.#saved = null;
     this.#cache.clear();
+    this.#engine?.destroy();
+    this.#engineError = null;this.#previousState = null;
     this.control.batch(()=>{this.#emit('stopped');this.#update();});
   }
 }

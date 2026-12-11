@@ -8,7 +8,8 @@ export class Settings {
   }
 
   init() {
-    const edits=['BACKGROUND','PIP_ENABLED'].map(action=>offer('SETTINGS',action));
+    const edits=[...(this.owner.capabilities.background?['BACKGROUND']:[]),
+      ...(this.owner.capabilities.pip?['PIP_ENABLED']:[])].map(action=>offer('SETTINGS',action));
     const open = navigationOffer('SETTINGS', 'SELECT_ROOT');
     this.commandOffers.publish((context, {atRoot}) => {
       if (context === 'SETTINGS') return edits;

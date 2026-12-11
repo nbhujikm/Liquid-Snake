@@ -1,4 +1,5 @@
 import { normalizeCollection, normalizeSearch, normalizeStream } from './normalize.mjs';
+import { jsonResponse } from './http-response.mjs';
 
 export const contextKey = c => JSON.stringify([c.kind,c.contentId,c.channelId,c.section,c.params,c.initialToken,c.sequenceParams]);
 function watchBody(id,context){
@@ -32,9 +33,7 @@ function collectionRequest(c, token) {
 
 async function browserTransport(endpoint, body, signal) {
   const response = await fetch('/api/net/'+endpoint,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body),signal});
-  const payload = await response.json();
-  if (!response.ok) throw Error(payload.error || `Network error ${response.status}`);
-  return payload;
+  return jsonResponse(response, endpoint, {local:true});
 }
 
 export class Net {

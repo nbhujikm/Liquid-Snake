@@ -14,6 +14,7 @@ export class BrowserUI {
     this.feed = registry.get('FEED');
     this.media = registry.get('MEDIA');
     this.search = registry.get('SEARCH');
+    this.supervisor = registry.get('SUPERVISOR');
   }
 
   init() {
@@ -25,7 +26,7 @@ export class BrowserUI {
         case 'PLAY': {
           const data = feed.metadata(command.contentId);
           return { label: data.title + ' · ' + command.contentId, channelId: data.channelId,
-            channelName: data.channelName, kind: data.kind, href: '#video-' + command.contentId };
+            channelName: data.channelName, kind: data.kind, thumbnail: data.thumbnail, href: '#video-' + command.contentId };
         }
         case 'NEXT':
         case 'PREVIOUS':
@@ -48,7 +49,7 @@ export class BrowserUI {
 
     function sessionView() {
       const session = media.session;
-      if (!session) return null;
+      if (!session) return media.playbackError && {id:media.playbackError.contentId, state:'ERROR', playbackError:media.playbackError};
       return { ...session, playbackError: media.playbackError, title: feed.metadata(session.id)?.title ?? session.id };
     }
     this.ui = mountUI(control, {
@@ -59,11 +60,18 @@ export class BrowserUI {
       return id ? { id, title: (feed.metadata(id)?.title ?? id) + ' · ' + id,
         sessionId: media.session?.id, comments: feed.comments(), channelId: feed.metadata(id)?.channelId, channelName: feed.metadata(id)?.channelName } : null;
     }, () => feed.channel(), () => feed.shortsView(), () => feed.sectionMenus());
+    media.attachSurface(this.ui.mediaSurface);
+    this.unsubscribeMedia = media.subscribeSession(event => {
+      if (event.type === 'position') this.ui?.refreshPosition();
+      else this.ui?.refresh();
+    }, error => this.supervisor.report('UI', error));
   }
 
   lifecycle(visible) { this.ui?.lifecycle(visible); }
 
   dispose() {
+    this.unsubscribeMedia?.();
+    this.media?.detachSurface();
     this.ui?.dispose();
     if (this.template) this.main.replaceWith(this.template);
     this.ui = this.main = this.template = null;
