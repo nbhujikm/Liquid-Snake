@@ -396,6 +396,8 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
           if(item.thumbnail){const img=imageCard(item.thumbnail,'Обложка плейлиста');if(img)panel.prepend(img);}
           const count=item.videoCountText??(item.videoCount==null?'':item.videoCount+' видео');
           if(count)panel.append(element('p','ls-watch-note',count));
+          const launch=all.find(c=>c.action==='PLAY_PLAYLIST'&&c.contentId===item.id);
+          if(launch)panel.append(button(launch,'ls-button',false));
         }
         if (item.kind==='post') {
           if(item.published)panel.append(element('small','ls-watch-note',item.published));
@@ -491,7 +493,7 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
 
     const plays = all.filter(command => command.action === 'PLAY');
     const sectionCommands = all.filter(command => command.group !== 'NAV' &&
-      !isPlayerCommand(command) && command.action !== 'PLAY' && command.action !== 'QUERY' && !commentActions.includes(command.action) && command.action !== 'OPEN_CHANNEL' && command.action !== 'SELECT_CHANNEL_TAB' && command.action !== 'SELECT_SECTION');
+      !isPlayerCommand(command) && command.action !== 'PLAY' && command.action !== 'PLAY_PLAYLIST' && command.action !== 'QUERY' && !commentActions.includes(command.action) && command.action !== 'OPEN_CHANNEL' && command.action !== 'SELECT_CHANNEL_TAB' && command.action !== 'SELECT_SECTION');
     commands.replaceChildren(...(isShorts?[]:plays.map((command,index)=>card(command,index,channelCommands))), ...sectionCommands.map(command => {
       const item = element('li', 'ls-setting');
       item.append(describe(command).field ? field(command, 'ls-field') : button(command, 'ls-setting-button', false));

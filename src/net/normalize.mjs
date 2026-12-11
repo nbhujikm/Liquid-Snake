@@ -16,6 +16,10 @@ function walk(value,fn) {
   fn(value);
   for(const child of Object.values(value))if(child&&typeof child==='object')walk(child,fn);
 }
+function playlistTarget(watch,playlistId){
+  if(!/^[\w-]{11}$/.test(watch?.videoId??'')||watch.playlistId!==playlistId)return null;
+  return {videoId:watch.videoId,playlistId,index:Number.isInteger(watch.index)?watch.index:0};
+}
 function toRow(node){
   const video=node.videoRenderer??node.compactVideoRenderer??node.gridVideoRenderer;
   if(video?.videoId)return {id:video.videoId,kind:'video',title:label(video.title),
@@ -27,13 +31,15 @@ function toRow(node){
   const playlist=node.playlistRenderer??node.gridPlaylistRenderer??node.compactPlaylistRenderer;
   if(playlist?.playlistId)return {id:playlist.playlistId,kind:'playlist',title:label(playlist.title),
     thumbnail:image(playlist.thumbnail)??image(playlist.thumbnails?.[0]),
-    videoCountText:label(playlist.videoCountText??playlist.videoCountShortText??playlist.videoCount)};
+    videoCountText:label(playlist.videoCountText??playlist.videoCountShortText??playlist.videoCount),
+    playlistLaunch:playlistTarget(playlist.navigationEndpoint?.watchEndpoint??playlist.playNavigationEndpoint?.watchEndpoint,playlist.playlistId)};
   if(lock?.contentId&&/PLAYLIST|PODCAST|SHOW/.test(lock.contentType??'')){
     const thumb=lock.contentImage?.collectionThumbnailViewModel?.primaryThumbnail?.thumbnailViewModel;
     let videoCountText='';
     walk(thumb?.overlays,node=>{if(!videoCountText&&node.thumbnailBadgeViewModel?.text)videoCountText=label(node.thumbnailBadgeViewModel.text);});
     return {id:lock.contentId,kind:'playlist',title:label(lock.metadata?.lockupMetadataViewModel?.title),
-      thumbnail:image(thumb?.image)??image(lock.contentImage?.thumbnailViewModel?.image),videoCountText};
+      thumbnail:image(thumb?.image)??image(lock.contentImage?.thumbnailViewModel?.image),videoCountText,
+      playlistLaunch:playlistTarget(lock.rendererContext?.commandContext?.onTap?.innertubeCommand?.watchEndpoint,lock.contentId)};
   }
   const post=node.backstagePostRenderer??node.postRenderer??node.communityPostRenderer;
   if(post?.postId){

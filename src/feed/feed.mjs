@@ -147,11 +147,12 @@ export class Feed {
   // A provider-driven video owns its recommendations, transition and history
   // in ONE collection. Ordered sources retain a sequence of row references.
   #createPlaybackCollection(source,value,row) {
-    if(row.sequenceMode==='recommended'&&value.kind==='video'){
+    if(['recommended','native'].includes(row.sequenceMode)&&value.kind==='video'){
       const c=this.#itemLibrary({contentId:row.id,kind:'video',collectionContext:row.collectionContext??row.playbackContext},source.requestContext.kind==='watch'?source.parent:source.id);
-      c.sequenceMode='recommended';c.current=row;c.history=[];c.forward=[];c.playback=null;
-      if(source.sequenceMode==='recommended'&&source.id===this.#playContext?.containerId&&source.current?.id!==row.id){
-        c.history=[...source.history,source.current].slice(-50);
+      c.sequenceMode=row.sequenceMode;c.current=row;
+      if(row.sequenceMode==='recommended'){
+        c.history=[];c.forward=[];c.playback=null;
+        if(source.sequenceMode==='recommended'&&source.id===this.#playContext?.containerId&&source.current?.id!==row.id)c.history=[...source.history,source.current].slice(-50);
       }
       this.#updateChannelOffers(c);
       return c;
@@ -196,7 +197,7 @@ export class Feed {
   #publishQueueAvailability() {
     const play = this.#playContext;
     const queue = this.#collections.get(play?.queueId);
-    const ready = queue && !this.#operation;
+    const ready = queue && !this.#operation && queue.sequenceMode!=='native';
     const recommended=queue?.sequenceMode==='recommended';
     const index = ready&&!recommended ? queue.items.findIndex(item => item.id === play.contentId) : -1;
     const previous = !!(ready&&(recommended?(queue.history.length||queue.playback?.previous):index>0));
@@ -291,10 +292,15 @@ export class Feed {
       queue.history.push(queue.current);
     }
     queue.history=queue.history.slice(-50);queue.forward=queue.forward.slice(-50);
+    return this.#replacePlaybackItem(queue,row,sessionId,play);
+  }
+
+  #replacePlaybackItem(queue,row,sessionId,play){
     queue.request?.abort();queue.request=null;queue.loading=null;
     this.#closeComments(queue.id);
     if(queue.comments){this.#dropCollection(queue.comments.id);queue.comments=null;}
-    queue.current=row;queue.playback=null;
+    queue.current=row;
+    if(queue.sequenceMode==='recommended')queue.playback=null;
     queue.requestContext=Object.freeze({kind:'watch',contentId:row.id,...(row.collectionContext??row.playbackContext?{providerContext:row.collectionContext??row.playbackContext}:{})});
     queue.items=[];queue.entries=[];queue.continuation=null;queue.error=null;queue.loadState='IDLE';
     this.#catalog.store(row,'video');
@@ -425,6 +431,7 @@ export class Feed {
     const c = this.#collections.get(this.#resolve(context));
     const commands = c ? [...(context==='SHORT_VIEW'?c.entries.filter(e=>e.recipients[0].parameters.kind==='short'):c.entries), ...c.channelOffers.values()] : [];
     if(c && context!=='SHORT_VIEW'){
+      commands.push(...(c.playlistOffers?.values()??[]));
       for(const menu of this.sectionMenus(c.id)){
         const owner=this.#collections.get(menu.ownerId);
         for(const section of menu.sections){
@@ -473,6 +480,15 @@ export class Feed {
     }
     c.entries = entries;
     c.items = items;
+    const offers=new Map();
+    for(const row of items){
+      const launch=row.playlistLaunch;
+      if(row.kind!=='playlist'||!launch)continue;
+      const old=c.playlistOffers?.get(row.id);
+      const previous=old&&JSON.stringify(old.recipients[0].parameters.playlist)===JSON.stringify(launch)?old:null;
+      offers.set(row.id,previous??Object.freeze({group:c.id,action:'PLAY_PLAYLIST',contentId:row.id,prepare:this.#preparePlay,resultTarget:'MEDIA',recipients:Object.freeze([Object.freeze({target:'FEED',parameters:Object.freeze({contentId:launch.videoId,kind:'video',playlist:launch})}),Object.freeze({target:'MEDIA'})])}));
+    }
+    c.playlistOffers=offers;
     this.#updateChannelOffers(c);
     this.#pruneMetadata();
   }
@@ -682,6 +698,13 @@ export class Feed {
     if (this.#step && this.#step.dispatch !== event.dispatch &&
         this.#step.play.sessionId !== event.active?.sessionId) this.#cancelStep();
     switch(event.type){
+      case 'playlist-item': {
+        const active=event.active,play=this.#playContext;
+        const queue=this.#collections.get(play?.containerId);
+        if(!active?.playlist||queue?.sequenceMode!=='native'||active.queueId!==queue.id||this.#operation)return;
+        const context={playlistId:active.playlist.id,index:active.playlist.index};
+        return this.#replacePlaybackItem(queue,{id:active.id,kind:'video',sequenceMode:'native',playbackContext:context,collectionContext:context},active.sessionId,play);
+      }
       case 'play-settled': {
         if (this.#operation?.type === 'direct' && this.#operation.dispatch === event.dispatch) {
           const operation = this.#operation;
@@ -763,7 +786,7 @@ export class Feed {
 
   async execute(action, value, command, dispatch) {
     const c = this.#collections.get(this.activeContainer);
-    if (action === 'PLAY') {
+    if (action === 'PLAY'||action==='PLAY_PLAYLIST') {
       const prepared = this.#deliveries.get(dispatch);
       if (!prepared || prepared.contentId !== value?.contentId || prepared.sourceId !== command?.group)
         return rejected('Unprepared PLAY');
@@ -828,10 +851,11 @@ export class Feed {
   #preparePlay = (command, dispatch) => {
     const source = this.#collections.get(this.activeContainer);
     const value = command.recipients.find(recipient => recipient.target === 'FEED')?.parameters;
-    if (!source || source.id !== command.group || !source.entries.some(e => e.contentId === value?.contentId))
+    if (!source || source.id !== command.group || !(command.action==='PLAY_PLAYLIST'?source.playlistOffers?.get(command.contentId)?.recipients[0].parameters.contentId===value?.contentId:source.entries.some(e => e.contentId === value?.contentId)))
       throw new Error('Inactive PLAY selection');
     // Capture the selected row before cancelling a provisional source.
-    const row = source.items.find(item => item.id === value.contentId);
+    const row = value.playlist?{id:value.contentId,kind:'video',sequenceMode:'native',playbackContext:{playlistId:value.playlist.playlistId,index:value.playlist.index},collectionContext:{playlistId:value.playlist.playlistId,index:value.playlist.index}}:source.items.find(item => item.id === value.contentId);
+    if(value.playlist)this.#catalog.store(row,'video');
     const queue=this.#createPlaybackCollection(source,value,row);
     this.#playIntent++;
     this.#cancelStep();
@@ -841,7 +865,7 @@ export class Feed {
     this.#operation = operation;
     const delivery = {contentId:value.contentId,sourceId:source.id,queueId:queue.id,watchId:null};
     this.#deliveries.set(dispatch,delivery);
-    const playback = {contentId: row.id, kind: value.kind, streamRequest: streamRequest(row.id, row.playbackContext)};
+    const playback = {contentId: row.id, kind: value.kind, streamRequest: streamRequest(row.id, row.playbackContext),...(value.playlist?{playlist:{id:value.playlist.playlistId,index:value.playlist.index}}:{})};
 
     this.#collectUnused();
     if (value.kind === 'short') {
@@ -858,7 +882,7 @@ export class Feed {
       return;
     }
     this.#pending.launch = Object.freeze({...playback, queueId: queue.id, scope: null});
-    const watch = queue.sequenceMode==='recommended'?queue:this.#itemLibrary({contentId:value.contentId,kind:'video',collectionContext:value.collectionContext},fromWatch?source.parent:source.id);
+    const watch = ['recommended','native'].includes(queue.sequenceMode)?queue:this.#itemLibrary({contentId:value.contentId,kind:'video',collectionContext:value.collectionContext},fromWatch?source.parent:source.id);
     const id=watch.id;
     this.#updateChannelOffers(watch);
     operation.watch = id;

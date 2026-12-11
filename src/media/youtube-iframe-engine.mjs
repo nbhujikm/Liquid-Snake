@@ -43,7 +43,10 @@ export class YouTubeIframeEngine {
   mount(surface) { this.surface = surface; this.host = surface.parentElement; }
   #snapshot(state) {
     const player = this.player;
+    const list=this.#flight?.playlist&&player?.getPlaylist?.();
+    const index=this.#flight?.playlist&&player?.getPlaylistIndex?.();
     return {id: player?.getVideoData?.()?.video_id ?? null, state,
+      ...(Array.isArray(list)&&Number.isInteger(index)&&index>=0&&index<list.length?{playlist:{id:this.#flight.playlist.id,index,length:list.length},playlistItem:list[index]}:{}),
       position: Number(player?.getCurrentTime?.()) || 0,
       duration: Number(player?.getDuration?.()) || 0};
   }
@@ -57,7 +60,10 @@ export class YouTubeIframeEngine {
   #state(flight, code) {
     if (this.#flight !== flight || !flight.ready) return;
     const event = this.#snapshot(states[code] ?? 'LOADING');
-    if (event.id !== flight.id) return;
+    if(flight.playlist){
+      if(!event.playlist||event.playlistItem!==event.id)return;
+      if(!flight.done&&event.id!==flight.id)return;
+    }else if(event.id!==flight.id)return;
     if (!flight.done && [1, 2, 5].includes(code)) this.#settle(flight, null, event);
     this.onEvent(event);
   }
@@ -65,9 +71,9 @@ export class YouTubeIframeEngine {
     if (this.#flight !== flight) return;
     const error = Error(errorMessage[code] ?? ('YouTube player error ' + code));
     this.#settle(flight, error);
-    this.onEvent({...this.#snapshot('ERROR'), id:flight.id, error});
+    this.onEvent({...this.#snapshot('ERROR'), id:this.#snapshot(null).id??flight.id, error});
   }
-  load(id, position = 0, signal) {
+  load(id, position = 0, signal, playlist = null) {
     if (signal?.aborted) return Promise.reject(signal.reason ?? Error('Playback cancelled'));
     // A new launch owns a new player generation. Late callbacks (even for
     // the same video ID) cannot affect a subsequent launch. Navigation
@@ -75,7 +81,7 @@ export class YouTubeIframeEngine {
     this.destroy();
     if (!this.surface?.isConnected) return Promise.reject(Error('Поверхность воспроизведения недоступна'));
     return new Promise((resolve, reject) => {
-      const flight = {id, signal, resolve, reject, done:false, ready:false};
+      const flight = {id, signal, playlist, resolve, reject, done:false, ready:false};
       this.#flight = flight;
       flight.abort = () => { if (this.#flight === flight) this.destroy(signal?.reason ?? Error('Playback cancelled')); };
       flight.timer = setTimeout(() => {
@@ -94,7 +100,8 @@ export class YouTubeIframeEngine {
               try {
                 if (this.#muted) this.player.mute(); else this.player.unMute?.();
                 if (this.#muted) this.player.mute();
-                this.player.loadVideoById({videoId:id,startSeconds:position});
+                if(playlist)this.player.loadPlaylist({listType:'playlist',list:playlist.id,index:playlist.index,startSeconds:position});
+                else this.player.loadVideoById({videoId:id,startSeconds:position});
               } catch(error) { this.destroy(error); }
             },
             onStateChange: event => this.#state(flight,event.data),
@@ -102,7 +109,7 @@ export class YouTubeIframeEngine {
             onAutoplayBlocked: () => {
               if (this.#flight !== flight || flight.done) return;
               // The visible built-in controls allow a subsequent user gesture.
-              this.#settle(flight,null,{...this.#snapshot('PAUSED'),id});
+              if(!playlist)this.#settle(flight,null,{...this.#snapshot('PAUSED'),id});
             },
           },
         });
@@ -114,7 +121,9 @@ export class YouTubeIframeEngine {
   resume() { this.player?.playVideo(); }
   seek(position) { this.player?.seekTo(position, true); }
   stop() { this.destroy(); }
-  snapshot() { return this.#snapshot(null); }
+  snapshot() { return this.#snapshot(states[this.player?.getPlayerState?.()]??null); }
+  next() { this.player?.nextVideo(); }
+  previous() { this.player?.previousVideo(); }
   destroy(error = Error('Playback superseded')) {
     const flight = this.#flight;
     this.#flight = undefined;

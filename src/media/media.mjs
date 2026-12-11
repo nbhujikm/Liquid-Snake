@@ -127,13 +127,15 @@ export class Media {
     }
   }
 
-  get session() { return this.#session && { ...this.#session }; }
+  get session() { return this.#session && { ...this.#session, ...(this.#session.playlist?{playlist:{...this.#session.playlist}}:{}) }; }
 
   #syncEngine() {
     const session = this.#session;
     if (!session || !this.#engine || this.#requestKind) return;
     const current = this.#engine.snapshot();
+    if(session.playlist&&current.playlist&&(current.id!==session.id||current.playlist.index!==session.playlist.index)&&['PLAYING','PAUSED','CUED'].includes(current.state)){this.#engineEvent(current);return;}
     if (current.id !== session.id) return;
+    if(session.playlist&&current.playlist?.id===session.playlist.id&&current.playlistItem===current.id&&current.playlist.index===session.playlist.index&&current.playlist.length!==session.playlist.length){session.playlist={...current.playlist};this.#update();}
     const position = Math.max(0, current.position);
     const duration = current.duration || session.duration;
     if (Math.abs(position - session.position) > 0.2 || duration !== session.duration) {
@@ -145,7 +147,16 @@ export class Media {
 
   #engineEvent(event) {
     const session = this.#session;
-    if (!session || this.#requestKind || event.id !== session.id) return;
+    if (!session || this.#requestKind) return;
+    if(session.playlist&&event.playlist?.id===session.playlist.id&&event.playlistItem===event.id&&['PLAYING','PAUSED','CUED'].includes(event.state)){
+      const changed=event.id!==session.id||event.playlist.index!==session.playlist.index;
+      session.playlist={...event.playlist};
+      if(changed){
+        session.id=event.id;session.sessionId='MEDIA:'+ ++this.#serial;session.position=event.position;session.duration=event.duration;session.state=event.state==='CUED'?'PAUSED':event.state;this.#engineError=null;
+        this.#emit('playlist-item');
+      }
+    }
+    if(event.id!==session.id)return;
     if (event.state === 'ERROR') {
       this.#engineError = {contentId: session.id, message: event.error.message};
       session.state = 'ERROR';
@@ -180,7 +191,8 @@ export class Media {
   }
 
   async #start(launch, onCommit, {restore, onStarting, isCurrent} = {}) {
-    const {contentId: id, kind, streamRequest, queueId, scope} = launch;
+    const {contentId: id, kind, streamRequest, queueId, scope,playlist} = launch;
+    if(playlist&&!this.#engine)return rejected('Нативный плейлист требует IFrame Player');
     if(kind==='short' && !scope)return rejected('Shorts requires a viewing context');
     if(kind==='video'&&!this.config.pip&&this.#nav?.context!=='WATCH')return rejected('Video requires WATCH when PiP is disabled');
     onStarting?.();
@@ -207,8 +219,8 @@ export class Media {
           this.#update();
         }
         try {
-          const started = await this.#engine.load(id, restore?.position ?? 0, request.signal);
-          stream = {duration: started.duration, state: started.state === 'PLAYING' ? 'PLAYING' : 'PAUSED', position: started.position};
+          const started = await this.#engine.load(id, restore?.position ?? 0, request.signal,playlist);
+          stream = {duration: started.duration, state: started.state === 'PLAYING' ? 'PLAYING' : 'PAUSED', position: started.position,playlist:started.playlist};
         } catch (error) {
           if (request.signal.aborted || (isCurrent && !isCurrent())) return rejected('Запуск заменён');
           this.#engineError = {contentId:id, message:error.message};
@@ -243,7 +255,7 @@ export class Media {
       this.#cache.clear();
       this.#cache.set(id, stream);
       this.#session = restore ?? { id, kind, sessionId:'MEDIA:'+ ++this.#serial,queueId,scope:kind==='short'?scope:null, duration: stream.duration, position: stream.position ?? 0,
-        state: stream.state ?? 'PLAYING' };
+        state: stream.state ?? 'PLAYING',...(playlist?{playlist:stream.playlist??playlist}:{}) };
       if (restore && this.#engine) this.#session.state = stream.state;
       this.#engineError = null;
       if (!this.#canPlay(kind)) { this.#engine?.pause(); this.#session.state = 'PAUSED'; }
@@ -265,8 +277,9 @@ export class Media {
     this.#request = request;
     session.state = 'BUFFERING';
     const paused = state === 'PAUSED' || state === 'ENDED' || !this.#canPlay(session.kind);
-    void this.#engine.load(session.id, session.position, request.signal).then(started => {
+    void this.#engine.load(session.id, session.position, request.signal,session.playlist).then(started => {
       if (this.#session !== session || request !== this.#request || request.signal.aborted) return;
+      if(session.playlist&&started.playlist)session.playlist={...started.playlist};
       session.duration = started.duration || session.duration;
       session.position = started.position;
       session.state = started.state === 'PLAYING' ? 'PLAYING' : 'PAUSED';
@@ -289,7 +302,7 @@ export class Media {
 
   #scheduleAutoplay(){
     const session=this.#session,available=this.#availability;
-    const eligible=!!(this.config?.autoplay&&this.#visible&&session?.kind==='video'&&session.state==='ENDED'&&!this.#requestKind&&!this.#retry&&available?.sessionId===session.sessionId&&available.autoplay&&available.next&&this.#autoplayAttempt!==session.sessionId);
+    const eligible=!!(this.config?.autoplay&&this.#visible&&session?.kind==='video'&&!session.playlist&&session.state==='ENDED'&&!this.#requestKind&&!this.#retry&&available?.sessionId===session.sessionId&&available.autoplay&&available.next&&this.#autoplayAttempt!==session.sessionId);
     if(!eligible){clearTimeout(this.#autoplayTimer);this.#autoplayTimer=null;return;}
     if(this.#autoplayTimer!==null)return;
     const delay=Number.isFinite(available.delaySeconds)?Math.min(30,Math.max(0,available.delaySeconds)):5;
@@ -310,7 +323,10 @@ export class Media {
       else if (['PAUSED','ENDED','ERROR'].includes(session.state) && this.#canPlay(session.kind)) actions.push('RESUME');
       if (!this.#engine || !this.#requestKind && session.state !== 'BUFFERING') actions.push('SEEK');
       actions.push('STOP');
-      if (this.#availability?.sessionId === session.sessionId) {
+      if(session.playlist&&!this.#requestKind){
+        if(session.playlist.index+1<session.playlist.length)actions.push('NEXT');
+        if(session.playlist.index>0)actions.push('PREVIOUS');
+      }else if (this.#availability?.sessionId === session.sessionId) {
         if (this.#availability.next) actions.push('NEXT');
         if (this.#availability.previous) actions.push('PREVIOUS');
       }
@@ -399,7 +415,7 @@ export class Media {
   }
 
   execute(action,value,command,dispatch) {
-    if(action==='PLAY')return this.#executePlay(dispatch);
+    if(action==='PLAY'||action==='PLAY_PLAYLIST')return this.#executePlay(dispatch);
     const session = this.#session;
     if (command && action !== 'RETRY_STREAM' && (!session || command.binding !== session.sessionId)) return rejected('Obsolete media session');
     if (action === 'RESTORE' && this.#saved) {this.leaveShorts(null,true,'explicit');return accepted;}
@@ -415,6 +431,11 @@ export class Media {
       }
       case 'NEXT':
       case 'PREVIOUS': {
+        if(session.playlist){
+          if(this.#requestKind||!(action==='NEXT'?session.playlist.index+1<session.playlist.length:session.playlist.index>0))return rejected('Переход по плейлисту недоступен');
+          if(action==='NEXT')this.#engine.next();else this.#engine.previous();
+          return accepted;
+        }
         const available = this.#availability;
         if (available?.sessionId !== session.sessionId || !(action === 'NEXT' ? available.next : available.previous))
           return rejected('Переход по очереди недоступен');

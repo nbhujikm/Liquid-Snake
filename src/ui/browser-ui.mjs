@@ -3,7 +3,7 @@ import { mountUI } from './browser.mjs';
 const labels = {
   HOME: 'Главная', SUBSCRIPTIONS: 'Подписки', LOAD_MORE: 'Подгрузить', REFRESH: 'Обновить', SHORTS: 'Shorts', SEARCH: 'Открыть поиск', SETTINGS: 'Настройки',
   OPEN_COMMENTS: 'Открыть комментарии', CLOSE_COMMENTS: 'Закрыть комментарии', LOAD_MORE_COMMENTS: 'Ещё комментарии', RETRY_COMMENTS: 'Повторить загрузку комментариев',
-  NEXT: 'Следующий ролик', PREVIOUS: 'Предыдущий ролик',
+  PLAY_PLAYLIST: 'Воспроизвести плейлист', NEXT: 'Следующий ролик', PREVIOUS: 'Предыдущий ролик',
   RETRY_STREAM: 'Повторить загрузку потока', BACK: 'Назад', PAUSE: 'Пауза', RESUME: 'Продолжить', STOP: 'Остановить',
   EXPAND: 'Развернуть плеер', RESTORE: 'Вернуть предыдущее видео',
 };
@@ -38,7 +38,7 @@ export class BrowserUI {
         case 'SEEK':
           return { label: 'Перейти', field: { label: 'Позиция в секундах', type: 'number', value: media.session.position } };
         case 'AUTOPLAY':
-          return {label:media.config.autoplay?'Отключить автовоспроизведение':'Включить автовоспроизведение',parameters:!media.config.autoplay};
+          return {label:media.config.autoplay?'Отключить автовоспроизведение рекомендаций':'Включить автовоспроизведение рекомендаций',parameters:!media.config.autoplay};
         case 'PIP_ENABLED':
           return {label:media.config.pip?'Отключить мини-плеер':'Включить мини-плеер',parameters:!media.config.pip};
         case 'BACKGROUND':
