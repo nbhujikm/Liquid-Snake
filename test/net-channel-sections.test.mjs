@@ -26,7 +26,7 @@ test('posts retain content and HTTPS author image; continuation keeps posts only
   assert.equal(row.published,'1 day ago');assert.equal(result.continuation.value,'next');
 });
 test('channel default is the selected tab rather than first tab; IDs use provider URLs',()=>{
-  const tab=(title,slug,selected)=>({tabRenderer:{title,selected,endpoint:{browseEndpoint:{browseId:channelId,params:slug},
+  const tab=(title,slug,selected)=>({tabRenderer:{title,selected,...(selected?{content:{richGridRenderer:{contents:[]}}}:{}),endpoint:{browseEndpoint:{browseId:channelId,params:slug},
     commandMetadata:{webCommandMetadata:{url:'/channel/'+channelId+'/'+slug}}}}});
   const r=normalizeCollection({contents:{twoColumnBrowseResultsRenderer:{tabs:[tab('Видео','videos'),tab('Записи','posts',true),tab('Плейлисты','playlists')]}}},{kind:'channel',channelId},{endpoint:'browse',continuation:false});
   assert.equal(r.defaultSection,'posts');assert.deepEqual(r.sections.map(s=>s.id),['videos','posts','playlists']);

@@ -11,7 +11,8 @@ export class Search {
   connect(registry) {
     this.net = registry.get('NET');
     this.feed = registry.get('FEED');
-    this.#unsubscribeNavigation = registry.get('CONTROL').subscribeNavigation(this.observeNavigation.bind(this), 'SEARCH');
+    this.control = registry.get('CONTROL');
+    this.#unsubscribeNavigation = this.control.subscribeNavigation(this.observeNavigation.bind(this), 'SEARCH');
   }
 
   disconnect() { this.#unsubscribeNavigation?.(); }
@@ -31,8 +32,10 @@ export class Search {
     try {
       const page = await this.net.request('SEARCH', 'query', query, request.signal);
       if (request !== this.#request) return rejected('Запрос заменён');
-      this.#query = query;
-      this.feed.replace('SEARCH', page, { query });
+      this.control.batch(() => {
+        this.feed.replace('SEARCH', page, { query });
+        this.#query = query;
+      });
       return { ...accepted, message: 'Найдено: ' + page.rows.length };
     } catch (error) {
       if (request.signal.aborted) return rejected('Запрос заменён');

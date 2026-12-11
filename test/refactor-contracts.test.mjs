@@ -147,3 +147,77 @@ test('MEDIA can be constructed with a replacement platform engine without access
   media.attachSurface({});
   media.detachSurface();
 });
+test('malformed search pages never replace the committed collection, cache or query',async()=>{
+  const malformed=[
+    {unexpected:true},
+    {rows:null,continuation:null},
+    {rows:[{id:'VID1',kind:'video',title:'must not overwrite'},null],continuation:null},
+    {rows:[{id:'',kind:'video'}],continuation:null},
+    {rows:[{id:'VID1',kind:'playlist'}],continuation:null},
+    {rows:[],continuation:{value:42}},
+    {rows:[{id:'VID1',collectionContext:{bad:1n}}],continuation:null},
+    {rows:[]},
+    {rows:new Array(1),continuation:null}
+  ];
+  class Failing extends Fixture{
+    async request(s,o,v,signal){
+      if(s==='SEARCH'&&v.startsWith('broken'))return malformed[Number(v.slice(6))];
+      return super.request(s,o,v,signal);
+    }
+  }
+  const app=await createApplication(backend,new Failing());
+  try{
+    await run(app,'SEARCH');await run(app,'QUERY','VID');
+    const before=app.feed.collection(),metadata=app.feed.metadata('VID1'),play=command(app,'PLAY','VID1');
+    const publications=[];
+    const unsubscribe=app.control.subscribe(()=>publications.push([app.search.query,app.feed.collection()?.requestContext.query]));
+    try{
+      for(let i=0;i<malformed.length;i++){
+        const result=await run(app,'QUERY','broken'+i);
+        assert.equal(result.accepted,false);
+        assert.equal(app.search.query,'VID');
+        assert.deepEqual(app.feed.collection(),before);
+        assert.deepEqual(app.feed.metadata('VID1'),metadata);
+        assert.equal(command(app,'PLAY','VID1'),play);
+        assert.ok(command(app,'LOAD_MORE'));
+      }
+      assert.equal((await run(app,'QUERY','zzzzz no matches')).accepted,true);
+      assert.equal(app.search.query,'zzzzz no matches');
+      assert.deepEqual(app.feed.collection().contentIds,[]);
+      assert.equal(app.feed.collection().loadState,'READY');
+      assert.equal(app.feed.collection(before.id),null);
+      assert.ok(publications.length>0);
+      assert.ok(publications.every(([query,collectionQuery])=>query===collectionQuery));
+    }finally{unsubscribe();}
+  }finally{await app.supervisor.dispose();}
+});
+
+test('NET rejects unknown collection layouts and malformed continuation pages for their actual request type',()=>{
+  const cases=[
+    [{kind:'search',query:'x'},'search',false,{contents:{unrecognizedRenderer:{}}}],
+    [{kind:'search',query:'x'},'search',false,{contents:{twoColumnSearchResultsRenderer:{primaryContents:{unrecognizedRenderer:{}}}}}],
+    [{kind:'home'},'browse',false,{contents:{unrecognizedRenderer:{}}}],
+    [{kind:'channel',channelId:'UCexample'},'browse',false,{contents:{twoColumnBrowseResultsRenderer:{tabs:[{tabRenderer:{selected:true,content:{unrecognizedRenderer:{}}}}]}}}],
+    [{kind:'watch',contentId:'abcdefghijk'},'next',false,{contents:{twoColumnWatchNextResults:{secondaryResults:{unrecognizedRenderer:{}}}}}],
+    [{kind:'search',query:'x'},'search',true,{onResponseReceivedCommands:[{unrecognizedCommand:{}}]}],
+    [{kind:'home'},'browse',true,{onResponseReceivedActions:[{appendContinuationItemsAction:{continuationItems:null}}]}],
+    [{kind:'short_library',contentId:'abcdefghijk'},'reel/reel_watch_sequence',false,{entries:{}}],
+    [{kind:'comments',contentId:'abcdefghijk'},'next',false,{onResponseReceivedEndpoints:[{reloadContinuationItemsCommand:{targetId:'comments-section'}}]}]
+  ];
+  for(const [context,endpoint,continuation,payload] of cases)
+    assert.throws(()=>normalizeCollection(payload,context,{endpoint,continuation}),/Unrecognized|comments response unavailable/);
+});
+
+test('NET accepts recognized empty search, browse, watch, Shorts and continuation pages',()=>{
+  const cases=[
+    [{kind:'search',query:'x'},'search',false,{contents:{twoColumnSearchResultsRenderer:{primaryContents:{sectionListRenderer:{contents:[]}}}}}],
+    [{kind:'home'},'browse',false,{contents:{richGridRenderer:{contents:[]}}}],
+    [{kind:'watch',contentId:'abcdefghijk'},'next',false,{contents:{twoColumnWatchNextResults:{secondaryResults:{secondaryResults:{results:[]}}}}}],
+    [{kind:'short_library',contentId:'abcdefghijk'},'reel/reel_watch_sequence',false,{entries:[]}],
+    [{kind:'search',query:'x'},'search',true,{onResponseReceivedActions:[{unrelatedAction:{}}],onResponseReceivedCommands:[{appendContinuationItemsAction:{continuationItems:[]}}]}]
+  ];
+  for(const [context,endpoint,continuation,payload] of cases){
+    const result=normalizeCollection(payload,context,{endpoint,continuation});
+    assert.deepEqual(result.rows,[]);assert.equal(result.continuation,null);
+  }
+});

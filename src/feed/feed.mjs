@@ -699,14 +699,26 @@ export class Feed {
 
   replace(context, page, requestContext = {}) {
     if (context !== 'SEARCH') throw new Error('Only SEARCH may supply a result collection');
+    // Validate the complete detached page before changing any live collection.
+    const data=immutableData(page);
+    const record=value=>value!==null&&typeof value==='object'&&!Array.isArray(value)&&Object.getPrototypeOf(value)===Object.prototype;
+    const text=value=>typeof value==='string'&&value.trim().length>0;
+    if(!record(data)||!Array.isArray(data.rows)||!Object.hasOwn(data,'continuation')||
+       !(data.continuation===null||text(data.continuation)||(record(data.continuation)&&text(data.continuation.value)))||
+       !Array.from(data.rows).every(row=>record(row)&&text(row.id)&&
+         (row.kind===undefined||['video','short'].includes(row.kind))&&
+         (row.channelId==null||text(row.channelId))&&
+         (row.collectionContext==null||record(row.collectionContext))))
+      throw Error('Invalid search page');
+    // JSON-valued command parameters must be serializable (no cycles or BigInt).
+    JSON.stringify(data);
     const id = 'SEARCH:' + ++this.#serial;
     const c = this.#create(id, { kind: 'search', ...requestContext },'source');
+    this.#setRows(c, data.rows, false);
+    c.continuation=data.continuation;
+    c.loadState = 'READY';
     this.#search = id;
     this.#collectUnused();
-    const data=immutableData(page);
-    this.#setRows(c, data.rows, false);
-    c.continuation=data.continuation??null;
-    c.loadState = 'READY';
     this.#publish();
   }
 

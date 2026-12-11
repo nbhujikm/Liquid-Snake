@@ -121,9 +121,9 @@ function normalizeComments(response,context,endpoint){
   }
   const commands=[...(response.onResponseReceivedEndpoints??[]),...(response.onResponseReceivedActions??[]),...(response.onResponseReceivedCommands??[])];
   const pages=commands.map(x=>x.reloadContinuationItemsCommand??x.appendContinuationItemsAction)
-    .filter(x=>x&&(!x.targetId||x.targetId==='comments-section')).map(x=>x.continuationItems??[]);
+    .filter(x=>x&&(!x.targetId||x.targetId==='comments-section')&&Array.isArray(x.continuationItems)).map(x=>x.continuationItems);
   const content=response.continuationContents?.itemSectionContinuation;
-  if(content?.contents)pages.push(content.contents);
+  if(Array.isArray(content?.contents))pages.push(content.contents);
   const rows=[],seen=new Set();
   let next=null,count=null,unresolved=0;
   for(const page of pages)for(const item of page){
@@ -149,16 +149,58 @@ function normalizeComments(response,context,endpoint){
   if(!next&&content?.continuations?.[0]?.nextContinuationData?.continuation)next={value:content.continuations[0].nextContinuationData.continuation,endpoint};
   return {rows,continuation:next?{kind:context.kind,key:contextKey(context),...next}:null,...(count!==null?{count}:{})};
 }
+// Validate the collection envelope, not every individual renderer: a recognized
+// page can legitimately contain ads, channels or other unsupported items.
+const collectionList=node=>Array.isArray(node?.sectionListRenderer?.contents)||
+  Array.isArray(node?.richGridRenderer?.contents)||Array.isArray(node?.gridRenderer?.items)||
+  Array.isArray(node?.itemSectionRenderer?.contents);
+function collectionContent(response,context,endpoint,continuation){
+  const invalid=()=>{throw Error('Unrecognized YouTube collection response: '+context.kind);};
+  if(endpoint==='reel/reel_watch_sequence'){
+    if(!Array.isArray(response.entries))invalid();
+    return response;
+  }
+  if(continuation){
+    const pages=[response.onResponseReceivedActions,response.onResponseReceivedCommands,response.onResponseReceivedEndpoints]
+      .filter(Array.isArray).flat().filter(command=>
+        Array.isArray(command?.appendContinuationItemsAction?.continuationItems)||
+        Array.isArray(command?.reloadContinuationItemsCommand?.continuationItems));
+    if(!pages.length)invalid();
+    return pages;
+  }
+  const contents=response.contents;
+  if(context.kind==='search'){
+    const primary=contents?.twoColumnSearchResultsRenderer?.primaryContents;
+    if(!collectionList(primary))invalid();
+    return contents;
+  }
+  if(context.kind==='watch'){
+    const watch=contents?.twoColumnWatchNextResults;
+    const secondary=watch?.secondaryResults;
+    if(Array.isArray(secondary?.secondaryResults?.results))return secondary;
+    if(secondary==null&&Array.isArray(watch?.results?.results?.contents))return {sectionListRenderer:{contents:[]}};
+    invalid();
+  }
+  if(['home','home_tab','subscriptions','channel','channel_tab'].includes(context.kind)){
+    const tabs=contents?.twoColumnBrowseResultsRenderer?.tabs;
+    if(Array.isArray(tabs)){
+      const tab=tabs.find(t=>t.tabRenderer?.selected)?.tabRenderer;
+      if(collectionList(tab?.content))return tab.content;
+      invalid();
+    }
+    if(collectionList(contents))return contents;
+    invalid();
+  }
+  invalid();
+}
 export function normalizeCollection(response,context,{endpoint,continuation}){
+  if(!response||typeof response!=='object'||Array.isArray(response))throw Error('Unrecognized YouTube collection response');
   if(context.kind==='comments')return normalizeComments(response,context,endpoint);
-  if(!response||typeof response!=='object'||!(endpoint==='reel/reel_watch_sequence'?Array.isArray(response.entries):response.contents||response.onResponseReceivedActions||response.onResponseReceivedCommands||response.onResponseReceivedEndpoints||(context.kind==='channel'&&response.metadata?.channelMetadataRenderer)))throw Error('Unrecognized YouTube collection response');
   if(context.kind==='home'&&!continuation&&JSON.stringify(response.contents??{}).includes('feedNudgeRenderer'))
     throw Error('YouTube did not provide an anonymous home feed');
   if(context.kind==='subscriptions'&&!continuation&&JSON.stringify(response.contents??{}).includes('backgroundPromoRenderer'))
     throw Error('YouTube subscriptions require sign-in');
-  const content=continuation?(response.onResponseReceivedActions??response.onResponseReceivedCommands??response.onResponseReceivedEndpoints??response):
-    context.kind==='watch'?(response.contents?.twoColumnWatchNextResults?.secondaryResults??response):
-    response.contents?.twoColumnBrowseResultsRenderer?.tabs?.find(t=>t.tabRenderer?.selected)?.tabRenderer?.content??response.contents??response;
+  const content=collectionContent(response,context,endpoint,continuation);
   const list=(endpoint==='reel/reel_watch_sequence' ? (response.entries??[]).map(entry=>entry.command?.reelWatchEndpoint).filter(reel=>reel?.videoId).map(reel=>reelRow(reel)) : rows(content)).filter(row=>['shorts','short_library'].includes(context.kind)?row.kind==='short':
     context.kind==='search'?['video','short'].includes(row.kind):
     context.kind==='channel_tab'&&context.section==='playlists'?row.kind==='playlist':

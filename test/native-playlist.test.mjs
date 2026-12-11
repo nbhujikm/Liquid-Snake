@@ -6,7 +6,7 @@ import {normalizeCollection} from '../src/net/normalize.mjs';
 test('playlist card retains the exact native launch endpoint',()=>{
   const playlistId='PLtest123',videoId='abcdefghijk';
   const lockupViewModel={contentId:playlistId,contentType:'LOCKUP_CONTENT_TYPE_PLAYLIST',metadata:{lockupMetadataViewModel:{title:{content:'Playlist'}}},rendererContext:{commandContext:{onTap:{innertubeCommand:{watchEndpoint:{videoId,playlistId,index:2}}}}}};
-  const result=normalizeCollection({contents:[{lockupViewModel}]},{kind:'channel_tab',channelId:'UCtest',section:'playlists'},{endpoint:'browse',continuation:false});
+  const result=normalizeCollection({contents:{richGridRenderer:{contents:[{lockupViewModel}]}}},{kind:'channel_tab',channelId:'UCtest',section:'playlists'},{endpoint:'browse',continuation:false});
   assert.deepEqual(result.rows[0].playlistLaunch,{videoId,playlistId,index:2});
 });
 

@@ -84,13 +84,13 @@ test('aborting one NET operation leaves an unrelated one active',async()=>{
   abort.abort();
   assert.equal(pending[0].signal.aborted,true);
   assert.equal(pending[1].signal.aborted,false);
-  pending[0].resolve({});pending[1].resolve({contents:{}});
+  pending[0].resolve({});pending[1].resolve({contents:{twoColumnWatchNextResults:{secondaryResults:{secondaryResults:{results:[]}}}}});
   await assert.rejects(search,/AbortError|aborted/);
   assert.deepEqual((await watch).rows,[]);
 });
 test('FEED requests next with the complete provider context; obsolete stream requests are rejected',async()=>{
   const calls=[];
-  const client=new Net(async(endpoint,body)=>{calls.push({endpoint,body});return {contents:{}};});
+  const client=new Net(async(endpoint,body)=>{calls.push({endpoint,body});return {contents:{twoColumnWatchNextResults:{secondaryResults:{secondaryResults:{results:[]}}}}};});
   const context={kind:'watch',contentId:'JkaxUblCGz0',providerContext:{playlistId:'PLexample',index:2,params:'opaque',playerParams:'player-opaque'}};
   await client.request('FEED','collection',{context});
   assert.deepEqual(calls.map(x=>x.endpoint),['next']);
