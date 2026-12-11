@@ -32,6 +32,40 @@ export class NavigationControl {
     this.#targets = new Map(targets);
   }
 
+  #discovered = new Set();
+  #subscriptions = [];
+
+  connect(registry) {
+    const supervisor = registry.get('SUPERVISOR');
+    this.report = supervisor.report.bind(supervisor);
+    for (const [address, block] of registry.entries()) {
+      if (typeof block.execute !== 'function') continue;
+      this.bindTarget(address, async (...args) => {
+        try { return await block.execute(...args); }
+        catch (error) {
+          this.report(address, error);
+          return rejected(error.message);
+        }
+      });
+      this.#discovered.add(address);
+    }
+    for (const [address, block] of registry.entries()) {
+      if (block.commandOffers) this.#subscriptions.push(
+        block.commandOffers.subscribe(source => this.publish(address, source)));
+    }
+  }
+
+  init() { this.publishBack(); }
+
+  recover() { throw new Error('Требуется перезапуск приложения'); }
+
+  disconnect() {
+    for (const unsubscribe of this.#subscriptions.splice(0)) unsubscribe();
+    for (const address of this.#discovered) this.#targets.delete(address);
+    this.#discovered.clear();
+    this.#providers.clear();
+  }
+
   bindTarget(name, execute) {
     identifier(name);
     if (this.#targets.has(name) || typeof execute !== 'function') throw new Error('Invalid command target: ' + name);

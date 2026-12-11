@@ -1,7 +1,11 @@
 export class ModuleRegistry {
   #entries = new Map();
+  #sealed = false;
+
+  seal() { this.#sealed = true; }
 
   register(name, instance) {
+    if (this.#sealed) throw new Error('Registration is closed');
     if (this.#entries.has(name)) throw new Error('Duplicate module: ' + name);
     this.#entries.set(name, instance);
     return instance;
@@ -16,6 +20,23 @@ export class ModuleRegistry {
 
   entries() {
     return this.#entries.entries();
+  }
+}
+
+// Each command provider owns one publication. A late subscriber receives its latest offers.
+export class CommandOffers {
+  #source;
+  #listeners = new Set();
+
+  publish(source) {
+    this.#source = source;
+    for (const listener of this.#listeners) listener(source);
+  }
+
+  subscribe(listener) {
+    if (this.#source !== undefined) listener(this.#source);
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
   }
 }
 

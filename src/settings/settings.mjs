@@ -1,16 +1,16 @@
-import { accepted, navigationOffer, offer, rejected } from '../infrastructure/runtime.mjs';
+import { CommandOffers, accepted, navigationOffer, offer, rejected } from '../infrastructure/runtime.mjs';
 
 export class Settings {
-  constructor(storage, media, publish) {
-    this.storage = storage;
-    this.owner = media;
-    this.publish = publish;
+  commandOffers = new CommandOffers();
+  connect(registry) {
+    this.storage = registry.get('PERSISTENT_STORAGE');
+    this.owner = registry.get('MEDIA');
   }
 
   init() {
     const edits=['BACKGROUND','PIP_ENABLED'].map(action=>offer('SETTINGS',action));
     const open = navigationOffer('SETTINGS', 'SELECT_ROOT');
-    this.publish('SETTINGS', (context, {atRoot}) => {
+    this.commandOffers.publish((context, {atRoot}) => {
       if (context === 'SETTINGS') return edits;
       return atRoot ? [open] : [];
     });

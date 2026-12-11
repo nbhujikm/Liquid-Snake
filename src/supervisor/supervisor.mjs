@@ -5,18 +5,68 @@ export class Supervisor {
   #faults = new Map();
   #recoveries = new Map();
 
-  constructor(registry) { this.registry = registry; }
+  #connected = [];
+  #started = [];
+  #startup;
+  #shutdown;
+  #visibility;
+  #onVisibility = () => this.lifecycle(!this.#visibility.hidden);
 
-  async init() {
-    for (const [name, module] of this.registry.entries()) {
-      if (module === this) continue;
-      try {
-        await module.init?.();
-      } catch (error) {
-        this.report(name, error);
-        throw error;
+  constructor(registry, visibility) {
+    this.registry = registry;
+    this.#visibility = visibility;
+  }
+
+  init() {
+    if (this.#shutdown) return Promise.reject(new Error('Application has been disposed'));
+    this.registry.seal();
+    return this.#startup ??= Promise.resolve().then(() => this.#start());
+  }
+
+  async #start() {
+    if (this.#shutdown) throw new Error('Application has been disposed');
+    let owner;
+    try {
+      for (const [address, block] of this.registry.entries()) {
+        if (block === this) continue;
+        owner = address;
+        this.#connected.push(block);
+        block.connect?.(this.registry);
       }
+      for (const [address, block] of this.registry.entries()) {
+        if (block === this) continue;
+        owner = address;
+        this.#started.push(block);
+        await block.init?.();
+        if (this.#shutdown) throw new Error('Application has been disposed');
+      }
+      if (this.#visibility) {
+        this.#visibility.addEventListener('visibilitychange', this.#onVisibility);
+        this.#onVisibility();
+      }
+    } catch (error) {
+      if (!this.#shutdown) {
+        this.report(owner, error);
+        await this.dispose();
+      }
+      throw error;
     }
+  }
+
+  async #release() {
+    this.#visibility?.removeEventListener('visibilitychange', this.#onVisibility);
+    const errors = [];
+    for (const block of this.#connected.splice(0).reverse()) {
+      try { block.disconnect?.(); } catch (error) { errors.push(error); }
+    }
+    for (const block of this.#started.splice(0).reverse()) {
+      try { await block.dispose?.(); } catch (error) { errors.push(error); }
+    }
+    if (errors.length) throw new AggregateError(errors, 'Module cleanup failed');
+  }
+
+  dispose() {
+    return this.#shutdown ??= Promise.resolve().then(() => this.#release());
   }
 
   record(module, error, details = {}) {
@@ -31,6 +81,7 @@ export class Supervisor {
   }
 
   lifecycle(visible) {
+    if (this.#shutdown) return;
     for (const [name, module] of this.registry.entries()) {
       if (module === this) continue;
       try { module.lifecycle?.(visible); }
@@ -43,6 +94,7 @@ export class Supervisor {
   }
 
   recover(name, restart) {
+    if (this.#shutdown) return Promise.resolve(rejected('Application has been disposed'));
     const fault = this.#faults.get(name);
     if (!fault) return Promise.resolve(rejected('Нет зарегистрированной ошибки ' + name));
     if (this.#recoveries.has(name)) return this.#recoveries.get(name);
@@ -53,6 +105,7 @@ export class Supervisor {
   }
 
   async #recover(name, fault, restart) {
+    if (this.#shutdown) return rejected('Application has been disposed');
     if (this.#faults.get(name) !== fault) return rejected('Ошибка уже заменена');
     try {
       const module = this.registry.get(name);
@@ -61,10 +114,13 @@ export class Supervisor {
         await module.recover(fault.error);
       } else {
         if (!module.init) throw new Error('Требуется перезапуск приложения');
-        module.dispose?.();
+        await module.dispose?.();
+        if (this.#shutdown) return rejected('Application has been disposed');
         await module.init();
       }
+      if (this.#shutdown) return rejected('Application has been disposed');
     } catch (error) {
+      if (this.#shutdown) return rejected('Application has been disposed');
       if (this.#faults.get(name) === fault && error !== fault.error) this.report(name, error);
       fault = this.#faults.get(name);
       if (!restart) throw error;

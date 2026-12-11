@@ -1,4 +1,4 @@
-import { accepted, offer, rejected } from '../infrastructure/runtime.mjs';
+import { CommandOffers, accepted, offer, rejected } from '../infrastructure/runtime.mjs';
 
 const commands = Object.fromEntries(['PAUSE', 'RESUME', 'SEEK', 'STOP', 'RESTORE', 'NEXT', 'PREVIOUS']
   .map(action => [action, offer('PLAYER', action, 'MEDIA')]));
@@ -20,12 +20,27 @@ export class Media {
   #nav=null;
   #sessionListeners=new Map();
 
-  constructor(net,storage,publish,{readLaunch=()=>null,requestAdjacent,report=()=>{},record=report,batch=fn=>fn()}={}) {
-    this.requestAdjacent = requestAdjacent;
-    this.net = net;
-    this.storage = storage;
-    this.publish = publish;
-    this.readLaunch=readLaunch;this.report=report;this.record=record;this.batch=batch;
+  commandOffers = new CommandOffers();
+  #unsubscribeNavigation;
+  #unsubscribeQueue;
+
+  connect(registry) {
+    this.net = registry.get('NET');
+    this.storage = registry.get('PERSISTENT_STORAGE');
+    this.control = registry.get('CONTROL');
+    const feed = registry.get('FEED');
+    this.readLaunch = feed.readLaunch.bind(feed);
+    this.requestAdjacent = feed.requestAdjacent.bind(feed);
+    this.supervisor = registry.get('SUPERVISOR');
+    this.#unsubscribeNavigation = this.control.subscribeNavigation(this.observeNavigation.bind(this), 'MEDIA');
+    this.#unsubscribeQueue = feed.subscribeQueueAvailability(this.observeQueueAvailability.bind(this),
+      error => this.supervisor.report('MEDIA', error));
+    this.observeNavigation(this.control.navigationSnapshot());
+  }
+
+  disconnect() {
+    this.#unsubscribeNavigation?.();
+    this.#unsubscribeQueue?.();
   }
 
   init() {
@@ -41,7 +56,7 @@ export class Media {
         config = merged;
       }
     } catch (error) {
-      this.record('MEDIA', error, {operation: 'load-config'});
+      this.supervisor.record('MEDIA', error, {operation: 'load-config'});
     }
     this.applyConfig(config);
   }
@@ -54,7 +69,7 @@ export class Media {
     this.#applyVisibility();
   }
 
-  subscribeSession(listener, reportError = error => this.report('MEDIA', error)) {
+  subscribeSession(listener, reportError = error => this.supervisor.report('MEDIA', error)) {
     this.#sessionListeners.set(listener, reportError);
     return ()=>this.#sessionListeners.delete(listener);
   }
@@ -69,7 +84,7 @@ export class Media {
 
   observeNavigation(next){
     this.#nav=next;
-    this.batch(()=>{
+    this.control.batch(()=>{
       this.leaveShorts(next.scope,false,'navigation');
       this.#enforceNavigation();
     });
@@ -78,7 +93,7 @@ export class Media {
   #enforceNavigation(){
     if(!this.config||this.config.pip||!this.#nav||this.#nav.context==='WATCH')return;
     if(this.#session?.kind==='video'||this.#requestKind==='video'){
-      this.batch(()=>{
+      this.control.batch(()=>{
         const ended=this.#session?.kind==='video'?this.session:null;
         const cancelled=this.#requestKind==='video';
         if(cancelled){this.#request?.abort();this.#request=undefined;this.#requestKind=this.#requestScope=null;}
@@ -126,7 +141,7 @@ export class Media {
           stream = await this.net.request('MEDIA', 'stream', streamRequest, request.signal);
         } catch (error) {
           if (request.signal.aborted || (isCurrent && !isCurrent())) return rejected('Запуск заменён');
-          this.record('MEDIA', error, {operation: 'stream', contentId: id});
+          this.supervisor.record('MEDIA', error, {operation: 'stream', contentId: id});
           return {...rejected(error.message), retryable: true};
         }
       }
@@ -140,7 +155,7 @@ export class Media {
       this.#session = restore ?? { id, kind, sessionId:'MEDIA:'+ ++this.#serial,queueId,scope:kind==='short'?scope:null, duration: stream.duration, position: 0,
         state: 'PLAYING' };
       if (!this.#canPlay(kind)) this.#session.state = 'PAUSED';
-      this.batch(() => { onCommit(); this.#update(); });
+      this.control.batch(() => { onCommit(); this.#update(); });
       return accepted;
     } catch (error) {
       if (request.signal.aborted) return rejected('Запуск заменён');
@@ -172,7 +187,7 @@ export class Media {
     if(identity!==this.#offerSession){this.#offerSession=identity;this.#sessionOffers={};}
     const offers = actions.map(action => this.#sessionOffers[action] ??= Object.freeze({...commands[action], binding: identity}));
     if (this.#retry) offers.push(this.#retry.offer);
-    this.publish('MEDIA', offers);
+    this.commandOffers.publish(offers);
   }
 
   // A Shorts session is bound to its viewing scope. Ordinary video is not.
@@ -193,7 +208,7 @@ export class Media {
       if(this.#session&&!this.#visible&&!this.config.background)this.#session.state='PAUSED';
     }
     const result={closed:active,restored:active&&!!this.#session,cancelled:pending,reason};
-    this.batch(()=>{this.#emit('shorts-closed',result);this.#update();});
+    this.control.batch(()=>{this.#emit('shorts-closed',result);this.#update();});
     return result;
   }
 
@@ -230,7 +245,7 @@ export class Media {
           {isCurrent});
       }
     } catch (error) {
-      this.report('MEDIA', error);
+      this.supervisor.report('MEDIA', error);
       result = rejected(error.message);
     }
     if (!result.accepted) {
@@ -311,6 +326,6 @@ export class Media {
     this.#session = null;
     this.#saved = null;
     this.#cache.clear();
-    this.batch(()=>{this.#emit('stopped');this.#update();});
+    this.control.batch(()=>{this.#emit('stopped');this.#update();});
   }
 }

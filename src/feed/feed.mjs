@@ -1,4 +1,4 @@
-import { accepted, navigationOffer, offer, rejected } from '../infrastructure/runtime.mjs';
+import { CommandOffers, accepted, navigationOffer, offer, rejected } from '../infrastructure/runtime.mjs';
 
 function streamRequest(id, context) {
   return context ? Object.freeze({id, context}) : id;
@@ -32,11 +32,22 @@ export class Feed {
   #serial = 0;
   #playIntent = 0;
 
-  constructor(net, control, report = () => {}, record = report) {
-    this.net = net;
-    this.control = control;
-    this.report = report;
-    this.record = record;
+  commandOffers = new CommandOffers();
+  #unsubscribeNavigation;
+  #unsubscribeSession;
+
+  connect(registry) {
+    this.net = registry.get('NET');
+    this.control = registry.get('CONTROL');
+    this.supervisor = registry.get('SUPERVISOR');
+    this.#unsubscribeNavigation = this.control.subscribeNavigation(this.observeNavigation.bind(this), 'FEED');
+    this.#unsubscribeSession = registry.get('MEDIA').subscribeSession(this.observeMedia.bind(this),
+      error => this.supervisor.report('FEED', error));
+  }
+
+  disconnect() {
+    this.#unsubscribeNavigation?.();
+    this.#unsubscribeSession?.();
   }
 
   #create(id, requestContext, permanent = false, parent = null) {
@@ -143,7 +154,7 @@ export class Feed {
     return launch;
   }
 
-  subscribeQueueAvailability(listener, reportError = error => this.report('FEED', error)) {
+  subscribeQueueAvailability(listener, reportError = error => this.supervisor.report('FEED', error)) {
     const notify = availability => {
       try { Promise.resolve(listener(availability)).catch(reportError); }
       catch (error) { reportError(error); }
@@ -215,7 +226,7 @@ export class Feed {
         queueId: queue.id, sessionId: play.sessionId, signal: step.lifetime.signal, scope: row.kind === 'short' ? this.shortScope : null});
       const parent = this.#collections.get(this.#confirmedWatch)?.parent ?? play.sourceId;
       step.library = this.#itemLibrary(step.item, row.kind === 'short' ? queue.id : parent, queue.requestContext);
-      void this.#load(step.library).catch(error => this.report('FEED', error));
+      void this.#load(step.library).catch(error => this.supervisor.report('FEED', error));
       return step.launch;
     } catch (error) {
       if (this.#step === step) { this.#cancelStep(); this.#publish(); }
@@ -339,7 +350,7 @@ export class Feed {
   #publish() {
     this.control.batch(() => {
       this.#publishQueueAvailability();
-      this.control.publish('FEED', this.#offers);
+      this.commandOffers.publish(this.#offers);
     });
   }
 
@@ -464,7 +475,7 @@ export class Feed {
         const error = new Error('Источник повторил продолжение очереди');
         c.continuation = null;
         c.error = error.message;
-        this.record('FEED', error);
+        this.supervisor.record('FEED', error);
       }
       c.loadState = 'READY';
       return accepted;
@@ -476,7 +487,7 @@ export class Feed {
       const failure = error instanceof Error ? error : new Error(String(error));
       c.error = failure.message;
       this.#loadErrors.add(failure);
-      this.report('FEED', failure);
+      this.supervisor.report('FEED', failure);
       return rejected(failure.message);
     } finally {
       if (c.request === request && this.#collections.get(c.id) === c) {
@@ -703,7 +714,7 @@ export class Feed {
       const watch = this.#collections.get(prepared.watch);
       if (!watch) return rejected('Obsolete WATCH context');
       // FEED acknowledges the launch. Recommendations have their own load state and retry.
-      void this.#load(watch).catch(error => this.report('FEED', error));
+      void this.#load(watch).catch(error => this.supervisor.report('FEED', error));
       return accepted;
     }
     if (action === 'EXPAND') return this.expand();

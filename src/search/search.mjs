@@ -1,19 +1,24 @@
-import { accepted, navigationOffer, offer, rejected } from '../infrastructure/runtime.mjs';
+import { CommandOffers, accepted, navigationOffer, offer, rejected } from '../infrastructure/runtime.mjs';
 
 export class Search {
   #request;
   query = '';
 
-  constructor(net, feed, publish) {
-    this.net = net;
-    this.feed = feed;
-    this.publish = publish;
+  commandOffers = new CommandOffers();
+  #unsubscribeNavigation;
+
+  connect(registry) {
+    this.net = registry.get('NET');
+    this.feed = registry.get('FEED');
+    this.#unsubscribeNavigation = registry.get('CONTROL').subscribeNavigation(this.observeNavigation.bind(this), 'SEARCH');
   }
+
+  disconnect() { this.#unsubscribeNavigation?.(); }
 
   init() {
     const query = offer('SEARCH', 'QUERY');
     const open = navigationOffer('SEARCH', 'OPEN_CHILD');
-    this.publish('SEARCH', (context, {atRoot}) => {
+    this.commandOffers.publish((context, {atRoot}) => {
       if (context === 'SEARCH') return [query];
       return atRoot ? [open] : [];
     });
