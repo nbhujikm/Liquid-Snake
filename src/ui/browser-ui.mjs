@@ -14,11 +14,12 @@ export class BrowserUI {
     this.feed = registry.get('FEED');
     this.media = registry.get('MEDIA');
     this.search = registry.get('SEARCH');
+    this.net = registry.get('NET');
     this.supervisor = registry.get('SUPERVISOR');
   }
 
   init() {
-    const {control, feed, media, search} = this;
+    const {control, feed, media, search,net} = this;
     this.main = document.querySelector('main');
     this.template = this.main.cloneNode(true);
     function describe(command) {
@@ -31,8 +32,12 @@ export class BrowserUI {
         case 'NEXT':
         case 'PREVIOUS':
           return {label:media.session?.kind==='short'?(command.action==='NEXT'?'Следующий Shorts':'Предыдущий Shorts'):labels[command.action]};
-        case 'OPEN_CHANNEL':
-          return {label: feed.channelInfo(command.contentId)?.name ?? command.contentId};
+        case 'OPEN_CHANNEL': {
+          const channel=feed.channelInfo(command.contentId),row=feed.metadata(command.contentId);
+          return {label:channel?.name??row?.title??'Канал',kind:row?.kind,channelAvatar:channel?.avatar};
+        }
+        case 'AUTH_LOGIN': return {label:net.session?.configured?'Войти через Google':'Войти через Google (требуется настройка OAuth)'};
+        case 'AUTH_LOGOUT': return {label:'Выйти из Google · '+(net.session?.account?.name??'Аккаунт')};
         case 'QUERY':
           return { label: 'Найти', field: { label: 'Поиск по названию или ID', type: 'search', value: search.query } };
         case 'SEEK':

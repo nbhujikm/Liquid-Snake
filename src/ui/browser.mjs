@@ -502,12 +502,16 @@ export function mountUI(control, elements, describe, sessionView = () => null, c
     const plays = all.filter(command => command.action === 'PLAY');
     const sectionCommands = all.filter(command => command.group !== 'NAV' && command.group !== 'NAV_BAR' &&
       !isPlayerCommand(command) && command.action !== 'PLAY' && command.action !== 'PLAY_PLAYLIST' && command.action !== 'QUERY' && !commentActions.includes(command.action) && command.action !== 'OPEN_CHANNEL' && command.action !== 'SELECT_CHANNEL_TAB' && command.action !== 'SELECT_SECTION');
-    commands.replaceChildren(...(isShorts?[]:plays.map((command,index)=>card(command,index,channelCommands))), ...sectionCommands.map(command => {
+    const channels=[...channelCommands.values()].filter(command=>describe(command).kind==='channel').map(command=>{
+      const descriptor=describe(command),item=element('li','ls-setting'),trigger=button(command,'ls-setting-button',false);
+      trigger.prepend(setAvatar(element('span','ls-avatar'),descriptor.label,descriptor.channelAvatar));item.append(trigger);return item;
+    });
+    commands.replaceChildren(...(isShorts?[]:plays.map((command,index)=>card(command,index,channelCommands))),...channels, ...sectionCommands.map(command => {
       const item = element('li', 'ls-setting');
       item.append(describe(command).field ? field(command, 'ls-field') : button(command, 'ls-setting-button', false));
       return item;
     }));
-    if (!plays.length && !(isChannel&&channelView()?.items?.length) && !sectionCommands.some(c=>!['REFRESH','LOAD_MORE'].includes(c.action))) {
+    if (!plays.length && !channels.length && !(isChannel&&channelView()?.items?.length) && !sectionCommands.some(c=>!['REFRESH','LOAD_MORE'].includes(c.action))) {
       const message = view.context === 'SEARCH' ? 'Введите запрос для поиска видео.' :
         view.context === 'WATCH' ? 'Управление воспроизведением находится в плеере.' : isChannel&&channelView()?.loadState==='LOADING'?'Загрузка…':isChannel&&channelView()?.loadState==='ERROR'?'Не удалось загрузить раздел.':'Нет доступного содержимого.';
       commands.append(element('li', 'ls-empty', message));

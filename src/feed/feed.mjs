@@ -459,7 +459,7 @@ export class Feed {
   }
 
   #updateChannelOffers(c) {
-    const ids = new Set([...c.entries.map(e => this.#catalog.get(e.contentId)?.channelId),
+    const ids = new Set([...c.items.filter(row=>row.kind==='channel').map(row=>row.id),...c.entries.map(e => this.#catalog.get(e.contentId)?.channelId),
       this.#catalog.get(c.requestContext.contentId)?.channelId].filter(Boolean));
     ids.delete(c.requestContext.channelId);
     c.channelOffers = new Map([...ids].map(id => [id, c.channelOffers.get(id) ??
