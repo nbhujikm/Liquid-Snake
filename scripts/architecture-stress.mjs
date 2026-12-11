@@ -205,16 +205,38 @@ class ControlledNet extends Net {
     return gate.promise;
   }
 }
+// Same controlled scheduler, but the fixture now models provider-owned transitions.
+class ProviderControlledNet extends ControlledNet {
+  async request(src,op,v,signal){
+    const result=await super.request(src,op,v,signal);
+    const adapt=row=>row.kind==='video'?{...row,sequenceMode:'recommended'}:row.kind==='short'?{...row,sequenceMode:'shorts'}:row;
+    if(Array.isArray(result))return result.map(adapt);
+    if(!result?.rows)return result;
+    const out={...result,rows:result.rows.map(adapt)};
+    if(v?.context?.kind==='watch'&&op==='collection'){
+      const n=Number(v.context.contentId.slice(3));
+      const next='VID'+((n+5)%12+1);
+      out.playback={next:adapt({id:next,kind:'video',title:next}),previous:null,delaySeconds:5};
+    }
+    if(v?.context?.kind==='short_library'&&op==='collection'){
+      const n=Number(v.context.contentId.slice(5));
+      out.rows=Array.from({length:5},(_,i)=>adapt({id:'SHORT'+((n+i)%12+1),kind:'short',title:'Short '+(i+1)}));
+      out.continuation=null;
+    }
+    return out;
+  }
+}
 function random(seed) {
   let state = seed;
   return n => {state = (Math.imul(state,1664525) + 1013904223) >>> 0; return Math.floor(state / 4294967296*n);};
 }
-for (const mode of ['ordinary', 'withOutages']) {
+for (const mode of ['ordinary', 'withOutages','provider','providerWithOutages']) {
+const provider=mode.startsWith('provider');
 const campaign = {outages:0,seeds:100,batches:0,commands:0,netReplies:0,violations:{},first:{}};
 for(let seed=1;seed<=campaign.seeds;seed++) {
-  const rand = random(seed), net = new ControlledNet(), app = await setup(net);
+  const rand = random(seed), net = provider?new ProviderControlledNet():new ControlledNet(), app = await setup(net);
   net.enabled = true;
-  if (mode === 'withOutages') {
+  if (mode === 'withOutages'||mode==='providerWithOutages') {
     const failure = random(98765 + seed);
     net.unavailable = () => {
       if (failure(12) !== 0) return false;
@@ -232,7 +254,7 @@ for(let seed=1;seed<=campaign.seeds;seed++) {
     for(let i=0;i<burst;i++) {
       const commands=app.commands();
       const c=commands[rand(commands.length)];
-      const p=({QUERY:'VID',SEEK:42,PIP_ENABLED:!app.media.config.pip,BACKGROUND:!app.media.config.background})[c.action];
+      const p=({QUERY:'VID',SEEK:42,PIP_ENABLED:!app.media.config.pip,BACKGROUND:!app.media.config.background,AUTOPLAY:!app.media.config.autoplay})[c.action];
       trace.push([c.action,c.contentId].filter(Boolean).join(' '));
       tasks.push(Promise.resolve(app.control.activate(c,p)));
       campaign.commands++;
@@ -244,7 +266,8 @@ for(let seed=1;seed<=campaign.seeds;seed++) {
     const m=app.media.session, f=app.feed.playContext, ctx=app.control.context, snap=app.feed.snapshot();
     const note=(type) => {campaign.violations[type]=(campaign.violations[type]??0)+1;
       campaign.first[type]??={seed,batch,trace,ctx,media:m,feed:f};};
-    if (app.cmd('RETRY_STREAM') && (!m || app.feed.collection(app.feed.selectedLibrary)?.requestContext.contentId !== app.media.playbackError?.contentId)) note('staleRetry');
+    if (app.cmd('RETRY_STREAM') && (!m || (provider ? !app.media.playbackError?.contentId : app.feed.collection(app.feed.selectedLibrary)?.requestContext.contentId !== app.media.playbackError?.contentId))) note('staleRetry');
+    if(provider&&f&&f.queueId!==f.containerId)note('duplicatePlaybackContainer');
     if (!m && snap.containers.some(c=>c.id.startsWith('SHORT_LIBRARY:'))) note('orphanShortLibrary');
     if ((m?.sessionId??null)!==(f?.sessionId??null) || m?.id!==f?.contentId) note('mediaFeedMismatch');
     if (m?.kind==='short' && (!app.feed.shortScope||m.scope!==app.feed.shortScope)) note('shortOutsideScope');
@@ -267,4 +290,4 @@ assert.equal(records.hiddenShort.after, 'PAUSED');
 assert.equal(records.hiddenShort.resumeOffered, false);
 console.log(JSON.stringify(records,null,2));
 
-for (const mode of ['ordinary', 'withOutages']) assert.deepEqual(records[mode].violations, {});
+for (const mode of ['ordinary','withOutages','provider','providerWithOutages']) assert.deepEqual(records[mode].violations, {});

@@ -37,6 +37,8 @@ export class BrowserUI {
           return { label: 'Найти', field: { label: 'Поиск по названию или ID', type: 'search', value: search.query } };
         case 'SEEK':
           return { label: 'Перейти', field: { label: 'Позиция в секундах', type: 'number', value: media.session.position } };
+        case 'AUTOPLAY':
+          return {label:media.config.autoplay?'Отключить автовоспроизведение':'Включить автовоспроизведение',parameters:!media.config.autoplay};
         case 'PIP_ENABLED':
           return {label:media.config.pip?'Отключить мини-плеер':'Включить мини-плеер',parameters:!media.config.pip};
         case 'BACKGROUND':

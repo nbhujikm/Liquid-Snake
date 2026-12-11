@@ -144,11 +144,28 @@ export class Feed {
     return command ? this.control.activate(command) : rejected('Short unavailable');
   }
 
-  // PLAY retains a private snapshot of the source sequence, not a second copy of metadata.
-  #createPlaybackQueue(source,value) {
+  // A provider-driven video owns its recommendations, transition and history
+  // in ONE collection. Ordered sources retain a sequence of row references.
+  #createPlaybackCollection(source,value,row) {
+    if(row.sequenceMode==='recommended'&&value.kind==='video'){
+      const c=this.#itemLibrary({contentId:row.id,kind:'video',collectionContext:row.collectionContext??row.playbackContext},source.requestContext.kind==='watch'?source.parent:source.id);
+      c.sequenceMode='recommended';c.current=row;c.history=[];c.forward=[];c.playback=null;
+      if(source.sequenceMode==='recommended'&&source.id===this.#playContext?.containerId&&source.current?.id!==row.id){
+        c.history=[...source.history,source.current].slice(-50);
+      }
+      this.#updateChannelOffers(c);
+      return c;
+    }
+    if(row.sequenceMode==='shorts'&&value.kind==='short'&&!this.#isShorts(source)&&source.sequenceMode!=='shorts'){
+      const c=this.#itemLibrary({contentId:row.id,kind:'short',collectionContext:row.collectionContext??row.playbackContext},source.id);
+      c.queueKind='short';c.sequenceMode='shorts';c.readCursors=new Set();c.seed=row;
+      this.#setRows(c,[row],false);
+      return c;
+    }
     const id='PLAY:QUEUE:'+ ++this.#serial;
     const queue=this.#create(id,source.requestContext,false,source.queueKind?source.parent:source.id);
     queue.queueKind=value.kind;
+    queue.sequenceMode=row.sequenceMode??'ordered';
     queue.readCursors = new Set();
     queue.items=source.items.filter(row=>(row.kind??'video')===value.kind);
     queue.entries=source.entries.filter(entry=>entry.recipients[0].parameters.kind===value.kind).map(entry=>Object.freeze({...entry,group:id}));
@@ -180,13 +197,16 @@ export class Feed {
     const play = this.#playContext;
     const queue = this.#collections.get(play?.queueId);
     const ready = queue && !this.#operation;
-    const index = ready ? queue.items.findIndex(item => item.id === play.contentId) : -1;
-    const previous = index > 0;
-    const next = index >= 0 && (index + 1 < queue.items.length || queue.continuation !== null);
+    const recommended=queue?.sequenceMode==='recommended';
+    const index = ready&&!recommended ? queue.items.findIndex(item => item.id === play.contentId) : -1;
+    const previous = !!(ready&&(recommended?(queue.history.length||queue.playback?.previous):index>0));
+    const next = !!(ready&&(recommended?(queue.forward.length||queue.playback?.next):index>=0&&(index+1<queue.items.length||queue.continuation!==null)));
+    const autoplay = !!(ready&&recommended&&queue.playback?.next);
+    const delaySeconds=autoplay?queue.playback.delaySeconds:null;
     const sessionId = play?.sessionId ?? null;
     const old = this.#availability;
-    if (old.sessionId === sessionId && old.next === next && old.previous === previous) return;
-    this.#availability = Object.freeze({sessionId, next, previous});
+    if (old.sessionId === sessionId && old.next === next && old.previous === previous && old.autoplay===autoplay && old.delaySeconds===delaySeconds) return;
+    this.#availability = Object.freeze({sessionId, next, previous,autoplay,delaySeconds});
     for (const notify of this.#queueListeners.values()) notify(this.#availability);
   }
 
@@ -211,6 +231,7 @@ export class Feed {
     const queue = this.#collections.get(play?.queueId);
     if (!queue || !['NEXT', 'PREVIOUS'].includes(action) || sessionId !== play.sessionId ||
         this.#operation) throw new Error('Очередь недоступна');
+    if(queue.sequenceMode==='recommended')return this.#requestRecommended(queue,play,action,dispatch);
     const index = queue.items.findIndex(item => item.id === play.contentId);
     const target = index + (action === 'NEXT' ? 1 : -1);
     if (index < 0 || target < 0) throw new Error('Нет предыдущего ролика');
@@ -237,14 +258,51 @@ export class Feed {
       step.item = {contentId: row.id, kind: row.kind, collectionContext: row.collectionContext};
       step.launch = Object.freeze({contentId: row.id, kind: row.kind, streamRequest: streamRequest(row.id, row.playbackContext),
         queueId: queue.id, sessionId: play.sessionId, signal: step.lifetime.signal, scope: row.kind === 'short' ? this.shortScope : null});
-      const parent = this.#collections.get(this.#confirmedWatch)?.parent ?? play.sourceId;
-      step.library = this.#itemLibrary(step.item, row.kind === 'short' ? queue.id : parent, queue.requestContext);
-      void this.#load(step.library).catch(error => this.supervisor.report('FEED', error));
+      if(queue.sequenceMode!=='shorts'){
+        const parent = this.#collections.get(this.#confirmedWatch)?.parent ?? play.sourceId;
+        step.library = this.#itemLibrary(step.item, row.kind === 'short' ? queue.id : parent, queue.requestContext);
+        void this.#load(step.library).catch(error => this.supervisor.report('FEED', error));
+      }
       return step.launch;
     } catch (error) {
       if (this.#step === step) { this.#cancelStep(); this.#publish(); }
       throw error;
     }
+  }
+
+  #requestRecommended(queue,play,action,dispatch){
+    const previous=action==='PREVIOUS';
+    const trail=previous?queue.history:queue.forward;
+    const row=trail.at(-1)??(previous?queue.playback?.previous:queue.playback?.next);
+    if(!row?.id||row.id===play.contentId)throw Error('Provider transition unavailable');
+    const step={type:'adjacent',dispatch,queue,play,action,row,fromHistory:!!trail.length,lifetime:new AbortController()};
+    step.item={contentId:row.id,kind:'video',collectionContext:row.collectionContext??row.playbackContext};
+    step.launch=Object.freeze({contentId:row.id,kind:'video',streamRequest:streamRequest(row.id,row.playbackContext),queueId:queue.id,sessionId:play.sessionId,signal:step.lifetime.signal,scope:null});
+    this.#playIntent++;this.#operation=step;this.#publish();return step.launch;
+  }
+
+  #confirmRecommended(step,sessionId){
+    const {queue,row,action,fromHistory,play}=step;
+    if(action==='PREVIOUS'){
+      if(fromHistory)queue.history.pop();
+      queue.forward.push(queue.current);
+    }else{
+      if(fromHistory)queue.forward.pop();else queue.forward=[];
+      queue.history.push(queue.current);
+    }
+    queue.history=queue.history.slice(-50);queue.forward=queue.forward.slice(-50);
+    queue.request?.abort();queue.request=null;queue.loading=null;
+    this.#closeComments(queue.id);
+    if(queue.comments){this.#dropCollection(queue.comments.id);queue.comments=null;}
+    queue.current=row;queue.playback=null;
+    queue.requestContext=Object.freeze({kind:'watch',contentId:row.id,...(row.collectionContext??row.playbackContext?{providerContext:row.collectionContext??row.playbackContext}:{})});
+    queue.items=[];queue.entries=[];queue.continuation=null;queue.error=null;queue.loadState='IDLE';
+    this.#catalog.store(row,'video');
+    this.#playContext={...play,sessionId,contentId:row.id};
+    this.#confirmedWatch=queue.id;
+    this.#updateChannelOffers(queue);this.#collectUnused();this.#publish();
+    void this.#load(queue).catch(error=>this.supervisor.report('FEED',error));
+    return accepted;
   }
 
   // Browsing provenance (parent/sourceId) is not ownership. Cached roots
@@ -421,7 +479,10 @@ export class Feed {
 
   #pruneMetadata(){
     const retained = new Set([...this.#collections.values()].flatMap(x => x.items.map(e => e.id)));
-    for (const x of this.#collections.values()) if (x.requestContext.kind === 'watch') retained.add(x.requestContext.contentId);
+    for (const x of this.#collections.values()) if (x.requestContext.kind === 'watch') {
+      retained.add(x.requestContext.contentId);
+      for(const row of [...(x.history??[]),...(x.forward??[])])retained.add(row.id);
+    }
     this.#catalog.retain(retained);
   }
 
@@ -452,7 +513,12 @@ export class Feed {
       if (c.request !== request || this.#collections.get(c.id) !== c) return rejected('Obsolete collection response');
       if (!Array.isArray(response?.rows) || !('continuation' in response)) throw new Error('Invalid collection response');
       if(!append && Array.isArray(response.sections)) this.#setSections(c,response);
-      this.#setRows(c, response.rows, append);
+      if(!append&&response.current&&response.current.id===c.requestContext.contentId)this.#catalog.store(response.current,'video');
+      this.#setRows(c,!append&&c.seed?[c.seed,...response.rows]:response.rows,append);
+      if(!append&&c.sequenceMode==='recommended'){
+        c.playback=response.playback??null;
+        if(c.playback?.next?.id===c.requestContext.contentId)c.playback={...c.playback,next:null};
+      }
       if (c.requestContext.kind === 'channel' && !append && response.channel?.id === c.requestContext.channelId) {
         this.#catalog.mergeChannel(response.channel);
       }
@@ -626,7 +692,9 @@ export class Feed {
         if (this.#step && this.#step.dispatch === event.dispatch) {
           const {play, item, library} = this.#step;
           if (event.result.accepted && this.#playContext === play) {
+            const step=this.#step;
             this.#operation = null;
+            if(step.queue.sequenceMode==='recommended')return this.#confirmRecommended(step,event.active.sessionId);
             return this.#confirmItem(play.queueId, play.sourceId, item, event.active.sessionId, library);
           }
           if (!event.result.retryable) this.#cancelStep();
@@ -701,7 +769,11 @@ export class Feed {
         return rejected('Unprepared PLAY');
       this.#deliveries.delete(dispatch);
       if (!this.#collections.has(prepared.queueId)) return rejected('Obsolete PLAY context');
-      if (!prepared.watchId) return accepted;
+      if (!prepared.watchId) {
+        const queue=this.#collections.get(prepared.queueId);
+        if(queue?.sequenceMode==='shorts'&&queue.seed&&queue.loadState==='IDLE')void this.#load(queue).catch(error=>this.supervisor.report('FEED',error));
+        return accepted;
+      }
       const watch = this.#collections.get(prepared.watchId);
       if (!watch) return rejected('Obsolete WATCH context');
       // FEED acknowledges the launch. Recommendations have their own load state and retry.
@@ -758,8 +830,9 @@ export class Feed {
     const value = command.recipients.find(recipient => recipient.target === 'FEED')?.parameters;
     if (!source || source.id !== command.group || !source.entries.some(e => e.contentId === value?.contentId))
       throw new Error('Inactive PLAY selection');
-    // Snapshot the selected source before cancelling its provisional library.
-    const queue=this.#createPlaybackQueue(source,value);
+    // Capture the selected row before cancelling a provisional source.
+    const row = source.items.find(item => item.id === value.contentId);
+    const queue=this.#createPlaybackCollection(source,value,row);
     this.#playIntent++;
     this.#cancelStep();
     this.#closeComments();
@@ -768,7 +841,6 @@ export class Feed {
     this.#operation = operation;
     const delivery = {contentId:value.contentId,sourceId:source.id,queueId:queue.id,watchId:null};
     this.#deliveries.set(dispatch,delivery);
-    const row = source.items.find(item => item.id === value.contentId);
     const playback = {contentId: row.id, kind: value.kind, streamRequest: streamRequest(row.id, row.playbackContext)};
 
     this.#collectUnused();
@@ -786,10 +858,8 @@ export class Feed {
       return;
     }
     this.#pending.launch = Object.freeze({...playback, queueId: queue.id, scope: null});
-    const id = 'WATCH:' + value.contentId + ':' + ++this.#serial;
-    const watch = this.#create(id, { kind: 'watch', contentId: value.contentId,
-      ...(value.collectionContext ? { providerContext: value.collectionContext } : {}) }, false,
-      fromWatch ? source.parent : source.id);
+    const watch = queue.sequenceMode==='recommended'?queue:this.#itemLibrary({contentId:value.contentId,kind:'video',collectionContext:value.collectionContext},fromWatch?source.parent:source.id);
+    const id=watch.id;
     this.#updateChannelOffers(watch);
     operation.watch = id;
     delivery.watchId = id;

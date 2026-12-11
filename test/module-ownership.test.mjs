@@ -65,7 +65,7 @@ test('PiP setting migrates old configuration, persists, and BACK closes ordinary
   await run('SETTINGS');
   await run('PIP_ENABLED',undefined,false);
   assert.equal(media.config.pip,false);
-  assert.deepEqual(JSON.parse(backend.getItem('liquid-snake.MEDIA')),{background:false,pip:false});
+  assert.deepEqual(JSON.parse(backend.getItem('liquid-snake.MEDIA')),{background:false,pip:false,autoplay:true});
   assert.equal((await setup(backend)).media.config.pip,false);
   await run('HOME');
   await run('PLAY','VID1');

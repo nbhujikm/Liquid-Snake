@@ -18,6 +18,8 @@ export class Media {
   #sessionOffers={};
   #availability = null;
   #retry = null;
+  #autoplayTimer = null;
+  #autoplayAttempt = null;
   #session = null;
   #saved = null;
   #cache = new Map();
@@ -50,7 +52,7 @@ export class Media {
 
   init() {
     this.#saved = null;
-    const defaults = {background: !this.#engine, pip: true};
+    const defaults = {background: !this.#engine, pip: true, autoplay:true};
     let config = defaults;
     try {
       const saved = this.storage.load('MEDIA');
@@ -78,10 +80,10 @@ export class Media {
     clearInterval(this.#ticker); this.#ticker = null;
     this.#engine.destroy();
   }
-  validateConfig(config) {return typeof config?.background==='boolean'&&typeof config?.pip==='boolean'&&(!this.#engine||!config.background);}
+  validateConfig(config) {return typeof config?.background==='boolean'&&typeof config?.pip==='boolean'&&typeof config?.autoplay==='boolean'&&(!this.#engine||!config.background);}
   applyConfig(config) {
     if (!this.validateConfig(config)) throw new Error('Некорректная настройка MEDIA');
-    this.config = Object.freeze({background:config.background,pip:config.pip});
+    this.config = Object.freeze({background:config.background,pip:config.pip,autoplay:config.autoplay});
     this.#enforceNavigation();
     this.#applyVisibility();
   }
@@ -187,6 +189,7 @@ export class Media {
     const request = new AbortController();
     this.#request = request;
     this.#requestKind=kind;this.#requestScope=scope;
+    clearTimeout(this.#autoplayTimer);this.#autoplayTimer=null;
     try {
       let stream = this.#cache.get(id);
       if (this.#engine) {
@@ -284,7 +287,22 @@ export class Media {
     this.#update();
   }
 
+  #scheduleAutoplay(){
+    const session=this.#session,available=this.#availability;
+    const eligible=!!(this.config?.autoplay&&this.#visible&&session?.kind==='video'&&session.state==='ENDED'&&!this.#requestKind&&!this.#retry&&available?.sessionId===session.sessionId&&available.autoplay&&available.next&&this.#autoplayAttempt!==session.sessionId);
+    if(!eligible){clearTimeout(this.#autoplayTimer);this.#autoplayTimer=null;return;}
+    if(this.#autoplayTimer!==null)return;
+    const delay=Number.isFinite(available.delaySeconds)?Math.min(30,Math.max(0,available.delaySeconds)):5;
+    this.#autoplayTimer=setTimeout(()=>{
+      this.#autoplayTimer=null;
+      if(this.#session!==session||session.state!=='ENDED'||!this.config.autoplay||!this.#visible||this.#requestKind||this.#retry||this.#availability?.sessionId!==session.sessionId||!this.#availability.autoplay||!this.#availability.next)return;
+      this.#autoplayAttempt=session.sessionId;
+      void this.#advance('NEXT',session.sessionId).catch(error=>this.supervisor.report('MEDIA',error));
+    },delay*1000);
+  }
+
   #update() {
+    this.#scheduleAutoplay();
     const session = this.#session;
     const actions = [];
     if (session) {
@@ -410,7 +428,7 @@ export class Media {
         if (!this.#canPlay(session.kind)) return rejected('Фоновое воспроизведение недоступно');
         if (!['PAUSED','ENDED','ERROR'].includes(session.state)) return rejected('Уже воспроизводится');
         if (this.#engine) {
-          if (session.state === 'ENDED') this.#engine.seek(0);
+          if (session.state === 'ENDED') {clearTimeout(this.#autoplayTimer);this.#autoplayTimer=null;this.#autoplayAttempt=null;this.#engine.seek(0);}
           this.#engine.resume();
         } else session.state = 'PLAYING';
         break;
@@ -446,6 +464,7 @@ export class Media {
   }
 
   dispose() {
+    clearTimeout(this.#autoplayTimer);this.#autoplayTimer=null;this.#autoplayAttempt=null;
     this.#request?.abort();
     this.#request = undefined;
     this.#requestKind=this.#requestScope=null;this.#savedStream=null;

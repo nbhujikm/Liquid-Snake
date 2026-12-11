@@ -169,7 +169,7 @@ test('new search replaces obsolete results while the current playback source sta
 for (const data of ['{', '{"pip":"off"}']) {
   test('application can start with invalid MEDIA settings: ' + data, async () => {
     const app = await setup(undefined, {getItem:() => data, setItem() {}});
-    assert.deepEqual(app.media.config, {background:true, pip:true});
+    assert.deepEqual(app.media.config, {background:true, pip:true, autoplay:true});
     assert.equal(app.supervisor.errors.at(-1).operation, 'load-config');
     assert.equal((await app.supervisor.recover('MEDIA')).accepted, false);
     assert.equal((await app.run('PLAY', 'VID1')).accepted, true);

@@ -23,7 +23,10 @@ function collectionRequest(c, token) {
     case 'channel': return ['browse',{browseId:c.channelId}];
     case 'channel_tab': return ['browse',{browseId:c.channelId,params:c.params}];
     case 'home_tab': return ['browse',{browseId:'FEwhat_to_watch',params:c.params}];
-    case 'watch': return ['next',{videoId:c.contentId,...(c.providerContext?.playlistId?{playlistId:c.providerContext.playlistId}:{})}];
+    case 'watch': {
+      const {playlistId,index,params,playerParams}=c.providerContext??{};
+      return ['next',{videoId:c.contentId,...(playlistId?{playlistId}:{}),...(Number.isInteger(index)?{index}:{}),...(params?{params}:{}),...(playerParams?{playerParams}:{})}];
+    }
     case 'comments': return [c.endpoint??'next',{continuation:c.initialToken}];
     case 'short_library': {
       const sequenceParams=c.providerContext?.sequenceParams??c.sequenceParams;
