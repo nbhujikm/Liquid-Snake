@@ -214,6 +214,12 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
             addAll(selectionOffers())
             fun playerAction(action: Action, binding: Binding = b) =
                 add(Offer.to(Address.MEDIA, Group.PLAYER, action, binding))
+            // Until the first frame STOP belongs to the incoming Short, not the previous video.
+            val starting = pending
+            if (starting?.kind == PlayKind.SHORT && session?.kind != PlayKind.SHORT) {
+                playerAction(Action.STOP, Binding(scope = starting.scope, content = starting.selection?.contentId))
+                return@buildList
+            }
             if (session != null) {
                 playerAction(Action.STOP)
                 if (saved != null) playerAction(Action.RESTORE)
@@ -685,6 +691,13 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
         if (action == Action.PLAY || action == Action.PLAY_PLAYLIST || action == Action.START_SHORTS)
             return select(command, dispatch)
         val session = active
+        val starting = pending
+        if (action == Action.STOP && starting?.kind == PlayKind.SHORT && session?.kind != PlayKind.SHORT) {
+            if (command.offer.binding?.scope != starting.scope ||
+                command.offer.binding.content != starting.selection?.contentId) return Rejected("Выбор уже заменён")
+            closeShorts(explicit = true)
+            return Accepted()
+        }
         if (action == Action.STOP && session == null && pending != null) {
             stop()
             return Accepted()

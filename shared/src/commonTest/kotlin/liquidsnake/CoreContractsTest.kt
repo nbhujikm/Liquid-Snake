@@ -104,8 +104,25 @@ class CoreContractsTest {
             assertEquals(PlaybackState.PAUSED, restored.state)
             assertEquals(23_000L, host.player.snapshot()?.position)
             assertEquals(listOf(video, short, video), host.player.loads.map { it.contentId })
+            // On a slower connection the user can stop the next Short before its first frame.
+            val gate = CompletableDeferred<Unit>()
+            host.player.nextLoad = gate
+            val entering = async { ui.activate(command(ui, Action.SELECT_ROOT, "SHORTS")) }
+            runCurrent()
+            assertEquals(short, ui.playback.value.pendingId)
+            assertIs<Accepted>(ui.activate(command(ui, Action.STOP)))
+            gate.complete(Unit)
+            assertIs<Rejected>(entering.await())
+            runCurrent()
+            assertNull(ui.playback.value.pendingId)
+            assertEquals(original.sessionId, ui.playback.value.active?.sessionId)
+            assertEquals(video, host.player.snapshot()?.contentId)
+            assertEquals(PlaybackState.PAUSED, host.player.snapshot()?.state)
+            assertEquals(23_000L, host.player.snapshot()?.position)
+            open(ui, "SEARCH")
+            val loadsBeforeExpand = host.player.loads.size
             assertIs<Accepted>(ui.activate(command(ui, Action.EXPAND)))
-            assertEquals(3, host.player.loads.size)
+            assertEquals(loadsBeforeExpand, host.player.loads.size)
             assertIs<Accepted>(ui.activate(command(ui, Action.STOP)))
             assertNull(ui.playback.value.active)
             assertNull(host.player.snapshot())
@@ -196,6 +213,7 @@ class CoreContractsTest {
 
     private class TestPlayer : PlayerAdapter {
         val loads = mutableListOf<PlayerRequest>()
+        var nextLoad: CompletableDeferred<Unit>? = null
         private var listener: ((PlayerFrame) -> Unit)? = null
         private var frame: PlayerFrame? = null
         override val capabilities = PlayerCapabilities(video = true, playlist = false)
@@ -205,7 +223,11 @@ class CoreContractsTest {
         }
         override fun snapshot() = frame
         override suspend fun load(request: PlayerRequest): PlayerFrame {
+            stop()
             loads += request
+            val wait = nextLoad
+            nextLoad = null
+            wait?.await()
             return PlayerFrame(request.generation, request.contentId,
                 if (request.paused) PlaybackState.PAUSED else PlaybackState.PLAYING,
                 request.position, 60_000).also { frame = it; listener?.invoke(it) }
