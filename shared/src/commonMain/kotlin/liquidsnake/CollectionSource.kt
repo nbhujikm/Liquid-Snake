@@ -2,17 +2,22 @@ package liquidsnake
 
 import kotlinx.coroutines.flow.StateFlow
 
-/** Access to normalized collections. No player state, sessions or callbacks into a player. */
-internal interface CollectionSource {
+internal data class Neighbor(val collection: Long, val contentId: String, val forward: Boolean)
+
+/** Access to normalized collections without player state or session ownership. */
+interface CollectionReader : Block {
     val snapshots: StateFlow<FeedView>
-    fun subscribeCollections(owner: Address, observer: () -> Unit): () -> Unit
+    val changes: Updates<Unit>
     fun collection(id: Long): CollectionView?
     fun links(id: Long): PlaybackLinks?
     fun focused(id: Long): ContentRow?
+}
+
+internal interface CollectionSource : CollectionReader {
     fun loading(id: Long): (suspend () -> Outcome)?
     fun isShorts(id: Long): Boolean
-    fun temporary(request: RequestContext, source: Long, row: ContentRow): Long
+    fun temporary(request: RequestContext, source: Long, row: ContentRow, dispatch: Dispatch): Long
     fun retain(ids: Set<Long>, focus: Pair<Long, String>?)
-    suspend fun neighbor(id: Long, contentId: String, forward: Boolean): ContentRow?
-    fun replaceItem(id: Long, row: ContentRow)
+    suspend fun neighbor(message: Message<Neighbor>): ContentRow?
+    fun replaceItem(id: Long, row: ContentRow, dispatch: Dispatch = Dispatch())
 }

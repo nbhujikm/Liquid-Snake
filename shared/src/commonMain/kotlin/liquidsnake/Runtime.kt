@@ -12,10 +12,9 @@ import kotlinx.coroutines.withContext
 
 internal fun <T> Iterable<T>.snapshotList(): List<T> = toPersistentList()
 
-enum class Address { PERSISTENT_STORAGE, NET, CONTROL, MEDIA, FEED, SEARCH, SETTINGS, SUPERVISOR, UI }
-
 interface Block {
-    fun connect(registry: ModuleRegistry) {}
+    val address: Address
+    fun connect(links: Links) {}
     suspend fun init() {}
     fun disconnect() {}
     suspend fun dispose() {}
@@ -26,41 +25,22 @@ class ModuleRegistry {
     private val blocks = linkedMapOf<Address, Block>()
     private var sealed = false
 
-    fun <T : Block> register(address: Address, block: T): T {
+    fun <T : Block> register(block: T): T {
+        val address = block.address
         check(!sealed)
         check(address !in blocks) { "Duplicate address: $address" }
+        check(blocks.values.none { it === block }) { "The block already has an address" }
         blocks[address] = block
         return block
     }
 
     fun get(address: Address): Block = blocks.getValue(address)
-    inline fun <reified T : Any> require(address: Address): T = get(address) as T
+    internal fun addressOf(block: Block): Address = block.address.also {
+        require(blocks[it] === block) { "Unregistered block: $it" }
+    }
     fun has(address: Address): Boolean = address in blocks
     fun entries(): List<Pair<Address, Block>> = blocks.map { it.key to it.value }
     fun seal() { sealed = true }
-}
-
-class Publication<T>(initial: T, private val onError: (Exception) -> Unit = {}) {
-    private val listeners = linkedSetOf<(T) -> Unit>()
-    var value: T = initial
-        private set
-
-    fun publish(next: T) {
-        value = next
-        listeners.toList().forEach { observer ->
-            try {
-                observer(next)
-            } catch (error: Exception) {
-                onError(error)
-            }
-        }
-    }
-
-    fun subscribe(observer: (T) -> Unit): () -> Unit {
-        observer(value)
-        listeners.add(observer)
-        return { listeners.remove(observer) }
-    }
 }
 
 interface Storage {
@@ -69,8 +49,12 @@ interface Storage {
 }
 
 class PersistentStorage(private val backend: Storage) : Block {
-    suspend fun read(owner: Address): String? = backend.read("liquid-snake.$owner")
-    suspend fun write(owner: Address, value: String) = backend.write("liquid-snake.$owner", value)
+    override val address = Address.PERSISTENT_STORAGE
+    suspend fun read(request: Message<Unit>): String? =
+        backend.read("liquid-snake.${request.from}")
+
+    suspend fun write(request: Message<String>) =
+        backend.write("liquid-snake.${request.from}", request.body)
 }
 
 interface LifecycleSource {
@@ -88,7 +72,8 @@ class Supervisor(
     private val scope: CoroutineScope,
     private val lifecycleSource: LifecycleSource,
 ) : Block {
-    private val connected = mutableListOf<Block>()
+    override val address = Address.SUPERVISOR
+    private val connected = mutableListOf<Pair<Block, Links>>()
     private val started = mutableListOf<Block>()
     private val journal = MutableStateFlow<List<Diagnostic>>(emptyList())
     val diagnostics = journal.asStateFlow()
@@ -101,7 +86,6 @@ class Supervisor(
     override suspend fun init() {
         check(!closed)
         val task = startup ?: scope.async {
-            check(Address.entries.all(registry::has))
             registry.seal()
             var owner = Address.SUPERVISOR
             try {
@@ -109,8 +93,9 @@ class Supervisor(
                     .sortedBy { it.first == Address.UI }
                 for ((address, block) in blocks) {
                     owner = address
-                    connected += block
-                    block.connect(registry)
+                    val links = Links(address, registry, ::report)
+                    connected += block to links
+                    block.connect(links)
                 }
                 for ((address, block) in blocks) {
                     owner = address
@@ -190,13 +175,13 @@ class Supervisor(
     private suspend fun release() {
         removeLifecycle?.invoke()
         removeLifecycle = null
-        val byBlock = registry.entries().associate { it.second to it.first }
-        for (block in connected.toList().asReversed()) {
-            try { block.disconnect() } catch (_: Exception) { report(byBlock.getValue(block)) }
+        connected.forEach { (_, links) -> links.close() }
+        for ((block, _) in connected.asReversed()) {
+            try { block.disconnect() } catch (_: Exception) { report(block.address) }
         }
         connected.clear()
         for (block in started.toList().asReversed()) {
-            try { block.dispose() } catch (_: Exception) { report(byBlock.getValue(block)) }
+            try { block.dispose() } catch (_: Exception) { report(block.address) }
         }
         started.clear()
     }

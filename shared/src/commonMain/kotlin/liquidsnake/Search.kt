@@ -10,25 +10,26 @@ import kotlinx.coroutines.flow.asStateFlow
 
 data class SearchView(val query: String = "", val pending: String? = null, val error: String? = null)
 
-class Search(private val scope: CoroutineScope) : Block, Executor, CommandProvider, Recoverable {
-    private lateinit var net: Net
+class Search(private val scope: CoroutineScope) : Executor, CommandProvider, Recoverable {
+    override val address = Address.SEARCH
+    private lateinit var pageRequest: Port<PageRequest, Page>
     private lateinit var feed: Feed
     private lateinit var control: Control
     private lateinit var supervisor: Supervisor
-    private var removeNavigation: (() -> Unit)? = null
     private val current = MutableStateFlow(SearchView())
     val snapshots = current.asStateFlow()
     private var request: Deferred<Outcome>? = null
     private var revision = 0L
     private var visible = true
-    override val commandOffers = Publication<(Navigation) -> List<Offer>>({ emptyList() })
+    private val offerPublisher = Publication<OfferSelector>({ emptyList() })
+    override val commandOffers = offerPublisher.updates
 
-    override fun connect(registry: ModuleRegistry) {
-        net = registry.require(Address.NET)
-        feed = registry.require(Address.FEED)
-        control = registry.require(Address.CONTROL)
-        supervisor = registry.require(Address.SUPERVISOR)
-        removeNavigation = control.subscribeNavigation(Address.SEARCH) { next, previous ->
+    override fun connect(links: Links) {
+        pageRequest = links.port(links.require<Net>(Address.NET), Net::page)
+        feed = links.require(Address.FEED)
+        control = links.require(Address.CONTROL)
+        supervisor = links.require(Address.SUPERVISOR)
+        links.observe(control.navigationChanges) { (next, previous) ->
             if (previous.context == "SEARCH" && next.context != "SEARCH") cancel()
         }
     }
@@ -38,23 +39,24 @@ class Search(private val scope: CoroutineScope) : Block, Executor, CommandProvid
     }
 
     private fun publish() {
-        commandOffers.publish { nav ->
+        offerPublisher.publish { nav ->
             val root = Offer.root("SEARCH")
             if (nav.context == "SEARCH" && visible) listOf(root,
                 Offer.to(Address.SEARCH, Group.SEARCH, Action.QUERY, Binding(scope = nav.scope))) else listOf(root)
         }
     }
 
-    override suspend fun execute(action: Action, value: Input?, command: Command, dispatch: Dispatch): Outcome {
+    override suspend fun execute(message: Message<Execution>): Outcome {
+        val (action, value) = message.body
         val query = (value as? Input.Text)?.value?.trim().orEmpty()
         if (action != Action.QUERY || query.isEmpty()) return Rejected("Введите запрос")
-        if (!control.isAvailable(command) || !visible) return Rejected("Поиск недоступен")
+        if (!control.accepts(message, address) || !visible) return Rejected("Поиск недоступен")
         cancel()
         val operation = ++revision
         current.value = current.value.copy(pending = query, error = null)
         val task = scope.async(start = CoroutineStart.LAZY) {
             try {
-                val page = net.query(query)
+                val page = pageRequest(PageRequest(RequestContext(ContextKind.SEARCH, query = query)), message.dispatch)
                 if (operation != revision) return@async Rejected("Запрос заменён")
                 control.batch {
                     feed.replace(query, page)
@@ -91,7 +93,6 @@ class Search(private val scope: CoroutineScope) : Block, Executor, CommandProvid
         publish()
     }
 
-    override fun disconnect() { removeNavigation?.invoke() }
     override suspend fun recover() { cancel(); publish() }
     override suspend fun dispose() {
         val pending = request

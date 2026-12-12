@@ -72,7 +72,10 @@ class CoreContractsTest {
             val ui = host.app.ui
             open(ui, "SEARCH")
             assertIs<Accepted>(ui.activate(command(ui, Action.QUERY), Input.Text("nature")))
-            assertIs<Accepted>(ui.activate(command(ui, Action.PLAY, video)))
+            val play = command(ui, Action.PLAY, video)
+            assertEquals(Address.MEDIA, play.provider)
+            assertEquals(listOf(Address.MEDIA), play.offer.recipients.map { it.target })
+            assertIs<Accepted>(ui.activate(play))
             val original = assertNotNull(ui.playback.value.active)
             assertEquals(video, original.contentId)
             assertEquals(PlaybackState.PLAYING, ui.playback.value.active?.state)
@@ -88,12 +91,16 @@ class CoreContractsTest {
             assertTrue(original.sessionId != current.sessionId)
             assertEquals(ui.navigation.value.navigation.scope, current.scope)
             assertEquals(video, ui.playback.value.suspended?.contentId)
+            val shortPause = command(ui, Action.PAUSE)
+            assertEquals(current.sessionId, shortPause.offer.binding?.session)
             open(ui, "SEARCH")
             runCurrent()
             val restored = assertNotNull(ui.playback.value.active)
             assertEquals(video, restored.contentId)
             assertEquals(original.sessionId, restored.sessionId)
             assertEquals(original.containerId, restored.containerId)
+            assertTrue(ui.navigation.value.commands.none { it === shortPause })
+            assertEquals(original.sessionId, command(ui, Action.RESUME).offer.binding?.session)
             assertEquals(PlaybackState.PAUSED, restored.state)
             assertEquals(23_000L, host.player.snapshot()?.position)
             assertEquals(listOf(video, short, video), host.player.loads.map { it.contentId })
@@ -117,6 +124,8 @@ class CoreContractsTest {
             assertIs<Accepted>(ui.activate(command(ui, Action.PIP_ENABLED), Input.Toggle(false)))
             assertIs<Accepted>(ui.activate(command(ui, Action.AUTOPLAY), Input.Toggle(false)))
         } finally { first.app.close() }
+        assertTrue(first.app.ui.navigation.value.commands.isEmpty())
+        assertTrue("liquid-snake.MEDIA" in storage.values)
         val second = host(storage = storage)
         try {
             val ui = second.app.ui
