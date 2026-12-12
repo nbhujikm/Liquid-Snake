@@ -28,3 +28,13 @@ LIQUID_SNAKE_LIVE_NET=1 ./gradlew :shared:desktopTest
 ```sh
 sh tools/check-core.sh
 ```
+
+## iOS
+
+Ветка `coreios` настраивает статический XCFramework `LiquidSnakeCore` из модуля `:shared` для устройства arm64 и симуляторов arm64 и x86_64. Для сборки на macOS с Xcode выполни следующую команду.
+
+```sh
+./gradlew :shared:assembleLiquidSnakeCoreReleaseXCFramework
+```
+
+Результат ожидается в `shared/build/XCFrameworks/release/LiquidSnakeCore.xcframework`. Подключение к приложению потребует хоста, реализующего Storage, NetworkTransport, LifecycleSource и PlayerAdapter. Готового iOS-приложения в этой ветке пока нет.
