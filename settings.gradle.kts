@@ -14,4 +14,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "LiquidSnake"
-include(":shared", ":androidApp")
+include(":shared")

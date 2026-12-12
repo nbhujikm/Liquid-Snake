@@ -89,6 +89,7 @@ data class Navigation(val path: List<View>, val modal: View?, val revision: Long
 data class ControlSnapshot(val navigation: Navigation, val commands: List<Command>)
 
 class Control(private val scope: CoroutineScope) : Block, Executor {
+    internal val browse = BrowseNavigation(this)
     private var nextScope = 0L
     private var navigation = Navigation(listOf(newView("HOME", "HOME")).snapshotList(), null, 0)
     private val current = MutableStateFlow(ControlSnapshot(navigation, emptyList()))
@@ -202,12 +203,15 @@ class Control(private val scope: CoroutineScope) : Block, Executor {
         else move(navigation.path.dropLast(1) + replacement, null)
     }
 
+    internal fun updateView() { move(navigation.path, navigation.modal) }
+
     private fun newView(context: String, key: String) = View(context, key, ++nextScope)
 
     private fun move(path: List<View>, modal: View?): Boolean = batch {
         val previous = navigation
         navigation = Navigation(path.snapshotList(), modal, previous.revision + 1)
         val next = navigation
+        browse.moved(next)
         navigationWork = mutableListOf()
         for ((listener, owner) in navObservers.toList()) {
             if (next !== navigation) break
@@ -298,6 +302,8 @@ class Control(private val scope: CoroutineScope) : Block, Executor {
         val changed = when (action) {
             Action.SELECT_ROOT -> (value as? Input.Text)?.value?.let(::selectRoot) == true
             Action.BACK -> back()
+            Action.OPEN_CHANNEL, Action.SELECT_SECTION, Action.OPEN_COMMENTS, Action.CLOSE_COMMENTS ->
+                return browse.activate(action, command.offer)
             else -> false
         }
         return if (changed) navigationSettled() else Rejected("Переход недоступен")

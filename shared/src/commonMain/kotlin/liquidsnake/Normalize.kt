@@ -204,6 +204,10 @@ internal fun normalize(response: JsonObject, context: RequestContext, endpoint: 
     val contents = response["contents"]
     fun invalid(): Nothing = throw ProviderFailure("Неизвестная структура YouTube: ${context.kind}")
     val reel = endpoint == Endpoint.REEL_SEQUENCE
+    if (!continuation && context.kind == ContextKind.WATCH) {
+        val id = response.at("currentVideoEndpoint", "watchEndpoint").field("videoId")
+        if (id != null && id != context.contentId) throw ProviderFailure("Получены данные другого видео")
+    }
     val watch = contents.at("twoColumnWatchNextResults")
     val tabs = contents.at("twoColumnBrowseResultsRenderer", "tabs")
     val chosen = tabs.array().mapNotNull { it.at("tabRenderer") }.firstOrNull { it.field("selected") == "true" }
@@ -254,6 +258,8 @@ internal fun normalize(response: JsonObject, context: RequestContext, endpoint: 
 private fun channelPage(response: JsonObject, context: RequestContext, page: Page, tabs: JsonElement?, selected: JsonElement?): Page {
     val metadata = response.at("metadata", "channelMetadataRenderer")
     val id = requireNotNull(context.channelId)
+    val actual = metadata.field("externalId")
+    if (actual != null && actual != id) throw ProviderFailure("Получены данные другого канала")
     val header = response.at("header")
     val channel = Channel(id, (metadata.at("title") ?: header.at("c4TabbedHeaderRenderer", "title")).label(),
         metadata.at("avatar").image() ?: header.at("pageHeaderRenderer", "content", "pageHeaderViewModel", "image",

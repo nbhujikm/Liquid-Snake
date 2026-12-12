@@ -1,22 +1,31 @@
 # Liquid Snake
 
-Экспериментальный клиент YouTube с общей логикой Kotlin Multiplatform и нативным интерфейсом Android на Jetpack Compose. Доступность анонимных лент, видео и плейлистов зависит от YouTube.
+Общее ядро клиента YouTube на Kotlin Multiplatform. Ветка `core` определяет поведение для обеих платформ.
 
-- `shared/src/commonMain` — CONTROL, FEED, MEDIA, NET, SEARCH, SETTINGS, SUPERVISOR и инфраструктура.
-- `androidApp` — интерфейс, HTTPS, плеер YouTube в Android WebView, настройки и жизненный цикл процесса.
-- [AGENTS.md](AGENTS.md) — архитектура и методика проверки.
-- [MIGRATION.md](MIGRATION.md) и [ACCEPTANCE.md](ACCEPTANCE.md) — требования переноса и результаты приёмки.
+| Ветка | Состав |
+| --- | --- |
+| [core](https://github.com/nbhujikm/Liquid-Snake/tree/core) | [Общая логика](shared/src/commonMain/kotlin/liquidsnake), контракты и проверки |
+| [coreapk](https://github.com/nbhujikm/Liquid-Snake/tree/coreapk) | Ядро и Android-приложение |
+| [coreios](https://github.com/nbhujikm/Liquid-Snake/tree/coreios) | Ядро и подготовка интеграции iOS |
 
-Ветка `coreapk` содержит Android-перенос. Веб-эталон зафиксирован в `core` на коммите `00e2aedf6ea6d39d9742961cb0fa33fe5021deb1`. Общий модуль объявляет цели iOS. Сборка и приёмка iOS не выполнялись.
+[Архитектура и правила разработки](AGENTS.md) · [Сценарии проверки](ACCEPTANCE.md)
 
-## Сборка и запуск
+## Проверка логики
 
-Нужны JDK 17 или 21, Android SDK Platform 35 и Build Tools 35.0.0. Android-приложение рассчитано на API 24 и выше с актуальным Android System WebView.
+Для JVM достаточно JDK 17 или 21. Команды запускаются из корня репозитория.
 
 ```sh
-./gradlew :androidApp:assembleDebug
-adb install -r androidApp/build/outputs/apk/debug/androidApp-debug.apk
-adb shell am start -n liquidsnake.android/.MainActivity
+./gradlew :shared:desktopTest --tests 'liquidsnake.CoreContractsTest'
+LIQUID_SNAKE_LIVE_NET=1 ./gradlew :shared:desktopTest
 ```
 
-Контрактные проверки запускаются через `./gradlew :shared:desktopTest`. Чтобы заново проверить текущую выдачу YouTube, установи `LIQUID_SNAKE_LIVE_NET=1` и запусти `./gradlew :shared:desktopTest --tests '*LiveProviderTest' --rerun`. Результаты Android-приёмки приведены в отчёте.
+Для компиляции общего модуля под Android с SDK 35 выполни `./gradlew -PwithAndroid=true :shared:compileDebugKotlinAndroid`. Для целей Apple требуются macOS и Xcode.
+
+## Перед работой над платформой
+
+В `coreapk` и `coreios` обязательна сверка с исходниками актуального ядра по §1 AGENTS.md. Сверку ревизии и общих файлов выполняй до изменения и перед публикацией.
+
+```sh
+git fetch origin core
+sh tools/check-core.sh
+```

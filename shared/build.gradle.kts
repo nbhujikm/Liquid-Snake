@@ -1,11 +1,31 @@
 plugins {
     kotlin("multiplatform")
-    id("com.android.library")
+    id("com.android.library") apply false
+}
+
+val withAndroid = rootProject.findProject(":androidApp") != null ||
+    providers.gradleProperty("withAndroid").orNull == "true"
+
+if (withAndroid) {
+    apply(plugin = "com.android.library")
+    extensions.configure<com.android.build.gradle.LibraryExtension> {
+        namespace = "liquidsnake.shared"
+        compileSdk = 35
+        defaultConfig { minSdk = 24 }
+        compileOptions {
+            sourceCompatibility = JavaVersion.VERSION_17
+            targetCompatibility = JavaVersion.VERSION_17
+        }
+    }
 }
 
 kotlin {
-    androidTarget()
-    jvm("desktop")
+    if (withAndroid) androidTarget {
+        compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
+    jvm("desktop") {
+        compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
     iosArm64()
     iosSimulatorArm64()
     iosX64()
@@ -24,17 +44,7 @@ kotlin {
     }
 }
 
-android {
-    namespace = "liquidsnake.shared"
-    compileSdk = 35
-    defaultConfig { minSdk = 24 }
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
-    }
+tasks.withType<Test>().configureEach {
+    inputs.property("liveProvider", providers.environmentVariable("LIQUID_SNAKE_LIVE_NET").orElse("0"))
+    if (System.getenv("LIQUID_SNAKE_LIVE_NET") == "1") outputs.upToDateWhen { false }
 }
-
-kotlin.targets.withType<org.jetbrains.kotlin.gradle.targets.jvm.KotlinJvmTarget>().configureEach {
-    compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
-}
-kotlin.androidTarget { compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }

@@ -37,11 +37,6 @@ internal class RecommendationHistory {
         links = null
     }
 
-    fun forEachVisit(retain: (ContentRow) -> Unit) {
-        back.forEach(retain)
-        forward.forEach(retain)
-    }
-
     private fun ArrayDeque<ContentRow>.record(row: ContentRow) {
         addLast(row)
         if (size > 50) removeFirst()

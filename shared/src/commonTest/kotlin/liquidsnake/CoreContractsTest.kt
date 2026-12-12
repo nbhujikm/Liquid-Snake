@@ -16,7 +16,7 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class MigrationContractsTest {
+class CoreContractsTest {
     @Test
     fun rootsAndQueryKeepCompatibleCommandsAndRevokeCommandsThatLeftTheScope() = runTest {
         val host = host()
@@ -39,7 +39,7 @@ class MigrationContractsTest {
     }
 
     @Test
-    fun replacingQueryRejectsLateOldPageAndMoreUsesTheConfirmedCursor() = runTest {
+    fun replacingQueryCancelsTheOldQueryAndMoreUsesTheConfirmedCursor() = runTest {
         val network = TestNetwork()
         val first = CompletableDeferred<HttpsReply>()
         network.oldQuery = first
@@ -73,7 +73,8 @@ class MigrationContractsTest {
             open(ui, "SEARCH")
             assertIs<Accepted>(ui.activate(command(ui, Action.QUERY), Input.Text("nature")))
             assertIs<Accepted>(ui.activate(command(ui, Action.PLAY, video)))
-            assertEquals(video, ui.playback.value.active?.contentId)
+            val original = assertNotNull(ui.playback.value.active)
+            assertEquals(video, original.contentId)
             assertEquals(PlaybackState.PLAYING, ui.playback.value.active?.state)
             assertEquals(LoadState.LOADING, ui.collections.value.collection?.state)
             assertTrue(ui.navigation.value.commands.none { it.offer.group == Group.NAV_BAR })
@@ -84,11 +85,15 @@ class MigrationContractsTest {
             val current = assertNotNull(ui.playback.value.active)
             assertEquals(short, current.contentId)
             assertEquals(PlayKind.SHORT, current.kind)
+            assertTrue(original.sessionId != current.sessionId)
+            assertEquals(ui.navigation.value.navigation.scope, current.scope)
             assertEquals(video, ui.playback.value.suspended?.contentId)
             open(ui, "SEARCH")
             runCurrent()
             val restored = assertNotNull(ui.playback.value.active)
             assertEquals(video, restored.contentId)
+            assertEquals(original.sessionId, restored.sessionId)
+            assertEquals(original.containerId, restored.containerId)
             assertEquals(PlaybackState.PAUSED, restored.state)
             assertEquals(23_000L, host.player.snapshot()?.position)
             assertEquals(listOf(video, short, video), host.player.loads.map { it.contentId })
@@ -117,7 +122,7 @@ class MigrationContractsTest {
             val ui = second.app.ui
             assertEquals(MediaConfig(pip = false, autoplay = false), ui.playback.value.config)
             open(ui, "SEARCH")
-            ui.activate(command(ui, Action.QUERY), Input.Text("nature"))
+            assertIs<Accepted>(ui.activate(command(ui, Action.QUERY), Input.Text("nature")))
             assertIs<Accepted>(ui.activate(command(ui, Action.PLAY, video)))
             assertIs<Accepted>(ui.activate(command(ui, Action.BACK)))
             assertNull(ui.playback.value.active)

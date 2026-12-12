@@ -8,6 +8,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 import org.junit.Assume.assumeTrue
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -16,9 +17,11 @@ import kotlin.test.assertTrue
 
 /**
  * Supplemental provider checks through the production NET parser. The Android
- * UI, HTTPS adapter and WebView are covered separately by device acceptance.
+ * UI, HTTPS adapter and WebView require separate device acceptance.
  */
 class LiveProviderTest {
+    private val transport = TestHttps()
+
     @Test
     fun queryAndContinuationReturnRelevantUniqueVideos() = live { net ->
         val query = "NASA Artemis mission"
@@ -39,10 +42,14 @@ class LiveProviderTest {
             "artemis" in it.title.lowercase() })
         val watch = net.collection(RequestContext(ContextKind.WATCH, contentId = card.id, occurrence = card.occurrence))
         val current = assertNotNull(watch.current)
+        // The normalized row also carries the request key. Check the response independently.
+        assertEquals(card.id, assertNotNull(transport.watchId, "Нет ID текущего ролика в ответе"))
         assertEquals(card.id, current.id)
         assertTrue(current.title.isNotBlank())
         val channelId = assertNotNull(card.channelId)
+        assertEquals(channelId, current.channelId)
         val channel = net.collection(RequestContext(ContextKind.CHANNEL, channelId = channelId))
+        assertEquals(channelId, assertNotNull(transport.channelId, "Нет ID канала в ответе"))
         assertEquals(channelId, channel.channel?.id)
         assertTrue(channel.sections.isNotEmpty())
         val videos = assertNotNull(channel.sections.find { it.id == "videos" })
@@ -58,6 +65,7 @@ class LiveProviderTest {
         val id = "jNQXAC9IVRw"
         val watch = net.collection(RequestContext(ContextKind.WATCH, contentId = id))
         val request = assertNotNull(watch.comments).request
+        assertEquals(id, transport.watchId)
         assertEquals(id, request.contentId)
         val first = net.collection(request)
         assertTrue(first.rows.isNotEmpty() && first.rows.all { it.author.isNotBlank() && it.text.isNotBlank() })
@@ -86,7 +94,7 @@ class LiveProviderTest {
             val scope = CoroutineScope(SupervisorJob() + dispatcher)
             try {
                 withContext(dispatcher) {
-                    val net = Net(scope, TestHttps())
+                    val net = Net(scope, transport)
                     try { test(net) } finally { net.dispose() }
                 }
             } finally {
@@ -96,6 +104,9 @@ class LiveProviderTest {
     }
 
     private class TestHttps : NetworkTransport {
+        var watchId: String? = null
+        var channelId: String? = null
+
         override suspend fun request(url: String, headers: Map<String, String>, body: String?): HttpsReply =
             withContext(Dispatchers.IO) {
                 val connection = URI.create(url).toURL().openConnection() as HttpURLConnection
@@ -110,7 +121,14 @@ class LiveProviderTest {
                     }
                     val status = connection.responseCode
                     val input = if (status in 200..299) connection.inputStream else connection.errorStream
-                    HttpsReply(status, input?.bufferedReader()?.use { it.readText() }.orEmpty())
+                    val response = input?.bufferedReader()?.use { it.readText() }.orEmpty()
+                    if (status in 200..299) {
+                        if ("/v1/next?" in url) watchId = Json.parseToJsonElement(response)
+                            .at("currentVideoEndpoint", "watchEndpoint", "videoId").string()
+                        if ("/v1/browse?" in url) channelId = Json.parseToJsonElement(response)
+                            .at("metadata", "channelMetadataRenderer", "externalId").string()
+                    }
+                    HttpsReply(status, response)
                 } finally {
                     connection.disconnect()
                 }
