@@ -7,15 +7,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-enum class Group { NAV_BAR, NAV, FEED, SEARCH, PLAYER, SETTINGS }
-enum class Action {
-    SELECT_ROOT, BACK, QUERY, REFRESH, LOAD_MORE, RETRY, SELECT_SECTION, OPEN_CHANNEL,
-    OPEN_COMMENTS, CLOSE_COMMENTS, MORE_COMMENTS, RETRY_COMMENTS, PLAY, PLAY_PLAYLIST,
-    START_SHORTS, EXPAND, PAUSE, RESUME, SEEK, STOP, RESTORE, NEXT, PREVIOUS, RETRY_PLAYBACK,
-    PIP_ENABLED, AUTOPLAY,
-}
-
-sealed interface Input {
+interface Input {
     data class Text(val value: String) : Input
     data class Toggle(val enabled: Boolean): Input
     data class Position(val milliseconds: Long): Input
@@ -54,7 +46,6 @@ data class Offer(
 }
 
 class Command internal constructor(val provider: Address, val offer: Offer)
-class Dispatch internal constructor()
 sealed interface Outcome
 data class Accepted(val message: String? = null) : Outcome
 data class Rejected(val reason: String, val retryable: Boolean = false) : Outcome
@@ -65,13 +56,17 @@ sealed interface Preparation {
     class Pending(val await: suspend () -> Outcome) : Preparation
 }
 
-interface CommandProvider {
-    val commandOffers: Publication<(Navigation) -> List<Offer>>
+typealias OfferSelector = (Navigation) -> List<Offer>
+internal data class Activation(val command: Command, val input: Input? = null)
+data class Execution(val action: Action, val input: Input?, val command: Command)
+
+interface CommandProvider : Block {
+    val commandOffers: Updates<OfferSelector>
     fun prepare(command: Command, dispatch: Dispatch): Preparation = Preparation.Ready
 }
 
-interface Executor {
-    suspend fun execute(action: Action, value: Input?, command: Command, dispatch: Dispatch): Outcome
+interface Executor : Block {
+    suspend fun execute(message: Message<Execution>): Outcome
 }
 
 data class View(val context: String, val key: String, val scope: Long)
@@ -86,18 +81,21 @@ data class Navigation(val path: List<View>, val modal: View?, val revision: Long
     val atRoot: Boolean get() = modal == null && path.size == 1
 }
 
+data class NavigationChange(val next: Navigation, val previous: Navigation)
+
 data class ControlSnapshot(val navigation: Navigation, val commands: List<Command>)
 
-class Control(private val scope: CoroutineScope) : Block, Executor {
+class Control(private val scope: CoroutineScope) : Executor {
+    override val address = Address.CONTROL
     internal val browse = BrowseNavigation(this)
     private var nextScope = 0L
     private var navigation = Navigation(listOf(newView("HOME", "HOME")).snapshotList(), null, 0)
     private val current = MutableStateFlow(ControlSnapshot(navigation, emptyList()))
     val snapshots = current.asStateFlow()
     private val providers = linkedMapOf<Address, Pair<CommandProvider, (Navigation) -> List<Offer>>>()
-    private val executors = mutableMapOf<Address, Executor>(Address.CONTROL to this)
-    private val subscriptions = mutableListOf<() -> Unit>()
-    private val navObservers = linkedMapOf<(Navigation, Navigation) -> Unit, Address>()
+    private val executors = mutableMapOf<Address, Port<Execution, Outcome>>()
+    private val changes = Publication<NavigationChange>()
+    val navigationChanges = changes.updates
     private val conditionalReturns = mutableMapOf<Long, ConditionalReturn>()
     private var modalReturn: ConditionalReturn? = null
     private var byProvider = emptyMap<Address, Map<Offer, Command>>()
@@ -108,12 +106,12 @@ class Control(private val scope: CoroutineScope) : Block, Executor {
 
     private data class ConditionalReturn(val modal: View, val available: () -> Boolean)
 
-    override fun connect(registry: ModuleRegistry) {
-        supervisor = registry.require(Address.SUPERVISOR)
-        for ((address, block) in registry.entries()) if (block is Executor) executors[address] = block
+    override fun connect(links: Links) {
+        supervisor = links.require(Address.SUPERVISOR)
+        for ((address, block) in links.entries()) if (block is Executor) executors[address] = links.port(block, Executor::execute)
         batch {
-            for ((address, block) in registry.entries()) {
-                if (block is CommandProvider) subscriptions += block.commandOffers.subscribe { selector ->
+            for ((address, block) in links.entries()) {
+                if (block is CommandProvider) links.observe(block.commandOffers) { selector ->
                     providers[address] = block to selector
                     refresh()
                 }
@@ -122,22 +120,15 @@ class Control(private val scope: CoroutineScope) : Block, Executor {
     }
 
     override fun disconnect() {
-        subscriptions.forEach { it() }
-        subscriptions.clear()
         providers.clear()
-        executors.keys.retainAll(setOf(Address.CONTROL))
+        executors.clear()
         byProvider = emptyMap()
         lastOffers.clear()
-        navObservers.clear()
+        current.value = ControlSnapshot(navigation, emptyList())
     }
 
     fun snapshot(): ControlSnapshot = current.value
     fun navigationSnapshot(): Navigation = navigation
-
-    fun subscribeNavigation(owner: Address, observer: (Navigation, Navigation) -> Unit): () -> Unit {
-        navObservers[observer] = owner
-        return { navObservers.remove(observer) }
-    }
 
     fun trackNavigation(revision: Long, task: Deferred<Outcome>) {
         if (revision == navigation.revision) navigationWork.add(task)
@@ -213,14 +204,7 @@ class Control(private val scope: CoroutineScope) : Block, Executor {
         val next = navigation
         browse.moved(next)
         navigationWork = mutableListOf()
-        for ((listener, owner) in navObservers.toList()) {
-            if (next !== navigation) break
-            try {
-                listener(next, previous)
-            } catch (_: Exception) {
-                supervisor.report(owner)
-            }
-        }
+        changes.publish(NavigationChange(next, previous))
         true
     }
 
@@ -260,11 +244,19 @@ class Control(private val scope: CoroutineScope) : Block, Executor {
         }
     }
 
-    fun isAvailable(command: Command): Boolean = byProvider[command.provider]?.get(command.offer) === command
+    private fun isAvailable(command: Command): Boolean = byProvider[command.provider]?.get(command.offer) === command
 
-    suspend fun activate(command: Command, input: Input? = null): Outcome {
+    fun accepts(message: Message<Execution>, receiver: Address): Boolean {
+        if (message.from != Address.CONTROL || message.to != receiver) return false
+        val (action, _, command) = message.body
+        if (!isAvailable(command)) return false
+        return command.offer.recipients.any { it.target == receiver && (it.action ?: command.offer.action) == action }
+    }
+
+    internal suspend fun activate(message: Message<Activation>): Outcome {
+        val (command, input) = message.body
         if (!isAvailable(command)) return Rejected("Команда недоступна")
-        val dispatch = Dispatch()
+        val dispatch = message.dispatch
         when (val preparation = providers[command.provider]?.first?.prepare(command, dispatch)) {
             is Preparation.Denied -> return Rejected(preparation.reason)
             is Preparation.Pending -> {
@@ -281,9 +273,9 @@ class Control(private val scope: CoroutineScope) : Block, Executor {
             }
             recipient.target to scope.async {
                 try {
-                    executors.getValue(recipient.target).execute(
-                        recipient.action ?: command.offer.action, value, command, dispatch,
-                    )
+                    val execution = Execution(recipient.action ?: command.offer.action, value, command)
+                    if (!isAvailable(command)) Rejected("Команда отозвана")
+                    else executors.getValue(recipient.target)(execution, dispatch)
                 } catch (error: CancellationException) {
                     throw error
                 } catch (_: Exception) {
@@ -297,8 +289,9 @@ class Control(private val scope: CoroutineScope) : Block, Executor {
         else deliveries.values.map { it.await() }.firstOrNull { it is Rejected } ?: Accepted()
     }
 
-    override suspend fun execute(action: Action, value: Input?, command: Command, dispatch: Dispatch): Outcome {
-        if (!isAvailable(command)) return Rejected("Команда недоступна")
+    override suspend fun execute(message: Message<Execution>): Outcome {
+        val (action, value, command) = message.body
+        if (!accepts(message, address)) return Rejected("Команда недоступна")
         val changed = when (action) {
             Action.SELECT_ROOT -> (value as? Input.Text)?.value?.let(::selectRoot) == true
             Action.BACK -> back()

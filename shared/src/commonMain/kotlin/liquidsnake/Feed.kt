@@ -24,7 +24,8 @@ data class FeedView(
     val shortsIndex: Int? = null, val shortsCount: Int = 0,
 )
 
-internal class Feed(private val scope: CoroutineScope) : Block, CollectionSource, Executor, CommandProvider, Recoverable {
+internal class Feed(private val scope: CoroutineScope) : CollectionSource, Executor, CommandProvider, Recoverable {
+    override val address = Address.FEED
     private class Collection(
         val id: Long, var request: RequestContext, val retention: Retention,
         val parent: Long? = null, val owner: Long? = null, val shorts: Boolean = false,
@@ -63,23 +64,21 @@ internal class Feed(private val scope: CoroutineScope) : Block, CollectionSource
     private var pinned = emptySet<Long>()
     private var serial = 0L
     private var lastLoadFailure: Long? = null
-    private lateinit var net: Net
+    private lateinit var pageRequest: Port<PageRequest, Page>
     private lateinit var control: Control
     private lateinit var supervisor: Supervisor
-    private val subscriptions = mutableListOf<() -> Unit>()
     private val view = MutableStateFlow(FeedView())
     override val snapshots = view.asStateFlow()
-    private val changes = Publication(Unit) { supervisor.report(Address.FEED) }
-    override fun subscribeCollections(owner: Address, observer: () -> Unit) = changes.subscribe {
-        try { observer() } catch (_: Exception) { supervisor.report(owner) }
-    }
-    override val commandOffers = Publication<(Navigation) -> List<Offer>>({ emptyList() })
+    private val collectionPublisher = Publication(Unit)
+    override val changes = collectionPublisher.updates
+    private val offerPublisher = Publication<OfferSelector>({ emptyList() })
+    override val commandOffers = offerPublisher.updates
 
-    override fun connect(registry: ModuleRegistry) {
-        net = registry.require(Address.NET)
-        control = registry.require(Address.CONTROL)
-        supervisor = registry.require(Address.SUPERVISOR)
-        subscriptions += control.subscribeNavigation(Address.FEED) { next, _ -> onNavigation(next) }
+    override fun connect(links: Links) {
+        pageRequest = links.port(links.require<Net>(Address.NET), Net::page)
+        control = links.require(Address.CONTROL)
+        supervisor = links.require(Address.SUPERVISOR)
+        links.observe(control.navigationChanges) { onNavigation(it.next) }
     }
 
     override suspend fun init() {
@@ -88,11 +87,6 @@ internal class Feed(private val scope: CoroutineScope) : Block, CollectionSource
         roots["SHORTS"] = create(RequestContext(ContextKind.SHORTS), Retention.CACHE, shorts = true).id
         publish()
         current()?.let { load(it) }
-    }
-
-    override fun disconnect() {
-        subscriptions.forEach { it() }
-        subscriptions.clear()
     }
 
     override suspend fun dispose() {
@@ -173,8 +167,8 @@ internal class Feed(private val scope: CoroutineScope) : Block, CollectionSource
             c?.takeIf { shortIndex != null }?.rows?.size ?: 0)
         val actions = offers(nav)
         control.batch {
-            commandOffers.publish { actions }
-            changes.publish(Unit)
+            offerPublisher.publish { actions }
+            collectionPublisher.publish(Unit)
         }
     }
 
@@ -209,7 +203,7 @@ internal class Feed(private val scope: CoroutineScope) : Block, CollectionSource
         authorIds.forEach { route(Action.OPEN_CHANNEL, it) }
     }
 
-    private fun load(c: Collection, append: Boolean = false): Deferred<Outcome> {
+    private fun load(c: Collection, append: Boolean = false, dispatch: Dispatch = Dispatch()): Deferred<Outcome> {
         c.load?.let { if (c.state == LoadState.LOADING && c.retryAppend == append) return it }
         val cursor = if (append) c.cursor else null
         c.load?.cancel()
@@ -220,7 +214,7 @@ internal class Feed(private val scope: CoroutineScope) : Block, CollectionSource
         c.error = null
         val task = scope.async(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
-                val page = net.collection(request, cursor)
+                val page = pageRequest(PageRequest(request, cursor), dispatch)
                 if (collections[c.id] !== c || c.revision != revision) return@async Rejected("Загрузка заменена")
                 applyPage(c, page, append, cursor)
                 Accepted()
@@ -365,14 +359,14 @@ internal class Feed(private val scope: CoroutineScope) : Block, CollectionSource
     }
     override fun isShorts(id: Long) = collections[id]?.shorts == true
 
-    override fun temporary(request: RequestContext, source: Long, row: ContentRow): Long {
+    override fun temporary(request: RequestContext, source: Long, row: ContentRow, dispatch: Dispatch): Long {
         val shorts = request.kind == ContextKind.SHORT_LIBRARY
         val c = create(request, Retention.SESSION, source, shorts = shorts)
         if (shorts) {
             c.seed = row
             c.rows = listOf(row)
         } else c.current = row
-        load(c)
+        load(c, dispatch = dispatch)
         return c.id
     }
 
@@ -384,14 +378,15 @@ internal class Feed(private val scope: CoroutineScope) : Block, CollectionSource
         publish()
     }
 
-    override suspend fun neighbor(id: Long, contentId: String, forward: Boolean): ContentRow? {
+    override suspend fun neighbor(message: Message<Neighbor>): ContentRow? {
+        val (id, contentId, forward) = message.body
         val c = collections[id]?.takeIf { it.shorts } ?: return null
         for (page in 0..8) {
             val index = c.rows.indexOfFirst { it.id == contentId }
             if (index < 0) return null
             c.rows.getOrNull(index + if (forward) 1 else -1)?.let { return it }
             if (!forward || page == 8 || c.cursor == null) return null
-            val task = load(c, true)
+            val task = load(c, true, message.dispatch)
             try {
                 if (task.await() is Rejected || collections[id] !== c) return null
             } catch (cancelled: CancellationException) {
@@ -402,7 +397,7 @@ internal class Feed(private val scope: CoroutineScope) : Block, CollectionSource
         return null
     }
 
-    override fun replaceItem(id: Long, row: ContentRow) {
+    override fun replaceItem(id: Long, row: ContentRow, dispatch: Dispatch) {
         val c = collections[id] ?: return
         metadataRevision++
         pruneNeeded = true
@@ -420,22 +415,23 @@ internal class Feed(private val scope: CoroutineScope) : Block, CollectionSource
         c.rows = emptyList()
         c.cursor = null
         c.count = null
-        load(c)
+        load(c, dispatch = dispatch)
     }
 
-    override suspend fun execute(action: Action, value: Input?, command: Command, dispatch: Dispatch): Outcome {
-        if (!control.isAvailable(command)) return Rejected("Команда ленты устарела")
+    override suspend fun execute(message: Message<Execution>): Outcome {
+        val (action, _, command) = message.body
+        if (!control.accepts(message, address)) return Rejected("Команда ленты устарела")
         val c = current() ?: return Rejected("Коллекция закрыта")
         val binding = command.offer.binding
         if (binding?.scope != control.navigationSnapshot().scope || binding.collection != c.id)
             return Rejected("Представление изменилось")
         return when (action) {
-            Action.REFRESH -> load(c).await()
-            Action.LOAD_MORE -> load(c, append = true).await()
-            Action.RETRY -> load(c, c.retryAppend).await()
+            Action.REFRESH -> load(c, dispatch = message.dispatch).await()
+            Action.LOAD_MORE -> load(c, append = true, dispatch = message.dispatch).await()
+            Action.RETRY -> load(c, c.retryAppend, message.dispatch).await()
             Action.MORE_COMMENTS, Action.RETRY_COMMENTS -> {
                 val child = collections[c.commentsId] ?: return Rejected("Комментарии закрыты")
-                load(child, action == Action.MORE_COMMENTS || child.retryAppend).await()
+                load(child, action == Action.MORE_COMMENTS || child.retryAppend, message.dispatch).await()
             }
             else -> Rejected("Неизвестная команда ленты")
         }

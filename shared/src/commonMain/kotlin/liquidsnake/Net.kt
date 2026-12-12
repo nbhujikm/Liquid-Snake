@@ -78,11 +78,14 @@ interface NetworkTransport {
     fun release() {}
 }
 
+data class PageRequest(val context: RequestContext, val cursor: Cursor? = null)
+
 class Net(
     private val scope: CoroutineScope,
     private val transport: NetworkTransport,
     parsingDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : Block {
+    override val address = Address.NET
     var session = NetworkSession(1)
         private set
     private val source = YouTubeSource(transport, parsingDispatcher) { session }
@@ -101,6 +104,11 @@ class Net(
         resetSession()
         pending.forEach { it.join() }
         transport.release()
+    }
+
+    suspend fun page(message: Message<PageRequest>): Page {
+        val (context, cursor) = message.body
+        return fetch(context, cursor)
     }
 
     suspend fun query(query: String): Page = fetch(RequestContext(ContextKind.SEARCH, query = query))
