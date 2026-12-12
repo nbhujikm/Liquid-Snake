@@ -48,6 +48,7 @@ import coil.compose.AsyncImage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import liquidsnake.Action
+import liquidsnake.Address
 import liquidsnake.Command
 import liquidsnake.ContentKind
 import liquidsnake.ContentRow
@@ -55,6 +56,7 @@ import liquidsnake.Group
 import liquidsnake.Input
 import liquidsnake.LoadState
 import liquidsnake.MediaView
+import liquidsnake.PlayerSurface
 import liquidsnake.Rejected
 import liquidsnake.Ui
 
@@ -68,7 +70,7 @@ class MainActivity : ComponentActivity() {
                 var failure by remember { mutableStateOf(false) }
                 LaunchedEffect(host) {
                     try {
-                        ui = host.application().ui
+                        ui = host.ui()
                     } catch (error: CancellationException) {
                         throw error
                     } catch (_: Exception) {
@@ -76,7 +78,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 val display = ui
-                if (display != null) LiquidSnake(display, host.player)
+                if (display != null) LiquidSnake(display, host.surface)
                 else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     if (failure) Text("Не удалось запустить Liquid Snake") else CircularProgressIndicator()
                 }
@@ -89,7 +91,7 @@ private val roots = listOf("HOME", "SHORTS", "SUBSCRIPTIONS", "SEARCH", "SETTING
 private val rootLabels = listOf("Главная", "Shorts", "Подписки", "Поиск", "Настройки")
 
 @Composable
-private fun LiquidSnake(ui: Ui, player: YouTubePlayer) {
+private fun LiquidSnake(ui: Ui, surface: PlayerSurface<FrameLayout>) {
     val control by ui.navigation.collectAsState()
     val feed by ui.collections.collectAsState()
     val media by ui.playback.collectAsState()
@@ -148,11 +150,17 @@ private fun LiquidSnake(ui: Ui, player: YouTubePlayer) {
                 search.error?.let { ErrorText(it) }
             }
             if (nav.context == "SETTINGS") {
+                val settings by ui.settings.collectAsState()
                 commands.filter { it.offer.group == Group.SETTINGS }.forEach { command ->
-                    val pip = command.offer.action == Action.PIP_ENABLED
-                    val enabled = if (pip) media.config.pip else media.config.autoplay
+                    val enabled = (settings[command] as? Input.Toggle)?.enabled ?: return@forEach
+                    val label = when {
+                        command.offer.binding?.owner != Address.MEDIA -> command.offer.action.name
+                        command.offer.action == Action.PIP_ENABLED -> "Мини-плеер"
+                        command.offer.action == Action.AUTOPLAY -> "Автовоспроизведение"
+                        else -> command.offer.action.name
+                    }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (pip) "Мини-плеер" else "Автовоспроизведение")
+                        Text(label)
                         Switch(enabled, { activate(command, Input.Toggle(it)) })
                     }
                 }
@@ -160,11 +168,11 @@ private fun LiquidSnake(ui: Ui, player: YouTubePlayer) {
             val showPlayer = nav.modal != null || media.active != null || media.pendingId != null
             if (showPlayer) {
                 AndroidView(
-                    factory = { context -> FrameLayout(context).also(player::attachSurface) },
+                    factory = { context -> FrameLayout(context).also(surface::attach) },
                     modifier = Modifier.fillMaxWidth().height(if (nav.modal != null || feed.shortsIndex != null) 220.dp else 200.dp),
                     onReset = null,
-                    onRelease = player::detachSurface,
-                    update = player::attachSurface,
+                    onRelease = surface::detach,
+                    update = surface::attach,
                 )
                 PlayerControls(ui, media, playerActions, { activate(it) }, { command, position -> activate(command, Input.Position(position)) })
             }

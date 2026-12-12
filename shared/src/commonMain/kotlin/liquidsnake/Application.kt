@@ -46,9 +46,9 @@ class Application private constructor(
                 ) + modules
                 blocks.forEach { registry.register(it) }
                 val supervisor = registry.register(Supervisor(registry, scope, lifecycle))
-                val ui = registry.register(Ui())
+                val ui = registry.register(UiBlock())
                 supervisor.init()
-                Application(dispatcher, scope, supervisor, ui)
+                Application(dispatcher, scope, supervisor, ui.facade)
             } catch (failure: Exception) {
                 scope.cancel()
                 throw failure

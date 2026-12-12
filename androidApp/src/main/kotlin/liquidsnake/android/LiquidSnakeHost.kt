@@ -2,6 +2,7 @@ package liquidsnake.android
 
 import android.app.Application as AndroidApplication
 import android.content.Context
+import android.widget.FrameLayout
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -17,7 +18,9 @@ import liquidsnake.Application
 import liquidsnake.HttpsReply
 import liquidsnake.LifecycleSource
 import liquidsnake.NetworkTransport
+import liquidsnake.PlayerSurface
 import liquidsnake.Storage
+import liquidsnake.Ui
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
@@ -32,20 +35,21 @@ import kotlin.coroutines.resumeWithException
 
 internal class LiquidSnakeHost : AndroidApplication() {
     private val hostScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    internal lateinit var player: YouTubePlayer
+    internal lateinit var surface: PlayerSurface<FrameLayout>
         private set
     private lateinit var startup: kotlinx.coroutines.Deferred<Application>
 
     override fun onCreate() {
         super.onCreate()
-        player = YouTubePlayer(this)
+        val player = YouTubePlayer(this)
+        surface = PlayerSurface(player::attachSurface, player::detachSurface)
         startup = hostScope.async {
             Application.create(Dispatchers.Main.immediate, AndroidStorage(this@LiquidSnakeHost),
                 YouTubeHttps(), player, ProcessVisibility())
         }
     }
 
-    suspend fun application(): Application = startup.await()
+    suspend fun ui(): Ui = startup.await().ui
 
     override fun onTerminate() {
         hostScope.async {

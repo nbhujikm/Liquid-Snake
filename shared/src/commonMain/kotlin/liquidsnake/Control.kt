@@ -4,6 +4,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -268,7 +270,7 @@ class Control(private val scope: CoroutineScope) : Executor {
         }
         val deliveries = command.offer.recipients.associate { recipient ->
             val value = when (val delivery = recipient.delivery) {
-                Delivery.UserInput -> command.offer.contentId?.let(Input::Text) ?: input
+                Delivery.UserInput -> input
                 is Delivery.Fixed -> delivery.value
             }
             recipient.target to scope.async {
@@ -276,8 +278,10 @@ class Control(private val scope: CoroutineScope) : Executor {
                     val execution = Execution(recipient.action ?: command.offer.action, value, command)
                     if (!isAvailable(command)) Rejected("Команда отозвана")
                     else executors.getValue(recipient.target)(execution, dispatch)
-                } catch (error: CancellationException) {
-                    throw error
+                } catch (_: CancellationException) {
+                    // A replaced collection can cancel its own load while the command is still alive.
+                    currentCoroutineContext().ensureActive()
+                    Rejected("Операция отменена")
                 } catch (_: Exception) {
                     supervisor.report(recipient.target)
                     Rejected("Сбой блока ${recipient.target}")
