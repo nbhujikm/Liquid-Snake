@@ -4,6 +4,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -127,6 +128,9 @@ internal class Feed(private val scope: CoroutineScope) : CollectionSource, Execu
     override fun collection(id: Long): CollectionView? = collections[id]?.let { toView(it, it) }
     fun items(id: Long): List<ContentRow> {
         val c = collections[id] ?: return emptyList()
+        // Recommendations belong to the Watch response, even when Browse
+        // returns the same video with different or more complete metadata.
+        if (c.request.kind == ContextKind.WATCH) return c.rows
         if (c.snapshotRevision != metadataRevision) {
             c.snapshotRows = c.rows.map(::decorate).snapshotList()
             c.snapshotRevision = metadataRevision
@@ -259,7 +263,7 @@ internal class Feed(private val scope: CoroutineScope) : CollectionSource, Execu
             rememberMetadata(row)
             result[row.id] = merge(row, result[row.id] ?: previous[row.id])
         }
-        c.rows = result.values.toList()
+        c.rows = result.values.snapshotList()
         c.cursor = page.continuation?.takeUnless(c.cursors::contains)
         if (page.continuation != null && c.cursor == null) {
             supervisor.record(Address.FEED, "Источник повторил курсор, подгрузка остановлена", c.request.contentId)
@@ -304,20 +308,24 @@ internal class Feed(private val scope: CoroutineScope) : CollectionSource, Execu
         applyPage(new, page, false, null)
         val old = search
         search = new.id
-        if (old != null) {
-            drop(old)
-        } else {
-            // The first confirmed query invalidates the startup response, including a guest prompt.
-            // Reuse the usual lazy load on the next visit, retaining any confirmed rows.
-            val home = collections.getValue(roots.getValue("HOME"))
-            home.revision++
-            home.load?.cancel()
-            home.load = null
-            home.retryAppend = false
-            home.error = null
-            home.state = LoadState.IDLE
-        }
+        old?.let(::drop)
         publish()
+    }
+
+    override fun confirmSelection() {
+        val home = collections.getValue(roots.getValue("HOME"))
+        val revision = home.revision
+        val pending = home.load
+        if (pending == null) {
+            load(home)
+            return
+        }
+        // A request sent before the selection cannot reflect it. Finish it without
+        // cancelling callers, then refresh once unless a newer request already won.
+        scope.launch {
+            pending.join()
+            if (!pending.isCancelled && collections[home.id] === home && home.revision == revision) load(home)
+        }
     }
 
     private fun drop(id: Long) {

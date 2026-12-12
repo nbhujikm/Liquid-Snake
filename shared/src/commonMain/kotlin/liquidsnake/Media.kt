@@ -299,6 +299,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
                 if (itemChanged && updated.playlist != null) {
                     val item = updated.playlist.item(updated.contentId).watchItem()
                     feed.replaceItem(updated.containerId, item)
+                    if (updated.state == PlaybackState.PLAYING) feed.confirmSelection()
                 }
                 publish()
             }
@@ -401,6 +402,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
     }
 
     private fun confirm(launch: Launch, prior: Session?, dispatch: Dispatch) {
+        feed.confirmSelection()
         if (launch.kind != PlayKind.VIDEO) return
         val previous = prior?.let { feed.focused(it.containerId) }
         if (launch.direction != null) {
