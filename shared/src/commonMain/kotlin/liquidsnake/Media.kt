@@ -42,17 +42,13 @@ data class Session(
     val state: PlaybackState, val playlist: PlaylistPosition? = null,
 )
 data class MediaConfig(val pip: Boolean = true, val autoplay: Boolean = true)
-interface SettingsOwner {
-    val settingActions: Set<Action>
-    suspend fun updateSetting(action: Action, value: Input?): Outcome
-}
-
 data class MediaView(val active: Session? = null, val suspended: Session? = null,
                      val pendingId: String? = null, val error: String? = null, val config: MediaConfig = MediaConfig())
 data class Position(val sessionId: Long? = null, val contentId: String? = null, val milliseconds: Long = 0)
 
 class Media(private val scope: CoroutineScope, private val player: PlayerAdapter) :
-    Block, Executor, CommandProvider, SettingsOwner, Recoverable {
+    Executor, CommandProvider, SettingsOwner, Recoverable {
+    override val address = Address.MEDIA
 
     private class Operation(val dispatch: Dispatch, val kind: PlayKind, val scope: Long) {
         var selection: Launch? = null
@@ -61,12 +57,16 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
         var contentId: String? = null
     }
 
-    private data class Retry(val dispatch: Dispatch, val launch: Launch, val identity: Long)
+    private data class Retry(val launch: Launch, val identity: Long)
     private lateinit var control: Control
     private lateinit var feed: CollectionSource
-    private lateinit var storage: PersistentStorage
+    private lateinit var activation: Port<Activation, Outcome>
+    private lateinit var neighbor: Port<Neighbor, ContentRow?>
+    private lateinit var readSettings: Port<Unit, String?>
+    private lateinit var writeSettings: Port<String, Unit>
+    private lateinit var links: Links
     private lateinit var supervisor: Supervisor
-    private val subscriptions = mutableListOf<() -> Unit>()
+    private var removePlayer: (() -> Unit)? = null
     private var active: Session? = null
     private var saved: Session? = null
     private var currentGeneration: Long? = null
@@ -92,29 +92,38 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
     private var connected = false
     private var intent = 0L
     private var cardOffers = emptyList<Offer>()
-    override val commandOffers = Publication<(Navigation) -> List<Offer>>({ emptyList() })
+    private val offerPublisher = Publication<OfferSelector>({ emptyList() })
+    override val commandOffers = offerPublisher.updates
     override val settingActions = setOf(Action.PIP_ENABLED, Action.AUTOPLAY)
 
-    override fun connect(registry: ModuleRegistry) {
-        control = registry.require(Address.CONTROL)
-        feed = registry.require(Address.FEED)
-        storage = registry.require(Address.PERSISTENT_STORAGE)
-        supervisor = registry.require(Address.SUPERVISOR)
-        subscriptions += control.subscribeNavigation(Address.MEDIA, ::navigate)
+    override fun connect(links: Links) {
+        control = links.require(Address.CONTROL)
+        feed = links.require(Address.FEED)
+        this.links = links
+        val storage = links.require<PersistentStorage>(Address.PERSISTENT_STORAGE)
+        readSettings = links.port(storage, PersistentStorage::read)
+        writeSettings = links.port(storage, PersistentStorage::write)
+        activation = links.port(control, Control::activate)
+        neighbor = links.port(feed, CollectionSource::neighbor)
+        supervisor = links.require(Address.SUPERVISOR)
+        links.observe(control.navigationChanges) { navigate(it.next, it.previous) }
         connected = true
-        subscriptions += feed.subscribeCollections(Address.MEDIA) {
+        links.observe(feed.changes) {
             cardOffers = cards()
             publish()
         }
-        subscriptions += player.observe(::onPlayer)
+        removePlayer = player.observe(::onPlayer)
     }
 
     override suspend fun init() {
-        // All collection listeners have connected by now. Register this once, including after recovery.
-        if (removeAutoStart == null) removeAutoStart = control.subscribeNavigation(Address.MEDIA, ::autoStart)
+        // Register after FEED has connected so the new page exists when the event arrives.
+        links.observe(control.navigationChanges) { autoStart(it.next, it.previous) }
+        restoreSettings()
+    }
 
+    private suspend fun restoreSettings() {
         try {
-            val fields = storage.read(Address.MEDIA)?.split(',')
+            val fields = readSettings(Unit)?.split(',')
             config = if (fields?.size == 2) MediaConfig(fields[0].toBooleanStrict(), fields[1].toBooleanStrict()) else MediaConfig()
         } catch (failure: CancellationException) {
             throw failure
@@ -125,14 +134,10 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
         publish()
     }
 
-    private var removeAutoStart: (() -> Unit)? = null
-
     override fun disconnect() {
         connected = false
-        removeAutoStart?.invoke()
-        removeAutoStart = null
-        subscriptions.forEach { it() }
-        subscriptions.clear()
+        removePlayer?.invoke()
+        removePlayer = null
     }
 
     override suspend fun dispose() {
@@ -145,10 +150,12 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
 
     override suspend fun recover() {
         stop()
-        init()
+        restoreSettings()
     }
 
-    override suspend fun updateSetting(action: Action, value: Input?): Outcome {
+    override suspend fun updateSetting(message: Message<SettingChange>): Outcome {
+        if (message.from != Settings.ID || message.to != Address.MEDIA) return Rejected("Настройка недоступна")
+        val (action, value) = message.body
         val enabled = (value as? Input.Toggle)?.enabled ?: return Rejected("Недопустимое значение")
         val previous = lastWrite
         val write = scope.async<Outcome>(start = CoroutineStart.LAZY) {
@@ -159,7 +166,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
                 else -> return@async Rejected("Настройка недоступна")
             }
             try {
-                storage.write(Address.MEDIA, "${next.pip},${next.autoplay}")
+                writeSettings("${next.pip},${next.autoplay}", message.dispatch)
                 config = next
                 enforceScope(control.navigationSnapshot())
                 publish()
@@ -230,7 +237,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
             }
             if (session == null && pending != null) playerAction(Action.STOP)
         }
-        commandOffers.publish { offers }
+        offerPublisher.publish { offers }
         scheduleAutoplay()
     }
 
@@ -325,7 +332,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
             val command = control.snapshot().commands.firstOrNull {
                 it.offer.action == Action.START_SHORTS && it.offer.binding?.collection == id
             } ?: return@async Rejected("Shorts недоступны")
-            control.activate(command)
+            activation(Activation(command))
         }
         control.trackNavigation(next.revision, task)
     }
@@ -353,9 +360,9 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
             val id = when {
                 inlineShort -> page.id
                 short -> feed.temporary(RequestContext(ContextKind.SHORT_LIBRARY, contentId = item.id,
-                    occurrence = item.occurrence), page.id, item)
+                    occurrence = item.occurrence), page.id, item, dispatch)
                 else -> feed.temporary(RequestContext(ContextKind.WATCH, contentId = item.id,
-                    occurrence = item.occurrence), if (fromWatch) page.parent ?: page.id else page.id, item)
+                    occurrence = item.occurrence), if (fromWatch) page.parent ?: page.id else page.id, item, dispatch)
             }
             Launch(item, if (short) PlayKind.SHORT else PlayKind.VIDEO, id,
                 control.navigationSnapshot().scope, playlist, fromWatch = fromWatch)
@@ -376,12 +383,12 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
             active?.takeIf { it.kind == PlayKind.SHORT }?.let { it.containerId to it.contentId })
     }
 
-    private fun confirm(launch: Launch, prior: Session?) {
+    private fun confirm(launch: Launch, prior: Session?, dispatch: Dispatch) {
         if (launch.kind != PlayKind.VIDEO) return
         val previous = prior?.let { feed.focused(it.containerId) }
         if (launch.direction != null) {
             previous?.let { history?.confirm(launch.direction, it, launch.item) }
-            feed.replaceItem(launch.containerId, launch.item)
+            feed.replaceItem(launch.containerId, launch.item, dispatch)
         } else {
             val visits = history
             history = if (launch.playlist != null) null else RecommendationHistory().also {
@@ -461,7 +468,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
                 time.value = Position(sessionId, committed.contentId, committed.position)
                 autoplayAttempt = null
                 pending = null
-                confirm(launch, prior)
+                confirm(launch, prior, op.dispatch)
                 retainCollections()
                 publish()
             }
@@ -480,7 +487,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
         val allowRetry = retryable && launch.sessionId != null && prior?.sessionId == launch.sessionId
         val result = Rejected(message, allowRetry)
         error = message
-        if (allowRetry) retry = Retry(op.dispatch, launch, ++serial)
+        if (allowRetry) retry = Retry(launch, ++serial)
         supervisor.record(Address.MEDIA, message, launch.contentId)
         pending = null
         control.batch {
@@ -636,7 +643,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
     private suspend fun adjacent(action: Action, session: Session, dispatch: Dispatch): Outcome =
         runOperation(Operation(dispatch, session.kind, control.navigationSnapshot().scope)) { op ->
             val item = (if (session.kind == PlayKind.SHORT)
-                feed.neighbor(session.containerId, session.contentId, action == Action.NEXT)
+                neighbor(Neighbor(session.containerId, session.contentId, action == Action.NEXT), dispatch)
                 else history?.destination(action))?.takeUnless { it.id == session.contentId }
                 ?: return@runOperation Rejected("Следующая позиция недоступна")
             if (pending !== op || active?.sessionId != session.sessionId) return@runOperation Rejected("Сессия заменена")
@@ -671,8 +678,10 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
         publish()
     }
 
-    override suspend fun execute(action: Action, value: Input?, command: Command, dispatch: Dispatch): Outcome {
-        if (!control.isAvailable(command)) return Rejected("Команда плеера устарела")
+    override suspend fun execute(message: Message<Execution>): Outcome {
+        val (action, value, command) = message.body
+        val dispatch = message.dispatch
+        if (!control.accepts(message, address)) return Rejected("Команда плеера устарела")
         if (action == Action.PLAY || action == Action.PLAY_PLAYLIST || action == Action.START_SHORTS)
             return select(command, dispatch)
         val session = active
@@ -731,7 +740,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
             Action.RETRY_PLAYBACK -> {
                 val candidate = retry?.takeIf { it.identity == command.offer.binding.scope && it.launch.sessionId == session.sessionId }
                     ?: return Rejected("Переход уже заменён")
-                return begin(candidate.launch, candidate.dispatch)
+                return begin(candidate.launch, dispatch)
             }
             else -> return Rejected("Неизвестная команда")
         }
