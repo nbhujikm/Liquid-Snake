@@ -1,33 +1,22 @@
 # Liquid Snake
 
-Liquid Snake — экспериментальный клиент YouTube с платформонезависимой модульной архитектурой. Проект ориентирован на повторное использование функциональной логики на Android и iOS.
+Экспериментальный клиент YouTube с общей логикой Kotlin Multiplatform и нативным интерфейсом Android на Jetpack Compose. Доступность анонимных лент, видео и плейлистов зависит от YouTube.
 
-## Архитектура
+- `shared/src/commonMain` — CONTROL, FEED, MEDIA, NET, SEARCH, SETTINGS, SUPERVISOR и инфраструктура.
+- `androidApp` — интерфейс, HTTPS, плеер YouTube в Android WebView, настройки и жизненный цикл процесса.
+- [AGENTS.md](AGENTS.md) — архитектура и методика проверки.
+- [MIGRATION.md](MIGRATION.md) и [ACCEPTANCE.md](ACCEPTANCE.md) — требования переноса и результаты приёмки.
 
-Модульный монолит: функциональные блоки самостоятельно владеют своими данными и состояниями, взаимодействуют через публичные контракты, а пользовательские команды проходят через CONTROL. Интерфейс отделён от функциональной логики.
+Ветка `coreapk` содержит Android-перенос. Веб-эталон зафиксирован в `core` на коммите `00e2aedf6ea6d39d9742961cb0fa33fe5021deb1`. Общий модуль объявляет цели iOS. Сборка и приёмка iOS не выполнялись.
 
-## Документация
+## Сборка и запуск
 
-- [AGENTS.md](AGENTS.md) — обязательные архитектурные контракты, правила разработки и методика тестирования.
-- [MIGRATION.md](MIGRATION.md) — задание на перенос на Kotlin Multiplatform, критерии функциональной эквивалентности и приёмки.
-
-## Ветки
-
-- [core](https://github.com/nbhujikm/Liquid-Snake/tree/core) — зафиксированный веб-прототип, функциональный эталон.
-- [coreapk](https://github.com/nbhujikm/Liquid-Snake/tree/coreapk) — рабочая ветка перехода на Android с общей логикой Kotlin Multiplatform.
-
-## Текущее состояние
-
-Веб-прототип поддерживает анонимный поиск, коллекции и пагинацию, видео, Shorts, рекомендации, каналы, комментарии, плейлисты, внутренний мини-плеер и настройки. Перенос на Android выполняется в coreapk. Доступность контента зависит от внешнего источника.
-
-## Запуск веб-эталона
-
-Требуется Node.js с поддержкой глобального fetch и доступ к YouTube. В ветке core:
+Нужны JDK 17 или 21, Android SDK Platform 35 и Build Tools 35.0.0. Android-приложение рассчитано на API 24 и выше с актуальным Android System WebView.
 
 ```sh
-node src/net/server.mjs
+./gradlew :androidApp:assembleDebug
+adb install -r androidApp/build/outputs/apk/debug/androidApp-debug.apk
+adb shell am start -n liquidsnake.android/.MainActivity
 ```
 
-Открой http://localhost:8080/.
-
-Полная исходная спецификация сохранена в [эталонном коммите](https://github.com/nbhujikm/Liquid-Snake/blob/00e2aedf6ea6d39d9742961cb0fa33fe5021deb1/README.md).
+Контрактные проверки запускаются через `./gradlew :shared:desktopTest`. Чтобы заново проверить текущую выдачу YouTube, установи `LIQUID_SNAKE_LIVE_NET=1` и запусти `./gradlew :shared:desktopTest --tests '*LiveProviderTest' --rerun`. Результаты Android-приёмки приведены в отчёте.

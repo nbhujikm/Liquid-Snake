@@ -1,0 +1,220 @@
+package liquidsnake
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class MigrationContractsTest {
+    @Test
+    fun rootsAndQueryKeepCompatibleCommandsAndRevokeCommandsThatLeftTheScope() = runTest {
+        val host = host()
+        try {
+            val ui = host.app.ui
+            val settings = command(ui, Action.SELECT_ROOT, "SETTINGS")
+            assertNull(find(ui, Action.BACK))
+            open(ui, "SEARCH")
+            assertSame(settings, command(ui, Action.SELECT_ROOT, "SETTINGS"))
+            val old = command(ui, Action.QUERY)
+            open(ui, "SETTINGS")
+            assertNull(find(ui, Action.BACK))
+            assertIs<Rejected>(ui.activate(old, Input.Text("nature")))
+            open(ui, "SEARCH")
+            assertIs<Rejected>(ui.activate(old, Input.Text("nature")))
+            assertIs<Accepted>(ui.activate(command(ui, Action.QUERY), Input.Text("  nature  ")))
+            assertEquals("nature", ui.query.value.query)
+            assertEquals(listOf(video), ui.collections.value.collection?.rows?.map(ContentRow::id))
+        } finally { host.app.close() }
+    }
+
+    @Test
+    fun replacingQueryRejectsLateOldPageAndMoreUsesTheConfirmedCursor() = runTest {
+        val network = TestNetwork()
+        val first = CompletableDeferred<HttpsReply>()
+        network.oldQuery = first
+        val host = host(network)
+        try {
+            val ui = host.app.ui
+            open(ui, "SEARCH")
+            val action = command(ui, Action.QUERY)
+            val stale = async { ui.activate(action, Input.Text("old")) }
+            runCurrent()
+            assertEquals("old", ui.query.value.pending)
+            assertIs<Accepted>(ui.activate(action, Input.Text("new")))
+            first.complete(HttpsReply(200, searchResponse(short, "Old result")))
+            assertIs<Rejected>(stale.await())
+            assertEquals("new", ui.query.value.query)
+            assertEquals(listOf(video), ui.collections.value.collection?.rows?.map(ContentRow::id))
+            assertIs<Accepted>(ui.activate(command(ui, Action.LOAD_MORE)))
+            assertEquals(listOf(video, other), ui.collections.value.collection?.rows?.map(ContentRow::id))
+            assertNull(find(ui, Action.LOAD_MORE))
+        } finally { host.app.close() }
+    }
+
+    @Test
+    fun playDoesNotWaitForWatchDataAndShortsRestoreThePausedVideo() = runTest {
+        val network = TestNetwork()
+        val watch = CompletableDeferred<HttpsReply>()
+        network.watch = watch
+        val host = host(network)
+        try {
+            val ui = host.app.ui
+            open(ui, "SEARCH")
+            assertIs<Accepted>(ui.activate(command(ui, Action.QUERY), Input.Text("nature")))
+            assertIs<Accepted>(ui.activate(command(ui, Action.PLAY, video)))
+            assertEquals(video, ui.playback.value.active?.contentId)
+            assertEquals(PlaybackState.PLAYING, ui.playback.value.active?.state)
+            assertEquals(LoadState.LOADING, ui.collections.value.collection?.state)
+            assertTrue(ui.navigation.value.commands.none { it.offer.group == Group.NAV_BAR })
+            assertIs<Accepted>(ui.activate(command(ui, Action.PAUSE)))
+            assertIs<Accepted>(ui.activate(command(ui, Action.SEEK), Input.Position(23_000)))
+            assertIs<Accepted>(ui.activate(command(ui, Action.BACK)))
+            open(ui, "SHORTS")
+            val current = assertNotNull(ui.playback.value.active)
+            assertEquals(short, current.contentId)
+            assertEquals(PlayKind.SHORT, current.kind)
+            assertEquals(video, ui.playback.value.suspended?.contentId)
+            open(ui, "SEARCH")
+            runCurrent()
+            val restored = assertNotNull(ui.playback.value.active)
+            assertEquals(video, restored.contentId)
+            assertEquals(PlaybackState.PAUSED, restored.state)
+            assertEquals(23_000L, host.player.snapshot()?.position)
+            assertEquals(listOf(video, short, video), host.player.loads.map { it.contentId })
+            assertIs<Accepted>(ui.activate(command(ui, Action.EXPAND)))
+            assertEquals(3, host.player.loads.size)
+            assertIs<Accepted>(ui.activate(command(ui, Action.STOP)))
+            assertNull(ui.playback.value.active)
+            assertNull(host.player.snapshot())
+            assertEquals("SEARCH", ui.navigation.value.navigation.context)
+            assertEquals(listOf(video), ui.collections.value.collection?.rows?.map(ContentRow::id))
+        } finally { host.app.close() }
+    }
+
+    @Test
+    fun settingsPersistAcrossApplicationInstancesAndDisabledPipEndsVideoOnBack() = runTest {
+        val storage = TestStorage()
+        val first = host(storage = storage)
+        try {
+            val ui = first.app.ui
+            open(ui, "SETTINGS")
+            assertIs<Accepted>(ui.activate(command(ui, Action.PIP_ENABLED), Input.Toggle(false)))
+            assertIs<Accepted>(ui.activate(command(ui, Action.AUTOPLAY), Input.Toggle(false)))
+        } finally { first.app.close() }
+        val second = host(storage = storage)
+        try {
+            val ui = second.app.ui
+            assertEquals(MediaConfig(pip = false, autoplay = false), ui.playback.value.config)
+            open(ui, "SEARCH")
+            ui.activate(command(ui, Action.QUERY), Input.Text("nature"))
+            assertIs<Accepted>(ui.activate(command(ui, Action.PLAY, video)))
+            assertIs<Accepted>(ui.activate(command(ui, Action.BACK)))
+            assertNull(ui.playback.value.active)
+            assertNull(find(ui, Action.EXPAND))
+        } finally { second.app.close() }
+    }
+
+    private suspend fun TestScope.host(network: TestNetwork = TestNetwork(), storage: TestStorage = TestStorage()): Host {
+        val player = TestPlayer()
+        val app = Application.create(StandardTestDispatcher(testScheduler), storage, network, player,
+            object : LifecycleSource {
+                override fun subscribe(listener: (Boolean) -> Unit): () -> Unit {
+                    listener(true)
+                    return {}
+                }
+            })
+        return Host(app, player)
+    }
+
+    private suspend fun open(ui: Ui, root: String) {
+        assertIs<Accepted>(ui.activate(command(ui, Action.SELECT_ROOT, root)))
+    }
+
+    private fun command(ui: Ui, action: Action, contentId: String? = null) =
+        assertNotNull(find(ui, action, contentId), "$action $contentId")
+
+    private fun find(ui: Ui, action: Action, contentId: String? = null) =
+        ui.navigation.value.commands.find { it.offer.action == action && (contentId == null || it.offer.contentId == contentId) }
+
+    private data class Host(val app: Application, val player: TestPlayer)
+
+    private class TestStorage : Storage {
+        val values = mutableMapOf<String, String>()
+        override suspend fun read(key: String) = values[key]
+        override suspend fun write(key: String, value: String) { values[key] = value }
+    }
+
+    private class TestNetwork : NetworkTransport {
+        var oldQuery: CompletableDeferred<HttpsReply>? = null
+        var watch: CompletableDeferred<HttpsReply>? = null
+
+        override suspend fun request(url: String, headers: Map<String, String>, body: String?): HttpsReply {
+            val json = when {
+                body == null -> """{"INNERTUBE_API_KEY":"fixture","INNERTUBE_CLIENT_VERSION":"1"}"""
+                "/v1/search?" in url -> when {
+                    """"query":"old"""" in body -> return requireNotNull(oldQuery).await()
+                    """"continuation":"next"""" in body -> """{"onResponseReceivedCommands":[{"appendContinuationItemsAction":
+                        {"continuationItems":[{"videoRenderer":{"videoId":"$video"}},{"videoRenderer":{"videoId":"$other"}}]}}]}"""
+                    else -> searchResponse(video, "Nature", "next")
+                }
+                "/v1/next?" in url -> watch?.let { return it.await() }
+                    ?: """{"contents":{"twoColumnWatchNextResults":{"secondaryResults":{"secondaryResults":{"results":[]}}}}}"""
+                "/navigation/resolve_url?" in url -> """{"endpoint":{"reelWatchEndpoint":{"params":"seed"}}}"""
+                "/reel/reel_item_watch?" in url -> """{"replacementEndpoint":{"reelWatchEndpoint":{"videoId":"$short"}},
+                    "playerResponse":{"videoDetails":{"title":"Short","videoId":"$short"}}}"""
+                else -> """{"contents":{"richGridRenderer":{"contents":[]}}}"""
+            }
+            return HttpsReply(200, json)
+        }
+    }
+
+    private class TestPlayer : PlayerAdapter {
+        val loads = mutableListOf<PlayerRequest>()
+        private var listener: ((PlayerFrame) -> Unit)? = null
+        private var frame: PlayerFrame? = null
+        override val capabilities = PlayerCapabilities(video = true, playlist = false)
+        override fun observe(listener: (PlayerFrame) -> Unit): () -> Unit {
+            this.listener = listener
+            return { this.listener = null }
+        }
+        override fun snapshot() = frame
+        override suspend fun load(request: PlayerRequest): PlayerFrame {
+            loads += request
+            return PlayerFrame(request.generation, request.contentId,
+                if (request.paused) PlaybackState.PAUSED else PlaybackState.PLAYING,
+                request.position, 60_000).also { frame = it; listener?.invoke(it) }
+        }
+        override fun cancelLoad(generation: Long) {
+            if (frame?.generation == generation) stop()
+        }
+        override fun pause() { frame?.copy(state = PlaybackState.PAUSED)?.also { frame = it; listener?.invoke(it) } }
+        override fun resume() { frame?.copy(state = PlaybackState.PLAYING)?.also { frame = it; listener?.invoke(it) } }
+        override fun seek(position: Long) { frame?.copy(position = position)?.also { frame = it; listener?.invoke(it) } }
+        override suspend fun advance(action: Action): PlayerFrame = error("No playlist in this fixture")
+        override fun stop() { frame = null }
+        override fun release() = stop()
+    }
+
+    private companion object {
+        const val video = "AAAAAAAAAAA"
+        const val other = "CCCCCCCCCCC"
+        const val short = "BBBBBBBBBBB"
+        fun searchResponse(id: String, title: String, cursor: String? = null): String {
+            val next = cursor?.let { """,{"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"$it"}}}}""" }.orEmpty()
+            return """{"contents":{"twoColumnSearchResultsRenderer":{"primaryContents":{"sectionListRenderer":{"contents":[
+                {"videoRenderer":{"videoId":"$id","title":{"simpleText":"$title"}}}$next
+                ]}}}}}"""
+        }
+    }
+}

@@ -2,3 +2,8 @@
 .env.*
 client_secret*.json
 credentials*.json
+
+.gradle/
+.kotlin/
+**/build/
+local.properties

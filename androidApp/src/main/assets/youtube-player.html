@@ -1,0 +1,72 @@
+<!doctype html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <style>html,body,#player{margin:0;width:100%;height:100%;background:#000}</style>
+</head>
+<body>
+  <div id="player"></div>
+  <script>
+    const request = __PLAYER_REQUEST__;
+    let player;
+    let ready = false;
+    let pausedSettled = false;
+    let pauseRequested = false;
+
+    function tell(data) {
+      LiquidSnakePlayer.postMessage(JSON.stringify({generation: request.generation, ...data}));
+    }
+
+    function sample() {
+      if (!ready) return;
+      const video = player.getVideoData()?.video_id;
+      const list = request.playlist && player.getPlaylist();
+      const index = request.playlist ? player.getPlaylistIndex() : -1;
+      if (!video || (request.playlist && (!list || list[index] !== video))) return;
+      const state = player.getPlayerState();
+      if (request.paused && !pausedSettled) {
+        if (state === 1 && !pauseRequested) {
+          pauseRequested = true;
+          player.pauseVideo();
+        }
+        if (state !== 2 || !pauseRequested) return;
+        pausedSettled = true;
+      }
+      tell({video, state, position: player.getCurrentTime(), duration: player.getDuration(),
+        index, length: list ? list.length : 0, muted: player.isMuted()});
+    }
+
+    function onYouTubeIframeAPIReady() {
+      player = new YT.Player('player', {
+        width: '100%', height: '100%',
+        playerVars: {controls: 1, playsinline: 1, origin: location.origin, rel: 0},
+        events: {
+          onReady() {
+            ready = true;
+            if (request.muted) player.mute();
+            else player.unMute();
+            if (request.playlist) {
+              const params = {listType: 'playlist', list: request.playlist,
+                index: request.index, startSeconds: request.position};
+              player.loadPlaylist(params);
+            } else {
+              const params = {videoId: request.video, startSeconds: request.position};
+              player.loadVideoById(params);
+            }
+          },
+          onStateChange() { sample(); },
+          onError(event) { tell({error: event.data}); },
+          onAutoplayBlocked() { tell({error: 'autoplay'}); }
+        }
+      });
+    }
+
+    const api = document.createElement('script');
+    api.src = 'https://www.youtube.com/iframe_api';
+    api.onerror = () => tell({error: 'api'});
+    document.head.append(api);
+    window.setInterval(sample, 250);
+  </script>
+</body>
+</html>
