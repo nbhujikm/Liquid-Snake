@@ -28,3 +28,11 @@ LIQUID_SNAKE_LIVE_NET=1 ./gradlew :shared:desktopTest
 ```sh
 sh tools/check-core.sh
 ```
+
+## Android
+
+Ветка `coreapk` подключает `androidApp`. Хост предоставляет Android WebView с YouTube Player, HTTPS, хранилище и жизненный цикл приложения. Общая логика подключена как Gradle-модуль `:shared`.
+
+Для сборки нужны JDK 17 или 21, Android SDK Platform 35 и Build Tools 35.0.0. Выполни `./gradlew :androidApp:assembleDebug`. Минимальная версия Android — API 24. Для воспроизведения требуется поддерживаемая версия Android System WebView.
+
+Компиляция и упаковка не подтверждают реальное воспроизведение и поведение интерфейса.
