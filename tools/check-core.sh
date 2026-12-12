@@ -1,11 +1,12 @@
 #!/bin/sh
-# Read-only after "git fetch origin core". Run in a platform checkout.
+# Explicit refspec also updates origin/core in a single-branch clone.
 set -eu
 cd "$(git rev-parse --show-toplevel)"
-base=$(git rev-parse --verify 'refs/remotes/origin/core^{commit}') || {
-    echo "Не найдена origin/core. Выполните git fetch origin core." >&2
+git fetch --no-tags origin refs/heads/core:refs/remotes/origin/core || {
+    echo "Не удалось обновить origin/core. Актуальность сверки не подтверждена." >&2
     exit 1
 }
+base=$(git rev-parse --verify 'refs/remotes/origin/core^{commit}')
 printf 'origin/core %s\nHEAD        %s\n' "$base" "$(git rev-parse HEAD)"
 status=0
 if ! git merge-base --is-ancestor "$base" HEAD; then

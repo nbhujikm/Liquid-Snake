@@ -26,6 +26,5 @@ LIQUID_SNAKE_LIVE_NET=1 ./gradlew :shared:desktopTest
 В `coreapk` и `coreios` обязательна сверка с исходниками актуального ядра по §1 AGENTS.md. Сверку ревизии и общих файлов выполняй до изменения и перед публикацией.
 
 ```sh
-git fetch origin core
 sh tools/check-core.sh
 ```
