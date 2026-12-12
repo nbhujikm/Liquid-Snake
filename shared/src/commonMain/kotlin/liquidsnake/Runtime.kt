@@ -34,7 +34,7 @@ class ModuleRegistry {
     }
 
     fun get(address: Address): Block = blocks.getValue(address)
-    inline fun <reified T : Block> require(address: Address): T = get(address) as T
+    inline fun <reified T : Any> require(address: Address): T = get(address) as T
     fun has(address: Address): Boolean = address in blocks
     fun entries(): List<Pair<Address, Block>> = blocks.map { it.key to it.value }
     fun seal() { sealed = true }

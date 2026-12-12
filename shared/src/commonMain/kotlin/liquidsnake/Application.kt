@@ -2,6 +2,7 @@ package liquidsnake
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.withContext
@@ -28,11 +29,12 @@ class Application private constructor(
             transport: NetworkTransport,
             player: PlayerAdapter,
             lifecycle: LifecycleSource,
+            parsingDispatcher: CoroutineDispatcher = Dispatchers.Default,
         ): Application = withContext(dispatcher) {
             val scope = CoroutineScope(dispatcher + SupervisorJob())
             val registry = ModuleRegistry()
             registry.register(Address.PERSISTENT_STORAGE, PersistentStorage(storage))
-            registry.register(Address.NET, Net(scope, transport))
+            registry.register(Address.NET, Net(scope, transport, parsingDispatcher))
             registry.register(Address.CONTROL, Control(scope))
             registry.register(Address.MEDIA, Media(scope, player))
             registry.register(Address.FEED, Feed(scope))

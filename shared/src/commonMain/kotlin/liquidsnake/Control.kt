@@ -100,6 +100,7 @@ class Control(private val scope: CoroutineScope) : Block, Executor {
     private val conditionalReturns = mutableMapOf<Long, ConditionalReturn>()
     private var modalReturn: ConditionalReturn? = null
     private var byProvider = emptyMap<Address, Map<Offer, Command>>()
+    private val lastOffers = mutableMapOf<Address, List<Offer>>()
     private var batchDepth = 0
     private var navigationWork = mutableListOf<Deferred<Outcome>>()
     private lateinit var supervisor: Supervisor
@@ -125,6 +126,7 @@ class Control(private val scope: CoroutineScope) : Block, Executor {
         providers.clear()
         executors.keys.retainAll(setOf(Address.CONTROL))
         byProvider = emptyMap()
+        lastOffers.clear()
         navObservers.clear()
     }
 
@@ -221,28 +223,37 @@ class Control(private val scope: CoroutineScope) : Block, Executor {
     private fun refresh() {
         if (batchDepth > 0) return
         val old = byProvider
-        val publications = linkedMapOf<Address, List<Offer>>()
-        publications[Address.CONTROL] = if (navigation.atRoot) emptyList()
-        else listOf(Offer.to(Address.CONTROL, Group.NAV, Action.BACK, Binding(scope = navigation.scope)))
-        for ((owner, provider) in providers) publications[owner] = provider.second(navigation).mapNotNull { offer ->
-            if (offer.group != Group.NAV_BAR) offer.copy(recipients = offer.recipients.snapshotList())
-            else {
-                check(offer.recipients.isEmpty() && offer.resultTarget == null && offer.binding == null)
-                val root = requireNotNull(offer.contentId)
-                if (navigation.modal != null || navigation.atRoot && navigation.root == root) null
-                else offer.copy(recipients = listOf(Recipient(Address.CONTROL, Delivery.Fixed(Input.Text(root)))).snapshotList())
-            }
+        val next = linkedMapOf<Address, Map<Offer, Command>>()
+        val sameView = current.value.navigation === navigation
+        val back = if (navigation.atRoot) emptyList()
+            else listOf(Offer.to(Address.CONTROL, Group.NAV, Action.BACK, Binding(scope = navigation.scope)))
+        next[Address.CONTROL] = commandsFor(Address.CONTROL, back)
+        for ((owner, provider) in providers) {
+            val offers = provider.second(navigation)
+            // Reuse only the exact immutable publication for the same navigation snapshot.
+            next[owner] = if (sameView && lastOffers[owner] === offers && owner in old) old.getValue(owner)
+                else commandsFor(owner, offers)
+            lastOffers[owner] = offers
         }
-        byProvider = publications.mapValues { (owner, offers) ->
-            offers.associateWith { offer ->
-                require(offer.recipients.isNotEmpty())
-                val targets = offer.recipients.map(Recipient::target)
-                require(targets.distinct() == targets && targets.all(executors::containsKey))
-                require(offer.resultTarget == null || offer.resultTarget in targets)
-                old[owner]?.get(offer) ?: Command(owner, offer)
-            }
-        }
+        byProvider = next
         current.value = ControlSnapshot(navigation, byProvider.values.flatMap { it.values }.snapshotList())
+    }
+
+    private fun commandsFor(owner: Address, offers: List<Offer>): Map<Offer, Command> = buildMap {
+        for (raw in offers) {
+            val offer = if (raw.group != Group.NAV_BAR) raw.copy(recipients = raw.recipients.snapshotList())
+            else {
+                check(raw.recipients.isEmpty() && raw.resultTarget == null && raw.binding == null)
+                val root = requireNotNull(raw.contentId)
+                if (navigation.modal != null || navigation.atRoot && navigation.root == root) continue
+                raw.copy(recipients = listOf(Recipient(Address.CONTROL, Delivery.Fixed(Input.Text(root)))).snapshotList())
+            }
+            require(offer.recipients.isNotEmpty())
+            val targets = offer.recipients.map(Recipient::target)
+            require(targets.distinct() == targets && targets.all(executors::containsKey))
+            require(offer.resultTarget == null || offer.resultTarget in targets)
+            put(offer, byProvider[owner]?.get(offer) ?: Command(owner, offer))
+        }
     }
 
     fun isAvailable(command: Command): Boolean = byProvider[command.provider]?.get(command.offer) === command

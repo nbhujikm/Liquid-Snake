@@ -1,11 +1,14 @@
 package liquidsnake
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -45,7 +48,9 @@ enum class Endpoint(val path: String) {
 }
 
 data class Cursor(val context: RequestContext, val value: String, val endpoint: Endpoint)
-data class PlaylistLaunch(val id: String, val videoId: String, val index: Int)
+data class PlaylistLaunch(val id: String, val videoId: String, val index: Int) {
+    fun watchItem() = ContentRow(videoId, ContentKind.VIDEO, occurrence = Occurrence(playlistId = id, index = index))
+}
 data class ContentRow(
     val id: String,
     val kind: ContentKind,
@@ -90,7 +95,11 @@ internal const val YOUTUBE = "https://www.youtube.com"
 internal val videoId = Regex("[A-Za-z0-9_-]{11}")
 internal class ProviderFailure(message: String) : IllegalStateException(message)
 
-class Net(private val scope: CoroutineScope, private val transport: NetworkTransport) : Block {
+class Net(
+    private val scope: CoroutineScope,
+    private val transport: NetworkTransport,
+    private val parsingDispatcher: CoroutineDispatcher = Dispatchers.Default,
+) : Block {
     private class Client(
         val key: String, val version: String, val visitor: String?, val context: JsonObject,
         val created: TimeSource.Monotonic.ValueTimeMark,
@@ -125,17 +134,18 @@ class Net(private val scope: CoroutineScope, private val transport: NetworkTrans
             val (endpoint, request) = plan(context, cursor)
             val response = upstream(endpoint, request, operationSession)
             if (endpoint != Endpoint.RESOLVE) {
-                return@async normalize(response, context, endpoint, cursor != null)
+                return@async withContext(parsingDispatcher) { normalize(response, context, endpoint, cursor != null) }
             }
             val reel = response["endpoint"].at("reelWatchEndpoint").obj()
                 ?: throw ProviderFailure("YouTube не предоставил вход в Shorts")
             if (context.kind == ContextKind.SHORTS) {
-                shortSeed(upstream(Endpoint.REEL_ITEM, reel, operationSession), context)
+                val item = upstream(Endpoint.REEL_ITEM, reel, operationSession)
+                withContext(parsingDispatcher) { shortSeed(item, context) }
             } else {
                 val params = reel["sequenceParams"].string()
                     ?: throw ProviderFailure("YouTube не предоставил последовательность Shorts")
-                normalize(upstream(Endpoint.REEL_SEQUENCE, buildJsonObject { put("sequenceParams", params) }, operationSession),
-                    context, Endpoint.REEL_SEQUENCE, false)
+                val sequence = upstream(Endpoint.REEL_SEQUENCE, buildJsonObject { put("sequenceParams", params) }, operationSession)
+                withContext(parsingDispatcher) { normalize(sequence, context, Endpoint.REEL_SEQUENCE, false) }
             }
         }
         operations += job
@@ -216,18 +226,26 @@ class Net(private val scope: CoroutineScope, private val transport: NetworkTrans
         val response = transport.request("$YOUTUBE/youtubei/v1/${endpoint.path}?key=${config.key}", headers, payload)
         validateSession(owner)
         if (response.status !in 200..299) throw ProviderFailure("YouTube: HTTP ${response.status}")
-        return try {
-            Json.parseToJsonElement(response.body).obj()
-        } catch (_: IllegalArgumentException) {
-            null
-        } ?: throw ProviderFailure("YouTube вернул неизвестный формат")
+        return withContext(parsingDispatcher) {
+            try {
+                Json.parseToJsonElement(response.body).obj()
+            } catch (_: IllegalArgumentException) {
+                null
+            } ?: throw ProviderFailure("YouTube вернул неизвестный формат")
+        }
     }
 
     private suspend fun bootstrap(owner: NetworkSession): Client {
         val response = transport.request("$YOUTUBE/", mapOf("User-Agent" to userAgent, "Accept-Language" to "en-US,en;q=0.9"))
         validateSession(owner)
         if (response.status !in 200..299) throw ProviderFailure("Сессия YouTube: HTTP ${response.status}")
-        val html = response.body
+        val parsed = withContext(parsingDispatcher) { parseClient(response.body) }
+        validateSession(owner)
+        client = parsed
+        return parsed
+    }
+
+    private fun parseClient(html: String): Client {
         fun field(key: String) = Regex(""""$key"\s*:\s*"([^"]+)"""").find(html)?.groupValues?.get(1)
         val key = field("INNERTUBE_API_KEY") ?: throw ProviderFailure("Недоступна конфигурация YouTube")
         val version = field("INNERTUBE_CLIENT_VERSION") ?: throw ProviderFailure("Недоступна версия клиента YouTube")
@@ -242,7 +260,7 @@ class Net(private val scope: CoroutineScope, private val transport: NetworkTrans
                 visitor?.let { put("visitorData", it) }
             })
         }
-        return Client(key, version, visitor, context, TimeSource.Monotonic.markNow()).also { client = it }
+        return Client(key, version, visitor, context, TimeSource.Monotonic.markNow())
     }
 
     private suspend fun validateSession(owner: NetworkSession) {

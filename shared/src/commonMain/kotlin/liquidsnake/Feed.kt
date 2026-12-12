@@ -7,6 +7,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+private const val CHANNEL_CACHE_SIZE = 12
+
 enum class Retention { CACHE, SOURCE, SESSION, CHILD }
 enum class LoadState { IDLE, LOADING, READY, ERROR }
 
@@ -21,25 +23,15 @@ data class FeedView(
     val comments: CollectionView? = null, val commentsCount: Int? = null,
     val shortsIndex: Int? = null, val shortsCount: Int = 0,
 )
-enum class PlayKind { VIDEO, SHORT }
-data class Launch(
-    val contentId: String, val kind: PlayKind, val containerId: Long, val scope: Long,
-    val playlist: PlaylistLaunch? = null, val sessionId: Long? = null,
-)
-data class PlayContext(
-    val containerId: Long, val sourceId: Long?, val sessionId: Long, val contentId: String, val kind: PlayKind,
-)
-data class QueueAvailability(
-    val sessionId: Long? = null, val next: Boolean = false, val previous: Boolean = false,
-    val autoplay: Boolean = false, val delaySeconds: Int? = null,
-)
 
-class Feed(private val scope: CoroutineScope) : Block, Executor, CommandProvider, Recoverable {
+class Feed(private val scope: CoroutineScope) : Block, PlaybackSource, Executor, CommandProvider, Recoverable {
     private class Collection(
         val id: Long, var request: RequestContext, val retention: Retention,
         var parent: Long? = null, val owner: Long? = null, var shorts: Boolean = false,
     ) {
         var rows = emptyList<ContentRow>()
+        var snapshotRevision = -1L
+        var snapshotRows = emptyList<ContentRow>()
         var cursor: Cursor? = null
         val cursors = mutableSetOf<Cursor>()
         var state = LoadState.IDLE
@@ -52,14 +44,11 @@ class Feed(private val scope: CoroutineScope) : Block, Executor, CommandProvider
         val children = mutableMapOf<String, Long>()
         var channel: Channel? = null
         var current: ContentRow? = null
-        var links: PlaybackLinks? = null
+        var recommendations: RecommendationHistory? = null
         var commentInfo: Comments? = null
         var commentsOpen = false
         var commentsId: Long? = null
         var count: Int? = null
-        var nativePlaylist = false
-        val history = ArrayDeque<ContentRow>()
-        val forward = ArrayDeque<ContentRow>()
         var seed: ContentRow? = null
     }
 
@@ -82,7 +71,9 @@ class Feed(private val scope: CoroutineScope) : Block, Executor, CommandProvider
 
     private val collections = linkedMapOf<Long, Collection>()
     private val roots = linkedMapOf<String, Long>()
-    private val channels = mutableMapOf<String, Long>()
+    private val channels = linkedMapOf<String, Long>()
+    private var metadataRevision = 0L
+    private var pruneNeeded = false
     private val catalog = mutableMapOf<Pair<ContentKind, String>, ContentRow>()
     private val routes = mutableMapOf<String, Long>()
     private var search: Long? = null
@@ -97,11 +88,12 @@ class Feed(private val scope: CoroutineScope) : Block, Executor, CommandProvider
     private lateinit var net: Net
     private lateinit var control: Control
     private lateinit var supervisor: Supervisor
-    private lateinit var playerCapabilities: PlayerCapabilities
+    private lateinit var media: MediaSessions
     private val subscriptions = mutableListOf<() -> Unit>()
     private val view = MutableStateFlow(FeedView())
     val snapshots = view.asStateFlow()
-    val queueAvailability = Publication(QueueAvailability())
+    private val queueAvailability = Publication(QueueAvailability()) { supervisor.report(Address.MEDIA) }
+    override fun subscribeQueueAvailability(observer: (QueueAvailability) -> Unit) = queueAvailability.subscribe(observer)
     override val commandOffers = Publication<(Navigation) -> List<Offer>>({ emptyList() })
 
     override fun connect(registry: ModuleRegistry) {
@@ -109,9 +101,8 @@ class Feed(private val scope: CoroutineScope) : Block, Executor, CommandProvider
         control = registry.require(Address.CONTROL)
         supervisor = registry.require(Address.SUPERVISOR)
         subscriptions += control.subscribeNavigation(Address.FEED, ::onNavigation)
-        val media = registry.require<Media>(Address.MEDIA)
-        playerCapabilities = media.capabilities
-        subscriptions += media.sessionEvents.subscribe { event -> event?.let(::onMedia) }
+        media = registry.require(Address.MEDIA)
+        subscriptions += media.subscribeSession(::onMedia)
     }
 
     override suspend fun init() {
@@ -167,7 +158,14 @@ class Feed(private val scope: CoroutineScope) : Block, Executor, CommandProvider
     }
 
     fun collection(id: Long): CollectionView? = collections[id]?.let { toView(it, it) }
-    fun items(id: Long): List<ContentRow> = collections[id]?.rows.orEmpty().map(::decorate).snapshotList()
+    fun items(id: Long): List<ContentRow> {
+        val c = collections[id] ?: return emptyList()
+        if (c.snapshotRevision != metadataRevision) {
+            c.snapshotRows = c.rows.map(::decorate).snapshotList()
+            c.snapshotRevision = metadataRevision
+        }
+        return c.snapshotRows
+    }
 
     fun metadata(id: String): ContentRow? = catalog.entries.firstOrNull { it.key.second == id }?.value
     fun channelInfo(id: String): Channel? = collections[channels[id]]?.channel
@@ -182,10 +180,16 @@ class Feed(private val scope: CoroutineScope) : Block, Executor, CommandProvider
         catalog[key] = merge(metadata, catalog[key])
     }
 
-    private fun decorate(row: ContentRow): ContentRow = merge(row, catalog[row.kind to row.id])
+    private fun decorate(row: ContentRow): ContentRow {
+        val metadata = catalog[row.kind to row.id] ?: return row
+        return if (row == metadata) row else merge(row, metadata)
+    }
 
     private fun publish() {
-        pruneCatalog()
+        if (pruneNeeded) {
+            pruneCatalog()
+            pruneNeeded = false
+        }
         val nav = control.navigationSnapshot()
         val c = current(nav.context)
         val root = base(nav.context)
@@ -194,18 +198,24 @@ class Feed(private val scope: CoroutineScope) : Block, Executor, CommandProvider
         view.value = FeedView(c?.let { toView(it, root ?: it) }, c?.current?.let(::decorate),
             comments?.let { toView(it, it) }, comments?.count ?: c?.commentInfo?.count, shortIndex,
             c?.takeIf { shortIndex != null }?.rows?.size ?: 0)
-        commandOffers.publish(::offers)
+        // Navigation is observed directly. A player state change must not enumerate every card again.
+        val actions = offers(nav)
+        control.batch {
+            commandOffers.publish { actions }
+            publishAvailability()
+        }
+    }
+
+    private fun publishAvailability() {
         val play = active
         val queue = collections[play?.containerId]
-        val next = if (queue == null || play == null || operation != null || queue.nativePlaylist) {
+        val next = if (queue == null || play == null || operation != null) {
             QueueAvailability(play?.sessionId)
         } else if (queue.shorts) {
             val index = queue.rows.indexOfFirst { it.id == play.contentId }
             QueueAvailability(play.sessionId, index >= 0 && (index < queue.rows.lastIndex || queue.cursor != null), index > 0)
         } else {
-            QueueAvailability(play.sessionId, queue.forward.isNotEmpty() || queue.links?.next != null,
-                queue.history.isNotEmpty() || queue.links?.previous != null,
-                queue.links?.next != null, queue.links?.delaySeconds)
+            queue.recommendations?.availability(play.sessionId, play.contentId) ?: QueueAvailability(play.sessionId)
         }
         if (next != queueAvailability.value) queueAvailability.publish(next)
     }
@@ -230,7 +240,7 @@ class Feed(private val scope: CoroutineScope) : Block, Executor, CommandProvider
             else if (c.request.kind != ContextKind.SEARCH && !(c.shorts && playingHere)) action(Action.REFRESH)
             if (c.state == LoadState.READY && c.cursor != null && !(c.shorts && playingHere)) action(Action.LOAD_MORE)
         }
-        if (playerCapabilities.video && c.shorts && c.rows.isNotEmpty() && !playingHere && nav.context != Modal.SHORT_VIEW.name) action(Action.START_SHORTS)
+        if (media.supportsVideo && c.shorts && c.rows.isNotEmpty() && !playingHere && nav.context != Modal.SHORT_VIEW.name) action(Action.START_SHORTS)
         if (c.commentInfo != null && play?.containerId == c.id && nav.context == Modal.WATCH.name && operation == null) {
             if (c.commentsOpen) {
                 action(Action.CLOSE_COMMENTS)
@@ -239,14 +249,16 @@ class Feed(private val scope: CoroutineScope) : Block, Executor, CommandProvider
                 if (child?.state == LoadState.ERROR) action(Action.RETRY_COMMENTS)
             } else action(Action.OPEN_COMMENTS)
         }
-        val visibleRows = if (c.shorts) listOfNotNull(c.rows.find { it.id == play?.contentId } ?: c.rows.firstOrNull())
-            else c.rows
-        val authorIds = (visibleRows + listOfNotNull(c.current)).mapNotNull { decorate(it).channelId }.distinct()
+        val rows = items(c.id)
+        val visibleRows = if (c.shorts) listOfNotNull(rows.find { it.id == play?.contentId } ?: rows.firstOrNull())
+            else rows
+        val authorIds = visibleRows.mapNotNullTo(linkedSetOf()) { it.channelId }
+        c.current?.let(::decorate)?.channelId?.let(authorIds::add)
         authorIds.forEach { action(Action.OPEN_CHANNEL, it) }
         for (row in visibleRows) {
-            if (!playerCapabilities.video) break
+            if (!media.supportsVideo) break
             val action = when {
-                row.kind == ContentKind.PLAYLIST && row.playlist != null && playerCapabilities.playlist -> Action.PLAY_PLAYLIST
+                row.kind == ContentKind.PLAYLIST && row.playlist != null && media.supportsPlaylist -> Action.PLAY_PLAYLIST
                 row.kind in setOf(ContentKind.VIDEO, ContentKind.SHORT) -> Action.PLAY
                 else -> continue
             }
@@ -298,9 +310,13 @@ class Feed(private val scope: CoroutineScope) : Block, Executor, CommandProvider
 
     private fun applyPage(c: Collection, page: Page, append: Boolean, cursor: Cursor?) {
         require(page.continuation == null || page.continuation.context == c.request)
-        if (!append) c.cursors.clear()
+        metadataRevision++
+        if (!append) {
+            if (c.rows.isNotEmpty() || c.current != null) pruneNeeded = true
+            c.cursors.clear()
+        }
         if (cursor != null) c.cursors.add(cursor)
-        val previous = c.rows.associateBy { it.id }
+        val previous = if (append) emptyMap() else c.rows.associateBy { it.id }
         val result = linkedMapOf<String, ContentRow>()
         if (append) c.rows.forEach { result[it.id] = it }
         c.seed?.let { result[it.id] = it }
@@ -311,6 +327,9 @@ class Feed(private val scope: CoroutineScope) : Block, Executor, CommandProvider
         }
         c.rows = result.values.toList()
         c.cursor = page.continuation?.takeUnless(c.cursors::contains)
+        if (page.continuation != null && c.cursor == null) {
+            supervisor.record(Address.FEED, "Источник повторил курсор, подгрузка остановлена", c.request.contentId)
+        }
         c.state = LoadState.READY
         c.count = page.count ?: c.count
         c.channel = page.channel ?: c.channel
@@ -319,7 +338,7 @@ class Feed(private val scope: CoroutineScope) : Block, Executor, CommandProvider
             merge(current, c.current)
         } ?: c.current
         if (!append) {
-            c.links = page.playback
+            c.recommendations?.links = page.playback
             c.commentInfo = page.comments
             if (page.sections.isNotEmpty() || c.request.kind == ContextKind.CHANNEL) {
                 val allowed = page.sections.associateBy { it.id }
@@ -352,6 +371,7 @@ class Feed(private val scope: CoroutineScope) : Block, Executor, CommandProvider
 
     private fun drop(id: Long) {
         val c = collections.remove(id) ?: return
+        pruneNeeded = true
         c.load?.cancel()
         collections.values.filter { it.owner == id }.map { it.id }.forEach(::drop)
     }
@@ -367,8 +387,7 @@ class Feed(private val scope: CoroutineScope) : Block, Executor, CommandProvider
                 fun retain(row: ContentRow) { add(row.kind to row.id) }
                 collection.rows.forEach(::retain)
                 collection.current?.let(::retain)
-                collection.history.forEach(::retain)
-                collection.forward.forEach(::retain)
+                collection.recommendations?.forEachVisit(::retain)
             }
         }
         catalog.keys.retainAll(retained)
@@ -377,6 +396,7 @@ class Feed(private val scope: CoroutineScope) : Block, Executor, CommandProvider
     private fun onNavigation(next: Navigation, previous: Navigation) {
         val path = next.path.map { it.context }.toSet()
         routes.keys.retainAll(path)
+        trimChannels()
         if (next.context != Modal.SHORT_VIEW.name) shortModal = null
         if (next.context != Modal.WATCH.name) collections[watch()]?.commentsOpen = false
         val current = current(next.context)
@@ -384,7 +404,7 @@ class Feed(private val scope: CoroutineScope) : Block, Executor, CommandProvider
         publish()
         if (next.modal != null || current == null) return
         val loading = if (current.state in setOf(LoadState.IDLE, LoadState.LOADING)) load(current, current.retryAppend) else null
-        val startsShorts = playerCapabilities.video && current.shorts && previous.modal == null
+        val startsShorts = media.supportsVideo && current.shorts && previous.modal == null
         if (loading != null || startsShorts) {
             val task = scope.async {
                 val result = loading?.await() ?: Accepted()
@@ -410,8 +430,7 @@ class Feed(private val scope: CoroutineScope) : Block, Executor, CommandProvider
         val selected = source?.rows?.find { it.id == offer.contentId }
         if (source == null || selected == null) return Preparation.Denied("Карточка больше недоступна")
         val playlist = selected.playlist.takeIf { offer.action == Action.PLAY_PLAYLIST }
-        val row = playlist?.let { ContentRow(it.videoId, ContentKind.VIDEO,
-            occurrence = Occurrence(playlistId = it.id, index = it.index)) } ?: selected
+        val row = playlist?.watchItem() ?: selected
         val short = row.kind == ContentKind.SHORT
         val fromWatch = control.navigationSnapshot().context == Modal.WATCH.name
         val queue = when {
@@ -420,11 +439,13 @@ class Feed(private val scope: CoroutineScope) : Block, Executor, CommandProvider
                 Retention.SESSION, source.id, shorts = true).also { it.seed = row; it.rows = listOf(row) }
             else -> create(watchRequest(row), Retention.SESSION, if (fromWatch) source.parent else source.id).also {
                 it.current = row
-                it.nativePlaylist = playlist != null
-                if (!it.nativePlaylist && fromWatch && active?.containerId == source.id && source.current?.id != row.id) {
-                    source.history.forEach(it.history::addLast)
-                    source.current?.let(it.history::addLast)
-                    while (it.history.size > 50) it.history.removeFirst()
+                if (playlist == null) {
+                    val history = RecommendationHistory()
+                    val previous = source.current
+                    val visits = source.recommendations
+                    if (fromWatch && active?.containerId == source.id && previous != null &&
+                        visits != null && previous.id != row.id) history.branchFrom(visits, previous)
+                    it.recommendations = history
                 }
             }
         }
@@ -450,17 +471,17 @@ class Feed(private val scope: CoroutineScope) : Block, Executor, CommandProvider
         return Preparation.Ready
     }
 
-    fun readLaunch(dispatch: Dispatch): Launch? = (operation as? Operation.Selection)
+    override fun readLaunch(dispatch: Dispatch): Launch? = (operation as? Operation.Selection)
         ?.takeIf { it.dispatch === dispatch }?.launch
         ?.takeIf { it.kind != PlayKind.SHORT || it.scope == control.navigationSnapshot().scope }
 
-    fun isCurrent(dispatch: Dispatch): Boolean = operation?.dispatch === dispatch
+    override fun isCurrent(dispatch: Dispatch): Boolean = operation?.dispatch === dispatch
 
     private fun watchRequest(row: ContentRow) = RequestContext(ContextKind.WATCH, contentId = row.id, occurrence = row.occurrence)
 
-    suspend fun requestAdjacent(action: Action, sessionId: Long, dispatch: Dispatch): Launch? {
+    override suspend fun requestAdjacent(action: Action, sessionId: Long, dispatch: Dispatch): Launch? {
         val play = active?.takeIf { it.sessionId == sessionId } ?: return null
-        val queue = collections[play.containerId]?.takeUnless { it.nativePlaylist } ?: return null
+        val queue = collections[play.containerId]?.takeIf { it.shorts || it.recommendations != null } ?: return null
         val forward = action == Action.NEXT
         if (operation != null || action !in setOf(Action.NEXT, Action.PREVIOUS)) return null
         val step = Operation.Adjacent(dispatch, queue, play, action)
@@ -477,8 +498,7 @@ class Feed(private val scope: CoroutineScope) : Block, Executor, CommandProvider
                     if (load(queue, true).await() is Rejected || operation !== step) break
                 }
                 selected
-            } else if (forward) queue.forward.lastOrNull() ?: queue.links?.next
-            else queue.history.lastOrNull() ?: queue.links?.previous
+            } else queue.recommendations?.destination(action)
             if (operation !== step || row == null || row.id == play.contentId) return null
             step.row = row
             return Launch(row.id, play.kind, queue.id, control.navigationSnapshot().scope, sessionId = sessionId)
@@ -514,14 +534,12 @@ class Feed(private val scope: CoroutineScope) : Block, Executor, CommandProvider
                     if (!pending.queue.shorts && (!pending.fromWatch || ordinary() == null)) control.dismissModal(Modal.WATCH)
                 }
             }
-            if (event is MediaEvent.PlaylistItem && previous != null && event.active.sessionId == previous.sessionId) {
-                val c = collections[previous.containerId]
-                val playlist = event.active.playlist
-                if (c != null && playlist != null) {
-                    updateWatch(c, ContentRow(event.active.contentId, ContentKind.VIDEO,
-                        occurrence = Occurrence(playlistId = playlist.id, index = playlist.index)))
-                    confirmed = previous.copy(contentId = event.active.contentId)
-                }
+            if (event is MediaEvent.PlaylistItem) {
+                val c = collections[event.active.containerId]
+                if (pending != null || previous == null || previous.containerId != event.active.containerId ||
+                    c == null || c.shorts || c.recommendations != null || event.item.id != event.active.contentId) return@batch
+                updateWatch(c, event.item)
+                confirmed = previous.copy(sessionId = event.active.sessionId, contentId = event.active.contentId)
             }
             if (event is MediaEvent.Lifetime) {
                 if (pending is Operation.Adjacent && (event.cancelledDispatch === pending.dispatch ||
@@ -543,7 +561,7 @@ class Feed(private val scope: CoroutineScope) : Block, Executor, CommandProvider
                 }
             }
             val known = listOfNotNull(confirmed, active, suspended)
-            fun match(session: Session?) = session?.let { s -> known.find {
+            fun match(session: SessionRef?) = session?.let { s -> known.find {
                 it.containerId == s.containerId && it.contentId == s.contentId && it.sessionId == s.sessionId
             } }
             active = match(event.active)
@@ -555,25 +573,17 @@ class Feed(private val scope: CoroutineScope) : Block, Executor, CommandProvider
 
     private fun commitAdjacent(step: Operation.Adjacent, row: ContentRow) {
         val queue = step.queue
-        val previous = queue.current
-        if (step.action == Action.NEXT) {
-            if (queue.forward.lastOrNull()?.id == row.id) queue.forward.removeLast() else queue.forward.clear()
-            previous?.let(queue.history::addLast)
-        } else {
-            if (queue.history.lastOrNull()?.id == row.id) queue.history.removeLast()
-            previous?.let(queue.forward::addLast)
-        }
-        while (queue.history.size > 50) queue.history.removeFirst()
-        while (queue.forward.size > 50) queue.forward.removeFirst()
+        queue.current?.let { queue.recommendations?.confirm(step.action, it, row) }
         updateWatch(queue, row)
     }
 
     private fun updateWatch(queue: Collection, row: ContentRow) {
+        metadataRevision++
+        pruneNeeded = true
         queue.commentsId?.let(::drop)
         queue.commentsId = null
         queue.commentsOpen = false
         queue.commentInfo = null
-        queue.links = null
         queue.load?.cancel()
         queue.load = null
         queue.state = LoadState.IDLE
@@ -625,8 +635,33 @@ class Feed(private val scope: CoroutineScope) : Block, Executor, CommandProvider
         }
     }
 
+    // Evict only idle routes. A retained source can be a tab owned by the channel.
+    private fun trimChannels() {
+        if (channels.size <= CHANNEL_CACHE_SIZE) return
+        val pinned = routes.values.toMutableSet()
+        fun pin(id: Long?) {
+            val c = collections[id] ?: return
+            pinned.add(c.owner ?: c.id)
+        }
+        for (play in listOfNotNull(active, suspended)) {
+            pin(play.containerId)
+            pin(play.sourceId)
+            pin(collections[play.containerId]?.parent)
+        }
+        pin(operation?.queue?.id)
+        pin((operation as? Operation.Selection)?.sourceId)
+        val iterator = channels.values.iterator()
+        while (channels.size > CHANNEL_CACHE_SIZE && iterator.hasNext()) {
+            val id = iterator.next()
+            if (id in pinned) continue
+            iterator.remove()
+            drop(id)
+        }
+    }
+
     private suspend fun openChannel(id: String): Outcome {
-        val parent = channels.getOrPut(id) { create(RequestContext(ContextKind.CHANNEL, channelId = id), Retention.CACHE).id }
+        val parent = channels.remove(id) ?: create(RequestContext(ContextKind.CHANNEL, channelId = id), Retention.CACHE).id
+        channels[id] = parent
         val route = "CHANNEL:${++serial}"
         routes[route] = parent
         val watch = ordinary()?.containerId?.takeIf { control.navigationSnapshot().context == Modal.WATCH.name }

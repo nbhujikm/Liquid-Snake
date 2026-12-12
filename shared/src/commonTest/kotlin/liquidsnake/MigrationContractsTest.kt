@@ -127,13 +127,14 @@ class MigrationContractsTest {
 
     private suspend fun TestScope.host(network: TestNetwork = TestNetwork(), storage: TestStorage = TestStorage()): Host {
         val player = TestPlayer()
-        val app = Application.create(StandardTestDispatcher(testScheduler), storage, network, player,
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val app = Application.create(dispatcher, storage, network, player,
             object : LifecycleSource {
                 override fun subscribe(listener: (Boolean) -> Unit): () -> Unit {
                     listener(true)
                     return {}
                 }
-            })
+            }, parsingDispatcher = dispatcher)
         return Host(app, player)
     }
 
