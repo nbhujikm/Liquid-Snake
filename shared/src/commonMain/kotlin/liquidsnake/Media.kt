@@ -41,7 +41,14 @@ data class Session(
     val scope: Long, val viewScope: Long, val duration: Long, val position: Long,
     val state: PlaybackState, val playlist: PlaylistPosition? = null,
 )
-data class MediaConfig(val pip: Boolean = true, val autoplay: Boolean = true)
+data class MediaConfig(val pip: Boolean = true, val autoplay: Boolean = true) : SettingValues {
+    override fun get(action: Action): Input.Toggle? = when (action) {
+        Action.PIP_ENABLED -> Input.Toggle(pip)
+        Action.AUTOPLAY -> Input.Toggle(autoplay)
+        else -> null
+    }
+}
+
 data class MediaView(val active: Session? = null, val suspended: Session? = null,
                      val pendingId: String? = null, val error: String? = null, val config: MediaConfig = MediaConfig())
 data class Position(val sessionId: Long? = null, val contentId: String? = null, val milliseconds: Long = 0)
@@ -82,6 +89,8 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
     private var autoplayAttempt: Long? = null
     private var lastWrite: Deferred<Outcome>? = null
     private var config = MediaConfig()
+    private val configPublisher = Publication(config)
+    override val settingValues = configPublisher.updates
     private val view = MutableStateFlow(MediaView())
     val snapshots = view.asStateFlow()
     private val time = MutableStateFlow(Position())
@@ -208,12 +217,20 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
         val session = active
         val shown = if (restoreJob != null || pending?.generation != null)
             session?.copy(state = PlaybackState.BUFFERING) else session
+        val configChanged = view.value.config != config
         view.value = MediaView(shown, saved, pending?.contentId, error, config)
+        if (configChanged) configPublisher.publish(config)
         val b = Binding(session = session?.sessionId, content = session?.contentId)
         val offers = buildList {
             addAll(selectionOffers())
             fun playerAction(action: Action, binding: Binding = b) =
                 add(Offer.to(Address.MEDIA, Group.PLAYER, action, binding))
+            // Until the first frame STOP belongs to the incoming Short, not the previous video.
+            val starting = pending
+            if (starting?.kind == PlayKind.SHORT && session?.kind != PlayKind.SHORT) {
+                playerAction(Action.STOP, Binding(scope = starting.scope, content = starting.selection?.contentId))
+                return@buildList
+            }
             if (session != null) {
                 playerAction(Action.STOP)
                 if (saved != null) playerAction(Action.RESTORE)
@@ -685,6 +702,13 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
         if (action == Action.PLAY || action == Action.PLAY_PLAYLIST || action == Action.START_SHORTS)
             return select(command, dispatch)
         val session = active
+        val starting = pending
+        if (action == Action.STOP && starting?.kind == PlayKind.SHORT && session?.kind != PlayKind.SHORT) {
+            if (command.offer.binding?.scope != starting.scope ||
+                command.offer.binding.content != starting.selection?.contentId) return Rejected("Выбор уже заменён")
+            closeShorts(explicit = true)
+            return Accepted()
+        }
         if (action == Action.STOP && session == null && pending != null) {
             stop()
             return Accepted()
