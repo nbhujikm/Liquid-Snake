@@ -1,5 +1,17 @@
 package liquidsnake
 
+/**
+ * The host binds native mounting callbacks once. The screen receives a separate object
+ * with no PlayerAdapter operations, regardless of the native container type.
+ */
+class PlayerSurface<in Container : Any>(
+    private val onAttach: (Container) -> Unit,
+    private val onDetach: (Container) -> Unit,
+) {
+    fun attach(container: Container) = onAttach(container)
+    fun detach(container: Container) = onDetach(container)
+}
+
 enum class PlayKind { VIDEO, SHORT }
 
 /** The predecessor is a validity check, never the identity of the new session. */

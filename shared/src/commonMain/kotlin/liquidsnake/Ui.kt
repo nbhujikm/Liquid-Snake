@@ -1,32 +1,43 @@
 package liquidsnake
 
-class Ui : Block {
+import kotlinx.coroutines.flow.StateFlow
+
+/** The host exposes only immutable snapshots and the activation of published commands. */
+class Ui internal constructor(
+    val navigation: StateFlow<ControlSnapshot>,
+    val collections: StateFlow<FeedView>,
+    val playback: StateFlow<MediaView>,
+    val positions: StateFlow<Position>,
+    val query: StateFlow<SearchView>,
+    val settings: StateFlow<SettingsSnapshot>,
+    val diagnostics: StateFlow<List<Diagnostic>>,
+    private val submit: suspend (Activation) -> Outcome,
+) {
+    suspend fun activate(command: Command, input: Input? = null): Outcome =
+        submit(Activation(command, input))
+}
+
+/** Registry access and block lifecycle stay on the application side. */
+internal class UiBlock : Block {
     override val address = Address.UI
-    private lateinit var control: Control
     private var activation: Port<Activation, Outcome>? = null
-    private lateinit var feed: Feed
-    private lateinit var media: Media
-    private lateinit var search: Search
-    private lateinit var supervisor: Supervisor
+    lateinit var facade: Ui
+        private set
 
     override fun connect(links: Links) {
-        control = links.require(Address.CONTROL)
+        val control = links.require<Control>(Address.CONTROL)
+        val media = links.require<Media>(Address.MEDIA)
         activation = links.port(control, Control::activate)
-        feed = links.require(Address.FEED)
-        media = links.require(Address.MEDIA)
-        search = links.require(Address.SEARCH)
-        supervisor = links.require(Address.SUPERVISOR)
+        facade = Ui(
+            navigation = control.snapshots,
+            collections = links.require<CollectionReader>(Address.FEED).snapshots,
+            playback = media.snapshots,
+            positions = media.positions,
+            query = links.require<Search>(Address.SEARCH).snapshots,
+            settings = links.require<Settings>(Settings.ID).snapshots,
+            diagnostics = links.require<Supervisor>(Address.SUPERVISOR).diagnostics,
+        ) { request -> activation?.invoke(request) ?: Rejected("Приложение закрыто") }
     }
 
     override fun disconnect() { activation = null }
-
-    val navigation get() = control.snapshots
-    val collections get() = feed.snapshots
-    val playback get() = media.snapshots
-    val positions get() = media.positions
-    val query get() = search.snapshots
-    val diagnostics get() = supervisor.diagnostics
-
-    suspend fun activate(command: Command, input: Input? = null): Outcome =
-        activation?.invoke(Activation(command, input)) ?: Rejected("Приложение закрыто")
 }

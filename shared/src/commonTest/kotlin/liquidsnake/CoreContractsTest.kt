@@ -138,8 +138,14 @@ class CoreContractsTest {
         try {
             val ui = first.app.ui
             open(ui, "SETTINGS")
-            assertIs<Accepted>(ui.activate(command(ui, Action.PIP_ENABLED), Input.Toggle(false)))
-            assertIs<Accepted>(ui.activate(command(ui, Action.AUTOPLAY), Input.Toggle(false)))
+            val pip = command(ui, Action.PIP_ENABLED)
+            val autoplay = command(ui, Action.AUTOPLAY)
+            assertEquals(Input.Toggle(true), ui.settings.value[pip])
+            assertIs<Accepted>(ui.activate(pip, Input.Toggle(false)))
+            assertEquals(Input.Toggle(false), ui.settings.value[pip])
+            assertEquals(Input.Toggle(true), ui.settings.value[autoplay])
+            assertIs<Accepted>(ui.activate(autoplay, Input.Toggle(false)))
+            assertEquals(Input.Toggle(false), ui.settings.value[autoplay])
         } finally { first.app.close() }
         assertTrue(first.app.ui.navigation.value.commands.isEmpty())
         assertTrue("liquid-snake.MEDIA" in storage.values)
@@ -147,6 +153,9 @@ class CoreContractsTest {
         try {
             val ui = second.app.ui
             assertEquals(MediaConfig(pip = false, autoplay = false), ui.playback.value.config)
+            open(ui, "SETTINGS")
+            assertEquals(Input.Toggle(false), ui.settings.value[command(ui, Action.PIP_ENABLED)])
+            assertEquals(Input.Toggle(false), ui.settings.value[command(ui, Action.AUTOPLAY)])
             open(ui, "SEARCH")
             assertIs<Accepted>(ui.activate(command(ui, Action.QUERY), Input.Text("nature")))
             assertIs<Accepted>(ui.activate(command(ui, Action.PLAY, video)))

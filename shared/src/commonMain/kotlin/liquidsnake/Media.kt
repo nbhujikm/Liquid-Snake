@@ -41,7 +41,14 @@ data class Session(
     val scope: Long, val viewScope: Long, val duration: Long, val position: Long,
     val state: PlaybackState, val playlist: PlaylistPosition? = null,
 )
-data class MediaConfig(val pip: Boolean = true, val autoplay: Boolean = true)
+data class MediaConfig(val pip: Boolean = true, val autoplay: Boolean = true) : SettingValues {
+    override fun get(action: Action): Input.Toggle? = when (action) {
+        Action.PIP_ENABLED -> Input.Toggle(pip)
+        Action.AUTOPLAY -> Input.Toggle(autoplay)
+        else -> null
+    }
+}
+
 data class MediaView(val active: Session? = null, val suspended: Session? = null,
                      val pendingId: String? = null, val error: String? = null, val config: MediaConfig = MediaConfig())
 data class Position(val sessionId: Long? = null, val contentId: String? = null, val milliseconds: Long = 0)
@@ -82,6 +89,8 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
     private var autoplayAttempt: Long? = null
     private var lastWrite: Deferred<Outcome>? = null
     private var config = MediaConfig()
+    private val configPublisher = Publication(config)
+    override val settingValues = configPublisher.updates
     private val view = MutableStateFlow(MediaView())
     val snapshots = view.asStateFlow()
     private val time = MutableStateFlow(Position())
@@ -208,7 +217,9 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
         val session = active
         val shown = if (restoreJob != null || pending?.generation != null)
             session?.copy(state = PlaybackState.BUFFERING) else session
+        val configChanged = view.value.config != config
         view.value = MediaView(shown, saved, pending?.contentId, error, config)
+        if (configChanged) configPublisher.publish(config)
         val b = Binding(session = session?.sessionId, content = session?.contentId)
         val offers = buildList {
             addAll(selectionOffers())
