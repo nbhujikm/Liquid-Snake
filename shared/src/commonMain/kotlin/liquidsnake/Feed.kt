@@ -304,7 +304,19 @@ internal class Feed(private val scope: CoroutineScope) : CollectionSource, Execu
         applyPage(new, page, false, null)
         val old = search
         search = new.id
-        old?.let(::drop)
+        if (old != null) {
+            drop(old)
+        } else {
+            // The first confirmed query invalidates the startup response, including a guest prompt.
+            // Reuse the usual lazy load on the next visit, retaining any confirmed rows.
+            val home = collections.getValue(roots.getValue("HOME"))
+            home.revision++
+            home.load?.cancel()
+            home.load = null
+            home.retryAppend = false
+            home.error = null
+            home.state = LoadState.IDLE
+        }
         publish()
     }
 
