@@ -63,6 +63,65 @@ class CoreContractsTest {
     }
 
     @Test
+    fun homeRefreshesDuringPlaybackWithoutWaitingForNavigation() = runTest {
+        val network = TestNetwork()
+        val host = host(network)
+        try {
+            val ui = host.app.ui
+            runCurrent()
+            val home = assertNotNull(ui.collections.value.collection)
+            assertEquals(LoadState.READY, home.state)
+            assertEquals(1, network.homeRequests)
+            open(ui, "SEARCH")
+            assertIs<Accepted>(ui.activate(command(ui, Action.QUERY), Input.Text("nature")))
+            open(ui, "HOME")
+            assertEquals(1, network.homeRequests)
+
+            open(ui, "SEARCH")
+            val refresh = CompletableDeferred<HttpsReply>()
+            network.home = refresh
+            assertIs<Accepted>(ui.activate(command(ui, Action.PLAY, video)))
+            val playing = assertNotNull(ui.playback.value.active)
+            assertEquals(video, playing.contentId)
+            assertEquals(PlaybackState.PLAYING, playing.state)
+            runCurrent()
+            val watch = assertNotNull(ui.collections.value.collection)
+            assertEquals(ContextKind.WATCH, watch.request.kind)
+            assertEquals(listOf(other, river), watch.rows.map { it.id })
+            val next = command(ui, Action.NEXT)
+            assertEquals(2, network.homeRequests)
+
+            // The same video can have different metadata in Browse and Watch.
+            refresh.complete(HttpsReply(200, """{"contents":{"richGridRenderer":{"contents":[
+                {"videoRenderer":{"videoId":"$other","title":{"simpleText":"Forest"},"shortBylineText":{"simpleText":"Nature"}}}
+            ]}}}"""))
+            runCurrent()
+            assertEquals(watch, ui.collections.value.collection)
+            assertSame(next, command(ui, Action.NEXT))
+            assertIs<Accepted>(ui.activate(command(ui, Action.BACK)))
+            open(ui, "HOME")
+            assertEquals(home.id, ui.collections.value.collection?.id)
+            assertEquals(listOf(other), ui.collections.value.collection?.rows?.map { it.id })
+            assertEquals(2, network.homeRequests)
+            assertEquals(playing.sessionId, ui.playback.value.active?.sessionId)
+            assertEquals(PlaybackState.PLAYING, ui.playback.value.active?.state)
+            assertEquals(1, host.player.loads.size)
+            open(ui, "SETTINGS")
+            open(ui, "HOME")
+            assertEquals(2, network.homeRequests)
+
+            assertIs<Accepted>(ui.activate(command(ui, Action.NEXT)))
+            runCurrent()
+            assertEquals(other, ui.playback.value.active?.contentId)
+            assertEquals(PlaybackState.PLAYING, ui.playback.value.active?.state)
+            assertEquals(ContextKind.HOME, ui.collections.value.collection?.request?.kind)
+            assertEquals(LoadState.READY, ui.collections.value.collection?.state)
+            assertEquals(3, network.homeRequests)
+            assertEquals(listOf(video, other), host.player.loads.map { it.contentId })
+        } finally { host.app.close() }
+    }
+
+    @Test
     fun playDoesNotWaitForWatchDataAndShortsRestoreThePausedVideo() = runTest {
         val network = TestNetwork()
         val watch = CompletableDeferred<HttpsReply>()
@@ -197,10 +256,16 @@ class CoreContractsTest {
     }
 
     private class TestNetwork : NetworkTransport {
+        var homeRequests = 0
+        var home: CompletableDeferred<HttpsReply>? = null
         var oldQuery: CompletableDeferred<HttpsReply>? = null
         var watch: CompletableDeferred<HttpsReply>? = null
 
         override suspend fun request(url: String, headers: Map<String, String>, body: String?): HttpsReply {
+            if ("/v1/browse?" in url && body?.contains("FEwhat_to_watch") == true) {
+                homeRequests++
+                home?.let { return it.await() }
+            }
             val json = when {
                 body == null -> """{"INNERTUBE_API_KEY":"fixture","INNERTUBE_CLIENT_VERSION":"1"}"""
                 "/v1/search?" in url -> when {
@@ -209,8 +274,14 @@ class CoreContractsTest {
                         {"continuationItems":[{"videoRenderer":{"videoId":"$video"}},{"videoRenderer":{"videoId":"$other"}}]}}]}"""
                     else -> searchResponse(video, "Nature", "next")
                 }
-                "/v1/next?" in url -> watch?.let { return it.await() }
-                    ?: """{"contents":{"twoColumnWatchNextResults":{"secondaryResults":{"secondaryResults":{"results":[]}}}}}"""
+                "/v1/next?" in url && watch != null -> return requireNotNull(watch).await()
+                "/v1/next?" in url && video in body -> """{"contents":{"twoColumnWatchNextResults":{
+                    "autoplay":{"autoplay":{"sets":[{"autoplayVideo":{"watchEndpoint":{"videoId":"$other"}}}]}},
+                    "secondaryResults":{"secondaryResults":{"results":[
+                        {"compactVideoRenderer":{"videoId":"$other","title":{"simpleText":"Forest"}}},
+                        {"compactVideoRenderer":{"videoId":"$river","title":{"simpleText":"River"}}}
+                    ]}}}}}"""
+                "/v1/next?" in url -> """{"contents":{"twoColumnWatchNextResults":{"secondaryResults":{"secondaryResults":{"results":[]}}}}}"""
                 "/navigation/resolve_url?" in url -> """{"endpoint":{"reelWatchEndpoint":{"params":"seed"}}}"""
                 "/reel/reel_item_watch?" in url -> """{"replacementEndpoint":{"reelWatchEndpoint":{"videoId":"$short"}},
                     "playerResponse":{"videoDetails":{"title":"Short","videoId":"$short"}}}"""
@@ -254,6 +325,7 @@ class CoreContractsTest {
 
     private companion object {
         const val video = "AAAAAAAAAAA"
+        const val river = "DDDDDDDDDDD"
         const val other = "CCCCCCCCCCC"
         const val short = "BBBBBBBBBBB"
         fun searchResponse(id: String, title: String, cursor: String? = null): String {
