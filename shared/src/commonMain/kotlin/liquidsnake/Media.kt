@@ -18,6 +18,8 @@ data class PlaylistPosition(val id: String, val index: Int, val length: Int) {
 data class PlayerFrame(
     val generation: Long, val contentId: String, val state: PlaybackState,
     val position: Long, val duration: Long, val playlist: PlaylistPosition? = null,
+    /** Only opt in when the active video output permits drawing over its picture. */
+    val allowsOverlays: Boolean = false,
 )
 data class PlayerRequest(val generation: Long, val contentId: String, val position: Long,
                          val paused: Boolean, val playlist: PlaylistLaunch?)
@@ -40,6 +42,7 @@ data class Session(
     val contentId: String, val sessionId: Long, val containerId: Long, val kind: PlayKind,
     val scope: Long, val viewScope: Long, val duration: Long, val position: Long,
     val state: PlaybackState, val playlist: PlaylistPosition? = null,
+    val allowsOverlays: Boolean = false,
 )
 data class MediaConfig(val pip: Boolean = true, val autoplay: Boolean = true) : SettingValues {
     override fun get(action: Action): Input.Toggle? = when (action) {
@@ -216,7 +219,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
         val busy = pending != null || restoreJob != null
         val session = active
         val shown = if (restoreJob != null || pending?.generation != null)
-            session?.copy(state = PlaybackState.BUFFERING) else session
+            session?.copy(state = PlaybackState.BUFFERING, allowsOverlays = false) else session
         val configChanged = view.value.config != config
         view.value = MediaView(shown, saved, pending?.contentId, error, config)
         if (configChanged) configPublisher.publish(config)
@@ -271,6 +274,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
     private fun fromFrame(session: Session, frame: PlayerFrame): Session = session.copy(
         contentId = frame.contentId, duration = frame.duration, position = frame.position, state = frame.state,
         playlist = frame.playlist ?: session.playlist,
+        allowsOverlays = frame.allowsOverlays,
     )
 
     private fun PlayerFrame.confirms(request: PlayerRequest): Boolean =
@@ -293,7 +297,8 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
         if (updated.state == PlaybackState.ERROR) error = "Плеер сообщил об ошибке"
         if (session.state == PlaybackState.ERROR && updated.state == PlaybackState.PLAYING) error = null
         time.value = Position(updated.sessionId, updated.contentId, updated.position)
-        if (itemChanged || updated.state != session.state || updated.duration != session.duration || updated.playlist != session.playlist) {
+        if (itemChanged || updated.state != session.state || updated.duration != session.duration ||
+            updated.playlist != session.playlist || updated.allowsOverlays != session.allowsOverlays) {
             control.batch {
                 active = updated
                 if (itemChanged && updated.playlist != null) {
@@ -481,7 +486,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
             currentGeneration = generation
             val committed = Session(launch.contentId, sessionId, launch.containerId, launch.kind, launch.scope,
                 if (launch.sessionId != null) prior?.viewScope ?: launch.scope else launch.scope,
-                frame.duration, frame.position, frame.state, frame.playlist)
+                frame.duration, frame.position, frame.state, frame.playlist, allowsOverlays = frame.allowsOverlays)
             control.batch {
                 active = committed
                 time.value = Position(sessionId, committed.contentId, committed.position)
@@ -559,7 +564,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
                 if (restoreJob !== task) return@async Rejected("Восстановление отменено")
                 currentGeneration = null
                 player.cancelLoad(generation)
-                active = session.copy(state = PlaybackState.ERROR)
+                active = session.copy(state = PlaybackState.ERROR, allowsOverlays = false)
                 val message = "Не удалось восстановить видео"
                 error = message
                 supervisor.record(Address.MEDIA, message, session.contentId)

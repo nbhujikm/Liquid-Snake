@@ -137,6 +137,7 @@ class CoreContractsTest {
             assertIs<Accepted>(ui.activate(play))
             val original = assertNotNull(ui.playback.value.active)
             assertEquals(video, original.contentId)
+            assertTrue(original.allowsOverlays)
             assertEquals(PlaybackState.PLAYING, ui.playback.value.active?.state)
             assertEquals(LoadState.LOADING, ui.collections.value.collection?.state)
             assertTrue(ui.navigation.value.commands.none { it.offer.group == Group.NAV_BAR })
@@ -147,6 +148,7 @@ class CoreContractsTest {
             val current = assertNotNull(ui.playback.value.active)
             assertEquals(short, current.contentId)
             assertEquals(PlayKind.SHORT, current.kind)
+            assertEquals(false, current.allowsOverlays)
             assertTrue(original.sessionId != current.sessionId)
             assertEquals(ui.navigation.value.navigation.scope, current.scope)
             assertEquals(video, ui.playback.value.suspended?.contentId)
@@ -161,6 +163,7 @@ class CoreContractsTest {
             assertTrue(ui.navigation.value.commands.none { it === shortPause })
             assertEquals(original.sessionId, command(ui, Action.RESUME).offer.binding?.session)
             assertEquals(PlaybackState.PAUSED, restored.state)
+            assertTrue(restored.allowsOverlays)
             assertEquals(23_000L, host.player.snapshot()?.position)
             assertEquals(listOf(video, short, video), host.player.loads.map { it.contentId })
             // On a slower connection the user can stop the next Short before its first frame.
@@ -169,6 +172,7 @@ class CoreContractsTest {
             val entering = async { ui.activate(command(ui, Action.SELECT_ROOT, "SHORTS")) }
             runCurrent()
             assertEquals(short, ui.playback.value.pendingId)
+            assertEquals(false, ui.playback.value.active?.allowsOverlays)
             assertIs<Accepted>(ui.activate(command(ui, Action.STOP)))
             gate.complete(Unit)
             assertIs<Rejected>(entering.await())
@@ -310,7 +314,8 @@ class CoreContractsTest {
             wait?.await()
             return PlayerFrame(request.generation, request.contentId,
                 if (request.paused) PlaybackState.PAUSED else PlaybackState.PLAYING,
-                request.position, 60_000).also { frame = it; listener?.invoke(it) }
+                request.position, 60_000, allowsOverlays = request.contentId == video)
+                .also { frame = it; listener?.invoke(it) }
         }
         override fun cancelLoad(generation: Long) {
             if (frame?.generation == generation) stop()
