@@ -228,17 +228,52 @@ class CoreContractsTest {
         } finally { second.app.close() }
     }
 
+    @Test fun backgroundCanContinueOneSessionWithoutLaunchingAnotherSource() = runTest {
+        val host = host()
+        try {
+            val ui = host.app.ui
+            open(ui, "SEARCH")
+            assertIs<Accepted>(ui.activate(command(ui, Action.QUERY), Input.Text("nature")))
+            host.player.capabilities = PlayerCapabilities(true, false, background = true)
+            assertIs<Accepted>(ui.activate(command(ui, Action.PLAY, video)))
+            runCurrent()
+            val id = assertNotNull(ui.playback.value.active).sessionId
+            assertTrue(ui.playback.value.backgroundPlayback)
+            host.lifecycle(false)
+            runCurrent()
+            assertEquals(PlaybackState.PLAYING, host.player.snapshot()?.state)
+            assertIs<Accepted>(ui.activate(command(ui, Action.PAUSE)))
+            assertIs<Accepted>(ui.activate(command(ui, Action.RESUME)))
+            assertEquals(id, ui.playback.value.active?.sessionId)
+            host.player.end()
+            testScheduler.advanceUntilIdle()
+            assertEquals(listOf(video), host.player.loads.map { it.contentId })
+            host.lifecycle(true)
+            runCurrent()
+            host.player.capabilities = PlayerCapabilities(true, false)
+            assertIs<Accepted>(ui.activate(command(ui, Action.NEXT)))
+            assertEquals(other, ui.playback.value.active?.contentId)
+            assertEquals(false, ui.playback.value.backgroundPlayback)
+            host.lifecycle(false)
+            runCurrent()
+            assertEquals(PlaybackState.PAUSED, host.player.snapshot()?.state)
+            assertNull(find(ui, Action.RESUME))
+        } finally { host.app.close() }
+    }
+
     private suspend fun TestScope.host(network: TestNetwork = TestNetwork(), storage: TestStorage = TestStorage()): Host {
         val player = TestPlayer()
+        lateinit var visibility: (Boolean) -> Unit
         val dispatcher = StandardTestDispatcher(testScheduler)
         val app = Application.create(dispatcher, storage, network, player,
             object : LifecycleSource {
                 override fun subscribe(listener: (Boolean) -> Unit): () -> Unit {
+                    visibility = listener
                     listener(true)
                     return {}
                 }
             }, parsingDispatcher = dispatcher)
-        return Host(app, player)
+        return Host(app, player, visibility)
     }
 
     private suspend fun open(ui: Ui, root: String) {
@@ -251,7 +286,7 @@ class CoreContractsTest {
     private fun find(ui: Ui, action: Action, contentId: String? = null) =
         ui.navigation.value.commands.find { it.offer.action == action && (contentId == null || it.offer.contentId == contentId) }
 
-    private data class Host(val app: Application, val player: TestPlayer)
+    private data class Host(val app: Application, val player: TestPlayer, val lifecycle: (Boolean) -> Unit)
 
     private class TestStorage : Storage {
         val values = mutableMapOf<String, String>()
@@ -300,7 +335,12 @@ class CoreContractsTest {
         var nextLoad: CompletableDeferred<Unit>? = null
         private var listener: ((PlayerFrame) -> Unit)? = null
         private var frame: PlayerFrame? = null
-        override val capabilities = PlayerCapabilities(video = true, playlist = false)
+        override var capabilities = PlayerCapabilities(video = true, playlist = false)
+        override val canStartInBackground = false
+        fun end() {
+            val current = checkNotNull(frame)
+            frame = current.copy(state = PlaybackState.ENDED, position = current.duration).also { listener?.invoke(it) }
+        }
         override fun observe(listener: (PlayerFrame) -> Unit): () -> Unit {
             this.listener = listener
             return { this.listener = null }

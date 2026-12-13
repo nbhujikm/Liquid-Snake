@@ -9,7 +9,7 @@ import kotlin.test.*
 
 class DualSourcePlayerTest {
     private val provider = Engine(true)
-    private val direct = Engine(false)
+    private val direct = Engine(false, background = true)
     private val player = DualSourcePlayer(provider.output, direct.output) { it == "film" }
     private val request = PlayerRequest(1, "film", 0, false, null)
 
@@ -17,7 +17,10 @@ class DualSourcePlayerTest {
         val first = Any()
         val mini = Any()
         player.surface.attach(first)
+        assertFalse(player.capabilities.background)
         player.load(request)
+        assertTrue(player.capabilities.background)
+        assertFalse(player.canStartInBackground)
         assertSame(first, direct.container)
         assertNull(provider.container)
         player.surface.attach(mini)
@@ -26,6 +29,7 @@ class DualSourcePlayerTest {
         assertEquals(listOf(request), direct.loads)
         val list = request.copy(generation = 2, playlist = PlaylistLaunch("list", "film", 1))
         player.load(list)
+        assertFalse(player.capabilities.background)
         assertNull(direct.container)
         assertNull(direct.snapshot())
         assertSame(mini, provider.container)
@@ -50,6 +54,7 @@ class DualSourcePlayerTest {
         player.observe { seen.add(it) }
         direct.unavailable = true
         val paused = player.load(restore)
+        assertFalse(player.capabilities.background)
         assertEquals(listOf(restore), direct.loads)
         assertEquals(listOf(restore), provider.loads)
         assertEquals(PlaybackState.PAUSED, paused.state)
@@ -75,8 +80,8 @@ class DualSourcePlayerTest {
         player.release()
     }
 
-    private class Engine(playlist: Boolean) : PlayerAdapter {
-        override val capabilities = PlayerCapabilities(true, playlist)
+    private class Engine(playlist: Boolean, background: Boolean = false) : PlayerAdapter {
+        override val capabilities = PlayerCapabilities(true, playlist, background)
         var container: Any? = null
         val output = PlayerOutput(this, PlayerSurface<Any>({ container = it }, {
             if (container === it) container = null

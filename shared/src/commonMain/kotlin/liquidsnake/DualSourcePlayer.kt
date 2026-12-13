@@ -29,11 +29,11 @@ open class DualSourcePlayer<C : Any>(
     private val observers = mutableSetOf<(PlayerFrame) -> Unit>()
     protected val selected: PlayerAdapter? get() = current?.output?.adapter
 
-    // Only the provider covers the full catalog. Never promise background support
-    // if switching to the other engine would lose it.
-    final override val capabilities = provider.adapter.capabilities.let {
-        it.copy(background = it.background && direct.adapter.capabilities.background)
-    }
+    // Continuing the active output does not authorize starting an unknown next source.
+    final override val capabilities: PlayerCapabilities
+        get() = provider.adapter.capabilities.copy(background = selected?.capabilities?.background == true)
+    final override val canStartInBackground: Boolean
+        get() = provider.adapter.canStartInBackground && direct.adapter.canStartInBackground
 
     val surface = PlayerSurface<C>(
         onAttach = { target ->

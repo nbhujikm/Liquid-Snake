@@ -26,6 +26,8 @@ data class PlayerRequest(val generation: Long, val contentId: String, val positi
 data class PlayerCapabilities(val video: Boolean, val playlist: Boolean, val background: Boolean = false)
 interface PlayerAdapter {
     val capabilities: PlayerCapabilities
+    /** Whether a new load (including fallback) may start while the app is hidden. */
+    val canStartInBackground: Boolean get() = capabilities.background
     fun observe(listener: (PlayerFrame) -> Unit): () -> Unit
     fun snapshot(): PlayerFrame?
     suspend fun load(request: PlayerRequest): PlayerFrame
@@ -53,7 +55,8 @@ data class MediaConfig(val pip: Boolean = true, val autoplay: Boolean = true) : 
 }
 
 data class MediaView(val active: Session? = null, val suspended: Session? = null,
-                     val pendingId: String? = null, val error: String? = null, val config: MediaConfig = MediaConfig())
+                     val pendingId: String? = null, val error: String? = null, val config: MediaConfig = MediaConfig(),
+                     val backgroundPlayback: Boolean = false)
 data class Position(val sessionId: Long? = null, val contentId: String? = null, val milliseconds: Long = 0)
 
 class Media(private val scope: CoroutineScope, private val player: PlayerAdapter) :
@@ -221,7 +224,8 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
         val shown = if (restoreJob != null || pending?.generation != null)
             session?.copy(state = PlaybackState.BUFFERING, allowsOverlays = false) else session
         val configChanged = view.value.config != config
-        view.value = MediaView(shown, saved, pending?.contentId, error, config)
+        view.value = MediaView(shown, saved, pending?.contentId, error, config,
+            backgroundPlayback = currentGeneration != null && !busy && player.capabilities.background)
         if (configChanged) configPublisher.publish(config)
         val b = Binding(session = session?.sessionId, content = session?.contentId)
         val offers = buildList {
@@ -262,6 +266,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
     }
 
     private fun canPlay() = visible || player.capabilities.background
+    private fun canStart() = visible || player.canStartInBackground
 
     private fun snapshotPosition(session: Session?): Session? {
         if (session == null) return null
@@ -457,7 +462,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
 
     private suspend fun start(op: Operation, launch: Launch): Outcome {
         val prior = snapshotPosition(active)
-        if (!canPlay() || !supportsVideo || launch.playlist != null && !supportsPlaylist) {
+        if (!canStart() || !supportsVideo || launch.playlist != null && !supportsPlaylist) {
             return fail(op, launch, "Воспроизведение сейчас недоступно", prior, retryable = false)
         }
         if (pending !== op) return Rejected("Выбор уже заменён")
@@ -539,7 +544,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
         cancelRestore()
         val generation = ++serial
         currentGeneration = null
-        val paused = !canPlay() || (!resume && session.state != PlaybackState.PLAYING)
+        val paused = !canStart() || (!resume && session.state != PlaybackState.PLAYING)
         active = session
         time.value = Position(session.sessionId, session.contentId, session.position)
         if (resume) error = null
@@ -678,7 +683,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
 
     private fun scheduleAutoplay() {
         val session = active
-        val eligible = config.autoplay && canPlay() && session?.state == PlaybackState.ENDED &&
+        val eligible = config.autoplay && canStart() && session?.state == PlaybackState.ENDED &&
             session.kind == PlayKind.VIDEO && session.playlist == null && pending == null && restoreJob == null && retry == null &&
             queue.sessionId == session.sessionId && queue.autoplay && queue.next && autoplayAttempt != session.sessionId
         val next = if (eligible) session.sessionId to queue else null
