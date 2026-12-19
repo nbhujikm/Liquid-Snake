@@ -1,0 +1,97 @@
+package liquidsnake.ios
+
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import kotlin.test.*
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class AppleBrowseTest {
+    private class Device : AppleServices, AppleDisplay, WebSurface, Mount {
+        val updates = Channel<ApplePage>(Channel.UNLIMITED)
+        val presented = Channel<Pair<Int,String>>(Channel.UNLIMITED)
+        val positions = Channel<Double>(Channel.UNLIMITED)
+        var loads = 0
+        var homes = 0
+        val host = AppleHost(this, this, this, this)
+        override fun display(page: ApplePage) { updates.trySend(page) }
+        override fun progress(seconds: Double) { positions.trySend(seconds) }
+        override fun report(message: String) { error(message) }
+        override fun attach(container: Any) {}
+        override fun detach(container: Any) {}
+        override fun present(token: Int, video: String, listId: String, index: Int, seconds: Double, paused: Boolean) {
+            loads++
+            presented.trySend(token to video)
+        }
+        override fun read(key: String): String? = null
+        override fun save(key: String, value: String) {}
+        override fun clear() {}
+        override fun cancel(ticket: Int) {}
+        override fun send(operation: String, seconds: Double) {}
+        override fun fetch(ticket: Int, url: String, headers: Map<String, String>, body: String?) {
+            val reply = when {
+                body == null -> """{"INNERTUBE_API_KEY":"fixture","INNERTUBE_CLIENT_VERSION":"1"}"""
+                "/v1/search?" in url -> """{"contents":{"twoColumnSearchResultsRenderer":{"primaryContents":{"sectionListRenderer":{"contents":[
+                    {"videoRenderer":{"videoId":"AAAAAAAAAAA","title":{"simpleText":"First"}}},
+                    {"videoRenderer":{"videoId":"BBBBBBBBBBB","title":{"simpleText":"Second"}}}
+                ]}}}}}"""
+                "/v1/next?" in url -> {
+                    check("AAAAAAAAAAA" in body)
+                    """{"contents":{"twoColumnWatchNextResults":{"secondaryResults":{"secondaryResults":{"results":[
+                        {"compactVideoRenderer":{"videoId":"CCCCCCCCCCC","title":{"simpleText":"Watch only"}}}
+                    ]}}}}}"""
+                }
+                "FEwhat_to_watch" in body && ++homes > 1 -> """{"contents":{"richGridRenderer":{"contents":[
+                    {"videoRenderer":{"videoId":"DDDDDDDDDDD","title":{"simpleText":"Home only"}}}
+                ]}}}"""
+                else -> """{"contents":{"richGridRenderer":{"contents":[]}}}"""
+            }
+            host.reply(ticket, 200, reply)
+        }
+        suspend fun until(check: (ApplePage) -> Boolean): ApplePage {
+            for (page in updates) if (check(page)) return page
+            error("No screen")
+        }
+        fun click(page: ApplePage, action: String, target: String = "", text: String = "") {
+            val item = page.items.single { it.action == action && it.target == target }
+            host.screen.activate(item, text, 0.0)
+        }
+    }
+
+    @Test fun firstSearchVideoConfirmsBeforeHomeRefreshAndPreservesWatch() = runBlocking {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val d = Device()
+        try {
+            withTimeout(10000) {
+                d.host.start()
+                val initial = d.until { it.atRoot && it.root == "HOME" && d.homes == 1 && !it.loading }
+                d.click(initial, "SELECT_ROOT", "SEARCH")
+                val search = d.until { it.items.any { i -> i.action == "QUERY" } }
+                d.click(search, "QUERY", text = "nature")
+                val results = d.until { it.context == "SEARCH" && it.rows.size == 2 && it.items.any { i -> i.action == "PLAY" } }
+                d.click(results, "PLAY", results.rows.first().key)
+                val (token, video) = d.presented.receive()
+                assertEquals("AAAAAAAAAAA", video)
+                d.host.receive(token, video, 3, 0.0, 60.0, -1, 0)
+                assertEquals(1, d.homes)
+                d.host.receive(token, video, 1, 0.5, 60.0, -1, 0)
+                val watch = d.until { it.context == "WATCH" && it.rows.firstOrNull()?.title == "Watch only" }
+                d.host.receive(token, video, 1, 2.0, 60.0, -1, 0)
+                while (d.positions.receive() != 2.0) { currentCoroutineContext().ensureActive() }
+                assertEquals(2, d.homes)
+                d.click(watch, "BACK")
+                val back = d.until { it.atRoot && it.root == "SEARCH" && it.activeKey == video }
+                d.click(back, "SELECT_ROOT", "HOME")
+                val home = d.until { it.atRoot && it.root == "HOME" && it.rows.firstOrNull()?.title == "Home only" }
+                assertEquals(video, home.activeKey)
+                assertEquals(1, d.loads)
+                assertEquals(2, d.homes)
+            }
+        } finally {
+            d.host.close()
+            yield()
+            Dispatchers.resetMain()
+        }
+    }
+}

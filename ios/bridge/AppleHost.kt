@@ -12,13 +12,66 @@ interface AppleServices {
 }
 
 interface AppleDisplay {
-    fun display(items: List<AppleItem>, status: String, duration: Double)
+    fun display(page: ApplePage)
     fun progress(seconds: Double)
     fun report(message: String)
 }
 
-class AppleItem internal constructor(val title: String, val action: String, val group: String,
-                                     internal val command: Command)
+class AppleItem internal constructor(internal val command: Command, settings: SettingsSnapshot) {
+    val action = command.offer.action.name
+    val group = command.offer.group.name
+    val target = command.offer.contentId.orEmpty()
+    val checked = (settings[command] as? Input.Toggle)?.enabled == true
+}
+
+class AppleCard internal constructor(row: ContentRow) {
+    val key = row.id
+    val kind = row.kind.name
+    val title = row.title
+    val author = row.channelName.ifBlank { row.author }
+    val channelKey = row.channelId.orEmpty()
+    val imageURL = row.thumbnail ?: row.images.firstOrNull().orEmpty()
+    val avatarURL = row.channelAvatar.orEmpty()
+    val subtitle = listOf(row.countText, row.published).filter(String::isNotBlank).joinToString(" ? ")
+    val bodyText = row.text
+}
+
+class AppleSection internal constructor(section: Section, selectedId: String?) {
+    val key = section.id
+    val title = section.label
+    val selected = section.id == selectedId
+}
+
+/** Presentation snapshot. Each action keeps the exact command issued by CONTROL. */
+class ApplePage internal constructor(nav: ControlSnapshot, feed: FeedView, media: MediaView,
+                                     search: SearchView, settings: SettingsSnapshot) {
+    val items = nav.commands.map { AppleItem(it, settings) }
+    val root = nav.navigation.root
+    val context = nav.navigation.context
+    val atRoot = nav.navigation.atRoot
+    val modal = nav.navigation.modal != null
+    val scopeKey = nav.navigation.scope.toString()
+    val query = search.query
+    val rows = feed.collection?.rows.orEmpty().map(::AppleCard)
+    val sections = feed.collection?.menus.orEmpty().flatMap { menu ->
+        menu.sections.map { AppleSection(it, menu.selected) }
+    }
+    val channelName = feed.collection?.channel?.name.orEmpty()
+    val channelImage = feed.collection?.channel?.avatar.orEmpty()
+    val channelText = feed.collection?.channel?.description.orEmpty()
+    val comments = feed.comments?.rows.orEmpty().map(::AppleCard)
+    val commentCount = feed.commentsCount?.toString().orEmpty()
+    val loading = feed.collection?.state == LoadState.LOADING || search.pending != null ||
+        feed.comments?.state == LoadState.LOADING
+    val message = media.error ?: search.error ?: feed.comments?.error ?: feed.collection?.error.orEmpty()
+    val shorts = feed.shortsIndex != null || context == "SHORT_VIEW" || context == "SHORTS"
+    val current = feed.current?.let(::AppleCard) ?: feed.shortsIndex?.let { rows.getOrNull(it) }
+    val duration = (media.active?.duration ?: 0L) / 1000.0
+    val playingShort = media.active?.kind == PlayKind.SHORT
+    val activeKey = media.active?.contentId.orEmpty()
+    val pendingKey = media.pendingId.orEmpty()
+    val buffering = media.active?.state == PlaybackState.BUFFERING || media.pendingId != null
+}
 
 interface Mount {
     fun attach(container: Any)
@@ -89,18 +142,8 @@ class AppleHost(private val services: AppleServices, surface: WebSurface,
                 app = instance
                 val ui = instance.ui
                 launch { ui.positions.collect { display.progress(it.milliseconds / 1000.0) } }
-                combine(ui.navigation, ui.collections, ui.playback, ui.query) { nav, feed, media, query ->
-                    val rows = feed.collection?.rows.orEmpty().associateBy { it.id }
-                    val items = nav.commands.map { command ->
-                        val offer = command.offer
-                        val id = offer.contentId.orEmpty()
-                        AppleItem(rows[id]?.title?.ifBlank { id } ?: id, offer.action.name,
-                            offer.group.name, command)
-                    }
-                    val status = media.error ?: query.error ?: feed.collection?.error
-                        ?: feed.current?.title ?: media.active?.contentId.orEmpty()
-                    display.display(items, status, (media.active?.duration ?: 0L) / 1000.0)
-                }.collect()
+                combine(ui.navigation, ui.collections, ui.playback, ui.query, ui.settings, ::ApplePage)
+                    .collect { display.display(it) }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { display.report("Не удалось запустить ядро") }
         }
