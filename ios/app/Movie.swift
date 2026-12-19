@@ -3,13 +3,28 @@ import WebKit
 import LiquidSnakeCore
 
 final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNavigationDelegate {
-    // Operate in an isolated world. Only the HTML video element needs WebKit inline presentation.
+    // Scope presentation rules to the embedded player. Keep video, captions, errors and ad UI intact.
     private static let inlineVideo = """
     (() => {
         if (location.origin !== "https://www.youtube.com" || !location.pathname.startsWith("/embed/")) return;
         const style = document.createElement("style");
-        style.textContent = "video::-webkit-media-controls,video::-webkit-media-controls-start-playback-button{display:none!important}";
-        document.head.appendChild(style);
+        style.textContent = [
+            "video::-webkit-media-controls,video::-webkit-media-controls-start-playback-button{display:none!important}",
+            "body:not(:has(#movie_player:is(.ad-showing,.ad-interrupting))) > #player-controls.ytPlayerControlsContainerHost,",
+            "#movie_player:not(.ad-showing):not(.ad-interrupting) > :is(",
+            "#player-controls, .ytp-chrome-top, .ytp-chrome-bottom, .ytp-gradient-top, .ytp-gradient-bottom,",
+            ".ytp-large-play-button, .ytp-pause-overlay, .ytp-endscreen-content, .ytp-ce-element",
+            "){display:none!important}"
+        ].join(" ");
+        const mount = () => {
+            if (!document.head) return false;
+            document.head.appendChild(style);
+            return true;
+        };
+        if (!mount()) {
+            const pending = new MutationObserver(() => { if (mount()) pending.disconnect(); });
+            pending.observe(document, {childList:true,subtree:true});
+        }
         const prepare = video => {
             if (!video.hasAttribute("playsinline")) video.setAttribute("playsinline", "");
             if (!video.hasAttribute("webkit-playsinline")) video.setAttribute("webkit-playsinline", "");
@@ -20,7 +35,7 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
             if (node.localName === "video") prepare(node);
             else node.querySelectorAll("video").forEach(prepare);
         };
-        scan(document.documentElement);
+        if (document.documentElement) scan(document.documentElement);
         new MutationObserver(records => {
             for (const record of records) {
                 if (record.type === "attributes") {
@@ -28,7 +43,7 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
                 }
                 else record.addedNodes.forEach(scan);
             }
-        }).observe(document.documentElement, {
+        }).observe(document, {
             childList:true, subtree:true, attributeFilter:["playsinline","webkit-playsinline","controls"]
         });
     })();
@@ -82,7 +97,7 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
         options.mediaTypesRequiringUserActionForPlayback = []
         options.allowsPictureInPictureMediaPlayback = false
         options.userContentController.addUserScript(WKUserScript(
-            source: Self.inlineVideo, injectionTime: .atDocumentEnd,
+            source: Self.inlineVideo, injectionTime: .atDocumentStart,
             forMainFrameOnly: false, in: .defaultClient))
         options.userContentController.add(self, name: "playback")
         let web = WKWebView(frame: parent?.bounds ?? .zero, configuration: options)

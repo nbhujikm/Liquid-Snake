@@ -4,11 +4,35 @@
 </head><body inert><div id="movie"></div><script>
 "use strict";
 const config = __CONFIG__;
-let player, timer, failed = false;
+let player, timer, retry, failed = false, started = false;
+let seekTarget = 0, staleSamples = 0;
+
+function dispose() {
+    clearInterval(timer);
+    clearTimeout(retry);
+}
+addEventListener("pagehide", dispose);
+addEventListener("visibilitychange", () => { if (document.hidden) clearTimeout(retry); });
+
+function seek(seconds) {
+    seekTarget = seconds;
+    staleSamples = 2;
+    player.seekTo(seconds,true);
+}
+
+function startSingle() {
+    // The constructor has already selected the video. Preserve that instance and its ready state.
+    if (config.seconds > 0) seek(config.seconds);
+    player.playVideo();
+    if (failed || started) return;
+    retry = setTimeout(() => {
+        if (!failed && !started && !document.hidden && player.getPlayerState() !== 1) player.playVideo();
+    }, config.seconds > 0 ? 2800 : 2000);
+}
 function fail(code) {
     if (failed) return;
     failed = true;
-    clearInterval(timer);
+    dispose();
     emit(code);
 }
 function emit(code) {
@@ -16,8 +40,20 @@ function emit(code) {
     const url = player?.getVideoUrl?.() || "";
     let video = "";
     try { video = new URL(url).searchParams.get("v") || ""; } catch (_) {}
+    if (code === 1 && video === config.video) {
+        started = true;
+        clearTimeout(retry);
+    }
+    if (code === 0) clearTimeout(retry);
+    let time = player?.getCurrentTime?.() || 0;
+    if (staleSamples > 0 && video === config.video && code !== 0) {
+        if (Math.abs(time - seekTarget) > 1) {
+            --staleSamples;
+            time = seekTarget;
+        } else staleSamples = 0;
+    }
     webkit.messageHandlers.playback.postMessage({
-        video, code, time: player?.getCurrentTime?.() || 0,
+        video, code, time,
         duration: player?.getDuration?.() || 0,
         index: player?.getPlaylistIndex?.() ?? -1, length: list.length
     });
@@ -38,8 +74,10 @@ function onYouTubeIframeAPIReady() {
                 if (config.list) {
                     player[method+"Playlist"]({listType:"playlist", list:config.list,
                         index:config.index, startSeconds:config.seconds});
+                } else if (config.paused) {
+                    player.cueVideoById({videoId:config.video,startSeconds:config.seconds});
                 } else {
-                    player[method+"VideoById"]({videoId:config.video,startSeconds:config.seconds});
+                    startSingle();
                 }
                 clearInterval(timer);
                 if (!failed) timer = setInterval(() => emit(player.getPlayerState()), 500);
@@ -51,11 +89,12 @@ function onYouTubeIframeAPIReady() {
     });
 }
 function control(operation, seconds) {
-    if (!player) return;
+    if (!player || failed) return;
+    clearTimeout(retry);
     switch(operation) {
         case "pause": player.pauseVideo(); break;
         case "play": player.playVideo(); break;
-        case "seek": player.seekTo(seconds,true); break;
+        case "seek": seek(seconds); break;
         case "next": player.nextVideo(); break;
         case "previous": player.previousVideo(); break;
     }
