@@ -30,7 +30,7 @@ cat > "$app/Info.plist" <<PLIST
 PLIST
 plutil -lint "$app/Info.plist"
 xcrun --sdk iphoneos swiftc -parse-as-library -swift-version 5 -O -target arm64-apple-ios15.0   -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -F "$framework" -framework LiquidSnakeCore   -framework UIKit -framework WebKit -framework Foundation -lsqlite3 -lz -lc++   ios/app/*.swift -o "$app/LiquidSnake"
-xcrun lipo -verify_arch arm64 "$app/LiquidSnake"
+xcrun lipo "$app/LiquidSnake" -verify_arch arm64
 otool -L "$app/LiquidSnake"
 if otool -L "$app/LiquidSnake" | grep -q '@rpath/LiquidSnakeCore'; then exit 1; fi
 cd "$out"

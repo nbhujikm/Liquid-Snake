@@ -1,4 +1,4 @@
-﻿package liquidsnake.ios
+package liquidsnake.ios
 
 import kotlinx.coroutines.*
 import kotlinx.coroutines.test.runTest
@@ -59,5 +59,19 @@ class WebPlayerTest {
         p.update(s.token,"a",1,0.0,9.0,0,0)
         assertNull(p.snapshot())
         assertEquals("clear",s.last)
+    }
+
+    @Test fun delayedStartInBackgroundCannotConfirmPlayback() = runTest {
+        val s = Surface()
+        val p = WebPlayer(s)
+        val pending = async(start = CoroutineStart.UNDISPATCHED) {
+            assertFailsWith<PlayerFailure> { p.load(PlayerRequest(8, "b", 0, false, null)) }
+        }
+        p.foreground = false
+        p.update(s.token, "b", 1, 2.0, 5.0, 0, 0)
+        assertEquals("pause", s.last)
+        assertNull(p.snapshot())
+        pending.await()
+        assertEquals("clear", s.last)
     }
 }

@@ -21,6 +21,7 @@ jobs:
         run: |
           git merge-base --is-ancestor origin/core HEAD
           git diff --exit-code origin/core HEAD -- shared AGENTS.md ACCEPTANCE.md tools/check-core.sh
+          node --test ios/tests/player.test.cjs
           ./gradlew :shared:desktopTest
           test -f shared/build/test-results/desktopTest/TEST-liquidsnake.ios.WebPlayerTest.xml
       - name: Build and inspect unsigned app

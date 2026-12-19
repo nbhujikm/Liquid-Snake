@@ -1,12 +1,29 @@
-﻿import UIKit
+import UIKit
 import WebKit
 import LiquidSnakeCore
 
-final class Movie: UIView, WebSurface, WKScriptMessageHandler, WKNavigationDelegate {
+final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNavigationDelegate {
     weak var host: AppleHost?
     private var browser: WKWebView?
     private var token: Int32 = 0
-    var availability: ((Bool) -> Void)?
+    private weak var parent: UIView?
+
+    func attach(container: Any) {
+        guard let view = container as? UIView else { return }
+        if view !== parent { parent?.isHidden = true }
+        parent = view
+        view.isHidden = browser == nil
+        if let web = browser {
+            web.frame = view.bounds
+            view.addSubview(web)
+        }
+    }
+    func detach(container: Any) {
+        guard let view = container as? UIView, view === parent else { return }
+        browser?.removeFromSuperview()
+        view.isHidden = true
+        parent = nil
+    }
 
     func present(token: Int32, video: String, listId: String, index: Int32, seconds: Double, paused: Bool) {
         clear()
@@ -24,13 +41,12 @@ final class Movie: UIView, WebSurface, WKScriptMessageHandler, WKNavigationDeleg
         options.mediaTypesRequiringUserActionForPlayback = []
         options.allowsPictureInPictureMediaPlayback = false
         options.userContentController.add(self, name: "playback")
-        let web = WKWebView(frame: bounds, configuration: options)
+        let web = WKWebView(frame: parent?.bounds ?? .zero, configuration: options)
         web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         web.navigationDelegate = self
         web.scrollView.isScrollEnabled = false
         browser = web
-        addSubview(web)
-        availability?(true)
+        if let view = parent { attach(container:view) }
         let safe = json.replacingOccurrences(of: "<", with: "\u{005c}u003c")
         web.loadHTMLString(source.replacingOccurrences(of: "__CONFIG__", with: safe), baseURL: base)
     }
@@ -41,7 +57,7 @@ final class Movie: UIView, WebSurface, WKScriptMessageHandler, WKNavigationDeleg
         browser?.stopLoading()
         browser?.removeFromSuperview()
         browser = nil
-        availability?(false)
+        parent?.isHidden = true
     }
 
     func send(operation: String, seconds: Double) {
@@ -60,7 +76,9 @@ final class Movie: UIView, WebSurface, WKScriptMessageHandler, WKNavigationDeleg
         if action.targetFrame?.isMainFrame != false, action.navigationType == .linkActivated {
             if let url = action.request.url, url.scheme == "https" { UIApplication.shared.open(url) }
             decisionHandler(.cancel)
-        } else if action.targetFrame?.isMainFrame == true && action.navigationType != .other {
+        } else if action.targetFrame?.isMainFrame == true &&
+                    action.request.url?.host?.lowercased() != Bundle.main.bundleIdentifier?.lowercased() &&
+                    action.request.url?.absoluteString != "about:blank" {
             decisionHandler(.cancel)
         } else { decisionHandler(.allow) }
     }

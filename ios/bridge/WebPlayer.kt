@@ -1,4 +1,4 @@
-﻿package liquidsnake.ios
+package liquidsnake.ios
 
 import liquidsnake.*
 import kotlinx.coroutines.*
@@ -19,6 +19,7 @@ internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter {
     private var moving: CompletableDeferred<PlayerFrame>? = null
     private var target = -1
     private var released = false
+    var foreground = true
 
     override fun observe(listener: (PlayerFrame) -> Unit): () -> Unit {
         observers.add(listener)
@@ -49,6 +50,11 @@ internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter {
     fun update(token: Int, video: String, code: Int, time: Double, duration: Double, index: Int, length: Int) {
         if (token != serial || released) return
         val r = request ?: return
+        if (!foreground && code == 1) {
+            pause()
+            loading?.completeExceptionally(PlayerFailure("Not visible"))
+            return
+        }
         if (code < -1) {
             val failure = PlayerFailure("Ошибка YouTube " + -code)
             loading?.completeExceptionally(failure)
@@ -74,10 +80,13 @@ internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter {
         if (moving != null && (index != target || state != PlaybackState.PLAYING)) return
         val next = PlayerFrame(r.generation, video, state, (time * 1000).toLong().coerceAtLeast(0),
             (duration * 1000).toLong().coerceAtLeast(0), playlist)
-        frame = next
-        loading?.complete(next)
-        moving?.complete(next)
+        val start = loading
+        val transition = moving
         publish(next)
+        if (serial == token) {
+            start?.complete(next)
+            transition?.complete(next)
+        }
     }
     private fun publish(next: PlayerFrame) {
         frame = next

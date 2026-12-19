@@ -1,4 +1,4 @@
-﻿package liquidsnake.ios
+package liquidsnake.ios
 
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -9,6 +9,9 @@ interface AppleServices {
     fun save(key: String, value: String)
     fun fetch(ticket: Int, url: String, headers: Map<String, String>, body: String?)
     fun cancel(ticket: Int)
+}
+
+interface AppleDisplay {
     fun display(items: List<AppleItem>, status: String, duration: Double)
     fun progress(seconds: Double)
     fun report(message: String)
@@ -17,7 +20,23 @@ interface AppleServices {
 class AppleItem internal constructor(val title: String, val action: String, val group: String,
                                      internal val command: Command)
 
-class AppleHost(private val services: AppleServices, surface: WebSurface) {
+interface Mount {
+    fun attach(container: Any)
+    fun detach(container: Any)
+}
+
+class AppleScreen internal constructor(
+    private val surface: PlayerSurface<Any>,
+    private val submit: (AppleItem, String, Double) -> Unit
+) {
+    fun attach(container: Any) = surface.attach(container)
+    fun detach(container: Any) = surface.detach(container)
+    fun activate(item: AppleItem, text: String, seconds: Double) = submit(item, text, seconds)
+}
+
+class AppleHost(private val services: AppleServices, surface: WebSurface,
+                mount: Mount, private val display: AppleDisplay) {
+    val screen = AppleScreen(PlayerSurface(mount::attach, mount::detach), ::activate)
     private val player = WebPlayer(surface)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var app: Application? = null
@@ -55,12 +74,13 @@ class AppleHost(private val services: AppleServices, surface: WebSurface) {
         requests[ticket]?.complete(HttpsReply(status, text))
     }
     fun foreground(active: Boolean) {
+        player.foreground = active
         visible = active
         visibility?.invoke(active)
     }
     fun receive(token: Int, video: String, code: Int, time: Double, duration: Double, index: Int, length: Int) {
         player.update(token, video, code, time, duration, index, length)
-        if (!visible && code == 1) player.pause()
+
     }
     fun start() {
         scope.launch {
@@ -68,7 +88,7 @@ class AppleHost(private val services: AppleServices, surface: WebSurface) {
                 val instance = Application.create(Dispatchers.Main.immediate, storage, network, player, lifecycle)
                 app = instance
                 val ui = instance.ui
-                launch { ui.positions.collect { services.progress(it.milliseconds / 1000.0) } }
+                launch { ui.positions.collect { display.progress(it.milliseconds / 1000.0) } }
                 combine(ui.navigation, ui.collections, ui.playback, ui.query) { nav, feed, media, query ->
                     val rows = feed.collection?.rows.orEmpty().associateBy { it.id }
                     val items = nav.commands.map { command ->
@@ -79,13 +99,13 @@ class AppleHost(private val services: AppleServices, surface: WebSurface) {
                     }
                     val status = media.error ?: query.error ?: feed.collection?.error
                         ?: feed.current?.title ?: media.active?.contentId.orEmpty()
-                    services.display(items, status, (media.active?.duration ?: 0L) / 1000.0)
+                    display.display(items, status, (media.active?.duration ?: 0L) / 1000.0)
                 }.collect()
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { services.report("Не удалось запустить ядро") }
+            catch (e: Exception) { display.report("Не удалось запустить ядро") }
         }
     }
-    fun activate(item: AppleItem, text: String, seconds: Double) {
+    private fun activate(item: AppleItem, text: String, seconds: Double) {
         val ui = app?.ui ?: return
         val input = when (item.command.offer.action) {
             Action.QUERY -> Input.Text(text)
@@ -97,9 +117,9 @@ class AppleHost(private val services: AppleServices, surface: WebSurface) {
         scope.launch {
             try {
                 val result = ui.activate(item.command, input)
-                if (result is Rejected) services.report(result.reason)
+                if (result is Rejected) display.report(result.reason)
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { services.report("Не удалось выполнить команду") }
+            catch (e: Exception) { display.report("Не удалось выполнить команду") }
         }
     }
     fun close() {
