@@ -13,6 +13,14 @@ xcrun swiftc -parse-as-library ios/app/GuestPolicy.swift ios/tests/GuestChecks.s
 "$stage/GuestChecks"
 xcrun swift ios/MakeAppIcon.swift "$PWD/ios/build/Assets.xcassets"
 ./gradlew :shared:linkReleaseFrameworkIosArm64
+# Compile SwiftUI with the iOS 26 SDK, keeping the runner's default toolchain for Kotlin/Native.
+for xcode in /Applications/Xcode_26{.3,.2,.1.1,.0.1}.app; do
+    if [[ -d "$xcode/Contents/Developer" ]]; then
+        export DEVELOPER_DIR="$xcode/Contents/Developer"
+        break
+    fi
+done
+xcodebuild -version
 xcodebuild -quiet -project ios/LiquidSnake.xcodeproj -target LiquidSnake \
     -configuration Release -sdk iphoneos ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
     CURRENT_PROJECT_VERSION="$number" CONFIGURATION_BUILD_DIR="$stage/products" \

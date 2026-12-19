@@ -113,6 +113,7 @@ final class Screen: UIViewController, AppleDisplay {
     func display(page: ApplePage) {
         model.hasSurface = !movie.isHidden
         model.problem = ""
+        model.metrics.received(page)
         model.page = page
     }
     func progress(seconds: Double) { model.clock.seconds = seconds }
@@ -128,6 +129,7 @@ private final class Presentation: ObservableObject {
     @Published var problem = ""
     @Published var hasSurface = false
     let clock = PlaybackClock()
+    let metrics = FeedMetrics()
     var activate: ((AppleItem, String, Double) -> Void)?
     func perform(_ item: AppleItem?, text: String = "", seconds: Double = 0) {
         guard let item = item, page?.items.contains(where: { $0 === item }) == true else { return }
@@ -144,6 +146,9 @@ private extension ApplePage {
         let available = Set(items.filter { $0.group == "NAV_BAR" }.map(\.target) + [root])
         let order = ["HOME","SHORTS","SUBSCRIPTIONS","SETTINGS","SEARCH"]
         return order.filter { available.contains($0) } + available.subtracting(order).sorted()
+    }
+    var channelClips: Bool {
+        context.hasPrefix("CHANNEL:") && sections.contains { $0.selected && $0.key == "shorts" }
     }
     var shortRoot: Bool { root == "SHORTS" && atRoot }
     var watch: Bool { context == "WATCH" }
@@ -179,15 +184,26 @@ private struct MovieSlot: UIViewRepresentable {
 private struct Plate: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) var solid
     func body(content: Content) -> some SwiftUI.View {
-        content.background {
-            if solid {
-                Capsule().fill(Color(uiColor:.secondarySystemBackground))
+        if solid {
+            content.background(Color(uiColor:.secondarySystemBackground),in:Capsule())
+        } else {
+#if compiler(>=6.2)
+            if #available(iOS 26.0, *) {
+                content.glassEffect(.regular, in: Capsule())
             } else {
-                Capsule().fill(.regularMaterial)
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.35), lineWidth:0.7))
+                material(content)
             }
+#else
+            material(content)
+#endif
         }
-        .shadow(color:.black.opacity(0.12), radius:12, y:4)
+    }
+
+    private func material(_ content: Content) -> some SwiftUI.View {
+        content.background {
+            Capsule().fill(.regularMaterial)
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.35), lineWidth:0.7))
+        }.shadow(color:.black.opacity(0.12),radius:12,y:4)
     }
 }
 
@@ -323,7 +339,7 @@ private struct Dock: SwiftUI.View {
     private var accessory: some SwiftUI.View {
         let card = page.current
         let channel = page.action("OPEN_CHANNEL",card?.channelKey ?? "")
-        let name = card?.author.isEmpty == false ? (card?.author ?? "") : (card?.title ?? "Shorts")
+        let name = [card?.author, card?.channelKey].compactMap { $0 }.first { !$0.isEmpty } ?? "Автор недоступен"
         let command = page.action("SEEK")
         return VStack(spacing:0) {
             Button { model.perform(channel) } label: {
@@ -333,8 +349,9 @@ private struct Dock: SwiftUI.View {
                     Text(name).font(.subheadline.weight(.semibold)).lineLimit(1)
                     Spacer(minLength:0)
                     if channel != nil { Image(systemName:"chevron.forward").font(.caption.bold()).foregroundColor(.secondary) }
-                }.contentShape(Rectangle())
-            }.disabled(channel == nil).buttonStyle(.plain).padding(.top,5)
+                }.frame(minHeight:44).contentShape(Rectangle())
+            }.disabled(channel == nil).buttonStyle(.plain)
+                .accessibilityLabel(Text("Канал " + name))
             Timeline(clock:model.clock,duration:page.duration,compact:true,
                      seek:command.map { item in { value in model.perform(item,seconds:value) } })
         }
@@ -367,6 +384,7 @@ private struct FeedCard: SwiftUI.View {
     let row: AppleCard
     let page: ApplePage
     let model: Presentation
+    let width: CGFloat
     var narrow = false
     private var play: AppleItem? {
         page.action(row.kind == "PLAYLIST" ? "PLAY_PLAYLIST" : "PLAY",row.key)
@@ -375,7 +393,7 @@ private struct FeedCard: SwiftUI.View {
         let channel = page.action("OPEN_CHANNEL",row.channelKey)
         let info = [row.author,row.subtitle].filter { !$0.isEmpty }.joined(separator:" · ")
         VStack(alignment:.leading,spacing:0) {
-            if play != nil {
+            if play != nil || row.kind == "SHORT" || row.kind == "VIDEO" {
                 Button { model.perform(play) } label: {
                     ZStack(alignment:.bottomTrailing) {
                         Artwork(source:row.imageURL)
@@ -384,9 +402,9 @@ private struct FeedCard: SwiftUI.View {
                                 .padding(7).background(.black.opacity(0.75),in:Capsule()).foregroundColor(.white).padding(8)
                         }
                     }
-                    .aspectRatio(narrow ? 9.0/16.0 : 16.0/9.0,contentMode:.fit)
+                    .frame(width:width,height:width * (narrow ? 16.0/9.0 : 9.0/16.0))
                     .clipShape(RoundedRectangle(cornerRadius:narrow ? 14 : 0,style:.continuous))
-                }.buttonStyle(.plain).accessibilityLabel(Text(row.title.isEmpty ? "Воспроизвести" : row.title))
+                }.disabled(play == nil).buttonStyle(.plain).accessibilityLabel(Text(row.title.isEmpty ? "Воспроизвести" : row.title))
             }
             HStack(alignment:.top,spacing:10) {
                 if !narrow && (!row.author.isEmpty || channel != nil) {
@@ -426,6 +444,36 @@ private struct FeedBlock: Identifiable {
     }
 }
 
+// Local diagnostic only. Keep aggregate counts, never queries, titles or channel identifiers.
+private final class FeedMetrics {
+    private(set) var counts = [String:(total:Int, mounted:Int)]()
+    private var seen = [String:Set<Int>]()
+    private var scopes = [String:Int]()
+
+    private func section(_ page: ApplePage) -> String {
+        page.context.hasPrefix("CHANNEL:") ? "CHANNEL" : page.context
+    }
+
+    func received(_ page: ApplePage) {
+        let key = section(page)
+        guard ["HOME","SEARCH","WATCH","CHANNEL"].contains(key), !page.loading else { return }
+        let scope = [page.scopeKey,page.query,page.rows.first?.key ?? ""].hashValue
+        if scopes[key] != scope {
+            scopes[key] = scope
+            seen[key] = []
+        }
+        counts[key] = (page.rows.count,seen[key]?.count ?? 0)
+    }
+
+    func appeared(_ row: AppleCard, in page: ApplePage) {
+        let key = section(page)
+        guard counts[key] != nil,
+              let index = page.rows.firstIndex(where:{ $0.key == row.key }) else { return }
+        seen[key,default:[]].insert(index)
+        counts[key] = (page.rows.count,seen[key]?.filter { $0 < page.rows.count }.count ?? 0)
+    }
+}
+
 private struct Preferences: SwiftUI.View {
     let page: ApplePage
     let model: Presentation
@@ -438,6 +486,20 @@ private struct Preferences: SwiftUI.View {
                     })) {
                         Label(labels[item.action] ?? item.action,
                               systemImage:item.action == "AUTOPLAY" ? "play.circle" : "pip")
+                    }
+                }
+            }
+            if !model.metrics.counts.isEmpty {
+                SwiftUI.Section(header:Text("Диагностика ленты"),
+                                footer:Text("Карточек создано на экране / получено. При прокрутке счётчик растёт.")) {
+                    ForEach(["HOME","SEARCH","WATCH","CHANNEL"],id:\.self) { key in
+                        if let count = model.metrics.counts[key] {
+                            HStack {
+                                Text(labels[key] ?? (key == "WATCH" ? "По теме видео" : "Канал"))
+                                Spacer()
+                                Text(String(count.mounted) + " / " + String(count.total)).monospacedDigit()
+                            }
+                        }
                     }
                 }
             }
@@ -472,7 +534,7 @@ private struct SnakeView: SwiftUI.View {
             if let page = model.page {
                 layout(page, proxy.size)
                     .offset(x:page.modal ? 0 : sign * translation,y:page.modal ? translation : 0)
-                    .simultaneousGesture(backDrag(page,proxy.size))
+                    .simultaneousGesture(backDrag(page,proxy.size), including: page.action("BACK") == nil ? .subviews : .all)
                     .onChange(of:page.scopeKey) { _ in
                         expanded = false
                         fullscreen = false
@@ -500,7 +562,7 @@ private struct SnakeView: SwiftUI.View {
         let dark = short || full
         let inset = !page.roots.isEmpty && !typing && !full
         let transportHeight: CGFloat = mini ? 0 : 54
-        let spare = max(200,size.height - (expanded && short ? 228 : short ? 166 : 180))
+        let spare = max(200,size.height - (expanded && short ? 248 : short ? 184 : 180))
         let height: CGFloat = !shown ? 0 : mini ? 200 : full ? max(200,size.height-108)
             : short ? spare : min(spare,max(200,size.width * 9 / 16))
         return VStack(spacing:0) {
@@ -538,14 +600,14 @@ private struct SnakeView: SwiftUI.View {
                 ZStack(alignment:.bottom) {
                     content(page,size.width)
                     if inset { Dock(page:page,model:model,shortVideo:false,expanded:$expanded) }
-                }.frame(maxWidth:.infinity,maxHeight:.infinity)
+                }.frame(maxWidth:.infinity,maxHeight:.infinity).clipped()
             }
         }
         .frame(width:size.width,height:size.height,alignment:.top)
         .background((dark ? Color.black : Color(uiColor:.systemBackground)).ignoresSafeArea())
         .environment(\.colorScheme,dark ? .dark : colorScheme)
         .animation(motion,value:expanded)
-        .simultaneousGesture(shortDrag(page,enabled:short,height:height))
+        .simultaneousGesture(shortDrag(page,enabled:short,height:height), including: short ? .all : .subviews)
     }
     @Environment(\.colorScheme) private var colorScheme
 
@@ -655,21 +717,6 @@ private struct SnakeView: SwiftUI.View {
                 if let submit = page.action("QUERY") {
                     searchField(submit)
                 }
-                if !page.sections.isEmpty {
-                    ScrollView(.horizontal,showsIndicators:false) {
-                        HStack {
-                            ForEach(page.sections,id:\.key) { section in
-                                let choice = page.action("SELECT_SECTION",section.key)
-                                Button(section.title) { model.perform(choice) }
-                                    .buttonStyle(.plain).font(.subheadline.weight(.medium))
-                                    .padding(.horizontal,14).frame(height:44)
-                                    .background(section.selected ? Color.accentColor.opacity(0.16) : Color.secondary.opacity(0.09),in:Capsule())
-                                    .disabled(choice == nil)
-                                    .accessibilityAddTraits(section.selected ? .isSelected : [])
-                            }
-                        }.padding(.horizontal,16)
-                    }.padding(.vertical,5)
-                }
                 feed(page,width)
             }
         }
@@ -693,7 +740,7 @@ private struct SnakeView: SwiftUI.View {
     }
 
     private func feed(_ page: ApplePage, _ width: CGFloat) -> some SwiftUI.View {
-        let blocks = FeedBlock.make(page.rows)
+        let blocks: [FeedBlock] = page.channelClips ? [] : FeedBlock.make(page.rows)
         let key = page.scopeKey
         let queryKey = page.context == "SEARCH" ? page.query : ""
         let scrollKey = key + ":" + queryKey
@@ -713,6 +760,25 @@ private struct SnakeView: SwiftUI.View {
                             }
                         }.padding(16)
                     }
+                    if !page.sections.isEmpty {
+                        ScrollView(.horizontal,showsIndicators:false) {
+                            HStack {
+                                ForEach(page.sections,id:\.key) { section in
+                                    let choice = page.action("SELECT_SECTION",section.key)
+                                    Button(section.title) { model.perform(choice) }
+                                        .buttonStyle(.plain).font(.subheadline.weight(.medium))
+                                        .padding(.horizontal,14).frame(height:44)
+                                        .background(section.selected ? Color.accentColor.opacity(0.16) : Color.secondary.opacity(0.09),in:Capsule())
+                                        .disabled(choice == nil)
+                                        .accessibilityAddTraits(section.selected ? .isSelected : [])
+                                }
+                            }.padding(.horizontal,16)
+                        }.padding(.vertical,5)
+                    }
+                    if page.fromLastVideo {
+                        Text("По последнему видео").font(.headline).padding(.horizontal,18).padding(.vertical,12)
+                    }
+                    if page.channelClips { channelGrid(page,width) }
                     if let start = page.action("START_SHORTS") {
                         Button { model.perform(start) } label: {
                             Label("Смотреть Shorts",systemImage:"play.fill").frame(maxWidth:.infinity,minHeight:44)
@@ -728,6 +794,7 @@ private struct SnakeView: SwiftUI.View {
                     Color.clear.frame(height:page.roots.isEmpty ? 12 : 84)
                 }
             }
+            .frame(width:width)
             .coordinateSpace(name:scrollKey)
             .onPreferenceChange(ScrollMarker.self) { values in
                 if let first = values.filter({ $0.value <= 1 }).max(by:{ $0.value < $1.value }) {
@@ -742,30 +809,39 @@ private struct SnakeView: SwiftUI.View {
                 }
             }
             .id(scrollKey)
-        }.overlay(alignment:.topTrailing) {
-            if let refresh = page.action("REFRESH"), !page.watch {
-                Glyph(name:"arrow.clockwise",title:"Обновить") { model.perform(refresh) }
-                    .modifier(Plate()).buttonStyle(.plain).padding(.trailing,16).padding(.top,6)
+        }.frame(maxWidth:.infinity,maxHeight:.infinity)
+    }
+
+    private func channelGrid(_ page: ApplePage, _ width: CGFloat) -> some SwiftUI.View {
+        let count = max(2,Int(width / 120))
+        let cell = max(1,(width - 3 * CGFloat(count-1)) / CGFloat(count))
+        return LazyVGrid(columns:Array(repeating:GridItem(.fixed(cell),spacing:3,alignment:.top),count:count),spacing:10) {
+            ForEach(page.rows,id:\.key) { row in
+                card(row,page,cell,narrow:true)
             }
-        }
+        }.padding(.vertical,8)
+    }
+
+    private func card(_ row: AppleCard, _ page: ApplePage, _ width: CGFloat, narrow: Bool) -> some SwiftUI.View {
+        FeedCard(row:row,page:page,model:model,width:width,narrow:narrow)
+            .frame(width:width,alignment:.topLeading)
+            .onAppear { model.metrics.appeared(row, in:page) }
     }
 
     @ViewBuilder private func blockContent(_ block: FeedBlock, _ page: ApplePage, _ width: CGFloat) -> some SwiftUI.View {
-        if block.shorts && !page.shorts {
+        if block.shorts && block.cards.count > 1 {
             VStack(alignment:.leading,spacing:10) {
                 Text("Shorts").font(.title3.bold()).padding(.horizontal,18)
                 ScrollView(.horizontal,showsIndicators:false) {
                     LazyHStack(alignment:.top,spacing:10) {
-                        ForEach(block.cards.indices,id:\.self) { index in
-                            FeedCard(row:block.cards[index],page:page,model:model,narrow:true).frame(width:width * 0.415)
+                        ForEach(block.cards,id:\.key) { row in
+                            card(row,page,width * 0.415,narrow:true)
                         }
                     }.padding(.horizontal,18)
                 }
             }.padding(.vertical,12)
-        } else {
-            ForEach(block.cards.indices,id:\.self) { index in
-                FeedCard(row:block.cards[index],page:page,model:model)
-            }
+        } else if let row = block.cards.first {
+            card(row,page,width,narrow:false)
         }
     }
 
@@ -821,7 +897,7 @@ private struct SnakeView: SwiftUI.View {
             if page.context == "SEARCH" && !page.query.isEmpty && page.rows.isEmpty && !page.loading {
                 Text("По запросу «" + page.query + "» ничего не найдено").foregroundColor(.secondary)
             }
-            ForEach(page.items.filter { ["LOAD_MORE","RETRY"].contains($0.action) || (page.watch && $0.action == "REFRESH") },id:\.action) { item in
+            ForEach(page.items.filter { ["LOAD_MORE","RETRY","REFRESH"].contains($0.action) },id:\.action) { item in
                 Button(labels[item.action] ?? item.action) { model.perform(item) }.frame(minHeight:44)
             }
         }.frame(maxWidth:.infinity).padding()
