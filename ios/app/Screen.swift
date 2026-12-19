@@ -594,11 +594,11 @@ private struct SnakeView: SwiftUI.View {
         let header: CGFloat = full ? 0 : short ? 46 : page.watch || page.action("BACK") != nil ? 50 : 0
         let dock: CGFloat = short && expanded && page.shortRoot ? 128 : 64
         let space = max(0,size.height - header - bottom)
-        let height: CGFloat = !shown ? 0 : mini ? 200 : short ? max(0,space-dock-(visible ? 54 : 0))
-            : full ? max(0,space-(visible ? 98 : 0)) : min(max(200,space-132),max(200,size.width*9/16))
+        let height: CGFloat = !shown ? 0 : mini ? 200 : short ? max(0,space-dock)
+            : full ? max(0,space) : min(max(200,space-132),max(200,size.width*9/16))
         let width = mini ? min(220, max(1,size.width-24)) : size.width
         let travel = CGSize(width:max(0,size.width-width-24),
-                            height:max(0,size.height-height-72-bottom-(inset ? 68 : 0)-24))
+                            height:max(0,size.height-height-bottom-(inset ? 68 : 0)-24))
         let origin = miniOrigin(travel,moving)
         return ZStack(alignment:.topLeading) {
             VStack(spacing:0) {
@@ -608,17 +608,10 @@ private struct SnakeView: SwiftUI.View {
                 }
                 if shown && !mini {
                     Color.clear.frame(height:height).allowsHitTesting(false)
-                    if visible {
-                        VStack(spacing:0) {
-                            if !short && page.duration > 0 { timeline(page).padding(.horizontal,18) }
-                            transport(page,short:short).frame(height:54)
-                        }
-                        .transition(.opacity)
-                        .simultaneousGesture(DragGesture(minimumDistance:0)
-                            .updating($touching) { _,value,_ in value = true })
-                    }
                 } else if !shown && !page.playerItems.isEmpty {
-                    transport(page,short:false).frame(minHeight:44)
+                    HStack {
+                        ForEach(page.playerItems,id:\.action) { item in mediaButton(item,compact:true) }
+                    }.frame(minHeight:44)
                 }
                 if !model.problem.isEmpty || !page.message.isEmpty {
                     Text(model.problem.isEmpty ? page.message : model.problem)
@@ -649,7 +642,11 @@ private struct SnakeView: SwiftUI.View {
                         if mini { model.perform(page.action("EXPAND")) }
                         else if canHide { withAnimation(motion) { controlsHidden.toggle() } }
                     }
-                if mini { miniControls(page).frame(width:width,height:72) }
+                    .overlay {
+                        if shown && visible && slide == 0 && departing == 0 {
+                            movieControls(page,short:short,mini:mini)
+                        }
+                    }
             }
             .frame(width:width)
             .background(mini ? Color(uiColor:.secondarySystemBackground) : Color.black)
@@ -793,42 +790,63 @@ private struct SnakeView: SwiftUI.View {
         Timeline(clock:model.clock,duration:page.duration,compact:false,
                  seek:page.action("SEEK").map { command in { value in model.perform(command,seconds:value) } })
     }
-    private func mediaButton(_ item: AppleItem) -> some SwiftUI.View {
-        let primary = ["PAUSE","RESUME"].contains(item.action)
+    private func mediaButton(_ item: AppleItem, compact: Bool = false) -> some SwiftUI.View {
+        let primary = item.action == "PAUSE" || item.action == "RESUME"
+        let side: CGFloat = primary && !compact ? 64 : 44
         return Button { model.perform(item) } label: {
-            Image(systemName:symbols[item.action] ?? "play.circle").font(.system(size:primary ? 24 : 17,weight:.semibold))
-                .frame(width:44,height:44)
-                .background(Circle().fill(Color.primary.opacity(primary ? 0.10 : 0)))
+            Image(systemName:symbols[item.action] ?? "play.circle")
+                .font(.system(size:primary ? side * 0.45 : 18,weight:.semibold))
+                .frame(width:side,height:side)
+                .background(.ultraThinMaterial,in:Circle())
                 .contentShape(Circle())
         }.buttonStyle(.plain).accessibilityLabel(Text(labels[item.action] ?? item.action))
     }
-    private func transport(_ page: ApplePage, short: Bool) -> some SwiftUI.View {
-        let order = ["RESTORE","PREVIOUS","RESUME","PAUSE","NEXT","RETRY_PLAYBACK","EXPAND","STOP"]
-        let controls = page.playerItems.sorted {
-            (order.firstIndex(of:$0.action) ?? 10) < (order.firstIndex(of:$1.action) ?? 10)
-        }
-        return HStack(spacing:4) {
-            ForEach(controls,id:\.action) { item in mediaButton(item) }
-            if !short && model.hasSurface {
-                Glyph(name:fullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                      title:fullscreen ? "Свернуть" : "На весь экран") {
-                    withAnimation(motion) { fullscreen.toggle() }
+
+    // All actions use the current CONTROL snapshot. The presentation never talks to WebKit.
+    private func movieControls(_ page: ApplePage, short: Bool, mini: Bool) -> some SwiftUI.View {
+        let center = ["RESUME","PAUSE","RETRY_PLAYBACK"].compactMap { page.action($0) }
+        let corner = page.playerItems.filter { !["STOP","PREVIOUS","NEXT","RESUME","PAUSE","RETRY_PLAYBACK"].contains($0.action) }
+        return ZStack {
+            LinearGradient(colors:[.black.opacity(0.36),.clear,.black.opacity(0.45)],
+                           startPoint:.top,endPoint:.bottom)
+                .allowsHitTesting(false)
+            VStack(spacing:0) {
+                HStack(spacing:6) {
+                    if let close = page.action("STOP") { mediaButton(close,compact:true) }
+                    Spacer(minLength:0)
+                    ForEach(corner,id:\.action) { item in
+                        mediaButton(item,compact:true)
+                    }
+                    if !mini && !short {
+                        Glyph(name:fullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                              title:fullscreen ? "Свернуть" : "На весь экран") {
+                            withAnimation(motion) { fullscreen.toggle() }
+                        }.background(.ultraThinMaterial,in:Circle())
+                    }
+                }
+                Spacer(minLength:0)
+                if !short && page.duration > 0 {
+                    if mini {
+                        Timeline(clock:model.clock,duration:page.duration,compact:true,
+                                 seek:page.action("SEEK").map { item in { t in model.perform(item,seconds:t) } })
+                    } else {
+                        timeline(page).padding(.horizontal,6)
+                    }
                 }
             }
-        }.padding(.horizontal,9).modifier(Plate()).buttonStyle(.plain)
-    }
-    private func miniControls(_ page: ApplePage) -> some SwiftUI.View {
-        VStack(spacing:2) {
-            ScrollView(.horizontal,showsIndicators:false) {
-                HStack(spacing:0) {
-                    ForEach(page.playerItems,id:\.action) { item in mediaButton(item) }
-                }.frame(minWidth:200)
-            }.frame(height:44)
-            if page.duration > 0 {
-                Timeline(clock:model.clock,duration:page.duration,compact:true,
-                         seek:page.action("SEEK").map { command in { value in model.perform(command,seconds:value) } })
+            .padding(mini ? 7 : 10)
+            HStack(spacing:mini ? 12 : 26) {
+                if let previous = page.action("PREVIOUS") { mediaButton(previous,compact:true) }
+                else { Color.clear.frame(width:44,height:44).allowsHitTesting(false) }
+                ForEach(center,id:\.action) { item in mediaButton(item,compact:mini) }
+                if let next = page.action("NEXT") { mediaButton(next,compact:true) }
+                else { Color.clear.frame(width:44,height:44).allowsHitTesting(false) }
             }
-        }.padding(.horizontal,2)
+        }
+        .foregroundColor(.white)
+        .environment(\.colorScheme,.dark)
+        .simultaneousGesture(DragGesture(minimumDistance:0).updating($touching) { _,value,_ in value = true })
+        .transition(.opacity)
     }
 
     @ViewBuilder private func content(_ page: ApplePage, _ width: CGFloat) -> some SwiftUI.View {
