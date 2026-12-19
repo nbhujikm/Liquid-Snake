@@ -7,6 +7,9 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
     private static let inlineVideo = """
     (() => {
         if (location.origin !== "https://www.youtube.com" || !location.pathname.startsWith("/embed/")) return;
+        const style = document.createElement("style");
+        style.textContent = "video::-webkit-media-controls,video::-webkit-media-controls-start-playback-button{display:none!important}";
+        document.head.appendChild(style);
         const prepare = video => {
             if (!video.hasAttribute("playsinline")) video.setAttribute("playsinline", "");
             if (!video.hasAttribute("webkit-playsinline")) video.setAttribute("webkit-playsinline", "");
@@ -47,7 +50,9 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
         parent = view
         view.isHidden = browser == nil
         if let web = browser {
-            web.isUserInteractionEnabled = true
+            // A reattach must never hand touch or accessibility focus back to WebKit.
+            web.isUserInteractionEnabled = false
+            web.accessibilityElementsHidden = true
             web.frame = view.bounds
             view.addSubview(web)
         }
@@ -83,6 +88,9 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
         let web = WKWebView(frame: parent?.bounds ?? .zero, configuration: options)
         web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         web.navigationDelegate = self
+        web.allowsLinkPreview = false
+        web.allowsBackForwardNavigationGestures = false
+        web.accessibilityIgnoresInvertColors = true
         web.scrollView.isScrollEnabled = false
         web.scrollView.contentInsetAdjustmentBehavior = .never
         web.isOpaque = false
@@ -117,8 +125,7 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
     }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        if action.targetFrame?.isMainFrame != false, action.navigationType == .linkActivated {
-            if let url = action.request.url, url.scheme == "https" { UIApplication.shared.open(url) }
+        if action.navigationType == .linkActivated || action.targetFrame == nil {
             decisionHandler(.cancel)
         } else if action.targetFrame?.isMainFrame == true &&
                     action.request.url?.host?.lowercased() != Bundle.main.bundleIdentifier?.lowercased() &&

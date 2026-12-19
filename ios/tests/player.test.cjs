@@ -6,7 +6,9 @@ const template = readFileSync(__dirname + "/../app/Player.html","utf8").split("<
 function simulate(config) {
     const calls = [], frames = [];
     let opts, poll;
+    const iframe = {};
     const mock = {
+        getIframe: () => iframe,
         getPlaylist: () => config.list ? ["a","b"] : null,
         getPlaylistIndex: () => config.index,
         getVideoUrl: () => "https://www.youtube.com/watch?v=b",
@@ -28,7 +30,10 @@ function simulate(config) {
     assert.equal(opts.playerVars.fs,0);
     assert.equal(opts.videoId,config.list ? undefined : config.video);
     assert.equal(opts.playerVars.playsinline,1);
+    assert.equal(opts.playerVars.disablekb,1);
     opts.events.onReady();
+    assert.equal(iframe.tabIndex,-1);
+    assert.equal(iframe.referrerPolicy,"origin");
     poll();
     return { calls, frames, control:context.control, events:opts.events };
 }
@@ -67,7 +72,7 @@ test("inline script prepares only videos in an embed, including replacements", (
     const first = element(), second = element();
     let notify;
     const env = {location:new URL("https://www.youtube.com/watch?v=x"),
-        document:{documentElement:{nodeType:1,querySelectorAll:() => [first]}},
+        document:{head:{appendChild() {}},createElement:()=>({}),documentElement:{nodeType:1,querySelectorAll:() => [first]}},
         MutationObserver:class { constructor(f) { notify = f; } observe() {} }};
     vm.runInNewContext(script,env);
     assert.equal(first.controls,true);
