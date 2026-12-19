@@ -244,10 +244,6 @@ internal class Feed(private val scope: CoroutineScope) : CollectionSource, Execu
                 val message = if (error is ProviderFailure) error.message.orEmpty() else "Ошибка соединения с YouTube"
                 c.state = LoadState.ERROR
                 if (request.kind == ContextKind.HOME) homeNudge = (error as? ProviderFailure)?.homeNudge == true
-                if (request.kind == ContextKind.HOME && c.sections.isEmpty() && homeNudge) {
-                    c.sections = homeSections(null)
-                    c.defaultSection = "all"
-                }
                 c.error = message
                 lastLoadFailure = c.id
                 supervisor.record(Address.FEED, message, request.contentId)
@@ -312,7 +308,7 @@ internal class Feed(private val scope: CoroutineScope) : CollectionSource, Execu
             }
             c.links = page.playback
             c.commentInfo = page.comments
-            if (page.sections.isNotEmpty() || c.request.kind == ContextKind.CHANNEL) {
+            if (page.sections.isNotEmpty() || c.request.kind == ContextKind.CHANNEL || c.request.kind == ContextKind.HOME) {
                 val allowed = page.sections.associateBy { it.id }
                 val removed = c.children.filter { (key, child) -> allowed[key]?.request != collections[child]?.request }.keys
                 removed.forEach { key -> c.children.remove(key)?.let(::drop) }

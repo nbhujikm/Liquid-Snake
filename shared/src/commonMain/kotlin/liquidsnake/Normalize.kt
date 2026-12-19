@@ -251,35 +251,35 @@ internal fun normalize(response: JsonObject, context: RequestContext, endpoint: 
     val page = Page(matching, next)
     if (continuation) return page
     return when (context.kind) {
-        ContextKind.HOME -> page.copy(sections = homeSections(contents), defaultSection = "all")
+        ContextKind.HOME -> {
+            val sections = homeSections(contents)
+            page.copy(sections = sections, defaultSection = sections.firstOrNull()?.id)
+        }
         ContextKind.CHANNEL -> channelPage(response, context, page, tabs, chosen)
         ContextKind.WATCH -> watchPage(watch, context, page)
         else -> page
     }
 }
 
-// Anonymous HOME may have no chip bar. RC.4 topics then use separate on-demand
-// collections without changing SEARCH, the user's draft, or the Watch queue.
-internal fun homeSections(contents: JsonElement?): List<Section> {
-    val all = Section("all", "Все", RequestContext(ContextKind.HOME))
-    val bar = contents.objects().firstNotNullOfOrNull { it["feedFilterChipBarRenderer"] }
-    val sections = bar.at("contents").array().mapNotNull { item ->
-        val chip = item.at("chipCloudChipRenderer") ?: return@mapNotNull null
-        if (chip.field("isSelected") == "true") return@mapNotNull null
+// Only publish actions the HOME response can actually resolve.
+private fun homeSections(contents: JsonElement?): List<Section> {
+    val bar = contents.objects().firstNotNullOfOrNull { it["feedFilterChipBarRenderer"] } ?: return emptyList()
+    val chips = bar.at("contents").array().mapNotNull { it.at("chipCloudChipRenderer") }
+    val selected = chips.firstOrNull { it.field("isSelected") == "true" }
+    val home = RequestContext(ContextKind.HOME)
+    val all = Section("all", selected.at("text").label().ifBlank { "Все" }, home)
+    val sections = chips.mapNotNull { chip ->
+        if (chip == selected) return@mapNotNull null
         val label = chip.at("text").label().trim().takeIf { it.isNotEmpty() } ?: return@mapNotNull null
         val action = chip.at("navigationEndpoint")
         val browse = action.at("browseEndpoint")
         val params = browse.field("params")?.takeIf { browse.field("browseId") == "FEwhat_to_watch" && it.isNotBlank() }
-        val token = cursor(action, all.request, Endpoint.BROWSE)?.takeIf { it.endpoint == Endpoint.BROWSE }?.value
+        val token = cursor(action, home, Endpoint.BROWSE)?.takeIf { it.endpoint == Endpoint.BROWSE }?.value
         if (params == null && token == null) return@mapNotNull null
         val key = "topic:$label"
         Section(key, label, RequestContext(ContextKind.HOME_TAB, section = key, params = params, initialToken = token))
     }.distinctBy { it.id }
-    return listOf(all) + sections.ifEmpty {
-        listOf("Музыка", "Игры", "Новости").map { title ->
-            Section("search:$title", title, RequestContext(ContextKind.SEARCH, query = title))
-        }
-    }
+    return if (sections.isEmpty()) emptyList() else listOf(all) + sections
 }
 
 private fun channelPage(response: JsonObject, context: RequestContext, page: Page, tabs: JsonElement?, selected: JsonElement?): Page {
