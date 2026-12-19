@@ -163,6 +163,68 @@ class CoreContractsTest {
     }
 
     @Test
+    fun homeSectionsNavigateWithoutReplacingSearch() = runTest {
+        val net = TestNetwork()
+        net.home = CompletableDeferred(HttpsReply(200, """{"contents":{"richGridRenderer":{
+          "header":{"feedFilterChipBarRenderer":{"contents":[{"chipCloudChipRenderer":{"text":{"simpleText":"Space"},
+            "navigationEndpoint":{"continuationCommand":{"token":"topicPage"}}}}]}},
+          "contents":[{"videoRenderer":{"videoId":"$video"}}]}}}"""))
+        val host = host(net)
+        try {
+            val ui = host.app.ui
+            runCurrent()
+            val home = assertNotNull(ui.collections.value.collection)
+            assertEquals(listOf("Все","Space"),home.menus.single().sections.map { it.label })
+            assertIs<Accepted>(ui.activate(command(ui,Action.SELECT_SECTION,"topic:Space")))
+            runCurrent()
+            assertEquals(listOf(river),ui.collections.value.collection?.rows?.map { it.id })
+            assertIs<Accepted>(ui.activate(command(ui,Action.SELECT_SECTION,"all")))
+            assertEquals(home.id,ui.collections.value.collection?.id)
+            assertEquals("",ui.query.value.query)
+            assertTrue(host.player.loads.isEmpty())
+        } finally { host.app.close() }
+    }
+
+    @Test
+    fun shortPrefetchAndCommentsBelongToOneClip() = runTest {
+        val net = TestNetwork()
+        net.sequence = true
+        val host = host(net)
+        try {
+            val ui = host.app.ui
+            open(ui,"SHORTS")
+            runCurrent()
+            assertEquals(listOf(short,river),ui.collections.value.collection?.rows?.map { it.id })
+            assertEquals(listOf(short),host.player.loads.map { it.contentId })
+            val session = ui.playback.value.active?.sessionId
+            val read = command(ui,Action.OPEN_COMMENTS)
+            assertIs<Accepted>(ui.activate(read))
+            runCurrent()
+            assertEquals("First comment",ui.collections.value.comments?.rows?.single()?.text)
+            assertEquals(session,ui.playback.value.active?.sessionId)
+            assertIs<Accepted>(ui.activate(command(ui,Action.CLOSE_COMMENTS)))
+            assertNull(ui.collections.value.comments)
+            assertIs<Accepted>(ui.activate(command(ui,Action.NEXT)))
+            runCurrent()
+            assertEquals(river,ui.playback.value.active?.contentId)
+            assertIs<Rejected>(ui.activate(read))
+            assertNull(ui.collections.value.comments)
+            assertNull(find(ui,Action.OPEN_COMMENTS))
+        } finally { host.app.close() }
+    }
+
+    @Test
+    fun descriptionDoesNotRequireComments() {
+        val data = kotlinx.serialization.json.Json.parseToJsonElement("""{"contents":{"twoColumnWatchNextResults":{
+            "results":{"results":{"contents":[{"videoSecondaryInfoRenderer":{"attributedDescription":{"content":"Full description"},
+            "owner":{"videoOwnerRenderer":{"title":{"simpleText":"Author"}}}}}]}}}}}""")
+        val page = normalize(data as kotlinx.serialization.json.JsonObject,
+            RequestContext(ContextKind.WATCH,contentId=video), Endpoint.NEXT,false)
+        assertEquals("Full description",page.current?.text)
+        assertNull(page.comments)
+    }
+
+    @Test
     fun leavingShortsRevokesPendingAuthorLookup() = runTest {
         val network = TestNetwork()
         val delayed = CompletableDeferred<HttpsReply>()
@@ -398,6 +460,7 @@ class CoreContractsTest {
     }
 
     private class TestNetwork : NetworkTransport {
+        var sequence = false
         var homeRequests = 0
         var home: CompletableDeferred<HttpsReply>? = null
         var oldQuery: CompletableDeferred<HttpsReply>? = null
@@ -416,6 +479,11 @@ class CoreContractsTest {
                         {"continuationItems":[{"videoRenderer":{"videoId":"$video"}},{"videoRenderer":{"videoId":"$other"}}]}}]}"""
                     else -> searchResponse(video, "Nature", "next")
                 }
+                "/v1/browse?" in url && "topicPage" in body -> """{"onResponseReceivedActions":[
+                    {"reloadContinuationItemsCommand":{"continuationItems":[{"videoRenderer":{"videoId":"$river"}}]}}]}"""
+                "/v1/next?" in url && "thread123" in body -> """{"continuationContents":{"itemSectionContinuation":{
+                    "contents":[{"commentRenderer":{"commentId":"m1","authorText":{"simpleText":"A"},
+                    "contentText":{"simpleText":"First comment"}}}]}}}"""
                 "/v1/next?" in url && watch != null -> return requireNotNull(watch).await()
                 "/v1/next?" in url && short in body -> ownerResponse()
                 "/v1/browse?" in url && creator in body && "clips" in body -> """{"contents":{"richGridRenderer":{"contents":[
@@ -437,6 +505,9 @@ class CoreContractsTest {
                     ]}}}}}"""
                 "/v1/next?" in url -> """{"contents":{"twoColumnWatchNextResults":{"secondaryResults":{"secondaryResults":{"results":[]}}}}}"""
                 "/navigation/resolve_url?" in url && river in body -> """{"endpoint":{"reelWatchEndpoint":{"sequenceParams":"seq"}}}"""
+                "/reel/reel_item_watch?" in url && sequence -> """{"replacementEndpoint":{"reelWatchEndpoint":{"videoId":"$short"}},
+                    "sequenceContinuation":"nextReel","playerResponse":{"videoDetails":{"videoId":"$short"}}}"""
+                "/reel/reel_watch_sequence?" in url && sequence -> """{"entries":[{"command":{"reelWatchEndpoint":{"videoId":"$river"}}}]}"""
                 "/reel/reel_watch_sequence?" in url -> """{"entries":[]}"""
                 "/navigation/resolve_url?" in url -> """{"endpoint":{"reelWatchEndpoint":{"params":"seed"}}}"""
                 "/reel/reel_item_watch?" in url -> """{"replacementEndpoint":{"reelWatchEndpoint":{"videoId":"$short"}},
@@ -493,6 +564,8 @@ class CoreContractsTest {
         const val short = "BBBBBBBBBBB"
         fun ownerResponse() = """{"currentVideoEndpoint":{"watchEndpoint":{"videoId":"$short"}},
                     "contents":{"twoColumnWatchNextResults":{"results":{"results":{"contents":[
+                        {"itemSectionRenderer":{"sectionIdentifier":"comment-item-section","contents":[
+                            {"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"thread123"}}}}]}},
                         {"videoSecondaryInfoRenderer":{"owner":{"videoOwnerRenderer":{
                             "navigationEndpoint":{"browseEndpoint":{"browseId":"$creator"}},
                             "title":{"simpleText":"Author"},"thumbnail":{"thumbnails":[{"url":"//yt3.ggpht.com/avatar"}]}

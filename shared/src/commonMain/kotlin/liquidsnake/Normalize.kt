@@ -251,9 +251,34 @@ internal fun normalize(response: JsonObject, context: RequestContext, endpoint: 
     val page = Page(matching, next)
     if (continuation) return page
     return when (context.kind) {
+        ContextKind.HOME -> page.copy(sections = homeSections(contents), defaultSection = "all")
         ContextKind.CHANNEL -> channelPage(response, context, page, tabs, chosen)
         ContextKind.WATCH -> watchPage(watch, context, page)
         else -> page
+    }
+}
+
+// Anonymous HOME may have no chip bar. RC.4 topics then use separate on-demand
+// collections without changing SEARCH, the user's draft, or the Watch queue.
+internal fun homeSections(contents: JsonElement?): List<Section> {
+    val all = Section("all", "Все", RequestContext(ContextKind.HOME))
+    val bar = contents.objects().firstNotNullOfOrNull { it["feedFilterChipBarRenderer"] }
+    val sections = bar.at("contents").array().mapNotNull { item ->
+        val chip = item.at("chipCloudChipRenderer") ?: return@mapNotNull null
+        if (chip.field("isSelected") == "true") return@mapNotNull null
+        val label = chip.at("text").label().trim().takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+        val action = chip.at("navigationEndpoint")
+        val browse = action.at("browseEndpoint")
+        val params = browse.field("params")?.takeIf { browse.field("browseId") == "FEwhat_to_watch" && it.isNotBlank() }
+        val token = cursor(action, all.request, Endpoint.BROWSE)?.takeIf { it.endpoint == Endpoint.BROWSE }?.value
+        if (params == null && token == null) return@mapNotNull null
+        val key = "topic:$label"
+        Section(key, label, RequestContext(ContextKind.HOME_TAB, section = key, params = params, initialToken = token))
+    }.distinctBy { it.id }
+    return listOf(all) + sections.ifEmpty {
+        listOf("Музыка", "Игры", "Новости").map { title ->
+            Section("search:$title", title, RequestContext(ContextKind.SEARCH, query = title))
+        }
     }
 }
 
@@ -297,10 +322,14 @@ private fun watchPage(watch: JsonElement?, context: RequestContext, page: Page):
         autoplay.field("countDownSecs")?.toIntOrNull()?.coerceAtLeast(0))
     val primary = watch.at("results", "results", "contents").array()
     val info = primary.firstNotNullOfOrNull { it.at("videoPrimaryInfoRenderer") }
-    val owner = primary.firstNotNullOfOrNull { it.at("videoSecondaryInfoRenderer", "owner", "videoOwnerRenderer") }
+    val secondary = primary.firstNotNullOfOrNull { it.at("videoSecondaryInfoRenderer") }
+    val owner = secondary.at("owner", "videoOwnerRenderer")
+    val description = secondary.at("attributedDescription").label().ifBlank { secondary.at("description").label() }
     val current = if (info == null && owner == null) null else ContentRow(requireNotNull(context.contentId), ContentKind.VIDEO,
         info.at("title").label(), owner.at("navigationEndpoint", "browseEndpoint").field("browseId") ?: owner.at("title").authorId(),
-        owner.at("title").label(), channelAvatar = owner.at("thumbnail").image())
+        owner.at("title").label(), channelAvatar = owner.at("thumbnail").image(),
+        text = description, countText = info.at("viewCount", "videoViewCountRenderer", "viewCount").label(),
+        published = info.at("dateText").label())
     val section = primary.mapNotNull { it.at("itemSectionRenderer") }
         .firstOrNull { it.field("sectionIdentifier") == "comment-item-section" }
     val token = section.at("contents").array().firstNotNullOfOrNull {
