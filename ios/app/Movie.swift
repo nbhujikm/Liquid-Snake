@@ -3,6 +3,11 @@ import WebKit
 import LiquidSnakeCore
 
 final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNavigationDelegate {
+    private let dataStore: WKWebsiteDataStore
+    init(dataStore: WKWebsiteDataStore) {
+        self.dataStore = dataStore
+        super.init()
+    }
     weak var host: AppleHost?
     private var browser: WKWebView?
     private var token: Int32 = 0
@@ -37,6 +42,7 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
         guard let data = try? JSONSerialization.data(withJSONObject: args),
               let json = String(data: data, encoding: .utf8) else { fail(); return }
         let options = WKWebViewConfiguration()
+        options.websiteDataStore = dataStore
         options.allowsInlineMediaPlayback = true
         options.mediaTypesRequiringUserActionForPlayback = []
         options.allowsPictureInPictureMediaPlayback = false

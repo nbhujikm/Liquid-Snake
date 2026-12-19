@@ -9,6 +9,8 @@ app="$stage/Payload/LiquidSnake.app"
 mkdir -p "$stage/Payload"
 
 plutil -lint ios/LiquidSnake.xcodeproj/project.pbxproj
+xcrun swiftc -parse-as-library ios/app/GuestPolicy.swift ios/tests/GuestChecks.swift -o "$stage/GuestChecks"
+"$stage/GuestChecks"
 xcrun swift ios/MakeAppIcon.swift "$PWD/ios/build/Assets.xcassets"
 ./gradlew :shared:linkReleaseFrameworkIosArm64
 xcodebuild -quiet -project ios/LiquidSnake.xcodeproj -target LiquidSnake \

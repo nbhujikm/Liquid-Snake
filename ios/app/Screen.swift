@@ -1,11 +1,13 @@
 import UIKit
+import WebKit
 import SwiftUI
 import LiquidSnakeCore
 
 @main
 final class Delegate: UIResponder, UIApplicationDelegate, AppleServices {
     var window: UIWindow?
-    private let movie = Movie()
+    private let guest = WKWebsiteDataStore.nonPersistent()
+    private lazy var movie = Movie(dataStore: guest)
     private let screen = Screen()
     private lazy var host = AppleHost(services:self, surface:movie, mount:movie, display:screen)
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey:Any]? = nil) -> Bool {
@@ -21,13 +23,19 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices {
     func applicationDidEnterBackground(_ application: UIApplication) { host.foreground(active:false) }
     func applicationWillEnterForeground(_ application: UIApplication) { host.foreground(active:true) }
     func applicationWillTerminate(_ application: UIApplication) { host.close() }
-    private var tasks = [Int32:URLSessionDataTask]()
-    private let session = URLSession(configuration:.ephemeral)
+    private var tasks = [Int32:Task<Void,Never>]()
+    private let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        config.urlCache = nil
+        return URLSession(configuration:config,delegate:RedirectGuard(),delegateQueue:nil)
+    }()
     func read(key: String) -> String? { UserDefaults.standard.string(forKey:key) }
     func save(key: String, value: String) { UserDefaults.standard.set(value,forKey:key) }
     func cancel(ticket: Int32) { tasks.removeValue(forKey:ticket)?.cancel() }
     func fetch(ticket: Int32, url: String, headers: [String:String], body: String?) {
-        guard let endpoint = URL(string:url), endpoint.scheme == "https", endpoint.host == "www.youtube.com" else {
+        guard let endpoint = URL(string:url), GuestPolicy.accepts(endpoint) else {
             host.reply(ticket:ticket,status:400,text:"")
             return
         }
@@ -37,16 +45,35 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices {
             request.httpMethod = "POST"
             request.httpBody = Data(payload.utf8)
         }
-        let task = session.dataTask(with:request) { [weak self] data, response, _ in
-            let code = (response as? HTTPURLResponse)?.statusCode ?? 503
-            let text = data.flatMap { String(data:$0, encoding:.utf8) } ?? ""
-            DispatchQueue.main.async {
-                guard let self = self, self.tasks.removeValue(forKey:ticket) != nil else { return }
-                self.host.reply(ticket:ticket,status:Int32(code),text:text)
+        let jar = guest.httpCookieStore
+        tasks[ticket] = Task { @MainActor [weak self] in
+            guard let self = self else { return }
+            do {
+                let all: [HTTPCookie] = await withCheckedContinuation { continuation in
+                    jar.getAllCookies { continuation.resume(returning:$0) }
+                }
+                try Task.checkCancellation()
+                let selected = GuestPolicy.select(all, for:endpoint)
+                let fields = HTTPCookie.requestHeaderFields(with:selected)
+                request.setValue(fields["Cookie"],forHTTPHeaderField:"Cookie")
+                let (data,response) = try await self.session.data(for:request)
+                try Task.checkCancellation()
+                guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+                if body == nil && endpoint.absoluteString == "https://www.youtube.com/" {
+                    for cookie in GuestPolicy.initialCookies(http) {
+                        try Task.checkCancellation()
+                        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                            jar.setCookie(cookie) { continuation.resume() }
+                        }
+                    }
+                }
+                guard !Task.isCancelled, self.tasks.removeValue(forKey:ticket) != nil else { return }
+                self.host.reply(ticket:ticket,status:Int32(http.statusCode),text:String(data:data,encoding:.utf8) ?? "")
+            } catch {
+                guard !Task.isCancelled, self.tasks.removeValue(forKey:ticket) != nil else { return }
+                self.host.reply(ticket:ticket,status:503,text:"")
             }
         }
-        tasks[ticket] = task
-        task.resume()
     }
 }
 
