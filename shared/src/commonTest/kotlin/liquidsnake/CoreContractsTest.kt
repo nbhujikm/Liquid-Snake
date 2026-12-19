@@ -146,6 +146,8 @@ class CoreContractsTest {
             runCurrent()
             val fallback = assertNotNull(ui.collections.value.collection)
             assertTrue(fallback.fromLastVideo)
+            assertTrue(fallback.menus.isEmpty())
+            assertNull(find(ui,Action.SELECT_SECTION))
             assertEquals(listOf(other, river), fallback.rows.map { it.id })
             assertNull(fallback.continuation)
             assertNull(fallback.error)
@@ -166,7 +168,9 @@ class CoreContractsTest {
     fun homeSectionsNavigateWithoutReplacingSearch() = runTest {
         val net = TestNetwork()
         net.home = CompletableDeferred(HttpsReply(200, """{"contents":{"richGridRenderer":{
-          "header":{"feedFilterChipBarRenderer":{"contents":[{"chipCloudChipRenderer":{"text":{"simpleText":"Space"},
+          "header":{"feedFilterChipBarRenderer":{"contents":[
+            {"chipCloudChipRenderer":{"isSelected":true,"text":{"simpleText":"For you"}}},
+            {"chipCloudChipRenderer":{"text":{"simpleText":"Space"},
             "navigationEndpoint":{"continuationCommand":{"token":"topicPage"}}}}]}},
           "contents":[{"videoRenderer":{"videoId":"$video"}}]}}}"""))
         val host = host(net)
@@ -174,7 +178,7 @@ class CoreContractsTest {
             val ui = host.app.ui
             runCurrent()
             val home = assertNotNull(ui.collections.value.collection)
-            assertEquals(listOf("Все","Space"),home.menus.single().sections.map { it.label })
+            assertEquals(listOf("For you","Space"),home.menus.single().sections.map { it.label })
             assertIs<Accepted>(ui.activate(command(ui,Action.SELECT_SECTION,"topic:Space")))
             runCurrent()
             assertEquals(listOf(river),ui.collections.value.collection?.rows?.map { it.id })
