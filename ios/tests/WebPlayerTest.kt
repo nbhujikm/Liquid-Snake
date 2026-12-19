@@ -1,0 +1,63 @@
+﻿package liquidsnake.ios
+
+import kotlinx.coroutines.*
+import kotlinx.coroutines.test.runTest
+import liquidsnake.*
+import kotlin.test.*
+
+class WebPlayerTest {
+    private class Surface : WebSurface {
+        var token = 0
+        var last = ""
+        override fun present(token: Int, video: String, listId: String, index: Int, seconds: Double, paused: Boolean) {
+            this.token = token
+        }
+        override fun send(operation: String, seconds: Double) { last = operation }
+        override fun clear() { last = "clear" }
+    }
+
+    @Test fun rejectsOldFramesAndWrongIdentity() = runTest {
+        val s = Surface()
+        val p = WebPlayer(s)
+        val a = async(start = CoroutineStart.UNDISPATCHED) { p.load(PlayerRequest(1,"a",0,false,null)) }
+        val old = s.token
+        p.cancelLoad(1)
+        val b = async(start = CoroutineStart.UNDISPATCHED) { p.load(PlayerRequest(2,"b",5000,true,null)) }
+        p.update(old,"b",2,5.0,9.0,0,0)
+        p.update(s.token,"a",2,5.0,9.0,0,0)
+        p.update(s.token,"b",1,5.0,9.0,0,0)
+        assertNull(p.snapshot())
+        p.update(s.token,"b",5,5.0,9.0,0,0)
+        assertEquals(5000L,b.await().position)
+        a.join()
+        assertTrue(a.isCancelled)
+        p.release()
+        assertNull(p.snapshot())
+    }
+
+    @Test fun waitsForMatchingPlaylistIndex() = runTest {
+        val s = Surface()
+        val p = WebPlayer(s)
+        val a = async(start = CoroutineStart.UNDISPATCHED) {
+            p.load(PlayerRequest(1,"a",0,false,PlaylistLaunch("list","a",0)))
+        }
+        p.update(s.token,"a",1,0.0,9.0,0,2)
+        a.await()
+        val b = async(start = CoroutineStart.UNDISPATCHED) { p.advance(Action.NEXT) }
+        assertEquals("next",s.last)
+        p.update(s.token,"a",1,1.0,9.0,0,2)
+        assertEquals("a",p.snapshot()?.contentId)
+        p.update(s.token,"b",1,0.0,9.0,1,2)
+        assertEquals("b",b.await().contentId)
+        p.release()
+    }
+
+    @Test fun timeoutClearsPlayer() = runTest {
+        val s = Surface()
+        val p = WebPlayer(s)
+        assertFailsWith<PlayerFailure> { p.load(PlayerRequest(1,"a",0,false,null)) }
+        p.update(s.token,"a",1,0.0,9.0,0,0)
+        assertNull(p.snapshot())
+        assertEquals("clear",s.last)
+    }
+}

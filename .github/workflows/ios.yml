@@ -1,0 +1,33 @@
+name: iOS unsigned
+on:
+  push:
+    branches: [integration/ios-web-player]
+permissions:
+  contents: read
+jobs:
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Audit platform tree and test playback
+        run: |
+          git merge-base --is-ancestor origin/core HEAD
+          git diff --exit-code origin/core HEAD -- shared AGENTS.md ACCEPTANCE.md tools/check-core.sh
+          ./gradlew :shared:desktopTest
+          test -f shared/build/test-results/desktopTest/TEST-liquidsnake.ios.WebPlayerTest.xml
+      - name: Build and inspect unsigned app
+        run: bash ios/package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LiquidSnake-unsigned
+          path: build/ios/*.ipa
+          if-no-files-found: error
+          retention-days: 3

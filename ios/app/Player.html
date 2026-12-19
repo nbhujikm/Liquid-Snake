@@ -1,0 +1,50 @@
+﻿<!doctype html>
+<html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>html,body,#movie{margin:0;width:100%;height:100%;background:black;border:0;display:block}</style>
+</head><body><div id="movie"></div><script>
+"use strict";
+const config = __CONFIG__;
+let player, timer;
+function emit(code) {
+    const list = player?.getPlaylist?.() || [];
+    const url = player?.getVideoUrl?.() || "";
+    let video = "";
+    try { video = new URL(url).searchParams.get("v") || ""; } catch (_) {}
+    webkit.messageHandlers.playback.postMessage({
+        video, code, time: player?.getCurrentTime?.() || 0,
+        duration: player?.getDuration?.() || 0,
+        index: player?.getPlaylistIndex?.() ?? -1, length: list.length
+    });
+}
+function onYouTubeIframeAPIReady() {
+    player = new YT.Player("movie", {
+        width:"100%", height:"100%",
+        playerVars:{playsinline:1, controls:0, origin:config.origin},
+        events:{
+            onReady() {
+                const method = config.paused ? "cue" : "load";
+                if (config.list) {
+                    player[method+"Playlist"]({listType:"playlist", list:config.list,
+                        index:config.index, startSeconds:config.seconds});
+                } else {
+                    player[method+"VideoById"]({videoId:config.video,startSeconds:config.seconds});
+                }
+                timer = setInterval(() => emit(player.getPlayerState()), 500);
+            },
+            onStateChange(e) { emit(e.data); },
+            onError(e) { clearInterval(timer); emit(-e.data); },
+            onAutoplayBlocked() { emit(-1000); }
+        }
+    });
+}
+function control(operation, seconds) {
+    if (!player) return;
+    switch(operation) {
+        case "pause": player.pauseVideo(); break;
+        case "play": player.playVideo(); break;
+        case "seek": player.seekTo(seconds,true); break;
+        case "next": player.nextVideo(); break;
+        case "previous": player.previousVideo(); break;
+    }
+}
+</script><script src="https://www.youtube.com/iframe_api"></script></body></html>

@@ -22,3 +22,17 @@ project(":shared") {
         }
     }
 }
+
+// Keep the platform facade outside the shared source tree.
+project(":shared") {
+    pluginManager.withPlugin("org.jetbrains.kotlin.multiplatform") {
+        extensions.configure<org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension> {
+            sourceSets.matching { it.name == "iosMain" || it.name == "desktopMain" }.all {
+                kotlin.srcDir(rootProject.file("ios/bridge"))
+            }
+            sourceSets.matching { it.name == "desktopTest" }.all {
+                kotlin.srcDir(rootProject.file("ios/tests"))
+            }
+        }
+    }
+}

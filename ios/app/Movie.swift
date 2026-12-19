@@ -1,0 +1,76 @@
+﻿import UIKit
+import WebKit
+import LiquidSnakeCore
+
+final class Movie: UIView, WebSurface, WKScriptMessageHandler, WKNavigationDelegate {
+    weak var host: AppleHost?
+    private var browser: WKWebView?
+    private var token: Int32 = 0
+    var availability: ((Bool) -> Void)?
+
+    func present(token: Int32, video: String, listId: String, index: Int32, seconds: Double, paused: Bool) {
+        clear()
+        self.token = token
+        guard let id = Bundle.main.bundleIdentifier?.lowercased(),
+              let base = URL(string: "https://" + id),
+              let file = Bundle.main.url(forResource: "Player", withExtension: "html"),
+              let source = try? String(contentsOf: file, encoding: .utf8) else { fail(); return }
+        let args: [String: Any] = ["video":video, "index":index, "list":listId,
+            "seconds":seconds, "paused":paused, "origin":base.absoluteString]
+        guard let data = try? JSONSerialization.data(withJSONObject: args),
+              let json = String(data: data, encoding: .utf8) else { fail(); return }
+        let options = WKWebViewConfiguration()
+        options.allowsInlineMediaPlayback = true
+        options.mediaTypesRequiringUserActionForPlayback = []
+        options.allowsPictureInPictureMediaPlayback = false
+        options.userContentController.add(self, name: "playback")
+        let web = WKWebView(frame: bounds, configuration: options)
+        web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        web.navigationDelegate = self
+        web.scrollView.isScrollEnabled = false
+        browser = web
+        addSubview(web)
+        availability?(true)
+        let safe = json.replacingOccurrences(of: "<", with: "\u{005c}u003c")
+        web.loadHTMLString(source.replacingOccurrences(of: "__CONFIG__", with: safe), baseURL: base)
+    }
+
+    func clear() {
+        browser?.configuration.userContentController.removeScriptMessageHandler(forName: "playback")
+        browser?.navigationDelegate = nil
+        browser?.stopLoading()
+        browser?.removeFromSuperview()
+        browser = nil
+        availability?(false)
+    }
+
+    func send(operation: String, seconds: Double) {
+        guard seconds.isFinite else { return }
+        browser?.callAsyncJavaScript("control(op, value)", arguments: ["op":operation, "value":seconds],
+                                    in: nil, in: .page, completionHandler: nil)
+    }
+    private func fail() {
+        host?.receive(token: token, video: "", code: -1001, time: 0, duration: 0, index: -1, length: 0)
+    }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        if webView === browser { fail() }
+    }
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if action.targetFrame?.isMainFrame != false, action.navigationType == .linkActivated {
+            if let url = action.request.url, url.scheme == "https" { UIApplication.shared.open(url) }
+            decisionHandler(.cancel)
+        } else if action.targetFrame?.isMainFrame == true && action.navigationType != .other {
+            decisionHandler(.cancel)
+        } else { decisionHandler(.allow) }
+    }
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let web = browser, message.webView === web, message.frameInfo.isMainFrame,
+              let data = message.body as? [String:Any], let video = data["video"] as? String,
+              let code = data["code"] as? NSNumber, let time = data["time"] as? NSNumber,
+              let duration = data["duration"] as? NSNumber, let index = data["index"] as? NSNumber,
+              let length = data["length"] as? NSNumber else { return }
+        host?.receive(token: token, video: video, code: code.int32Value, time: time.doubleValue,
+                      duration: duration.doubleValue, index: index.int32Value, length: length.int32Value)
+    }
+}
