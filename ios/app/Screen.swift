@@ -257,7 +257,7 @@ private struct Dock: SwiftUI.View {
     let page: ApplePage
     let model: Presentation
     let shortVideo: Bool
-    @Binding var expanded: Bool
+    @SwiftUI.Binding var expanded: Bool
     @Namespace private var layout
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.sizeCategory) private var typeSize
@@ -406,7 +406,7 @@ private struct Preferences: SwiftUI.View {
         List {
             SwiftUI.Section(header:Text("Воспроизведение"),footer:Text("Мини-плеер оставляет видео на экране при переходе в другой раздел.")) {
                 ForEach(page.items.filter { $0.group == "SETTINGS" },id:\.action) { item in
-                    Toggle(isOn:Binding(get:{ item.checked },set:{ newValue in
+                    Toggle(isOn:SwiftUI.Binding(get:{ item.checked },set:{ newValue in
                         if newValue != item.checked { model.perform(item) }
                     })) {
                         Label(labels[item.action] ?? item.action,
