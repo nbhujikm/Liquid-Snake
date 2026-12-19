@@ -19,6 +19,7 @@ data class CollectionView(
     val id: Long, val request: RequestContext, val retention: Retention, val parent: Long?,
     val rows: List<ContentRow>, val menus: List<SectionMenu>, val continuation: Cursor?,
     val state: LoadState, val error: String?, val channel: Channel?,
+    val fromLastVideo: Boolean = false,
 )
 data class FeedView(
     val collection: CollectionView? = null, val current: ContentRow? = null,
@@ -63,6 +64,9 @@ internal class Feed(private val scope: CoroutineScope) : CollectionSource, Execu
     private var pruneNeeded = false
     private val catalog = mutableMapOf<Pair<ContentKind, String>, ContentRow>()
     private var search: Long? = null
+    private var confirmedWatch: Long? = null
+    private var suggestions = emptyList<ContentRow>()
+    private var homeNudge = false
     private val browse get() = control.browse
     private var pinned = emptySet<Long>()
     private var serial = 0L
@@ -100,6 +104,9 @@ internal class Feed(private val scope: CoroutineScope) : CollectionSource, Execu
         roots.clear()
         channels.clear()
         catalog.clear()
+        suggestions = emptyList()
+        confirmedWatch = null
+        homeNudge = false
         pinned = emptySet()
     }
 
@@ -128,8 +135,12 @@ internal class Feed(private val scope: CoroutineScope) : CollectionSource, Execu
     }
 
     override fun collection(id: Long): CollectionView? = collections[id]?.let { toView(it, it) }
+    private fun useSuggestions(c: Collection) = c.request.kind == ContextKind.HOME &&
+        c.rows.isEmpty() && suggestions.isNotEmpty() && (homeNudge || c.state == LoadState.READY)
+
     fun items(id: Long): List<ContentRow> {
         val c = collections[id] ?: return emptyList()
+        if (useSuggestions(c)) return suggestions
         // Recommendations belong to the Watch response, even when Browse
         // returns the same video with different or more complete metadata.
         if (c.request.kind == ContextKind.WATCH) return c.rows
@@ -145,7 +156,8 @@ internal class Feed(private val scope: CoroutineScope) : CollectionSource, Execu
 
     private fun toView(c: Collection, base: Collection) = CollectionView(c.id, c.request, c.retention, c.parent,
         items(c.id), if (base.sections.isEmpty()) emptyList() else
-            listOf(SectionMenu(base.sections.snapshotList(), selected(base))), c.cursor, c.state, c.error, base.channel)
+            listOf(SectionMenu(base.sections.snapshotList(), selected(base))), c.cursor, c.state, c.error.takeUnless { useSuggestions(c) },
+        base.channel, fromLastVideo = useSuggestions(c))
 
     private fun rememberMetadata(row: ContentRow) {
         val key = row.kind to row.id
@@ -230,6 +242,7 @@ internal class Feed(private val scope: CoroutineScope) : CollectionSource, Execu
                 if (collections[c.id] !== c || c.revision != revision) return@async Rejected("Загрузка заменена")
                 val message = if (error is ProviderFailure) error.message.orEmpty() else "Ошибка соединения с YouTube"
                 c.state = LoadState.ERROR
+                if (request.kind == ContextKind.HOME) homeNudge = (error as? ProviderFailure)?.homeNudge == true
                 c.error = message
                 lastLoadFailure = c.id
                 supervisor.record(Address.FEED, message, request.contentId)
@@ -273,6 +286,8 @@ internal class Feed(private val scope: CoroutineScope) : CollectionSource, Execu
             result[row.id] = merge(row, result[row.id] ?: previous[row.id])
         }
         c.rows = result.values.snapshotList()
+        if (c.request.kind == ContextKind.HOME) homeNudge = false
+        if (c.id == confirmedWatch) suggestions = c.rows
         c.cursor = page.continuation?.takeUnless(c.cursors::contains)
         if (page.continuation != null && c.cursor == null) {
             supervisor.record(Address.FEED, "Источник повторил курсор, подгрузка остановлена", c.request.contentId)
@@ -321,7 +336,13 @@ internal class Feed(private val scope: CoroutineScope) : CollectionSource, Execu
         publish()
     }
 
-    override fun confirmSelection() {
+    override fun confirmSelection(watchId: Long?) {
+        // A ready or late WATCH response can supply cards, never its cursor, comments or playback links.
+        if (watchId != null) {
+            val watch = collections[watchId]?.takeIf { it.request.kind == ContextKind.WATCH }
+            confirmedWatch = watch?.id
+            suggestions = watch?.rows.orEmpty()
+        }
         val home = collections.getValue(roots.getValue("HOME"))
         val revision = home.revision
         val pending = home.load

@@ -122,6 +122,47 @@ class CoreContractsTest {
     }
 
     @Test
+    fun emptyHomeUsesOnlyConfirmedWatchCardsAndRealHomeTakesPriority() = runTest {
+        val network = TestNetwork()
+        val watch = CompletableDeferred<HttpsReply>()
+        network.watch = watch
+        val host = host(network)
+        try {
+            val ui = host.app.ui
+            runCurrent()
+            assertTrue(assertNotNull(ui.collections.value.collection).rows.isEmpty())
+            network.home = CompletableDeferred(HttpsReply(200, """{"contents":{"feedNudgeRenderer":{}}}"""))
+            open(ui, "SEARCH")
+            assertIs<Accepted>(ui.activate(command(ui, Action.QUERY), Input.Text("nature")))
+            assertIs<Accepted>(ui.activate(command(ui, Action.PLAY, video)))
+            assertIs<Accepted>(ui.activate(command(ui, Action.BACK)))
+            open(ui, "HOME")
+            runCurrent()
+            assertTrue(assertNotNull(ui.collections.value.collection).rows.isEmpty())
+            watch.complete(HttpsReply(200, """{"contents":{"twoColumnWatchNextResults":{
+                "secondaryResults":{"secondaryResults":{"results":[
+                    {"compactVideoRenderer":{"videoId":"$other"}},{"compactVideoRenderer":{"videoId":"$river"}}
+                ]}}}}}"""))
+            runCurrent()
+            val fallback = assertNotNull(ui.collections.value.collection)
+            assertTrue(fallback.fromLastVideo)
+            assertEquals(listOf(other, river), fallback.rows.map { it.id })
+            assertNull(fallback.continuation)
+            assertNull(fallback.error)
+            assertNotNull(find(ui, Action.PLAY, river))
+            network.home = CompletableDeferred(HttpsReply(200, """{"contents":{"richGridRenderer":{"contents":[
+                {"videoRenderer":{"videoId":"$video"}},{"feedNudgeRenderer":{}}
+            ]}}}"""))
+            assertIs<Accepted>(ui.activate(command(ui, Action.RETRY)))
+            runCurrent()
+            val real = assertNotNull(ui.collections.value.collection)
+            assertEquals(false, real.fromLastVideo)
+            assertEquals(listOf(video), real.rows.map { it.id })
+            assertEquals(listOf(video), host.player.loads.map { it.contentId })
+        } finally { host.app.close() }
+    }
+
+    @Test
     fun leavingShortsRevokesPendingAuthorLookup() = runTest {
         val network = TestNetwork()
         val delayed = CompletableDeferred<HttpsReply>()

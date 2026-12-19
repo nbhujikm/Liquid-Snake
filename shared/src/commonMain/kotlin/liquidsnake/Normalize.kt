@@ -226,11 +226,12 @@ internal fun normalize(response: JsonObject, context: RequestContext, endpoint: 
             else invalid()
         }
         else -> {
-            if (context.kind == ContextKind.HOME && contents.objects().any { "feedNudgeRenderer" in it })
-                throw ProviderFailure("YouTube не предоставил анонимную главную ленту")
             if (context.kind == ContextKind.SUBSCRIPTIONS && contents.objects().any { "backgroundPromoRenderer" in it })
                 throw ProviderFailure("Для подписок YouTube нужен вход")
             val content = if (tabs is JsonArray) chosen.at("content") else contents
+            if (context.kind == ContextKind.HOME && contents.objects().any { "feedNudgeRenderer" in it } &&
+                content.objects().none { row(it) != null })
+                throw ProviderFailure("YouTube не предоставил анонимную главную ленту", homeNudge = true)
             content.takeIf { pageLists(it).isNotEmpty() } ?: invalid()
         }
     }
