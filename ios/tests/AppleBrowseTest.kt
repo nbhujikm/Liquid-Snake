@@ -8,7 +8,7 @@ import kotlin.test.*
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppleBrowseTest {
-    private class Device : AppleServices, AppleDisplay, WebSurface, Mount {
+    private class Device(val anonymous: Boolean = false) : AppleServices, AppleDisplay, WebSurface, Mount {
         val updates = Channel<ApplePage>(Channel.UNLIMITED)
         val presented = Channel<Pair<Int,String>>(Channel.UNLIMITED)
         val positions = Channel<Double>(Channel.UNLIMITED)
@@ -39,10 +39,12 @@ class AppleBrowseTest {
                 "/v1/next?" in url -> {
                     check("AAAAAAAAAAA" in body)
                     """{"contents":{"twoColumnWatchNextResults":{"secondaryResults":{"secondaryResults":{"results":[
-                        {"compactVideoRenderer":{"videoId":"CCCCCCCCCCC","title":{"simpleText":"Watch only"}}}
+                        {"compactVideoRenderer":{"videoId":"CCCCCCCCCCC","title":{"simpleText":"Watch only"}}},
+                        {"compactVideoRenderer":{"videoId":"EEEEEEEEEEE","title":{"simpleText":"More"}}}
                     ]}}}}}"""
                 }
-                "FEwhat_to_watch" in body && ++homes > 1 -> """{"contents":{"richGridRenderer":{"contents":[
+                "FEwhat_to_watch" in body && ++homes > 1 && anonymous -> """{"contents":{"feedNudgeRenderer":{}}}"""
+                "FEwhat_to_watch" in body && homes > 1 -> """{"contents":{"richGridRenderer":{"contents":[
                     {"videoRenderer":{"videoId":"DDDDDDDDDDD","title":{"simpleText":"Home only"}}}
                 ]}}}"""
                 else -> """{"contents":{"richGridRenderer":{"contents":[]}}}"""
@@ -59,9 +61,12 @@ class AppleBrowseTest {
         }
     }
 
-    @Test fun firstSearchVideoConfirmsBeforeHomeRefreshAndPreservesWatch() = runBlocking {
+    @Test fun firstSearchVideoConfirmsBeforeHomeRefreshAndPreservesWatch() = checkBrowse(false)
+    @Test fun anonymousHomeShowsAllWatchCardsAfterConfirmation() = checkBrowse(true)
+
+    private fun checkBrowse(anonymous: Boolean) = runBlocking {
         Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
-        val d = Device()
+        val d = Device(anonymous)
         try {
             withTimeout(10000) {
                 d.host.start()
@@ -83,7 +88,12 @@ class AppleBrowseTest {
                 d.click(watch, "BACK")
                 val back = d.until { it.atRoot && it.root == "SEARCH" && it.activeKey == video }
                 d.click(back, "SELECT_ROOT", "HOME")
-                val home = d.until { it.atRoot && it.root == "HOME" && it.rows.firstOrNull()?.title == "Home only" }
+                val home = d.until { p -> p.atRoot && p.context == "HOME" && !p.loading &&
+                    p.items.count { it.action == "PLAY" } == (if (anonymous) 2 else 1) && p.rows.isNotEmpty() }
+                assertEquals(listOf("CCCCCCCCCCC","EEEEEEEEEEE"),watch.rows.map { it.key })
+                assertEquals(anonymous,home.fromLastVideo)
+                if (anonymous) assertEquals(watch.rows.map { it.key },home.rows.map { it.key })
+                else assertEquals(listOf("Home only"),home.rows.map { it.title })
                 assertEquals(video, home.activeKey)
                 assertEquals(1, d.loads)
                 assertEquals(2, d.homes)

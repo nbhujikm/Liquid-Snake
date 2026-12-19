@@ -32,7 +32,7 @@ class AppleCard internal constructor(row: ContentRow) {
     val channelKey = row.channelId.orEmpty()
     val imageURL = row.thumbnail ?: row.images.firstOrNull().orEmpty()
     val avatarURL = row.channelAvatar.orEmpty()
-    val subtitle = listOf(row.countText, row.published).filter(String::isNotBlank).joinToString(" ? ")
+    val subtitle = listOf(row.countText, row.published).filter(String::isNotBlank).joinToString(" · ")
     val bodyText = row.text
 }
 
@@ -52,6 +52,7 @@ class ApplePage internal constructor(nav: ControlSnapshot, feed: FeedView, media
     val modal = nav.navigation.modal != null
     val scopeKey = nav.navigation.scope.toString()
     val query = search.query
+    val fromLastVideo = feed.collection?.fromLastVideo == true
     val rows = feed.collection?.rows.orEmpty().map(::AppleCard)
     val sections = feed.collection?.menus.orEmpty().flatMap { menu ->
         menu.sections.map { AppleSection(it, menu.selected) }
