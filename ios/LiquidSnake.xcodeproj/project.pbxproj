@@ -1,0 +1,126 @@
+// !$*UTF8*$!
+{
+    archiveVersion = 1;
+    classes = {};
+    objectVersion = 56;
+    objects = {
+        100000000000000000000001 = {
+            isa = PBXProject;
+            buildConfigurationList = 100000000000000000000002;
+            compatibilityVersion = "Xcode 14.0";
+            developmentRegion = en;
+            knownRegions = (en, Base);
+            mainGroup = 100000000000000000000003;
+            productRefGroup = 100000000000000000000004;
+            projectDirPath = "";
+            projectRoot = "";
+            targets = (100000000000000000000005);
+        };
+        100000000000000000000002 = {
+            isa = XCConfigurationList;
+            buildConfigurations = (100000000000000000000006);
+            defaultConfigurationIsVisible = 0;
+            defaultConfigurationName = Release;
+        };
+        100000000000000000000003 = {
+            isa = PBXGroup;
+            children = (
+                200000000000000000000001,
+                200000000000000000000002,
+                200000000000000000000003,
+                200000000000000000000004,
+                100000000000000000000004,
+            );
+            sourceTree = "<group>";
+        };
+        100000000000000000000004 = {
+            isa = PBXGroup;
+            name = Products;
+            children = (200000000000000000000005);
+            sourceTree = "<group>";
+        };
+        100000000000000000000005 = {
+            isa = PBXNativeTarget;
+            buildConfigurationList = 100000000000000000000007;
+            buildPhases = (
+                400000000000000000000001,
+                400000000000000000000002,
+                400000000000000000000003,
+            );
+            buildRules = ();
+            dependencies = ();
+            name = LiquidSnake;
+            productName = LiquidSnake;
+            productReference = 200000000000000000000005;
+            productType = "com.apple.product-type.application";
+        };
+        100000000000000000000006 = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                CLANG_ENABLE_MODULES = YES;
+                IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+                SDKROOT = iphoneos;
+                SWIFT_VERSION = 5.0;
+                SWIFT_OPTIMIZATION_LEVEL = "-O";
+                SWIFT_COMPILATION_MODE = wholemodule;
+            };
+            name = Release;
+        };
+        100000000000000000000007 = {
+            isa = XCConfigurationList;
+            buildConfigurations = (100000000000000000000008);
+            defaultConfigurationIsVisible = 0;
+            defaultConfigurationName = Release;
+        };
+        100000000000000000000008 = {
+            isa = XCBuildConfiguration;
+            buildSettings = {
+                ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+                CURRENT_PROJECT_VERSION = 1;
+                FRAMEWORK_SEARCH_PATHS = ("$(inherited)", "$(SRCROOT)/../shared/build/bin/iosArm64/releaseFramework");
+                GENERATE_INFOPLIST_FILE = YES;
+                INFOPLIST_KEY_CFBundleDisplayName = "Liquid Snake";
+                INFOPLIST_KEY_LSRequiresIPhoneOS = YES;
+                INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+                INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+                LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks");
+                MARKETING_VERSION = 0.1.0;
+                OTHER_LDFLAGS = ("$(inherited)", "-framework", LiquidSnakeCore, "-framework", UIKit, "-framework", WebKit, "-framework", Foundation, "-lsqlite3", "-lz", "-lc++");
+                PRODUCT_BUNDLE_IDENTIFIER = com.nbhujikm.liquidsnake;
+                PRODUCT_NAME = LiquidSnake;
+                SUPPORTED_PLATFORMS = iphoneos;
+                SUPPORTS_MACCATALYST = NO;
+                TARGETED_DEVICE_FAMILY = 1;
+            };
+            name = Release;
+        };
+        200000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/Movie.swift; sourceTree = "<group>"; };
+        200000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/Screen.swift; sourceTree = "<group>"; };
+        200000000000000000000003 = {isa = PBXFileReference; lastKnownFileType = text.html; path = app/Player.html; sourceTree = "<group>"; };
+        200000000000000000000004 = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = build/Assets.xcassets; sourceTree = "<group>"; };
+        200000000000000000000005 = {isa = PBXFileReference; explicitFileType = wrapper.application; path = LiquidSnake.app; sourceTree = BUILT_PRODUCTS_DIR; };
+        300000000000000000000001 = {isa = PBXBuildFile; fileRef = 200000000000000000000001; };
+        300000000000000000000002 = {isa = PBXBuildFile; fileRef = 200000000000000000000002; };
+        300000000000000000000003 = {isa = PBXBuildFile; fileRef = 200000000000000000000003; };
+        300000000000000000000004 = {isa = PBXBuildFile; fileRef = 200000000000000000000004; };
+        400000000000000000000001 = {
+            isa = PBXSourcesBuildPhase;
+            buildActionMask = 2147483647;
+            files = (300000000000000000000001, 300000000000000000000002);
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+        400000000000000000000002 = {
+            isa = PBXFrameworksBuildPhase;
+            buildActionMask = 2147483647;
+            files = ();
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+        400000000000000000000003 = {
+            isa = PBXResourcesBuildPhase;
+            buildActionMask = 2147483647;
+            files = (300000000000000000000003, 300000000000000000000004);
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+    };
+    rootObject = 100000000000000000000001;
+}
