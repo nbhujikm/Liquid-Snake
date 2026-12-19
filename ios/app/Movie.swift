@@ -83,14 +83,69 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
     func present(token: Int32, video: String, listId: String, index: Int32, seconds: Double, paused: Bool) {
         clear()
         self.token = token
+        if listId.isEmpty && !paused && seconds == 0 && video == preparedID && preparedReady,
+           let ready = prepared {
+            prepared = nil
+            discardPrepared()
+            browser = ready
+            if let view = parent { attach(container:view) }
+            send(operation:"activate",seconds:0)
+            return
+        }
+        discardPrepared()
+        guard let web = makeWeb(video:video,listId:listId,index:index,seconds:seconds,paused:paused,preparing:false)
+            else { fail(); return }
+        browser = web
+        if let view = parent { attach(container:view) }
+    }
+
+    private var prepared: WKWebView?
+    private var preparedID = ""
+    private var preparedReady = false
+    private var cover: URLSessionDataTask?
+    private lazy var covers: URLSession = {
+        let c = URLSessionConfiguration.default
+        c.httpCookieStorage = nil
+        c.httpShouldSetCookies = false
+        c.requestCachePolicy = .returnCacheDataElseLoad
+        c.timeoutIntervalForRequest = 8
+        return URLSession(configuration:c,delegate:RedirectGuard(),delegateQueue:nil)
+    }()
+
+    func prepare(video: String, image: String) {
+        guard video != preparedID else { return }
+        discardPrepared()
+        guard !video.isEmpty, !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+        if let url = URL(string:image), url.scheme == "https", let host = url.host?.lowercased(),
+           host.hasSuffix(".ytimg.com") && url.user == nil && url.password == nil {
+            cover = covers.dataTask(with:url) { _,_,_ in }
+            cover?.resume()
+        }
+        preparedID = video
+        prepared = makeWeb(video:video,listId:"",index:0,seconds:0,paused:false,preparing:true)
+    }
+
+    func discardPrepared() {
+        cover?.cancel()
+        cover = nil
+        prepared?.configuration.userContentController.removeScriptMessageHandler(forName:"playback")
+        prepared?.navigationDelegate = nil
+        prepared?.stopLoading()
+        prepared = nil
+        preparedID = ""
+        preparedReady = false
+    }
+
+    private func makeWeb(video:String, listId:String, index:Int32, seconds:Double,
+                         paused:Bool, preparing:Bool) -> WKWebView? {
         guard let id = Bundle.main.bundleIdentifier?.lowercased(),
               let base = URL(string: "https://" + id),
               let file = Bundle.main.url(forResource: "Player", withExtension: "html"),
-              let source = try? String(contentsOf: file, encoding: .utf8) else { fail(); return }
+              let source = try? String(contentsOf: file, encoding: .utf8) else { return nil }
         let args: [String: Any] = ["video":video, "index":index, "list":listId,
-            "seconds":seconds, "paused":paused, "origin":base.absoluteString]
+            "seconds":seconds, "paused":paused, "prepare":preparing, "origin":base.absoluteString]
         guard let data = try? JSONSerialization.data(withJSONObject: args),
-              let json = String(data: data, encoding: .utf8) else { fail(); return }
+              let json = String(data: data, encoding: .utf8) else { return nil }
         let options = WKWebViewConfiguration()
         options.websiteDataStore = dataStore
         options.allowsInlineMediaPlayback = true
@@ -112,10 +167,9 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
         web.backgroundColor = .black
         web.scrollView.backgroundColor = .black
         web.isUserInteractionEnabled = false
-        browser = web
-        if let view = parent { attach(container:view) }
         let safe = json.replacingOccurrences(of: "<", with: "\u{005c}u003c")
         web.loadHTMLString(source.replacingOccurrences(of: "__CONFIG__", with: safe), baseURL: base)
+        return web
     }
 
     func clear() {
@@ -136,7 +190,8 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
         host?.receive(token: token, video: "", code: -1001, time: 0, duration: 0, index: -1, length: 0)
     }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        if webView === browser { fail() }
+        if webView === prepared { discardPrepared() }
+        else if webView === browser { fail() }
     }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
@@ -149,6 +204,12 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
         } else { decisionHandler(.allow) }
     }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        if let next = prepared, message.webView === next {
+            guard message.frameInfo.isMainFrame, let payload = message.body as? [String:Any] else { return }
+            if payload["prepared"] as? String == preparedID { preparedReady = true }
+            else if payload["code"] != nil { discardPrepared() }
+            return
+        }
         guard let web = browser, message.webView === web, message.frameInfo.isMainFrame,
               let data = message.body as? [String:Any], let video = data["video"] as? String,
               let code = data["code"] as? NSNumber, let time = data["time"] as? NSNumber,

@@ -4,6 +4,7 @@ import liquidsnake.*
 import kotlinx.coroutines.*
 
 interface WebSurface {
+    fun prepare(video: String, image: String) {}
     fun present(token: Int, video: String, listId: String, index: Int, seconds: Double, paused: Boolean)
     fun send(operation: String, seconds: Double)
     fun clear()

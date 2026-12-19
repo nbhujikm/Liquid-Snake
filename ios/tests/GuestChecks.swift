@@ -22,6 +22,16 @@ struct GuestChecks {
         precondition(GuestPolicy.initialCookies(response(home,200)).map(\.name) == ["YSC"])
         precondition(GuestPolicy.initialCookies(response(home,403)).isEmpty)
         precondition(GuestPolicy.initialCookies(response(browse,200)).isEmpty)
+        func lasting(_ name:String, _ ttl:Double) -> HTTPCookie {
+            HTTPCookie(properties:[.name:name,.domain:".youtube.com",.path:"/",.value:"fixture",
+                                   .expires:Date().addingTimeInterval(ttl),.secure:"TRUE"])!
+        }
+        let saved = try! GuestPolicy.archive(mixed + [lasting("VISITOR_INFO1_LIVE",3600),
+            lasting("SID",3600),lasting("__Secure-YNID",-60)])
+        let restored = GuestPolicy.restore(saved)
+        precondition(restored.map(\.name) == ["VISITOR_INFO1_LIVE"])
+        precondition(restored.first?.isSecure == true && restored.first?.expiresDate != nil)
+        precondition(GuestPolicy.restore(Data([1,2,3])).isEmpty)
         print("Guest cookie checks passed")
     }
 }

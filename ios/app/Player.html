@@ -5,6 +5,7 @@
 "use strict";
 const config = __CONFIG__;
 let player, timer, retry, failed = false, started = false;
+let warming = !!config.prepare;
 let seekTarget = 0, staleSamples = 0;
 
 function dispose() {
@@ -36,6 +37,13 @@ function fail(code) {
     emit(code);
 }
 function emit(code) {
+    if (warming && !failed) {
+        if (code === 5) {
+            clearInterval(timer);
+            webkit.messageHandlers.playback.postMessage({prepared:config.video});
+        }
+        return;
+    }
     const list = player?.getPlaylist?.() || [];
     const url = player?.getVideoUrl?.() || "";
     let video = "";
@@ -71,6 +79,10 @@ function onYouTubeIframeAPIReady() {
                 iframe.tabIndex = -1;
                 iframe.referrerPolicy = "origin";
                 const method = config.paused ? "cue" : "load";
+                if (warming) {
+                    player.cueVideoById({videoId:config.video,startSeconds:0});
+                    return;
+                }
                 if (config.list) {
                     player[method+"Playlist"]({listType:"playlist", list:config.list,
                         index:config.index, startSeconds:config.seconds});
@@ -90,6 +102,13 @@ function onYouTubeIframeAPIReady() {
 }
 function control(operation, seconds) {
     if (!player || failed) return;
+    if (warming) {
+        if (operation !== "activate") return;
+        warming = false;
+        startSingle();
+        if (!failed) timer = setInterval(() => emit(player.getPlayerState()), 500);
+        return;
+    }
     clearTimeout(retry);
     switch(operation) {
         case "pause": player.pauseVideo(); break;

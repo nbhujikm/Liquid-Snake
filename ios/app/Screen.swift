@@ -4,7 +4,7 @@ import SwiftUI
 import LiquidSnakeCore
 
 @main
-final class Delegate: UIResponder, UIApplicationDelegate, AppleServices {
+final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, WKHTTPCookieStoreObserver {
     var window: UIWindow?
     private let guest = WKWebsiteDataStore.nonPersistent()
     private lazy var movie = Movie(dataStore: guest)
@@ -17,12 +17,34 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices {
         window.rootViewController = screen
         self.window = window
         window.makeKeyAndVisible()
-        host.start()
+        let jar = guest.httpCookieStore
+        Task { @MainActor in
+            for cookie in GuestVault.load() {
+                await withCheckedContinuation { (done: CheckedContinuation<Void,Never>) in
+                    jar.setCookie(cookie) { done.resume() }
+                }
+            }
+            jar.add(self)
+            host.start()
+        }
         return true
+    }
+    private var cookieGeneration = 0
+    func cookiesDidChange(in cookieStore: WKHTTPCookieStore) {
+        cookieGeneration += 1
+        let revision = cookieGeneration
+        cookieStore.getAllCookies { [weak self] entries in
+            guard self?.cookieGeneration == revision else { return }
+            GuestVault.save(entries)
+        }
     }
     func applicationDidEnterBackground(_ application: UIApplication) { host.foreground(active:false) }
     func applicationWillEnterForeground(_ application: UIApplication) { host.foreground(active:true) }
-    func applicationWillTerminate(_ application: UIApplication) { host.close() }
+    func applicationDidReceiveMemoryWarning(_ application: UIApplication) { movie.discardPrepared() }
+    func applicationWillTerminate(_ application: UIApplication) {
+        guest.httpCookieStore.remove(self)
+        host.close()
+    }
     private var tasks = [Int32:Task<Void,Never>]()
     private let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
@@ -66,6 +88,7 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices {
                             jar.setCookie(cookie) { continuation.resume() }
                         }
                     }
+                    self.cookiesDidChange(in:jar)
                 }
                 guard !Task.isCancelled, self.tasks.removeValue(forKey:ticket) != nil else { return }
                 self.host.reply(ticket:ticket,status:Int32(http.statusCode),text:String(data:data,encoding:.utf8) ?? "")
@@ -113,11 +136,12 @@ final class Screen: UIViewController, AppleDisplay {
     func display(page: ApplePage) {
         model.hasSurface = !movie.isHidden
         model.problem = ""
+        model.record(page.message)
         model.metrics.received(page)
         model.page = page
     }
     func progress(seconds: Double) { model.clock.seconds = seconds }
-    func report(message: String) { model.problem = message }
+    func report(message: String) { model.record(message); model.problem = message }
 }
 
 private final class PlaybackClock: ObservableObject {
@@ -130,6 +154,12 @@ private final class Presentation: ObservableObject {
     @Published var hasSurface = false
     let clock = PlaybackClock()
     let metrics = FeedMetrics()
+    private(set) var notices = [String]()
+    func record(_ note: String) {
+        guard !note.isEmpty, !notices.contains(note) else { return }
+        notices.insert(note,at:0)
+        if notices.count > 20 { notices.removeLast() }
+    }
     var activate: ((AppleItem, String, Double) -> Void)?
     func perform(_ item: AppleItem?, text: String = "", seconds: Double = 0) {
         guard let item = item, page?.items.contains(where: { $0 === item }) == true else { return }
@@ -153,7 +183,7 @@ private extension ApplePage {
     var shortRoot: Bool { root == "SHORTS" && atRoot }
     var watch: Bool { context == "WATCH" }
     var playerItems: [AppleItem] {
-        items.filter { $0.group == "PLAYER" && $0.action != "SEEK" }
+        items.filter { $0.group == "PLAYER" && $0.action != "SEEK" && !(shortRoot && $0.action == "STOP") }
     }
 }
 
@@ -308,7 +338,10 @@ private struct Dock: SwiftUI.View {
     @Environment(\.sizeCategory) private var typeSize
     private var unit: CGFloat { min(460,max(360,width)) / 420 }
     private var compact: Bool { shortVideo && page.shortRoot && !expanded }
-    private var tabs: [String] { compact ? page.roots.filter { $0 == "SHORTS" || $0 == "SEARCH" } : page.roots }
+    private var tabs: [String] {
+        if shortVideo && !page.shortRoot { return [] }
+        return compact ? page.roots.filter { $0 == "SHORTS" || $0 == "SEARCH" } : page.roots
+    }
 
     private func tab(_ key: String) -> some SwiftUI.View {
         let selected = page.root == key
@@ -518,6 +551,104 @@ private struct ScrollMarker: PreferenceKey {
     }
 }
 
+private enum DetailPanel: String, Identifiable {
+    case details = "Описание"
+    case comments = "Комментарии"
+    case notices = "Уведомления"
+    case share = "Поделиться"
+    var id: String { rawValue }
+}
+
+private struct ShareSheet: UIViewControllerRepresentable {
+    let url: URL
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems:[url],applicationActivities:nil)
+    }
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+private struct ReaderSheet: SwiftUI.View {
+    let panel: DetailPanel
+    @ObservedObject var model: Presentation
+    @Environment(\.dismiss) private var dismiss
+
+    @ViewBuilder var body: some SwiftUI.View {
+        if panel == .share, let source = model.page?.shareURL, let url = URL(string:source), url.scheme == "https" {
+            ShareSheet(url:url)
+        } else if #available(iOS 16.0, *) {
+            reader.presentationDetents([.medium,.large]).presentationDragIndicator(.visible)
+        } else {
+            reader
+        }
+    }
+
+    private var reader: some SwiftUI.View {
+        VStack(spacing:0) {
+            HStack {
+                Text(panel.rawValue).font(.title3.bold())
+                if panel == .comments { Text(model.page?.commentCount ?? "").foregroundColor(.secondary) }
+                Spacer()
+                Glyph(name:"xmark",title:"Закрыть") { dismiss() }
+            }.padding(.leading,18).padding(.trailing,8).padding(.top,12)
+            Divider()
+            ScrollView {
+                LazyVStack(alignment:.leading,spacing:18) {
+                    if let page = model.page {
+                        switch panel {
+                        case .details:
+                            if let card = page.current {
+                                Text(card.title).font(.headline)
+                                Text([card.author,card.subtitle].filter { !$0.isEmpty }.joined(separator:" · "))
+                                    .font(.subheadline).foregroundColor(.secondary)
+                                if card.bodyText.isEmpty && page.loading { ProgressView() }
+                                else {
+                                    Text(card.bodyText.isEmpty ? "Описание отсутствует" : card.bodyText)
+                                        .textSelection(.enabled).lineSpacing(3)
+                                }
+                            }
+                        case .comments:
+                            comments(page)
+                        case .notices:
+                            if model.notices.isEmpty {
+                                Label("Пока нет уведомлений",systemImage:"bell").foregroundColor(.secondary)
+                            } else {
+                                ForEach(model.notices,id:\.self) { note in
+                                    Label(note,systemImage:"info.circle")
+                                    Divider()
+                                }
+                            }
+                            Text("В гостевом режиме здесь отображаются сообщения приложения за текущий сеанс.")
+                                .font(.footnote).foregroundColor(.secondary)
+                        case .share: EmptyView()
+                        }
+                    }
+                }.frame(maxWidth:.infinity,alignment:.leading).padding(18)
+            }
+        }
+    }
+
+    @ViewBuilder private func comments(_ page: ApplePage) -> some SwiftUI.View {
+        ForEach(page.comments,id:\.key) { comment in
+            HStack(alignment:.top,spacing:12) {
+                Artwork(source:comment.imageURL,avatar:true,fallback:comment.author)
+                    .frame(width:34,height:34).clipShape(Circle())
+                VStack(alignment:.leading,spacing:5) {
+                    Text(comment.author).font(.subheadline.weight(.medium))
+                    Text(comment.bodyText.isEmpty ? comment.title : comment.bodyText)
+                        .font(.body).textSelection(.enabled)
+                    if !comment.subtitle.isEmpty { Text(comment.subtitle).font(.caption).foregroundColor(.secondary) }
+                }
+            }
+        }
+        if page.commentsLoading { ProgressView().frame(maxWidth:.infinity) }
+        else if !page.commentsError.isEmpty { Text(page.commentsError).foregroundColor(.secondary) }
+        else if page.comments.isEmpty { Text("Пока нет комментариев").foregroundColor(.secondary) }
+        if let more = page.action("MORE_COMMENTS") ?? page.action("RETRY_COMMENTS") {
+            Button(labels[more.action] ?? more.action) { model.perform(more) }.frame(minHeight:44)
+        }
+    }
+}
+
 private struct SnakeView: SwiftUI.View {
     @ObservedObject var model: Presentation
     let movie: UIView
@@ -525,6 +656,8 @@ private struct SnakeView: SwiftUI.View {
     @Environment(\.layoutDirection) private var direction
     @State private var expanded = false
     @State private var fullscreen = false
+    @State private var topicsOpen = false
+    @State private var panel: DetailPanel?
     @State private var draft = ""
     @FocusState private var typing: Bool
     @State private var bookmarks: [String:String] = [:]
@@ -551,6 +684,8 @@ private struct SnakeView: SwiftUI.View {
                     .simultaneousGesture(backDrag(page,proxy.size), including: page.action("BACK") == nil ? .subviews : .all)
                     .onChange(of:page.scopeKey) { _ in
                         expanded = false
+                        topicsOpen = false
+                        panel = nil
                         fullscreen = false
                         translation = 0
                         edgeScope = nil
@@ -558,7 +693,12 @@ private struct SnakeView: SwiftUI.View {
                         controlsHidden = false
                         typing = page.context == "SEARCH" && page.rows.isEmpty
                     }
+                    .onChange(of:page.commentsOpen) { open in
+                        if open { panel = .comments }
+                        else if panel == .comments { panel = nil }
+                    }
                     .onChange(of:page.activeKey) { _ in
+                        if panel == .details || panel == .share { panel = nil }
                         departing = 0
                         controlsHidden = false
                     }
@@ -581,6 +721,11 @@ private struct SnakeView: SwiftUI.View {
                 }.frame(maxWidth:.infinity,maxHeight:.infinity)
             }
         }
+        .sheet(item:$panel,onDismiss:{
+            if let close = model.page?.action("CLOSE_COMMENTS") { model.perform(close) }
+        }) { item in
+            ReaderSheet(panel:item,model:model)
+        }
     }
 
     private func layout(_ page: ApplePage, _ size: CGSize, _ bottom: CGFloat) -> some SwiftUI.View {
@@ -591,7 +736,7 @@ private struct SnakeView: SwiftUI.View {
         let inset = !page.roots.isEmpty && !typing && !full
         let canHide = shown && !mini && page.action("PAUSE") != nil && !page.buffering && !voiceOver
         let visible = !canHide || !controlsHidden
-        let header: CGFloat = full ? 0 : short ? 46 : page.watch || page.action("BACK") != nil ? 50 : 0
+        let header: CGFloat = full || (page.watch && shown) ? 0 : short ? 46 : page.action("BACK") != nil ? 50 : 0
         let dock: CGFloat = short && expanded && page.shortRoot ? 128 : 64
         let space = max(0,size.height - header - bottom)
         let height: CGFloat = !shown ? 0 : mini ? 200 : short ? max(0,space-dock)
@@ -641,6 +786,11 @@ private struct SnakeView: SwiftUI.View {
                     .onTapGesture {
                         if mini { model.perform(page.action("EXPAND")) }
                         else if canHide { withAnimation(motion) { controlsHidden.toggle() } }
+                    }
+                    .overlay(alignment:.bottomTrailing) {
+                        if short && !page.shareURL.isEmpty && slide == 0 && departing == 0 {
+                            shortActions(page).padding(.bottom,18).padding(.trailing,12)
+                        }
                     }
                     .overlay {
                         if shown && visible && slide == 0 && departing == 0 {
@@ -721,7 +871,8 @@ private struct SnakeView: SwiftUI.View {
                 let source = sign > 0 ? g.startLocation.x : size.width-g.startLocation.x
                 let delta = page.modal ? g.translation.height : sign * g.translation.width
                 let cross = page.modal ? g.translation.width : g.translation.height
-                guard (page.modal ? g.startLocation.y < 46 : source < 20),
+                let limit = page.watch && page.canMinimize ? max(120,size.width * 9 / 16 - 52) : 46
+                guard (page.modal ? g.startLocation.y < limit : source < 20),
                       delta > abs(cross), edgeScope == nil || edgeScope == page.scopeKey else { return }
                 edgeScope = page.scopeKey
                 translation = reduceMotion ? 0 : max(0,delta)
@@ -729,7 +880,7 @@ private struct SnakeView: SwiftUI.View {
                 let predicted = page.modal ? g.predictedEndTranslation.height : sign * g.predictedEndTranslation.width
                 let distance = page.modal ? g.translation.height : sign * g.translation.width
                 let commit = edgeScope == page.scopeKey && distance > 36 &&
-                    predicted > (page.modal ? size.height : size.width) * 0.34
+                    predicted > (page.watch && page.canMinimize ? 100 : (page.modal ? size.height : size.width) * 0.34)
                 edgeScope = nil
                 withAnimation(motion) { translation = 0 }
                 if commit { model.perform(page.action("BACK")) }
@@ -768,14 +919,14 @@ private struct SnakeView: SwiftUI.View {
                     model.perform(back)
                 }.modifier(Plate())
             }
-            Text(page.watch ? "Просмотр" : page.channelName).font(.headline).lineLimit(1)
+            Text(page.channelName).font(.headline).lineLimit(1)
             Spacer()
             if page.buffering || page.loading { ProgressView().padding(.horizontal) }
         }.padding(.horizontal,12).padding(.vertical,3)
     }
     private func shortHeader(_ page: ApplePage) -> some SwiftUI.View {
         HStack {
-            if let back = page.action("BACK") {
+            if page.action("STOP") == nil, let back = page.action("BACK") {
                 Glyph(name:page.modal ? "chevron.down" : "chevron.backward",title:"Назад") { model.perform(back) }
             }
             Text("Shorts").font(.title3.bold())
@@ -812,10 +963,20 @@ private struct SnakeView: SwiftUI.View {
                 .allowsHitTesting(false)
             VStack(spacing:0) {
                 HStack(spacing:6) {
-                    if let close = page.action("STOP") { mediaButton(close,compact:true) }
+                    if page.watch && !mini, let back = page.action("BACK") {
+                        Glyph(name:"chevron.down",title:page.canMinimize ? "Свернуть в мини-плеер" : "Назад") {
+                            fullscreen = false
+                            model.perform(back)
+                        }.background(.ultraThinMaterial,in:Circle())
+                    } else if !page.shortRoot, let close = page.action("STOP") {
+                        mediaButton(close,compact:true)
+                    }
                     Spacer(minLength:0)
                     ForEach(corner,id:\.action) { item in
                         mediaButton(item,compact:true)
+                    }
+                    if page.watch && !mini, page.canMinimize, let stop = page.action("STOP") {
+                        mediaButton(stop,compact:true)
                     }
                     if !mini && !short {
                         Glyph(name:fullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
@@ -861,6 +1022,9 @@ private struct SnakeView: SwiftUI.View {
                     searchField(submit)
                 }
                 feed(page,width)
+                    .overlay(alignment:.top) {
+                        if page.context == "HOME" { homeToolbar(page) }
+                    }
             }
         }
     }
@@ -903,7 +1067,7 @@ private struct SnakeView: SwiftUI.View {
                             }
                         }.padding(16)
                     }
-                    if !page.sections.isEmpty {
+                    if !page.sections.isEmpty && page.context != "HOME" {
                         ScrollView(.horizontal,showsIndicators:false) {
                             HStack {
                                 ForEach(page.sections,id:\.key) { section in
@@ -918,6 +1082,7 @@ private struct SnakeView: SwiftUI.View {
                             }.padding(.horizontal,16)
                         }.padding(.vertical,5)
                     }
+                    if page.context == "HOME" && (page.fromLastVideo || page.rows.isEmpty) { Color.clear.frame(height:56) }
                     if page.fromLastVideo {
                         Text("По последнему видео").font(.headline).padding(.horizontal,18).padding(.vertical,12)
                     }
@@ -989,46 +1154,101 @@ private struct SnakeView: SwiftUI.View {
     }
 
     private func watchDetails(_ page: ApplePage) -> some SwiftUI.View {
-        VStack(alignment:.leading,spacing:10) {
+        VStack(alignment:.leading,spacing:12) {
             if let card = page.current {
-                Text(card.title).font(.title3.bold()).fixedSize(horizontal:false,vertical:true)
-                if !card.subtitle.isEmpty { Text(card.subtitle).font(.caption).foregroundColor(.secondary) }
-                Divider()
-                let channel = page.action("OPEN_CHANNEL",card.channelKey)
-                Button { model.perform(channel) } label: {
-                    HStack {
-                        Artwork(source:card.avatarURL,avatar:true,fallback:card.author)
-                            .frame(width:38,height:38).clipShape(Circle())
-                        Text(card.author).font(.subheadline.bold())
-                        Spacer()
-                        if channel != nil { Image(systemName:"chevron.forward").font(.caption) }
-                    }.frame(minHeight:44).contentShape(Rectangle())
-                }.buttonStyle(.plain).disabled(channel == nil)
+                Button { panel = .details } label: {
+                    VStack(alignment:.leading,spacing:5) {
+                        Text(card.title).font(.headline).multilineTextAlignment(.leading).lineLimit(3)
+                        HStack(spacing:6) {
+                            if !card.subtitle.isEmpty { Text(card.subtitle).foregroundColor(.secondary).lineLimit(1) }
+                            Text("ещё").fontWeight(.semibold)
+                            Image(systemName:"chevron.down").imageScale(.small)
+                        }.font(.subheadline)
+                    }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityHint("Показать описание")
+                HStack(spacing:10) {
+                    let channel = page.action("OPEN_CHANNEL",card.channelKey)
+                    Button { model.perform(channel) } label: {
+                        HStack(spacing:9) {
+                            Artwork(source:card.avatarURL,avatar:true,fallback:card.author)
+                                .frame(width:36,height:36).clipShape(Circle())
+                            Text(card.author).font(.subheadline.bold()).lineLimit(1)
+                        }.frame(minHeight:44).contentShape(Rectangle())
+                    }.buttonStyle(.plain).disabled(channel == nil)
+                    Spacer(minLength:0)
+                    if !page.shareURL.isEmpty {
+                        Button { panel = .share } label: {
+                            Label("Поделиться",systemImage:"square.and.arrow.up")
+                                .font(.subheadline.weight(.medium)).padding(.horizontal,13)
+                                .frame(height:38).background(Color.secondary.opacity(0.12),in:Capsule())
+                        }.buttonStyle(.plain)
+                    }
+                }
             }
-            if let comments = page.action("OPEN_COMMENTS") ?? page.action("CLOSE_COMMENTS") {
-                Divider()
-                Button { model.perform(comments) } label: {
+            if let open = page.action("OPEN_COMMENTS") {
+                Button { model.perform(open) } label: {
                     HStack {
-                        Text("Комментарии").font(.headline)
+                        Text("Комментарии").font(.subheadline.bold())
                         Text(page.commentCount).font(.subheadline).foregroundColor(.secondary)
                         Spacer()
-                        Image(systemName:comments.action == "OPEN_COMMENTS" ? "chevron.down" : "chevron.up")
-                    }.frame(minHeight:44).contentShape(Rectangle())
+                        Image(systemName:"chevron.up.chevron.down").font(.caption)
+                    }.frame(minHeight:48).padding(.horizontal,14)
+                        .background(Color.secondary.opacity(0.11),in:RoundedRectangle(cornerRadius:15))
                 }.buttonStyle(.plain)
             }
-            ForEach(page.comments.indices,id:\.self) { index in
-                let comment = page.comments[index]
-                VStack(alignment:.leading,spacing:4) {
-                    Text(comment.author).font(.caption.bold())
-                    Text(comment.bodyText.isEmpty ? comment.title : comment.bodyText).font(.subheadline)
-                }.padding(.vertical,3)
+            if !page.rows.isEmpty { Text("По теме видео").font(.headline).padding(.top,4) }
+        }.padding(.horizontal,16).padding(.vertical,12)
+    }
+
+    private func homeToolbar(_ page: ApplePage) -> some SwiftUI.View {
+        HStack(spacing:10) {
+            if !page.sections.isEmpty {
+                if topicsOpen {
+                    ScrollView(.horizontal,showsIndicators:false) {
+                        HStack(spacing:4) {
+                            ForEach(page.sections,id:\.key) { section in
+                                let command = page.action("SELECT_SECTION",section.key)
+                                Button {
+                                    withAnimation(motion) { topicsOpen = false }
+                                    model.perform(command)
+                                } label: {
+                                    Text(section.title).font(.subheadline.weight(.medium))
+                                        .padding(.horizontal,13).frame(height:44)
+                                        .background(section.selected ? Color.accentColor.opacity(0.18) : Color.clear,in:Capsule())
+                                }.disabled(!section.selected && command == nil)
+                                    .accessibilityAddTraits(section.selected ? .isSelected : [])
+                            }
+                        }.padding(3)
+                    }.modifier(Plate())
+                } else {
+                    Button { withAnimation(motion) { topicsOpen = true } } label: {
+                        Label(page.sections.first(where: { $0.selected })?.title ?? "Разделы",systemImage:"line.3.horizontal.decrease")
+                            .font(.subheadline.weight(.medium)).lineLimit(1)
+                            .frame(minHeight:46).padding(.horizontal,16)
+                    }.modifier(Plate())
+                }
             }
-            if let more = page.action("MORE_COMMENTS") ?? page.action("RETRY_COMMENTS") {
-                Button(labels[more.action] ?? more.action) { model.perform(more) }.frame(minHeight:44)
+            Spacer(minLength:0)
+            Glyph(name:topicsOpen ? "xmark" : "bell",title:topicsOpen ? "Свернуть разделы" : "Уведомления") {
+                if topicsOpen { withAnimation(motion) { topicsOpen = false } }
+                else { panel = .notices }
+            }.padding(1).modifier(Plate())
+        }.buttonStyle(.plain).padding(.horizontal,16).padding(.top,6)
+    }
+
+    private func shortActions(_ page: ApplePage) -> some SwiftUI.View {
+        VStack(spacing:12) {
+            if let open = page.action("OPEN_COMMENTS") {
+                VStack(spacing:0) {
+                    Glyph(name:"bubble.right",title:"Комментарии") { model.perform(open) }
+                    if !page.commentCount.isEmpty { Text(page.commentCount).font(.caption2.bold()) }
+                }
             }
-            Divider()
-            if !page.rows.isEmpty { Text("По теме видео").font(.headline) }
-        }.padding(.horizontal,18).padding(.vertical,12)
+            if !page.shareURL.isEmpty {
+                Glyph(name:"square.and.arrow.up",title:"Поделиться") { panel = .share }
+            }
+        }
+        .buttonStyle(.plain).foregroundColor(.white).padding(3).modifier(Plate())
     }
 
     private func footer(_ page: ApplePage) -> some SwiftUI.View {

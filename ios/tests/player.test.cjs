@@ -37,7 +37,7 @@ function simulate(config) {
     opts.events.onReady();
     assert.equal(iframe.tabIndex,-1);
     assert.equal(iframe.referrerPolicy,"origin");
-    poll();
+    if (!config.prepare) poll();
     return { calls, frames, control:context.control, events:opts.events, delay, listeners,
         tick:()=>poll?.(), timeout:()=>{ const f=retry; retry=null; f?.(); } };
 }
@@ -94,6 +94,21 @@ test("paused restoration is cued without starting playback", () => {
     assert.equal(s.calls.length,1);
     assert.equal(s.calls[0][0],"cueVideoById");
     assert.equal(s.calls[0][1].startSeconds,22.5);
+});
+test("prepared Short remains silent until promoted and starts once", () => {
+    const s=simulate({video:"b",seconds:0,prepare:true,state:5});
+    assert.deepEqual(s.calls.map(c=>c[0]),["cueVideoById"]);
+    s.events.onStateChange({data:5});
+    assert.equal(s.frames[0].prepared,"b");
+    s.control("play");
+    assert.equal(s.calls.length,1);
+    s.control("activate");
+    s.control("activate");
+    assert.equal(s.calls.filter(c=>c[0]==="playVideo").length,1);
+    s.events.onStateChange({data:1});
+    assert.equal(s.frames.at(-1).video,"b");
+    s.timeout();
+    assert.equal(s.calls.length,2);
 });
 test("paused playlist preserves index and uses provider navigation", () => {
     const {calls,frames,control} = simulate({list:"abc",index:1,paused:true,seconds:2});

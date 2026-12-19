@@ -61,16 +61,23 @@ class ApplePage internal constructor(nav: ControlSnapshot, feed: FeedView, media
     val channelImage = feed.collection?.channel?.avatar.orEmpty()
     val channelText = feed.collection?.channel?.description.orEmpty()
     val comments = feed.comments?.rows.orEmpty().map(::AppleCard)
+    val commentsOpen = feed.comments != null
+    val commentsLoading = feed.comments?.state == LoadState.LOADING
+    val commentsError = feed.comments?.error.orEmpty()
+    val canMinimize = media.config.pip && media.active?.kind == PlayKind.VIDEO
     val commentCount = feed.commentsCount?.toString().orEmpty()
-    val loading = feed.collection?.state == LoadState.LOADING || search.pending != null ||
-        feed.comments?.state == LoadState.LOADING
-    val message = media.error ?: search.error ?: feed.comments?.error ?: feed.collection?.error.orEmpty()
+    val loading = feed.collection?.state == LoadState.LOADING || search.pending != null
+    val message = media.error ?: search.error ?: feed.collection?.error.orEmpty()
     val shorts = feed.shortsIndex != null || context == "SHORT_VIEW" || context == "SHORTS"
     val current = feed.current?.let(::AppleCard) ?: feed.shortsIndex?.let { rows.getOrNull(it) }
     val duration = (media.active?.duration ?: 0L) / 1000.0
     val playingShort = media.active?.kind == PlayKind.SHORT
     val activeKey = media.active?.contentId.orEmpty()
     val pendingKey = media.pendingId.orEmpty()
+    val shareURL = activeKey.takeIf { it.matches(Regex("[a-zA-Z0-9_-]{11}")) && pendingKey.isEmpty() }
+        ?.let { if (playingShort) "https://www.youtube.com/shorts/$it" else "https://www.youtube.com/watch?v=$it" }.orEmpty()
+    internal val upNext = if (shorts && playingShort && pendingKey.isEmpty() && current?.key == activeKey)
+        feed.shortsIndex?.let { rows.getOrNull(it + 1) }?.takeIf { it.kind == "SHORT" && it.key != activeKey } else null
     val buffering = media.active?.state == PlaybackState.BUFFERING || media.pendingId != null
 }
 
@@ -88,7 +95,7 @@ class AppleScreen internal constructor(
     fun activate(item: AppleItem, text: String, seconds: Double) = submit(item, text, seconds)
 }
 
-class AppleHost(private val services: AppleServices, surface: WebSurface,
+class AppleHost(private val services: AppleServices, private val surface: WebSurface,
                 mount: Mount, private val display: AppleDisplay) {
     val screen = AppleScreen(PlayerSurface(mount::attach, mount::detach), ::activate)
     private val player = WebPlayer(surface)
@@ -96,6 +103,11 @@ class AppleHost(private val services: AppleServices, surface: WebSurface,
     private var app: Application? = null
     private var visibility: ((Boolean) -> Unit)? = null
     private var visible = true
+    private var nextClip: AppleCard? = null
+    private fun stage() {
+        val next = nextClip.takeIf { visible }
+        surface.prepare(next?.key.orEmpty(), next?.imageURL.orEmpty())
+    }
     private var counter = 0
     private val requests = mutableMapOf<Int, CompletableDeferred<HttpsReply>>()
     private val network = object : NetworkTransport {
@@ -130,6 +142,7 @@ class AppleHost(private val services: AppleServices, surface: WebSurface,
     fun foreground(active: Boolean) {
         player.foreground = active
         visible = active
+        if (!active || nextClip != null) stage()
         visibility?.invoke(active)
     }
     fun receive(token: Int, video: String, code: Int, time: Double, duration: Double, index: Int, length: Int) {
@@ -144,7 +157,16 @@ class AppleHost(private val services: AppleServices, surface: WebSurface,
                 val ui = instance.ui
                 launch { ui.positions.collect { display.progress(it.milliseconds / 1000.0) } }
                 combine(ui.navigation, ui.collections, ui.playback, ui.query, ui.settings, ::ApplePage)
-                    .collect { display.display(it) }
+                    .collect { page ->
+                        if (page.pendingKey.isEmpty() || !page.shorts) {
+                            val next = page.upNext
+                            if (next?.key != nextClip?.key) {
+                                nextClip = next
+                                stage()
+                            }
+                        }
+                        display.display(page)
+                    }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { display.report("Не удалось запустить ядро") }
         }
@@ -167,6 +189,8 @@ class AppleHost(private val services: AppleServices, surface: WebSurface,
         }
     }
     fun close() {
+        nextClip = null
+        stage()
         scope.launch {
             try { app?.close() } finally {
                 app = null
