@@ -51,6 +51,7 @@ internal class Feed(private val scope: CoroutineScope) : CollectionSource, Execu
         var links: PlaybackLinks? = null
         var focused: String? = null
         var authorJob: Job? = null
+        var ahead: Job? = null
         var commentInfo: Comments? = null
         var commentsId: Long? = null
         var count: Int? = null
@@ -97,7 +98,7 @@ internal class Feed(private val scope: CoroutineScope) : CollectionSource, Execu
     }
 
     override suspend fun dispose() {
-        val tasks = collections.values.flatMap { listOfNotNull(it.load, it.authorJob) }
+        val tasks = collections.values.flatMap { listOfNotNull(it.load, it.authorJob, it.ahead) }
         tasks.forEach { it.cancel() }
         tasks.forEach { it.join() }
         collections.clear()
@@ -194,7 +195,7 @@ internal class Feed(private val scope: CoroutineScope) : CollectionSource, Execu
         roots.keys.forEach { add(Offer.root(it)) }
         val c = current(nav.context) ?: return@buildList
         val owner = base(nav.context) ?: c
-        val binding = Binding(scope = nav.scope, collection = c.id, content = c.current?.id)
+        val binding = Binding(scope = nav.scope, collection = c.id, content = c.focused ?: c.current?.id)
         fun data(action: Action) = add(Offer.to(Address.FEED, Group.FEED, action, binding))
         fun route(action: Action, id: String? = null, b: Binding = binding) =
             add(Offer.to(Address.CONTROL, Group.FEED, action, b, id))
@@ -206,7 +207,7 @@ internal class Feed(private val scope: CoroutineScope) : CollectionSource, Execu
             else if (c.request.kind != ContextKind.SEARCH && !(c.shorts && c.id in pinned)) data(Action.REFRESH)
             if (c.state == LoadState.READY && c.cursor != null && !(c.shorts && c.id in pinned)) data(Action.LOAD_MORE)
         }
-        if (c.commentInfo != null && nav.context == Modal.WATCH.name && c.id in pinned) {
+        if (c.commentInfo != null && (nav.context == Modal.WATCH.name || c.shorts && c.focused != null) && c.id in pinned) {
             if (browse.comments == c.id) {
                 route(Action.CLOSE_COMMENTS)
                 val child = collections[c.commentsId]
@@ -243,6 +244,10 @@ internal class Feed(private val scope: CoroutineScope) : CollectionSource, Execu
                 val message = if (error is ProviderFailure) error.message.orEmpty() else "Ошибка соединения с YouTube"
                 c.state = LoadState.ERROR
                 if (request.kind == ContextKind.HOME) homeNudge = (error as? ProviderFailure)?.homeNudge == true
+                if (request.kind == ContextKind.HOME && c.sections.isEmpty() && homeNudge) {
+                    c.sections = homeSections(null)
+                    c.defaultSection = "all"
+                }
                 c.error = message
                 lastLoadFailure = c.id
                 supervisor.record(Address.FEED, message, request.contentId)
@@ -299,7 +304,7 @@ internal class Feed(private val scope: CoroutineScope) : CollectionSource, Execu
             rememberMetadata(current)
             merge(current, c.current)
         } ?: c.current
-        if (!append) {
+        if (!append && !c.shorts) {
             if (page.comments?.request != c.commentInfo?.request) {
                 c.commentsId?.let(::drop)
                 c.commentsId = null
@@ -361,6 +366,7 @@ internal class Feed(private val scope: CoroutineScope) : CollectionSource, Execu
     private fun drop(id: Long) {
         val c = collections.remove(id) ?: return
         c.authorJob?.cancel()
+        c.ahead?.cancel()
         browse.forget(id)
         pruneNeeded = true
         c.load?.cancel()
@@ -425,36 +431,52 @@ internal class Feed(private val scope: CoroutineScope) : CollectionSource, Execu
     override fun retain(ids: Set<Long>, focus: Pair<Long, String>?) {
         pinned = ids
         collections.values.filter { it.retention == Retention.SESSION && it.id !in ids }.map { it.id }.forEach(::drop)
-        for (c in collections.values) if (c.shorts) {
+        for (c in collections.values.filter { it.shorts }) {
             val id = focus?.takeIf { it.first == c.id }?.second
             if (id == c.focused) continue
+            browse.closeComments(c.id)
+            c.commentsId?.let(::drop)
+            c.commentsId = null
+            c.commentInfo = null
             c.focused = id
             c.authorJob?.cancel()
-            c.authorJob = id?.let { loadShortAuthor(c, it) }
+            c.ahead?.cancel()
+            c.authorJob = id?.let { loadShortDetails(c, it) }
+            c.ahead = id?.let { prefetchShorts(c, it) }
         }
         publish()
     }
 
-    // Only enrich the focused Short. Never import a WATCH queue or cursor into the sequence.
-    private fun loadShortAuthor(c: Collection, id: String): Job? {
-        val row = items(c.id).find { it.id == id } ?: return null
-        if (!row.channelId.isNullOrBlank() && row.channelName.isNotBlank() && !row.channelAvatar.isNullOrBlank()) return null
+    // One page at the end of the active sequence. A concurrent NEXT awaits the same load.
+    private fun prefetchShorts(c: Collection, id: String): Job = scope.launch {
+        c.load?.join()
+        if (collections[c.id] !== c || c.focused != id || c.cursor == null || c.state != LoadState.READY) return@launch
+        val index = c.rows.indexOfFirst { it.id == id }
+        if (index >= 0 && c.rows.lastIndex - index <= 2) load(c, append = true).await()
+    }
+
+    // Only the focused clip owns the comment cursor, never import a WATCH playback queue.
+    private fun loadShortDetails(c: Collection, id: String): Job {
         return scope.launch {
-            val owner = try {
-                pageRequest(PageRequest(RequestContext(ContextKind.WATCH, contentId = id), null), Dispatch()).current
+            val details = try {
+                pageRequest(PageRequest(RequestContext(ContextKind.WATCH, contentId = id), null), Dispatch())
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
                 supervisor.record(Address.FEED, "Не удалось получить автора Shorts", id)
                 return@launch
             }
-            if (collections[c.id] !== c || c.focused != id || owner?.id != id || owner.channelId.isNullOrBlank()) return@launch
+            if (collections[c.id] !== c || c.focused != id) return@launch
             val current = items(c.id).find { it.id == id } ?: return@launch
-            if (current.channelId != null && current.channelId != owner.channelId) return@launch
-            rememberMetadata(current.copy(channelId = owner.channelId,
-                channelName = owner.channelName.ifBlank { current.channelName },
-                channelAvatar = owner.channelAvatar ?: current.channelAvatar))
-            metadataRevision++
+            val owner = details.current
+            if (owner != null && owner.id == id &&
+                (current.channelId == null || owner.channelId == null || current.channelId == owner.channelId)) {
+                rememberMetadata(current.copy(channelId = owner.channelId ?: current.channelId,
+                    channelName = owner.channelName.ifBlank { current.channelName },
+                    channelAvatar = owner.channelAvatar ?: current.channelAvatar))
+                metadataRevision++
+            }
+            c.commentInfo = details.comments?.takeIf { it.request.contentId == id }
             publish()
         }
     }

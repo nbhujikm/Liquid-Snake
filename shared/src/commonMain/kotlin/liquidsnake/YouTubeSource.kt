@@ -41,10 +41,12 @@ internal class YouTubeSource(
     fun reset() { client = null }
 
     suspend fun page(context: RequestContext, cursor: Cursor?, owner: NetworkSession): Page {
-        val (endpoint, request) = plan(context, cursor)
+        val initial = context.initialToken?.takeIf { context.kind == ContextKind.HOME_TAB }
+            ?.let { Cursor(context, it, Endpoint.BROWSE) }
+        val (endpoint, request) = plan(context, cursor ?: initial)
         val response = upstream(endpoint, request, owner)
         if (endpoint != Endpoint.RESOLVE) {
-            return withContext(parsingDispatcher) { normalize(response, context, endpoint, cursor != null) }
+            return withContext(parsingDispatcher) { normalize(response, context, endpoint, cursor != null || initial != null) }
         }
         val reel = response["endpoint"].at("reelWatchEndpoint").obj()
             ?: throw ProviderFailure("YouTube не предоставил вход в Shorts")

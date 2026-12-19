@@ -22,14 +22,18 @@ internal class BrowseNavigation(private val control: Control) {
     fun closeComments(id: Long) { if (comments == id) comments = null }
 
     fun show(watchId: Long?, shortId: Long?) {
-        if (watch != watchId) comments = null
+        if (comments != watchId && comments != shortId) comments = null
         watch = watchId
         shortView = shortId
     }
 
     fun moved(next: Navigation) {
         channels.keys.retainAll(next.path.map { it.context }.toSet())
-        if (next.context != Modal.WATCH.name) comments = null
+        if (comments != when (next.context) {
+            Modal.WATCH.name -> watch
+            Modal.SHORT_VIEW.name, "SHORTS" -> shortView
+            else -> null
+        }) comments = null
     }
 
     suspend fun activate(action: Action, offer: Offer): Outcome {
@@ -54,7 +58,12 @@ internal class BrowseNavigation(private val control: Control) {
                 if (!control.setViewKey("$owner/$section")) return Rejected("Вкладка уже открыта")
             }
             Action.OPEN_COMMENTS, Action.CLOSE_COMMENTS -> {
-                if (watch != owner || nav.context != Modal.WATCH.name) return Rejected("Просмотр завершён")
+                val viewing = when (nav.context) {
+                    Modal.WATCH.name -> watch
+                    Modal.SHORT_VIEW.name, "SHORTS" -> shortView
+                    else -> null
+                }
+                if (owner != viewing) return Rejected("Просмотр завершён")
                 comments = owner.takeIf { action == Action.OPEN_COMMENTS }
                 control.updateView()
             }
