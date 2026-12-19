@@ -3,6 +3,7 @@ package liquidsnake
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,6 +49,7 @@ internal class Feed(private val scope: CoroutineScope) : CollectionSource, Execu
         var current: ContentRow? = null
         var links: PlaybackLinks? = null
         var focused: String? = null
+        var authorJob: Job? = null
         var commentInfo: Comments? = null
         var commentsId: Long? = null
         var count: Int? = null
@@ -91,7 +93,7 @@ internal class Feed(private val scope: CoroutineScope) : CollectionSource, Execu
     }
 
     override suspend fun dispose() {
-        val tasks = collections.values.mapNotNull { it.load }
+        val tasks = collections.values.flatMap { listOfNotNull(it.load, it.authorJob) }
         tasks.forEach { it.cancel() }
         tasks.forEach { it.join() }
         collections.clear()
@@ -254,12 +256,19 @@ internal class Feed(private val scope: CoroutineScope) : CollectionSource, Execu
             c.cursors.clear()
         }
         if (cursor != null) c.cursors.add(cursor)
+        val creator = if (c.request.kind == ContextKind.CHANNEL_TAB && c.request.section == "shorts")
+            collections[c.owner]?.channel else null
         val previous = if (append) emptyMap() else c.rows.associateBy { it.id }
         val result = linkedMapOf<String, ContentRow>()
         if (append) c.rows.forEach { result[it.id] = it }
         c.seed?.let { result[it.id] = it }
         for (incoming in page.rows) {
-            val row = incoming.copy(images = incoming.images.snapshotList())
+            val owner = creator?.takeIf { incoming.kind == ContentKind.SHORT &&
+                (incoming.channelId == null || incoming.channelId == it.id) }
+            val row = incoming.copy(images = incoming.images.snapshotList(),
+                channelId = incoming.channelId ?: owner?.id,
+                channelName = incoming.channelName.ifBlank { owner?.name.orEmpty() },
+                channelAvatar = incoming.channelAvatar ?: owner?.avatar)
             rememberMetadata(row)
             result[row.id] = merge(row, result[row.id] ?: previous[row.id])
         }
@@ -330,6 +339,7 @@ internal class Feed(private val scope: CoroutineScope) : CollectionSource, Execu
 
     private fun drop(id: Long) {
         val c = collections.remove(id) ?: return
+        c.authorJob?.cancel()
         browse.forget(id)
         pruneNeeded = true
         c.load?.cancel()
@@ -394,8 +404,38 @@ internal class Feed(private val scope: CoroutineScope) : CollectionSource, Execu
     override fun retain(ids: Set<Long>, focus: Pair<Long, String>?) {
         pinned = ids
         collections.values.filter { it.retention == Retention.SESSION && it.id !in ids }.map { it.id }.forEach(::drop)
-        for (c in collections.values) if (c.shorts) c.focused = focus?.takeIf { it.first == c.id }?.second
+        for (c in collections.values) if (c.shorts) {
+            val id = focus?.takeIf { it.first == c.id }?.second
+            if (id == c.focused) continue
+            c.focused = id
+            c.authorJob?.cancel()
+            c.authorJob = id?.let { loadShortAuthor(c, it) }
+        }
         publish()
+    }
+
+    // Only enrich the focused Short. Never import a WATCH queue or cursor into the sequence.
+    private fun loadShortAuthor(c: Collection, id: String): Job? {
+        val row = items(c.id).find { it.id == id } ?: return null
+        if (!row.channelId.isNullOrBlank() && row.channelName.isNotBlank() && !row.channelAvatar.isNullOrBlank()) return null
+        return scope.launch {
+            val owner = try {
+                pageRequest(PageRequest(RequestContext(ContextKind.WATCH, contentId = id), null), Dispatch()).current
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                supervisor.record(Address.FEED, "Не удалось получить автора Shorts", id)
+                return@launch
+            }
+            if (collections[c.id] !== c || c.focused != id || owner?.id != id || owner.channelId.isNullOrBlank()) return@launch
+            val current = items(c.id).find { it.id == id } ?: return@launch
+            if (current.channelId != null && current.channelId != owner.channelId) return@launch
+            rememberMetadata(current.copy(channelId = owner.channelId,
+                channelName = owner.channelName.ifBlank { current.channelName },
+                channelAvatar = owner.channelAvatar ?: current.channelAvatar))
+            metadataRevision++
+            publish()
+        }
     }
 
     override suspend fun neighbor(message: Message<Neighbor>): ContentRow? {

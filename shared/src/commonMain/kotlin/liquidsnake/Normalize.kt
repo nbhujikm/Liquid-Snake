@@ -240,6 +240,7 @@ internal fun normalize(response: JsonObject, context: RequestContext, endpoint: 
         when {
             context.kind in setOf(ContextKind.SHORTS, ContextKind.SHORT_LIBRARY) -> it.kind == ContentKind.SHORT
             context.kind == ContextKind.SEARCH -> it.kind in setOf(ContentKind.VIDEO, ContentKind.SHORT)
+            context.section == "shorts" -> it.kind == ContentKind.SHORT
             context.section == "playlists" -> it.kind == ContentKind.PLAYLIST
             context.section in setOf("posts", "community") -> it.kind == ContentKind.POST
             else -> true
@@ -277,7 +278,7 @@ private fun channelPage(response: JsonObject, context: RequestContext, page: Pag
         }
         val request = if (tab == selected) context else RequestContext(ContextKind.CHANNEL_TAB,
             channelId = id, section = key, params = browse.field("params"))
-        Section(key, title, request, key == "shorts")
+        Section(key, title, request)
     }
     return page.copy(channel = channel, sections = sections, defaultSection = sections.firstOrNull { it.request == context }?.id)
 }
