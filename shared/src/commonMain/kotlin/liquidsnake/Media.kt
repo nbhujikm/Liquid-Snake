@@ -18,12 +18,16 @@ data class PlaylistPosition(val id: String, val index: Int, val length: Int) {
 data class PlayerFrame(
     val generation: Long, val contentId: String, val state: PlaybackState,
     val position: Long, val duration: Long, val playlist: PlaylistPosition? = null,
+    /** Only opt in when the active video output permits drawing over its picture. */
+    val allowsOverlays: Boolean = false,
 )
 data class PlayerRequest(val generation: Long, val contentId: String, val position: Long,
                          val paused: Boolean, val playlist: PlaylistLaunch?)
 data class PlayerCapabilities(val video: Boolean, val playlist: Boolean, val background: Boolean = false)
 interface PlayerAdapter {
     val capabilities: PlayerCapabilities
+    /** Whether a new load (including fallback) may start while the app is hidden. */
+    val canStartInBackground: Boolean get() = capabilities.background
     fun observe(listener: (PlayerFrame) -> Unit): () -> Unit
     fun snapshot(): PlayerFrame?
     suspend fun load(request: PlayerRequest): PlayerFrame
@@ -40,6 +44,7 @@ data class Session(
     val contentId: String, val sessionId: Long, val containerId: Long, val kind: PlayKind,
     val scope: Long, val viewScope: Long, val duration: Long, val position: Long,
     val state: PlaybackState, val playlist: PlaylistPosition? = null,
+    val allowsOverlays: Boolean = false,
 )
 data class MediaConfig(val pip: Boolean = true, val autoplay: Boolean = true) : SettingValues {
     override fun get(action: Action): Input.Toggle? = when (action) {
@@ -50,7 +55,8 @@ data class MediaConfig(val pip: Boolean = true, val autoplay: Boolean = true) : 
 }
 
 data class MediaView(val active: Session? = null, val suspended: Session? = null,
-                     val pendingId: String? = null, val error: String? = null, val config: MediaConfig = MediaConfig())
+                     val pendingId: String? = null, val error: String? = null, val config: MediaConfig = MediaConfig(),
+                     val backgroundPlayback: Boolean = false)
 data class Position(val sessionId: Long? = null, val contentId: String? = null, val milliseconds: Long = 0)
 
 class Media(private val scope: CoroutineScope, private val player: PlayerAdapter) :
@@ -216,9 +222,10 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
         val busy = pending != null || restoreJob != null
         val session = active
         val shown = if (restoreJob != null || pending?.generation != null)
-            session?.copy(state = PlaybackState.BUFFERING) else session
+            session?.copy(state = PlaybackState.BUFFERING, allowsOverlays = false) else session
         val configChanged = view.value.config != config
-        view.value = MediaView(shown, saved, pending?.contentId, error, config)
+        view.value = MediaView(shown, saved, pending?.contentId, error, config,
+            backgroundPlayback = currentGeneration != null && !busy && player.capabilities.background)
         if (configChanged) configPublisher.publish(config)
         val b = Binding(session = session?.sessionId, content = session?.contentId)
         val offers = buildList {
@@ -259,6 +266,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
     }
 
     private fun canPlay() = visible || player.capabilities.background
+    private fun canStart() = visible || player.canStartInBackground
 
     private fun snapshotPosition(session: Session?): Session? {
         if (session == null) return null
@@ -271,6 +279,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
     private fun fromFrame(session: Session, frame: PlayerFrame): Session = session.copy(
         contentId = frame.contentId, duration = frame.duration, position = frame.position, state = frame.state,
         playlist = frame.playlist ?: session.playlist,
+        allowsOverlays = frame.allowsOverlays,
     )
 
     private fun PlayerFrame.confirms(request: PlayerRequest): Boolean =
@@ -293,7 +302,8 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
         if (updated.state == PlaybackState.ERROR) error = "Плеер сообщил об ошибке"
         if (session.state == PlaybackState.ERROR && updated.state == PlaybackState.PLAYING) error = null
         time.value = Position(updated.sessionId, updated.contentId, updated.position)
-        if (itemChanged || updated.state != session.state || updated.duration != session.duration || updated.playlist != session.playlist) {
+        if (itemChanged || updated.state != session.state || updated.duration != session.duration ||
+            updated.playlist != session.playlist || updated.allowsOverlays != session.allowsOverlays) {
             control.batch {
                 active = updated
                 if (itemChanged && updated.playlist != null) {
@@ -452,7 +462,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
 
     private suspend fun start(op: Operation, launch: Launch): Outcome {
         val prior = snapshotPosition(active)
-        if (!canPlay() || !supportsVideo || launch.playlist != null && !supportsPlaylist) {
+        if (!canStart() || !supportsVideo || launch.playlist != null && !supportsPlaylist) {
             return fail(op, launch, "Воспроизведение сейчас недоступно", prior, retryable = false)
         }
         if (pending !== op) return Rejected("Выбор уже заменён")
@@ -481,7 +491,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
             currentGeneration = generation
             val committed = Session(launch.contentId, sessionId, launch.containerId, launch.kind, launch.scope,
                 if (launch.sessionId != null) prior?.viewScope ?: launch.scope else launch.scope,
-                frame.duration, frame.position, frame.state, frame.playlist)
+                frame.duration, frame.position, frame.state, frame.playlist, allowsOverlays = frame.allowsOverlays)
             control.batch {
                 active = committed
                 time.value = Position(sessionId, committed.contentId, committed.position)
@@ -534,7 +544,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
         cancelRestore()
         val generation = ++serial
         currentGeneration = null
-        val paused = !canPlay() || (!resume && session.state != PlaybackState.PLAYING)
+        val paused = !canStart() || (!resume && session.state != PlaybackState.PLAYING)
         active = session
         time.value = Position(session.sessionId, session.contentId, session.position)
         if (resume) error = null
@@ -559,7 +569,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
                 if (restoreJob !== task) return@async Rejected("Восстановление отменено")
                 currentGeneration = null
                 player.cancelLoad(generation)
-                active = session.copy(state = PlaybackState.ERROR)
+                active = session.copy(state = PlaybackState.ERROR, allowsOverlays = false)
                 val message = "Не удалось восстановить видео"
                 error = message
                 supervisor.record(Address.MEDIA, message, session.contentId)
@@ -673,7 +683,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
 
     private fun scheduleAutoplay() {
         val session = active
-        val eligible = config.autoplay && canPlay() && session?.state == PlaybackState.ENDED &&
+        val eligible = config.autoplay && canStart() && session?.state == PlaybackState.ENDED &&
             session.kind == PlayKind.VIDEO && session.playlist == null && pending == null && restoreJob == null && retry == null &&
             queue.sessionId == session.sessionId && queue.autoplay && queue.next && autoplayAttempt != session.sessionId
         val next = if (eligible) session.sessionId to queue else null
