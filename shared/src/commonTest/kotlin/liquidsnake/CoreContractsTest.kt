@@ -122,6 +122,109 @@ class CoreContractsTest {
     }
 
     @Test
+    fun emptyHomeUsesOnlyConfirmedWatchCardsAndRealHomeTakesPriority() = runTest {
+        val network = TestNetwork()
+        val watch = CompletableDeferred<HttpsReply>()
+        network.watch = watch
+        val host = host(network)
+        try {
+            val ui = host.app.ui
+            runCurrent()
+            assertTrue(assertNotNull(ui.collections.value.collection).rows.isEmpty())
+            network.home = CompletableDeferred(HttpsReply(200, """{"contents":{"feedNudgeRenderer":{}}}"""))
+            open(ui, "SEARCH")
+            assertIs<Accepted>(ui.activate(command(ui, Action.QUERY), Input.Text("nature")))
+            assertIs<Accepted>(ui.activate(command(ui, Action.PLAY, video)))
+            assertIs<Accepted>(ui.activate(command(ui, Action.BACK)))
+            open(ui, "HOME")
+            runCurrent()
+            assertTrue(assertNotNull(ui.collections.value.collection).rows.isEmpty())
+            watch.complete(HttpsReply(200, """{"contents":{"twoColumnWatchNextResults":{
+                "secondaryResults":{"secondaryResults":{"results":[
+                    {"compactVideoRenderer":{"videoId":"$other"}},{"compactVideoRenderer":{"videoId":"$river"}}
+                ]}}}}}"""))
+            runCurrent()
+            val fallback = assertNotNull(ui.collections.value.collection)
+            assertTrue(fallback.fromLastVideo)
+            assertEquals(listOf(other, river), fallback.rows.map { it.id })
+            assertNull(fallback.continuation)
+            assertNull(fallback.error)
+            assertNotNull(find(ui, Action.PLAY, river))
+            network.home = CompletableDeferred(HttpsReply(200, """{"contents":{"richGridRenderer":{"contents":[
+                {"videoRenderer":{"videoId":"$video"}},{"feedNudgeRenderer":{}}
+            ]}}}"""))
+            assertIs<Accepted>(ui.activate(command(ui, Action.RETRY)))
+            runCurrent()
+            val real = assertNotNull(ui.collections.value.collection)
+            assertEquals(false, real.fromLastVideo)
+            assertEquals(listOf(video), real.rows.map { it.id })
+            assertEquals(listOf(video), host.player.loads.map { it.contentId })
+        } finally { host.app.close() }
+    }
+
+    @Test
+    fun leavingShortsRevokesPendingAuthorLookup() = runTest {
+        val network = TestNetwork()
+        val delayed = CompletableDeferred<HttpsReply>()
+        network.watch = delayed
+        val host = host(network)
+        try {
+            val ui = host.app.ui
+            open(ui, "SHORTS")
+            runCurrent()
+            assertEquals(short, ui.playback.value.active?.contentId)
+            assertNull(find(ui, Action.OPEN_CHANNEL))
+            open(ui, "SEARCH")
+            delayed.complete(HttpsReply(200, ownerResponse()))
+            runCurrent()
+            assertNull(find(ui, Action.OPEN_CHANNEL))
+            assertNull(ui.playback.value.active)
+            network.watch = null
+            open(ui, "SHORTS")
+            runCurrent()
+            assertNotNull(find(ui, Action.OPEN_CHANNEL, creator))
+        } finally { host.app.close() }
+    }
+
+    @Test
+    fun channelShortsBrowseBeforePlayingAndReturnToSameTab() = runTest {
+        val host = host()
+        try {
+            val ui = host.app.ui
+            open(ui, "SHORTS")
+            runCurrent()
+            val row = assertNotNull(ui.collections.value.collection).rows.single()
+            assertEquals(short, ui.playback.value.active?.contentId)
+            assertEquals("Author", row.channelName)
+            assertEquals("https://yt3.ggpht.com/avatar", row.channelAvatar)
+            assertIs<Accepted>(ui.activate(command(ui, Action.OPEN_CHANNEL, creator)))
+            runCurrent()
+            assertEquals(creator, ui.collections.value.collection?.channel?.id)
+            assertNull(ui.playback.value.active)
+            val loads = host.player.loads.size
+            assertIs<Accepted>(ui.activate(command(ui, Action.SELECT_SECTION, "shorts")))
+            runCurrent()
+            val tab = assertNotNull(ui.collections.value.collection)
+            assertEquals(listOf(other, river), tab.rows.map { it.id })
+            assertNull(ui.collections.value.shortsIndex)
+            assertNull(find(ui, Action.START_SHORTS))
+            assertNull(ui.playback.value.active)
+            assertNull(ui.playback.value.pendingId)
+            assertEquals(loads, host.player.loads.size)
+            assertIs<Accepted>(ui.activate(command(ui, Action.PLAY, river)))
+            runCurrent()
+            assertEquals(river, ui.playback.value.active?.contentId)
+            assertEquals(creator, ui.collections.value.collection?.rows?.first()?.channelId)
+            assertEquals(loads + 1, host.player.loads.size)
+            assertIs<Accepted>(ui.activate(command(ui, Action.BACK)))
+            runCurrent()
+            assertEquals(tab.id, ui.collections.value.collection?.id)
+            assertNull(ui.playback.value.active)
+            assertEquals(loads + 1, host.player.loads.size)
+        } finally { host.app.close() }
+    }
+
+    @Test
     fun playDoesNotWaitForWatchDataAndShortsRestoreThePausedVideo() = runTest {
         val network = TestNetwork()
         val watch = CompletableDeferred<HttpsReply>()
@@ -314,6 +417,18 @@ class CoreContractsTest {
                     else -> searchResponse(video, "Nature", "next")
                 }
                 "/v1/next?" in url && watch != null -> return requireNotNull(watch).await()
+                "/v1/next?" in url && short in body -> ownerResponse()
+                "/v1/browse?" in url && creator in body && "clips" in body -> """{"contents":{"richGridRenderer":{"contents":[
+                    {"reelItemRenderer":{"videoId":"$other"}},{"reelItemRenderer":{"videoId":"$river"}}
+                ]}}}"""
+                "/v1/browse?" in url && creator in body -> """{"metadata":{"channelMetadataRenderer":{
+                    "externalId":"$creator","title":"Author","avatar":{"thumbnails":[{"url":"//yt3.ggpht.com/avatar"}]}}},
+                    "contents":{"twoColumnBrowseResultsRenderer":{"tabs":[
+                        {"tabRenderer":{"title":"Home","selected":true,"endpoint":{"browseEndpoint":{"browseId":"$creator"}},
+                            "content":{"richGridRenderer":{"contents":[]}}}},
+                        {"tabRenderer":{"title":"Shorts","endpoint":{"browseEndpoint":{"browseId":"$creator","params":"clips"},
+                            "commandMetadata":{"webCommandMetadata":{"url":"/@author/shorts"}}}}}
+                    ]}}}"""
                 "/v1/next?" in url && video in body -> """{"contents":{"twoColumnWatchNextResults":{
                     "autoplay":{"autoplay":{"sets":[{"autoplayVideo":{"watchEndpoint":{"videoId":"$other"}}}]}},
                     "secondaryResults":{"secondaryResults":{"results":[
@@ -321,6 +436,8 @@ class CoreContractsTest {
                         {"compactVideoRenderer":{"videoId":"$river","title":{"simpleText":"River"}}}
                     ]}}}}}"""
                 "/v1/next?" in url -> """{"contents":{"twoColumnWatchNextResults":{"secondaryResults":{"secondaryResults":{"results":[]}}}}}"""
+                "/navigation/resolve_url?" in url && river in body -> """{"endpoint":{"reelWatchEndpoint":{"sequenceParams":"seq"}}}"""
+                "/reel/reel_watch_sequence?" in url -> """{"entries":[]}"""
                 "/navigation/resolve_url?" in url -> """{"endpoint":{"reelWatchEndpoint":{"params":"seed"}}}"""
                 "/reel/reel_item_watch?" in url -> """{"replacementEndpoint":{"reelWatchEndpoint":{"videoId":"$short"}},
                     "playerResponse":{"videoDetails":{"title":"Short","videoId":"$short"}}}"""
@@ -372,7 +489,15 @@ class CoreContractsTest {
         const val video = "AAAAAAAAAAA"
         const val river = "DDDDDDDDDDD"
         const val other = "CCCCCCCCCCC"
+        const val creator = "UC1234567890123456789012"
         const val short = "BBBBBBBBBBB"
+        fun ownerResponse() = """{"currentVideoEndpoint":{"watchEndpoint":{"videoId":"$short"}},
+                    "contents":{"twoColumnWatchNextResults":{"results":{"results":{"contents":[
+                        {"videoSecondaryInfoRenderer":{"owner":{"videoOwnerRenderer":{
+                            "navigationEndpoint":{"browseEndpoint":{"browseId":"$creator"}},
+                            "title":{"simpleText":"Author"},"thumbnail":{"thumbnails":[{"url":"//yt3.ggpht.com/avatar"}]}
+                        }}}}
+                    ]}}}}}"""
         fun searchResponse(id: String, title: String, cursor: String? = null): String {
             val next = cursor?.let { """,{"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"$it"}}}}""" }.orEmpty()
             return """{"contents":{"twoColumnSearchResultsRenderer":{"primaryContents":{"sectionListRenderer":{"contents":[

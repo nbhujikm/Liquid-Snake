@@ -309,7 +309,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
                 if (itemChanged && updated.playlist != null) {
                     val item = updated.playlist.item(updated.contentId).watchItem()
                     feed.replaceItem(updated.containerId, item)
-                    if (updated.state == PlaybackState.PLAYING) feed.confirmSelection()
+                    if (updated.state == PlaybackState.PLAYING) feed.confirmSelection(updated.containerId)
                 }
                 publish()
             }
@@ -412,8 +412,10 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
     }
 
     private fun confirm(launch: Launch, prior: Session?, dispatch: Dispatch) {
-        feed.confirmSelection()
-        if (launch.kind != PlayKind.VIDEO) return
+        if (launch.kind != PlayKind.VIDEO) {
+            feed.confirmSelection()
+            return
+        }
         val previous = prior?.let { feed.focused(it.containerId) }
         if (launch.direction != null) {
             previous?.let { history?.confirm(launch.direction, it, launch.item) }
@@ -425,6 +427,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
                     it.branchFrom(visits, previous)
             }
         }
+        feed.confirmSelection(launch.containerId)
     }
 
     private suspend fun begin(launch: Launch, dispatch: Dispatch): Outcome =

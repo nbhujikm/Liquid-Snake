@@ -226,11 +226,12 @@ internal fun normalize(response: JsonObject, context: RequestContext, endpoint: 
             else invalid()
         }
         else -> {
-            if (context.kind == ContextKind.HOME && contents.objects().any { "feedNudgeRenderer" in it })
-                throw ProviderFailure("YouTube не предоставил анонимную главную ленту")
             if (context.kind == ContextKind.SUBSCRIPTIONS && contents.objects().any { "backgroundPromoRenderer" in it })
                 throw ProviderFailure("Для подписок YouTube нужен вход")
             val content = if (tabs is JsonArray) chosen.at("content") else contents
+            if (context.kind == ContextKind.HOME && contents.objects().any { "feedNudgeRenderer" in it } &&
+                content.objects().none { row(it) != null })
+                throw ProviderFailure("YouTube не предоставил анонимную главную ленту", homeNudge = true)
             content.takeIf { pageLists(it).isNotEmpty() } ?: invalid()
         }
     }
@@ -240,6 +241,7 @@ internal fun normalize(response: JsonObject, context: RequestContext, endpoint: 
         when {
             context.kind in setOf(ContextKind.SHORTS, ContextKind.SHORT_LIBRARY) -> it.kind == ContentKind.SHORT
             context.kind == ContextKind.SEARCH -> it.kind in setOf(ContentKind.VIDEO, ContentKind.SHORT)
+            context.section == "shorts" -> it.kind == ContentKind.SHORT
             context.section == "playlists" -> it.kind == ContentKind.PLAYLIST
             context.section in setOf("posts", "community") -> it.kind == ContentKind.POST
             else -> true
@@ -277,7 +279,7 @@ private fun channelPage(response: JsonObject, context: RequestContext, page: Pag
         }
         val request = if (tab == selected) context else RequestContext(ContextKind.CHANNEL_TAB,
             channelId = id, section = key, params = browse.field("params"))
-        Section(key, title, request, key == "shorts")
+        Section(key, title, request)
     }
     return page.copy(channel = channel, sections = sections, defaultSection = sections.firstOrNull { it.request == context }?.id)
 }

@@ -15,7 +15,7 @@ import kotlin.time.TimeSource
 
 internal const val YOUTUBE = "https://www.youtube.com"
 internal val videoId = Regex("[A-Za-z0-9_-]{11}")
-internal class ProviderFailure(message: String) : IllegalStateException(message)
+internal class ProviderFailure(message: String, val homeNudge: Boolean = false) : IllegalStateException(message)
 
 internal val Endpoint.path get() = when (this) {
     Endpoint.SEARCH -> "search"
