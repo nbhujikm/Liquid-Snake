@@ -4,6 +4,7 @@ import liquidsnake.*
 import kotlinx.coroutines.*
 
 interface WebSurface {
+    fun backgroundReady(): Boolean = false
     fun prepare(video: String, image: String) {}
     fun present(token: Int, video: String, listId: String, index: Int, seconds: Double, paused: Boolean)
     fun send(operation: String, seconds: Double)
@@ -11,7 +12,9 @@ interface WebSurface {
 }
 
 internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter {
-    override val capabilities = PlayerCapabilities(video = true, playlist = true)
+    override val canStartInBackground = false
+    override val capabilities get() = PlayerCapabilities(video = true, playlist = true,
+        background = surface.backgroundReady() && (foreground || continuing != null))
     private val observers = mutableSetOf<(PlayerFrame) -> Unit>()
     private var serial = 0
     private var request: PlayerRequest? = null
@@ -20,7 +23,17 @@ internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter {
     private var moving: CompletableDeferred<PlayerFrame>? = null
     private var target = -1
     private var released = false
+    private var continuing: PlayerFrame? = null
+    private var pauseRequested = false
     var foreground = true
+        set(value) {
+            if (value == field) return
+            field = value
+            // A permission to continue belongs to one already playing item, never to its successor.
+            continuing = frame?.takeIf {
+                !value && !pauseRequested && it.state == PlaybackState.PLAYING && surface.backgroundReady()
+            }
+        }
 
     override fun observe(listener: (PlayerFrame) -> Unit): () -> Unit {
         observers.add(listener)
@@ -51,10 +64,19 @@ internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter {
     fun update(token: Int, video: String, code: Int, time: Double, duration: Double, index: Int, length: Int) {
         if (token != serial || released) return
         val r = request ?: return
-        if (!foreground && code == 1) {
-            pause()
-            loading?.completeExceptionally(PlayerFailure("Not visible"))
-            return
+        if (!foreground && code >= 0) {
+            val allowed = continuing
+            val same = allowed != null && allowed.contentId == video &&
+                (allowed.playlist == null || allowed.playlist.index == index)
+            if (code == 1 && (!same || !surface.backgroundReady())) {
+                pause()
+                loading?.completeExceptionally(PlayerFailure("Not visible"))
+                moving?.completeExceptionally(PlayerFailure("Not visible"))
+                return
+            }
+            val current = frame
+            if (current != null && (video != current.contentId ||
+                    (current.playlist != null && current.playlist.index != index))) return
         }
         if (code < -1) {
             val failure = PlayerFailure("Ошибка YouTube " + -code)
@@ -90,6 +112,7 @@ internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter {
         }
     }
     private fun publish(next: PlayerFrame) {
+        if (next.state != PlaybackState.PLAYING && next.state != PlaybackState.BUFFERING) continuing = null
         frame = next
         observers.toList().forEach { it(next) }
     }
@@ -107,12 +130,22 @@ internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter {
             if (moving === wait) moving = null
         }
     }
-    override fun pause() = surface.send("pause", 0.0)
-    override fun resume() = surface.send("play", 0.0)
+    override fun pause() {
+        continuing = null
+        pauseRequested = true
+        surface.send("pause", 0.0)
+    }
+    override fun resume() {
+        if (!foreground) return
+        pauseRequested = false
+        surface.send("play", 0.0)
+    }
     override fun seek(position: Long) = surface.send("seek", position / 1000.0)
     override fun cancelLoad(generation: Long) { if (request?.generation == generation) stop() }
     override fun stop() {
         serial++
+        continuing = null
+        pauseRequested = false
         request = null
         frame = null
         loading?.cancel()

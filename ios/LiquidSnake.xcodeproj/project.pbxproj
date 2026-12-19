@@ -80,6 +80,7 @@
                 CURRENT_PROJECT_VERSION = 1;
                 FRAMEWORK_SEARCH_PATHS = ("$(inherited)", "$(SRCROOT)/../shared/build/bin/iosArm64/releaseFramework");
                 GENERATE_INFOPLIST_FILE = YES;
+                INFOPLIST_FILE = app/Playback.plist;
                 INFOPLIST_KEY_CFBundleDisplayName = "Liquid Snake";
                 INFOPLIST_KEY_LSRequiresIPhoneOS = YES;
                 INFOPLIST_KEY_UILaunchScreen_Generation = YES;

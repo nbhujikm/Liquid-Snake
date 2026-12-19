@@ -7,6 +7,8 @@ import kotlin.test.*
 
 class WebPlayerTest {
     private class Surface : WebSurface {
+        var audio = true
+        override fun backgroundReady() = audio
         var token = 0
         var last = ""
         override fun present(token: Int, video: String, listId: String, index: Int, seconds: Double, paused: Boolean) {
@@ -59,6 +61,56 @@ class WebPlayerTest {
         p.update(s.token,"a",1,0.0,9.0,0,0)
         assertNull(p.snapshot())
         assertEquals("clear",s.last)
+    }
+
+    @Test fun activeItemMayContinueAcrossBackgroundButCannotAdvance() = runTest {
+        val s = Surface()
+        val p = WebPlayer(s)
+        val load = async(start = CoroutineStart.UNDISPATCHED) {
+            p.load(PlayerRequest(1,"a",0,false,PlaylistLaunch("list","a",0)))
+        }
+        p.update(s.token,"a",1,1.0,9.0,0,2)
+        load.await()
+        p.foreground = false
+        assertTrue(p.capabilities.background)
+        assertFalse(p.canStartInBackground)
+        p.update(s.token,"a",3,2.0,9.0,0,2)
+        p.update(s.token,"a",1,4.0,9.0,0,2)
+        assertEquals(4000L,p.snapshot()?.position)
+        assertNotEquals("pause",s.last)
+        p.foreground = true
+        p.update(s.token,"a",1,5.0,9.0,0,2)
+        assertEquals(5000L,p.snapshot()?.position)
+        p.foreground = false
+        p.update(s.token,"b",1,0.0,9.0,1,2)
+        assertEquals("pause",s.last)
+        assertEquals("a",p.snapshot()?.contentId)
+        p.release()
+    }
+
+    @Test fun noBackgroundResumeAfterPauseInterruptionOrAudioFailure() = runTest {
+        for (reason in listOf("pause","interruption","failure","end")) {
+            val s = Surface()
+            val p = WebPlayer(s)
+            val load = async(start = CoroutineStart.UNDISPATCHED) {
+                p.load(PlayerRequest(1,"a",0,false,null))
+            }
+            p.update(s.token,"a",1,1.0,9.0,-1,0)
+            load.await()
+            if (reason == "pause") p.pause()
+            if (reason == "failure") s.audio = false
+            p.foreground = false
+            if (reason == "interruption") p.update(s.token,"a",2,1.0,9.0,-1,0)
+            if (reason == "end") p.update(s.token,"a",0,9.0,9.0,-1,0)
+            assertFalse(p.capabilities.background)
+            s.last = ""
+            p.resume()
+            assertEquals("",s.last)
+            p.update(s.token,"a",1,4.0,9.0,-1,0)
+            assertEquals("pause",s.last)
+            assertNotEquals(4000L,p.snapshot()?.position)
+            p.release()
+        }
     }
 
     @Test fun delayedStartInBackgroundCannotConfirmPlayback() = runTest {

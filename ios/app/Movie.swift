@@ -1,4 +1,5 @@
 import UIKit
+import AVFoundation
 import WebKit
 import LiquidSnakeCore
 
@@ -57,6 +58,21 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
     weak var host: AppleHost?
     private var browser: WKWebView?
     private var token: Int32 = 0
+    private var audioActive = false
+    func backgroundReady() -> Bool { audioActive && browser != nil }
+
+    private func activateAudio() {
+        guard !audioActive else { return }
+        let audio = AVAudioSession.sharedInstance()
+        do {
+            try audio.setCategory(.playback, mode:.moviePlayback)
+            try audio.setActive(true)
+            audioActive = true
+        } catch {
+            // Keep foreground playback available. MEDIA pauses on background if activation failed.
+            audioActive = false
+        }
+    }
     private weak var parent: UIView?
 
     func attach(container: Any) {
@@ -83,6 +99,7 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
     func present(token: Int32, video: String, listId: String, index: Int32, seconds: Double, paused: Bool) {
         clear()
         self.token = token
+        if !paused { activateAudio() }
         if listId.isEmpty && !paused && seconds == 0 && video == preparedID && preparedReady,
            let ready = prepared {
             prepared = nil
@@ -150,7 +167,7 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
         options.websiteDataStore = dataStore
         options.allowsInlineMediaPlayback = true
         options.mediaTypesRequiringUserActionForPlayback = []
-        options.allowsPictureInPictureMediaPlayback = false
+        options.allowsPictureInPictureMediaPlayback = true
         options.userContentController.addUserScript(WKUserScript(
             source: Self.inlineVideo, injectionTime: .atDocumentStart,
             forMainFrameOnly: false, in: .defaultClient))
@@ -178,11 +195,16 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
         browser?.stopLoading()
         browser?.removeFromSuperview()
         browser = nil
+        if audioActive {
+            audioActive = false
+            try? AVAudioSession.sharedInstance().setActive(false, options:.notifyOthersOnDeactivation)
+        }
         parent?.isHidden = true
     }
 
     func send(operation: String, seconds: Double) {
         guard seconds.isFinite else { return }
+        if operation == "play" && browser != nil { activateAudio() }
         browser?.callAsyncJavaScript("control(op, value)", arguments: ["op":operation, "value":seconds],
                                     in: nil, in: .page, completionHandler: nil)
     }

@@ -38,7 +38,7 @@ function simulate(config) {
     assert.equal(iframe.tabIndex,-1);
     assert.equal(iframe.referrerPolicy,"origin");
     if (!config.prepare) poll();
-    return { calls, frames, control:context.control, events:opts.events, delay, listeners,
+    return { calls, frames, document:context.document, control:context.control, events:opts.events, delay, listeners,
         tick:()=>poll?.(), timeout:()=>{ const f=retry; retry=null; f?.(); } };
 }
 test("single video, time updates, transport and errors", () => {
@@ -72,6 +72,17 @@ test("confirmation, user pause, departure and rejection cancel the startup retry
         stop(s);
         s.timeout();
         assert.equal(s.calls.filter(([op])=>op==="playVideo").length,1);
+    }
+});
+test("hiding the page cancels pending retries without pausing active playback", () => {
+    for (const state of [1,3]) {
+        const s = simulate({video:"b",seconds:0,state});
+        s.document.hidden = true;
+        s.listeners.visibilitychange();
+        s.timeout();
+        s.tick();
+        assert.deepEqual(s.calls,[["playVideo"]]);
+        assert.equal(s.frames.at(-1).code,state);
     }
 });
 test("old positions after seek cannot rewind the UI, and sampling resumes", () => {
