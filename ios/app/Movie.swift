@@ -3,6 +3,34 @@ import WebKit
 import LiquidSnakeCore
 
 final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNavigationDelegate {
+    // Operate in an isolated world. Only the HTML video element needs WebKit inline presentation.
+    private static let inlineVideo = """
+    (() => {
+        if (location.origin !== "https://www.youtube.com" || !location.pathname.startsWith("/embed/")) return;
+        const prepare = video => {
+            if (!video.hasAttribute("playsinline")) video.setAttribute("playsinline", "");
+            if (!video.hasAttribute("webkit-playsinline")) video.setAttribute("webkit-playsinline", "");
+            if (video.controls) video.controls = false;
+        };
+        const scan = node => {
+            if (node.nodeType !== 1) return;
+            if (node.localName === "video") prepare(node);
+            else node.querySelectorAll("video").forEach(prepare);
+        };
+        scan(document.documentElement);
+        new MutationObserver(records => {
+            for (const record of records) {
+                if (record.type === "attributes") {
+                    if (record.target.localName === "video") prepare(record.target);
+                }
+                else record.addedNodes.forEach(scan);
+            }
+        }).observe(document.documentElement, {
+            childList:true, subtree:true, attributeFilter:["playsinline","webkit-playsinline","controls"]
+        });
+    })();
+    """
+
     private let dataStore: WKWebsiteDataStore
     init(dataStore: WKWebsiteDataStore) {
         self.dataStore = dataStore
@@ -19,12 +47,14 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
         parent = view
         view.isHidden = browser == nil
         if let web = browser {
+            web.isUserInteractionEnabled = true
             web.frame = view.bounds
             view.addSubview(web)
         }
     }
     func detach(container: Any) {
         guard let view = container as? UIView, view === parent else { return }
+        browser?.isUserInteractionEnabled = false
         browser?.removeFromSuperview()
         view.isHidden = true
         parent = nil
@@ -46,11 +76,19 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
         options.allowsInlineMediaPlayback = true
         options.mediaTypesRequiringUserActionForPlayback = []
         options.allowsPictureInPictureMediaPlayback = false
+        options.userContentController.addUserScript(WKUserScript(
+            source: Self.inlineVideo, injectionTime: .atDocumentEnd,
+            forMainFrameOnly: false, in: .defaultClient))
         options.userContentController.add(self, name: "playback")
         let web = WKWebView(frame: parent?.bounds ?? .zero, configuration: options)
         web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         web.navigationDelegate = self
         web.scrollView.isScrollEnabled = false
+        web.scrollView.contentInsetAdjustmentBehavior = .never
+        web.isOpaque = false
+        web.backgroundColor = .black
+        web.scrollView.backgroundColor = .black
+        web.isUserInteractionEnabled = false
         browser = web
         if let view = parent { attach(container:view) }
         let safe = json.replacingOccurrences(of: "<", with: "\u{005c}u003c")

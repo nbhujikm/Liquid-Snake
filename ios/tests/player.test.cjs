@@ -25,6 +25,8 @@ function simulate(config) {
     vm.runInContext(template.replace("__CONFIG__",JSON.stringify(config)), context);
     context.onYouTubeIframeAPIReady();
     assert.equal(opts.playerVars.controls,0);
+    assert.equal(opts.playerVars.fs,0);
+    assert.equal(opts.videoId,config.list ? undefined : config.video);
     assert.equal(opts.playerVars.playsinline,1);
     opts.events.onReady();
     poll();
@@ -41,6 +43,7 @@ test("single video, time updates, transport and errors", () => {
     control("play");
     assert.deepEqual(calls.slice(1),[["seekTo",12,true],["pauseVideo"],["playVideo"]]);
     events.onError({data:153});
+    events.onStateChange({data:1});
     assert.equal(frames.at(-1).code,-153);
 });
 test("paused playlist preserves index and uses provider navigation", () => {
@@ -51,4 +54,31 @@ test("paused playlist preserves index and uses provider navigation", () => {
     control("previous");
     control("next");
     assert.deepEqual(calls.slice(1),[["previousVideo"],["nextVideo"]]);
+});
+
+test("inline script prepares only videos in an embed, including replacements", () => {
+    const file = readFileSync(__dirname + "/../app/Movie.swift","utf8");
+    const script = file.split('let inlineVideo = """')[1].split('"""')[0];
+    const element = () => ({
+        nodeType:1, localName:"video", controls:true, attrs:new Set(),
+        hasAttribute(k) { return this.attrs.has(k); },
+        setAttribute(k) { this.attrs.add(k); }
+    });
+    const first = element(), second = element();
+    let notify;
+    const env = {location:new URL("https://www.youtube.com/watch?v=x"),
+        document:{documentElement:{nodeType:1,querySelectorAll:() => [first]}},
+        MutationObserver:class { constructor(f) { notify = f; } observe() {} }};
+    vm.runInNewContext(script,env);
+    assert.equal(first.controls,true);
+    env.location = new URL("https://www.youtube.com/embed/x");
+    vm.runInNewContext(script,env);
+    notify([{type:"childList",addedNodes:[second]}]);
+    for (const v of [first,second]) {
+        assert.ok(v.attrs.has("playsinline") && v.attrs.has("webkit-playsinline"));
+        assert.equal(v.controls,false);
+    }
+    second.controls = true;
+    notify([{type:"attributes",target:second}]);
+    assert.equal(second.controls,false);
 });

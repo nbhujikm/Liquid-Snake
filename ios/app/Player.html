@@ -4,7 +4,13 @@
 </head><body><div id="movie"></div><script>
 "use strict";
 const config = __CONFIG__;
-let player, timer;
+let player, timer, failed = false;
+function fail(code) {
+    if (failed) return;
+    failed = true;
+    clearInterval(timer);
+    emit(code);
+}
 function emit(code) {
     const list = player?.getPlaylist?.() || [];
     const url = player?.getVideoUrl?.() || "";
@@ -19,9 +25,11 @@ function emit(code) {
 function onYouTubeIframeAPIReady() {
     player = new YT.Player("movie", {
         width:"100%", height:"100%",
-        playerVars:{playsinline:1, controls:0, origin:config.origin},
+        videoId:config.list ? undefined : config.video,
+        playerVars:{playsinline:1, controls:0, fs:0, origin:config.origin},
         events:{
             onReady() {
+                if (failed) return;
                 const method = config.paused ? "cue" : "load";
                 if (config.list) {
                     player[method+"Playlist"]({listType:"playlist", list:config.list,
@@ -29,11 +37,12 @@ function onYouTubeIframeAPIReady() {
                 } else {
                     player[method+"VideoById"]({videoId:config.video,startSeconds:config.seconds});
                 }
-                timer = setInterval(() => emit(player.getPlayerState()), 500);
+                clearInterval(timer);
+                if (!failed) timer = setInterval(() => emit(player.getPlayerState()), 500);
             },
-            onStateChange(e) { emit(e.data); },
-            onError(e) { clearInterval(timer); emit(-e.data); },
-            onAutoplayBlocked() { emit(-1000); }
+            onStateChange(e) { if (!failed) emit(e.data); },
+            onError(e) { fail(-e.data); },
+            onAutoplayBlocked() { fail(-1000); }
         }
     });
 }
