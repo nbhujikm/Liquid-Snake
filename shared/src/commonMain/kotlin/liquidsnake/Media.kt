@@ -367,7 +367,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
         val returningToShort = next.context == Modal.SHORT_VIEW.name && previous.context.startsWith("CHANNEL:")
             && next.path.size < previous.path.size
         if (!supportsVideo || next.scope == previous.scope) return
-        if (!returningToShort && (next.modal != null || previous.modal != null)) return
+        if (!returningToShort && (next.modal != null || previous.modal != null || next.context == Modal.SHORT_VIEW.name)) return
         val id = feed.snapshots.value.collection?.id ?: return
         if (!feed.isShorts(id)) return
         val loading = if (feed.collection(id)?.rows.isNullOrEmpty()) feed.loading(id) else null
@@ -402,7 +402,9 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
             control.browse.closeComments(page.id)
             val inlineShort = short && feed.isShorts(page.id)
             if (short && !inlineShort) {
-                control.openModal(Modal.SHORT_VIEW, "SHORT_VIEW",
+                // Root feed clips keep a navigation path. A channel or WATCH clip remains modal.
+                if (nav.atRoot && nav.root in setOf("HOME", "SEARCH")) control.push(Modal.SHORT_VIEW.name, "SHORT_VIEW")
+                else control.openModal(Modal.SHORT_VIEW, "SHORT_VIEW",
                     if (fromWatch) ({ previous != null && ordinary()?.containerId == previous }) else null)
             } else if (!short && !fromWatch) control.openModal(Modal.WATCH, "WATCH")
             val id = when {
