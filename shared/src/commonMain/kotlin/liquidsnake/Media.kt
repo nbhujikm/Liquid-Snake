@@ -56,7 +56,7 @@ data class MediaConfig(val pip: Boolean = true, val autoplay: Boolean = true) : 
 
 data class MediaView(val active: Session? = null, val suspended: Session? = null,
                      val pendingId: String? = null, val error: String? = null, val config: MediaConfig = MediaConfig(),
-                     val backgroundPlayback: Boolean = false)
+                     val backgroundPlayback: Boolean = false, val pendingVideo: Boolean = false)
 data class Position(val sessionId: Long? = null, val contentId: String? = null, val milliseconds: Long = 0)
 
 class Media(private val scope: CoroutineScope, private val player: PlayerAdapter) :
@@ -225,7 +225,8 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
             session?.copy(state = PlaybackState.BUFFERING, allowsOverlays = false) else session
         val configChanged = view.value.config != config
         view.value = MediaView(shown, saved, pending?.contentId, error, config,
-            backgroundPlayback = currentGeneration != null && !busy && player.capabilities.background)
+            backgroundPlayback = currentGeneration != null && !busy && player.capabilities.background,
+            pendingVideo = pending?.kind == PlayKind.VIDEO)
         if (configChanged) configPublisher.publish(config)
         val b = Binding(session = session?.sessionId, content = session?.contentId)
         val offers = buildList {
@@ -328,8 +329,17 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
         val page = feed.snapshots.value.collection
         val current = active
         val shorts = page != null && feed.isShorts(page.id)
-        if (nav.modal == null && !shorts && current?.kind == PlayKind.VIDEO && pending == null)
-            add(Offer.to(Address.MEDIA, Group.PLAYER, Action.EXPAND, Binding(session = current.sessionId)))
+        if (nav.modal == null && !shorts) {
+            val loading = pending
+            val binding = when {
+                loading?.kind == PlayKind.VIDEO && config.pip && loading.generation != null ->
+                    Binding(scope = nav.scope, collection = loading.selection?.containerId,
+                        content = loading.contentId, session = loading.generation)
+                loading == null && current?.kind == PlayKind.VIDEO -> Binding(session = current.sessionId)
+                else -> null
+            }
+            if (binding != null) add(Offer.to(Address.MEDIA, Group.PLAYER, Action.EXPAND, binding))
+        }
         if (shorts && (current?.containerId == page?.id || pending?.kind == PlayKind.SHORT)) return@buildList
         addAll(cardOffers)
     }
@@ -467,7 +477,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
             task.await()
         } catch (failure: CancellationException) {
             if (pending === op) cancelPending()
-            if (task.isCancelled) Rejected("Воспроизведение отменено") else throw failure
+            if (task.isCancelled) Rejected("Воспроизведение отменено", cancelled = true) else throw failure
         }
     }
 
@@ -476,8 +486,8 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
         if (!canStart() || !supportsVideo || launch.playlist != null && !supportsPlaylist) {
             return fail(op, launch, "Воспроизведение сейчас недоступно", prior, retryable = false)
         }
-        if (pending !== op) return Rejected("Выбор уже заменён")
-        if (launch.sessionId != null && prior?.sessionId != launch.sessionId) return Rejected("Сессия уже заменена")
+        if (pending !== op) return Rejected("Выбор уже заменён", cancelled = true)
+        if (launch.sessionId != null && prior?.sessionId != launch.sessionId) return Rejected("Сессия уже заменена", cancelled = true)
         val generation = ++serial
         // load() releases the old surface. Persist its clock before it can be cancelled.
         active = prior
@@ -488,7 +498,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
         try {
             val request = PlayerRequest(generation, launch.contentId, 0, false, launch.playlist)
             val frame = player.load(request)
-            if (pending !== op) return Rejected("Выбор уже заменён")
+            if (pending !== op) return Rejected("Выбор уже заменён", cancelled = true)
             if (!frame.confirms(request)) {
                 return fail(op, launch, "Плеер не подтвердил выбранное видео", prior)
             }
@@ -523,7 +533,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
     }
 
     private fun fail(op: Operation, launch: Launch, message: String, prior: Session?, retryable: Boolean = true): Outcome {
-        if (pending !== op) return Rejected("Выбор уже заменён")
+        if (pending !== op) return Rejected("Выбор уже заменён", cancelled = true)
         val allowRetry = retryable && launch.sessionId != null && prior?.sessionId == launch.sessionId
         val result = Rejected(message, allowRetry)
         error = message
@@ -565,7 +575,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
                 val playlist = session.playlist?.item(session.contentId)
                 val request = PlayerRequest(generation, session.contentId, session.position, paused, playlist)
                 val frame = player.load(request)
-                if (restoreJob !== task) return@async Rejected("Восстановление отменено")
+                if (restoreJob !== task) return@async Rejected("Восстановление отменено", cancelled = true)
                 check(frame.confirms(request))
                 currentGeneration = generation
                 active = fromFrame(session, frame)
@@ -577,7 +587,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
                 player.cancelLoad(generation)
                 throw failure
             } catch (_: Exception) {
-                if (restoreJob !== task) return@async Rejected("Восстановление отменено")
+                if (restoreJob !== task) return@async Rejected("Восстановление отменено", cancelled = true)
                 currentGeneration = null
                 player.cancelLoad(generation)
                 active = session.copy(state = PlaybackState.ERROR, allowsOverlays = false)
@@ -697,7 +707,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
                 neighbor(Neighbor(session.containerId, session.contentId, action == Action.NEXT), dispatch)
                 else history?.destination(action))?.takeUnless { it.id == session.contentId }
                 ?: return@runOperation Rejected("Следующая позиция недоступна")
-            if (pending !== op || active?.sessionId != session.sessionId) return@runOperation Rejected("Сессия заменена")
+            if (pending !== op || active?.sessionId != session.sessionId) return@runOperation Rejected("Сессия заменена", cancelled = true)
             val launch = Launch(item, session.kind, session.containerId, op.scope, sessionId = session.sessionId, direction = action)
             op.selection = launch
             if (launch.kind == PlayKind.SHORT) retainCollections()
@@ -738,15 +748,20 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
             return select(command, dispatch)
         val session = active
         val starting = pending
+        if (action == Action.EXPAND && starting?.kind == PlayKind.VIDEO) {
+            if (!config.pip || starting.generation == null || command.offer.binding?.session != starting.generation)
+                return Rejected("Загрузка уже заменена", cancelled = true)
+            return if (control.openModal(Modal.WATCH, "WATCH")) Accepted() else Rejected("Окно недоступно")
+        }
         if (starting?.kind == PlayKind.SHORT && (action == Action.NEXT || action == Action.PREVIOUS)) {
             if (!canStart() || starting.generation == null || command.offer.binding?.session != starting.generation)
-                return Rejected("Загрузка уже заменена")
+                return Rejected("Загрузка уже заменена", cancelled = true)
             val next = pendingNeighbor(starting, action) ?: return Rejected("Соседний ролик недоступен")
             return begin(next, dispatch)
         }
         if (action == Action.STOP && starting?.kind == PlayKind.SHORT && session?.kind != PlayKind.SHORT) {
             if (command.offer.binding?.scope != starting.scope ||
-                command.offer.binding.content != starting.selection?.contentId) return Rejected("Выбор уже заменён")
+                command.offer.binding.content != starting.selection?.contentId) return Rejected("Выбор уже заменён", cancelled = true)
             closeShorts(explicit = true)
             return Accepted()
         }
@@ -766,7 +781,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
                     return try {
                         task.await()
                     } catch (failure: CancellationException) {
-                        if (task.isCancelled) Rejected("Восстановление отменено") else throw failure
+                        if (task.isCancelled) Rejected("Восстановление отменено", cancelled = true) else throw failure
                     }
                 }
                 if (session.state == PlaybackState.ENDED) {
@@ -804,7 +819,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
             }
             Action.RETRY_PLAYBACK -> {
                 val candidate = retry?.takeIf { it.identity == command.offer.binding.scope && it.launch.sessionId == session.sessionId }
-                    ?: return Rejected("Переход уже заменён")
+                    ?: return Rejected("Переход уже заменён", cancelled = true)
                 return begin(candidate.launch, dispatch)
             }
             else -> return Rejected("Неизвестная команда")

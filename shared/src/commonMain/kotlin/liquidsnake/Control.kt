@@ -50,7 +50,7 @@ data class Offer(
 class Command internal constructor(val provider: Address, val offer: Offer)
 sealed interface Outcome
 data class Accepted(val message: String? = null) : Outcome
-data class Rejected(val reason: String, val retryable: Boolean = false) : Outcome
+data class Rejected(val reason: String, val retryable: Boolean = false, val cancelled: Boolean = false) : Outcome
 
 sealed interface Preparation {
     data object Ready : Preparation
@@ -281,7 +281,7 @@ class Control(private val scope: CoroutineScope) : Executor {
                 } catch (_: CancellationException) {
                     // A replaced collection can cancel its own load while the command is still alive.
                     currentCoroutineContext().ensureActive()
-                    Rejected("Операция отменена")
+                    Rejected("Операция отменена", cancelled = true)
                 } catch (_: Exception) {
                     supervisor.report(recipient.target)
                     Rejected("Сбой блока ${recipient.target}")

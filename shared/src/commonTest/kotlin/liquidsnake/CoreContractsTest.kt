@@ -396,6 +396,18 @@ class CoreContractsTest {
             open(ui, "SHORTS")
             runCurrent()
             assertNotNull(find(ui, Action.OPEN_CHANNEL, creator))
+            val active = ui.playback.value.active
+            val nav = ui.navigation.value.navigation
+            assertNull(ui.collections.value.shortChannel)
+            val info = command(ui, Action.CHANNEL_INFO, creator)
+            assertIs<Accepted>(ui.activate(info))
+            assertEquals("Channel description", ui.collections.value.shortChannel?.description)
+            assertEquals(nav, ui.navigation.value.navigation)
+            assertEquals(active, ui.playback.value.active)
+            assertNull(find(ui, Action.CHANNEL_INFO, creator))
+            open(ui, "SEARCH")
+            assertNull(ui.collections.value.shortChannel)
+            assertIs<Rejected>(ui.activate(info))
         } finally { host.app.close() }
     }
 
@@ -434,6 +446,38 @@ class CoreContractsTest {
             assertEquals(tab.id, ui.collections.value.collection?.id)
             assertNull(ui.playback.value.active)
             assertEquals(loads + 1, host.player.loads.size)
+        } finally { host.app.close() }
+    }
+
+    @Test
+    fun pendingVideoCanMinimizeExpandAndBeReplacedFromFeed() = runTest {
+        val host = host()
+        try {
+            val ui = host.app.ui
+            open(ui, "SEARCH")
+            assertIs<Accepted>(ui.activate(command(ui, Action.QUERY), Input.Text("nature")))
+            val gate = CompletableDeferred<Unit>()
+            host.player.nextLoad = gate
+            val first = async { ui.activate(command(ui, Action.PLAY, video)) }
+            runCurrent()
+            assertEquals(video, ui.playback.value.pendingId)
+            assertIs<Accepted>(ui.activate(command(ui, Action.BACK)))
+            assertEquals("SEARCH", ui.navigation.value.navigation.context)
+            val expand = command(ui, Action.EXPAND)
+            assertIs<Accepted>(ui.activate(expand))
+            assertEquals(video, ui.collections.value.current?.id)
+            assertNull(ui.playback.value.active)
+            assertEquals(1, host.player.loads.size)
+            assertIs<Accepted>(ui.activate(command(ui, Action.BACK)))
+            assertIs<Accepted>(ui.activate(command(ui, Action.LOAD_MORE)))
+            assertIs<Accepted>(ui.activate(command(ui, Action.PLAY, other)))
+            gate.complete(Unit)
+            assertTrue(assertIs<Rejected>(first.await()).cancelled)
+            host.player.lateFrame(0)
+            runCurrent()
+            assertEquals(other, ui.playback.value.active?.contentId)
+            assertEquals(other, ui.collections.value.current?.id)
+            assertIs<Rejected>(ui.activate(expand))
         } finally { host.app.close() }
     }
 
@@ -645,7 +689,7 @@ class CoreContractsTest {
                     {"reelItemRenderer":{"videoId":"$other"}},{"reelItemRenderer":{"videoId":"$river"}}
                 ]}}}"""
                 "/v1/browse?" in url && creator in body -> """{"metadata":{"channelMetadataRenderer":{
-                    "externalId":"$creator","title":"Author","avatar":{"thumbnails":[{"url":"//yt3.ggpht.com/avatar"}]}}},
+                    "externalId":"$creator","title":"Author","description":"Channel description","avatar":{"thumbnails":[{"url":"//yt3.ggpht.com/avatar"}]}}},
                     "contents":{"twoColumnBrowseResultsRenderer":{"tabs":[
                         {"tabRenderer":{"title":"Home","selected":true,"endpoint":{"browseEndpoint":{"browseId":"$creator"}},
                             "content":{"richGridRenderer":{"contents":[]}}}},
