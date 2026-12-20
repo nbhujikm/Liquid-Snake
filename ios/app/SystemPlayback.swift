@@ -9,6 +9,7 @@ final class SystemPlayback {
     private let info = MPNowPlayingInfoCenter.default()
     private var handlers: [(MPRemoteCommand,Any)] = []
     private var page: ApplePage?
+    private var background = false
     private var session = ""
     private var title = ""
     private var author = ""
@@ -29,6 +30,34 @@ final class SystemPlayback {
 
     init(send: @escaping (AppleItem,Double) -> Void) {
         self.send = send
+    }
+
+    func setBackground(_ value:Bool) {
+        guard background != value else { return }
+        background = value
+        if value {
+            if let page = page {
+                configureCommands(page)
+                publish()
+            }
+        } else {
+            withdraw()
+        }
+    }
+
+    private func configureCommands(_ next:ApplePage) {
+        guard background else { return }
+        if handlers.isEmpty { installCommands() }
+        func has(_ name:String) -> Bool {
+            next.pendingKey.isEmpty && next.items.contains { $0.group == "PLAYER" && $0.action == name }
+        }
+        remote.playCommand.isEnabled = next.paused && has("RESUME")
+        remote.pauseCommand.isEnabled = next.playing && has("PAUSE")
+        remote.togglePlayPauseCommand.isEnabled = remote.playCommand.isEnabled || remote.pauseCommand.isEnabled
+        remote.changePlaybackPositionCommand.isEnabled = has("SEEK")
+    }
+
+    private func installCommands() {
         bind(remote.pauseCommand,"PAUSE")
         bind(remote.playCommand,"RESUME")
         bind(remote.togglePlayPauseCommand,"TOGGLE")
@@ -39,7 +68,7 @@ final class SystemPlayback {
         command.isEnabled = false
         let handler = command.addTarget { [weak self] event -> MPRemoteCommandHandlerStatus in
             let handle = { () -> MPRemoteCommandHandlerStatus in
-                guard let self = self, let page = self.page, self.session == page.sessionKey,
+                guard let self = self, self.background, let page = self.page, self.session == page.sessionKey,
                       page.pendingKey.isEmpty else { return .noSuchContent }
                 let key = action == "TOGGLE" ? (page.playing ? "PAUSE" : "RESUME") : action
                 guard let item = page.items.first(where:{ $0.action == key && $0.group == "PLAYER" }),
@@ -71,13 +100,7 @@ final class SystemPlayback {
         }
         let previous = page
         page = next
-        func has(_ name:String) -> Bool {
-            next.pendingKey.isEmpty && next.items.contains { $0.group == "PLAYER" && $0.action == name }
-        }
-        remote.playCommand.isEnabled = next.paused && has("RESUME")
-        remote.pauseCommand.isEnabled = next.playing && has("PAUSE")
-        remote.togglePlayPauseCommand.isEnabled = remote.playCommand.isEnabled || remote.pauseCommand.isEnabled
-        remote.changePlaybackPositionCommand.isEnabled = has("SEEK")
+        configureCommands(next)
         let oldTitle = title, oldAuthor = author
         let card = next.current?.key == next.activeKey ? next.current : next.rows.first { $0.key == next.activeKey }
         if let card = card {
@@ -112,13 +135,14 @@ final class SystemPlayback {
     func position(_ value:Double) {
         guard let page = page, value.isFinite, value >= 0, page.pendingKey.isEmpty else { return }
         seconds = value
+        guard background else { return }
         let delta = ProcessInfo.processInfo.systemUptime - publishedAt
         let expected = publishedSeconds + (page.playing ? delta : 0)
         if abs(value-expected) > 1.5 || (!page.playing && value != publishedSeconds) { publish() }
     }
 
     private func publish() {
-        guard let page = page else { return }
+        guard background, let page = page, page.pendingKey.isEmpty else { return }
         var fields: [String:Any] = [
             MPMediaItemPropertyTitle:title.isEmpty ? "Liquid Snake" : title,
             MPMediaItemPropertyArtist:author,
@@ -142,12 +166,18 @@ final class SystemPlayback {
         title = ""
         author = ""
         imageURL = ""
-        handlers.forEach { $0.0.isEnabled = false }
+        withdraw()
+    }
+
+    private func withdraw() {
+        guard !handlers.isEmpty else { return }
+        for (command,handler) in handlers {
+            command.isEnabled = false
+            command.removeTarget(handler)
+        }
+        handlers.removeAll()
         info.nowPlayingInfo = nil
     }
 
-    deinit {
-        reset()
-        for (command,handler) in handlers { command.removeTarget(handler) }
-    }
+    deinit { reset() }
 }

@@ -47,8 +47,14 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, WKHTTPC
     func applicationWillResignActive(_ application: UIApplication) {
         InteractionWindow.current?.releaseTouch()
     }
-    func applicationDidEnterBackground(_ application: UIApplication) { host.foreground(active:false) }
-    func applicationWillEnterForeground(_ application: UIApplication) { host.foreground(active:true) }
+    func applicationDidEnterBackground(_ application: UIApplication) {
+        screen.setBackground(true)
+        host.foreground(active:false)
+    }
+    func applicationWillEnterForeground(_ application: UIApplication) {
+        screen.setBackground(false)
+        host.foreground(active:true)
+    }
     func applicationDidReceiveMemoryWarning(_ application: UIApplication) { movie.discardPrepared() }
     func applicationWillTerminate(_ application: UIApplication) {
         guest.httpCookieStore.remove(self)
@@ -193,6 +199,7 @@ final class Screen: UIViewController, AppleDisplay {
         ui.detach(container: movie)
     }
     func videoAspect(_ ratio:CGFloat) { if model.videoAspect != ratio { model.videoAspect = ratio } }
+    func setBackground(_ value:Bool) { playback.setBackground(value) }
     func diagnostic(_ text:String) { model.record(text) }
     func display(page: ApplePage) {
         model.hasSurface = !movie.isHidden

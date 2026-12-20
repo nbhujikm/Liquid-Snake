@@ -90,6 +90,28 @@ class WebPlayerTest {
         p.release()
     }
 
+    @Test fun backgroundDuringRebufferKeepsOnlyTheAlreadyPlayingItem() = runTest {
+        val surface = Surface()
+        val player = WebPlayer(surface)
+        val load = async(start = CoroutineStart.UNDISPATCHED) {
+            player.load(PlayerRequest(2,"a",0,false,null))
+        }
+        player.update(surface.token,"a",1,1.0,9.0,-1,0)
+        load.await()
+        player.update(surface.token,"a",3,1.2,9.0,-1,0)
+        player.foreground = false
+        assertTrue(player.capabilities.background)
+        assertFalse(player.canStartInBackground)
+        player.update(surface.token,"a",1,2.4,9.0,-1,0)
+        assertEquals(2400L, player.snapshot()?.position)
+        assertNotEquals("play", surface.last)
+        assertNotEquals("pause", surface.last)
+        player.pause()
+        player.update(surface.token,"a",2,2.4,9.0,-1,0)
+        assertFalse(player.capabilities.background)
+        player.release()
+    }
+
     @Test fun noBackgroundResumeAfterPauseInterruptionOrAudioFailure() = runTest {
         for (reason in listOf("pause","interruption","failure","end")) {
             val s = Surface()

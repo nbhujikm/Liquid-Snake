@@ -20,12 +20,14 @@ class AppleBrowseTest {
             if (video.isNotEmpty()) prepared.trySend(video)
         }
         var subscriptions: Int? = null
+        var pendingHome: Int? = null
         var loads = 0
         var homes = 0
         val host = AppleHost(this, this, this, this)
         override fun display(page: ApplePage) { updates.trySend(page) }
         override fun progress(seconds: Double) { positions.trySend(seconds) }
-        override fun report(message: String) { error(message) }
+        private val reports = mutableListOf<String>()
+        override fun report(message: String) { reports.add(message) }
         override fun attach(container: Any) {}
         override fun detach(container: Any) {}
         override fun present(token: Int, video: String, listId: String, index: Int, seconds: Double, paused: Boolean) {
@@ -69,7 +71,7 @@ class AppleBrowseTest {
                         {"compactVideoRenderer":{"videoId":"EEEEEEEEEEE","title":{"simpleText":"More"}}}
                     ]}}}}}"""
                 }
-                "FEwhat_to_watch" in body && ++homes > 1 && anonymous -> """{"contents":{"feedNudgeRenderer":{}}}"""
+                "FEwhat_to_watch" in body && ++homes > 1 && anonymous -> { pendingHome = ticket; return }
                 "FEwhat_to_watch" in body && homes > 1 -> """{"contents":{"richGridRenderer":{"contents":[
                     {"videoRenderer":{"videoId":"DDDDDDDDDDD","title":{"simpleText":"Home only"}}}
                 ]}}}"""
@@ -83,6 +85,7 @@ class AppleBrowseTest {
             try {
                 host.close()
                 withTimeout(10000) { host.awaitClosed() }
+                assertTrue(reports.isEmpty(), "Unexpected UI failures in this scenario: $reports")
             } finally {
                 Dispatchers.resetMain()
             }
@@ -208,6 +211,10 @@ class AppleBrowseTest {
                 d.click(closed, "BACK")
                 val back = d.until { it.atRoot && it.root == "SEARCH" && it.activeKey == video }
                 d.click(back, "SELECT_ROOT", "HOME")
+                if (anonymous) {
+                    d.until { it.context == "HOME" && it.loading }
+                    d.host.reply(checkNotNull(d.pendingHome), 200, """{"contents":{"feedNudgeRenderer":{}}}""")
+                }
                 val home = d.until { p -> p.atRoot && p.context == "HOME" && !p.loading &&
                     p.items.count { it.action == "PLAY" } == (if (anonymous) 2 else 1) && p.rows.isNotEmpty() }
                 assertEquals(listOf("CCCCCCCCCCC","EEEEEEEEEEE"),watch.rows.map { it.key })

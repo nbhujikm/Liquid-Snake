@@ -72,7 +72,12 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
         const measure = event => {
             const video = event.target;
             if (!(video instanceof HTMLVideoElement)) return;
-            if (event.type === "playing") current = video;
+            if (event.type === "playing") {
+                current = video;
+                try {
+                    if (navigator.audioSession) navigator.audioSession.type = "playback";
+                } catch (_) {}
+            }
             if (video !== current || !video.videoWidth || !video.videoHeight) return;
             window.webkit.messageHandlers.playback.postMessage({width:video.videoWidth, height:video.videoHeight});
         };
@@ -84,6 +89,7 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
     var aspectChanged: ((CGFloat) -> Void)?
     var diagnostic: ((String) -> Void)?
     private var reportedPause = false
+    private var interruptedBySystem = false
     private let dataStore: WKWebsiteDataStore
     init(dataStore: WKWebsiteDataStore) {
         self.dataStore = dataStore
@@ -92,8 +98,9 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
             name:AVAudioSession.interruptionNotification,object:AVAudioSession.sharedInstance())
     }
     @objc private func interrupted(_ notification:Notification) {
-        guard browser != nil, let type = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? NSNumber,
-              type.uintValue == AVAudioSession.InterruptionType.began.rawValue else { return }
+        guard browser != nil, let type = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? NSNumber else { return }
+        interruptedBySystem = type.uintValue == AVAudioSession.InterruptionType.began.rawValue
+        guard interruptedBySystem else { return }
         audioActive = false
         diagnostic?("iOS прервала аудиосессию.")
     }
@@ -105,10 +112,10 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
     func backgroundReady() -> Bool { audioActive && browser != nil }
 
     private func activateAudio() {
-        guard !audioActive else { return }
+        guard !audioActive, !interruptedBySystem else { return }
         let audio = AVAudioSession.sharedInstance()
         do {
-            try audio.setCategory(.playback, mode:.moviePlayback)
+            try audio.setCategory(.playback, mode:.default)
             try audio.setActive(true)
             audioActive = true
         } catch {
@@ -145,6 +152,7 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
         self.token = token
         aspectChanged?(16/9)
         reportedPause = false
+        interruptedBySystem = false
         if !paused { activateAudio() }
         if listId.isEmpty && !paused && seconds == 0 && video == preparedID, let ready = prepared {
             let canActivate = preparedReady
@@ -319,7 +327,11 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
               let code = data["code"] as? NSNumber, let time = data["time"] as? NSNumber,
               let duration = data["duration"] as? NSNumber, let index = data["index"] as? NSNumber,
               let length = data["length"] as? NSNumber else { return }
-        if code.intValue == 1 { reportedPause = false }
+        if code.intValue == 1 {
+            reportedPause = false
+            // A cued or previously interrupted item may first acquire audio after load.
+            if !audioActive && UIApplication.shared.applicationState == .active { activateAudio() }
+        }
         if code.intValue == 2 && UIApplication.shared.applicationState != .active && !reportedPause {
             reportedPause = true
             diagnostic?("В фоне веб-плеер сообщил о паузе.")

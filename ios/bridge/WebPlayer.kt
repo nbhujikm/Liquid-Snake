@@ -27,13 +27,16 @@ internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter {
     private var released = false
     private var continuing: PlayerFrame? = null
     private var pauseRequested = false
+    private var confirmedPlayback = false
     var foreground = true
         set(value) {
             if (value == field) return
             field = value
             // A permission to continue belongs to one already playing item, never to its successor.
             continuing = frame?.takeIf {
-                !value && !pauseRequested && it.state == PlaybackState.PLAYING && surface.backgroundReady()
+                !value && !pauseRequested && confirmedPlayback &&
+                    (it.state == PlaybackState.PLAYING || it.state == PlaybackState.BUFFERING) &&
+                    moving == null && loading == null && surface.backgroundReady()
             }
         }
 
@@ -115,7 +118,14 @@ internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter {
         }
     }
     private fun publish(next: PlayerFrame) {
-        if (next.state != PlaybackState.PLAYING && next.state != PlaybackState.BUFFERING) continuing = null
+        val previous = frame
+        confirmedPlayback = when (next.state) {
+            PlaybackState.PLAYING -> true
+            PlaybackState.BUFFERING -> confirmedPlayback && previous?.contentId == next.contentId &&
+                previous.playlist?.index == next.playlist?.index
+            else -> false
+        }
+        if (!confirmedPlayback) continuing = null
         frame = next
         observers.toList().forEach { it(next) }
     }
@@ -136,6 +146,7 @@ internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter {
     override fun pause() {
         continuing = null
         pauseRequested = true
+        confirmedPlayback = false
         surface.send("pause", 0.0)
     }
     override fun resume() {
@@ -153,6 +164,7 @@ internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter {
         continuing = null
         pauseRequested = false
         request = null
+        confirmedPlayback = false
         frame = null
         loading?.cancel()
         moving?.cancel()
