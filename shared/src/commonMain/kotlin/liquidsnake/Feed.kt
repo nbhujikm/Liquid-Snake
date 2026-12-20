@@ -337,7 +337,10 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
                 c.error = message
                 lastLoadFailure = c.id
                 supervisor.record(Address.FEED, message, request.contentId)
-                Rejected(message, retryable = true)
+                // An in-flight HOME can be joined by SELECT_ROOT. A nudge must not
+                // reject that navigation while real WATCH rows are available or restoring.
+                if (request.kind == ContextKind.HOME && homeNudge && (useSuggestions(c) || initializing(c))) Accepted()
+                else Rejected(message, retryable = true)
             } finally {
                 if (collections[c.id] === c && c.revision == revision) {
                     c.load = null

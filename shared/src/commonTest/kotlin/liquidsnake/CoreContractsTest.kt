@@ -198,6 +198,34 @@ class CoreContractsTest {
     }
 
     @Test
+    fun slowHomeNudgeDoesNotRejectNavigationWithAvailableRecommendations() = runTest {
+        val network = TestNetwork()
+        val host = host(network)
+        try {
+            val ui = host.app.ui
+            runCurrent()
+            val reply = CompletableDeferred<HttpsReply>()
+            network.home = reply
+            open(ui, "SEARCH")
+            assertIs<Accepted>(ui.activate(command(ui, Action.QUERY), Input.Text("nature")))
+            assertIs<Accepted>(ui.activate(command(ui, Action.PLAY, video)))
+            runCurrent()
+            assertIs<Accepted>(ui.activate(command(ui, Action.BACK)))
+            val entering = async { ui.activate(command(ui, Action.SELECT_ROOT, "HOME")) }
+            runCurrent()
+            assertEquals("HOME", ui.navigation.value.navigation.context)
+            assertTrue(!entering.isCompleted)
+            reply.complete(HttpsReply(200, """{"contents":{"feedNudgeRenderer":{}}}"""))
+            val result = entering.await()
+            val home = assertNotNull(ui.collections.value.collection)
+            assertTrue(home.fromLastVideo)
+            assertEquals(listOf(other, river), home.rows.map { it.id })
+            assertNull(home.error)
+            assertIs<Accepted>(result)
+        } finally { host.app.close() }
+    }
+
+    @Test
     fun coldStartKeepsHomeLoadingUntilSuggestionsResolve() = runTest {
         for (available in listOf(true, false)) {
             val storage = TestStorage().apply { values["liquid-snake.FEED"] = video }
