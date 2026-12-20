@@ -291,6 +291,52 @@ class CoreContractsTest {
     }
 
     @Test
+    fun skipPendingShortsInBothDirectionsAndIgnoreLateFrames() = runTest {
+        val host = host(TestNetwork().apply { sequence = true })
+        try {
+            val ui = host.app.ui
+            val first = CompletableDeferred<Unit>()
+            host.player.nextLoad = first
+            val opening = async { ui.activate(command(ui, Action.SELECT_ROOT, "SHORTS")) }
+            runCurrent()
+            assertEquals(short, ui.playback.value.pendingId)
+            assertNull(find(ui, Action.PREVIOUS))
+            val forward = command(ui, Action.NEXT)
+            val second = CompletableDeferred<Unit>()
+            host.player.nextLoad = second
+            val skipping = async { ui.activate(forward) }
+            runCurrent()
+            assertEquals(river, ui.playback.value.pendingId)
+            assertNull(ui.playback.value.active)
+            assertEquals(1, ui.collections.value.shortsIndex)
+            assertNull(find(ui, Action.NEXT))
+            assertIs<Rejected>(ui.activate(forward))
+            assertIs<Accepted>(ui.activate(command(ui, Action.PREVIOUS)))
+            first.complete(Unit)
+            second.complete(Unit)
+            assertIs<Rejected>(opening.await())
+            assertIs<Rejected>(skipping.await())
+            assertEquals(listOf(short, river, short), host.player.loads.map { it.contentId })
+            host.player.lateFrame(1)
+            runCurrent()
+            assertEquals(short, ui.playback.value.active?.contentId)
+            assertEquals(0, ui.collections.value.shortsIndex)
+            assertNull(ui.playback.value.pendingId)
+
+            // With a confirmed predecessor, PREVIOUS still belongs to the pending clip.
+            val third = CompletableDeferred<Unit>()
+            host.player.nextLoad = third
+            val pending = async { ui.activate(command(ui, Action.NEXT)) }
+            runCurrent()
+            assertEquals(river, ui.playback.value.pendingId)
+            assertIs<Accepted>(ui.activate(command(ui, Action.PREVIOUS)))
+            third.complete(Unit)
+            assertIs<Rejected>(pending.await())
+            assertEquals(short, ui.playback.value.active?.contentId)
+        } finally { host.app.close() }
+    }
+
+    @Test
     fun shortPrefetchAndCommentsBelongToOneClip() = runTest {
         val net = TestNetwork()
         net.sequence = true
@@ -634,6 +680,10 @@ class CoreContractsTest {
         private var frame: PlayerFrame? = null
         override var capabilities = PlayerCapabilities(video = true, playlist = false)
         override val canStartInBackground = false
+        fun lateFrame(index: Int) {
+            val request = loads[index]
+            listener?.invoke(PlayerFrame(request.generation, request.contentId, PlaybackState.PLAYING, 0, 60_000))
+        }
         fun end() {
             val current = checkNotNull(frame)
             frame = current.copy(state = PlaybackState.ENDED, position = current.duration).also { listener?.invoke(it) }
