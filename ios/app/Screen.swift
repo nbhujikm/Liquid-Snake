@@ -120,10 +120,45 @@ final class Screen: UIViewController, AppleDisplay {
     var ui: AppleScreen!
     private let movie = UIView()
     private var visibility: NSKeyValueObservation?
+    private var allowLandscape = false
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+        allowLandscape ? .allButUpsideDown : .portrait
+    }
+    override var prefersStatusBarHidden: Bool { allowLandscape && view.bounds.width > view.bounds.height }
+    override var prefersHomeIndicatorAutoHidden: Bool { prefersStatusBarHidden }
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let wide = prefersStatusBarHidden
+        if wide != wasWide {
+            wasWide = wide
+            setNeedsStatusBarAppearanceUpdate()
+            setNeedsUpdateOfHomeIndicatorAutoHidden()
+        }
+    }
+    private var wasWide = false
+    private func updateOrientation(_ enabled:Bool) {
+        guard allowLandscape != enabled else { return }
+        allowLandscape = enabled
+        if #available(iOS 16.0, *) {
+            setNeedsUpdateOfSupportedInterfaceOrientations()
+            if !enabled && view.window?.windowScene?.interfaceOrientation.isLandscape == true {
+                requestPortrait()
+            }
+        } else { UIViewController.attemptRotationToDeviceOrientation() }
+        setNeedsStatusBarAppearanceUpdate()
+    }
+    private func requestPortrait() {
+        if #available(iOS 16.0, *) {
+            view.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations:.portrait)) { [weak self] _ in
+                self?.diagnostic("Для выхода из полного экрана поверните iPhone вертикально.")
+            }
+        }
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         movie.isHidden = true
+        model.returnToPortrait = { [weak self] in self?.requestPortrait() }
         visibility = movie.observe(\.isHidden, options: [.new]) { [weak self] _, _ in
             DispatchQueue.main.async { [weak self] in
                 guard let self = self else { return }
@@ -159,6 +194,7 @@ final class Screen: UIViewController, AppleDisplay {
         if !page.watch { model.beneathWatch = nil }
         model.page = page
         playback.update(page)
+        updateOrientation(page.watch && !page.playingShort && !page.activeKey.isEmpty)
     }
     func progress(seconds: Double) { model.clock.seconds = seconds; playback.position(seconds) }
     func report(message: String) { model.record(message); model.problem = message }
@@ -172,6 +208,7 @@ private final class Presentation: ObservableObject {
     @Published var page: ApplePage?
     // Keep the existing scroll view mounted while WATCH is presented.
     var beneathWatch: ApplePage?
+    var returnToPortrait: (() -> Void)?
     @Published var problem = ""
     @Published var hasSurface = false
     @Published var videoAspect: CGFloat = 16/9
@@ -678,9 +715,12 @@ private struct SnakeView: SwiftUI.View {
             if let page = model.page {
                 let top = proxy.safeAreaInsets.top
                 let bottom = proxy.safeAreaInsets.bottom
-                let extent = CGSize(width:proxy.size.width,height:proxy.size.height + top + bottom)
-                layout(page,extent,top,4 + min(bottom,extent.height * 20 / 910))
-                    .offset(y:-top)
+                let wide = page.watch && proxy.size.width > proxy.size.height && !page.playingShort
+                let edge = wide ? max(proxy.safeAreaInsets.leading,proxy.safeAreaInsets.trailing) : 0
+                let extent = CGSize(width:proxy.size.width + (wide ? proxy.safeAreaInsets.leading + proxy.safeAreaInsets.trailing : 0),
+                                    height:proxy.size.height + top + bottom)
+                layout(page,extent,top,4 + min(bottom,extent.height * 20 / 910),wide,edge)
+                    .offset(x:wide ? -proxy.safeAreaInsets.leading : 0,y:-top)
                     .offset(x:page.modal ? 0 : sign * translation,y:page.modal && !(page.watch && page.canMinimize) ? translation : 0)
                     .simultaneousGesture(backDrag(page,extent,top), including: page.action("BACK") == nil ? .subviews : .all)
                     .onChange(of:page.scopeKey) { _ in
@@ -732,11 +772,11 @@ private struct SnakeView: SwiftUI.View {
         }
     }
 
-    private func layout(_ page: ApplePage, _ size: CGSize, _ top: CGFloat, _ bottom: CGFloat) -> some SwiftUI.View {
+    private func layout(_ page: ApplePage, _ size: CGSize, _ top: CGFloat, _ bottom: CGFloat, _ wide: Bool, _ edge: CGFloat) -> some SwiftUI.View {
         let shown = model.hasSurface
         let short = page.context == "SHORTS" || page.context == "SHORT_VIEW"
         let clip = short && shown && (page.playingShort || !page.pendingKey.isEmpty)
-        let full = fullscreen && shown && !short
+        let full = (fullscreen || wide) && shown && !short
         let mini = shown && !page.watch && !clip && !full
         let canHide = shown && !mini && page.action("PAUSE") != nil && !page.buffering && !voiceOver
         let visible = !canHide || !controlsHidden
@@ -792,7 +832,8 @@ private struct SnakeView: SwiftUI.View {
                 }
                 .overlay {
                     if shown && visible && progress == 0 && slide == 0 && departing == 0 {
-                        movieControls(page,short:clip,mini:mini)
+                        movieControls(page,short:clip,mini:mini,wide:wide)
+                            .padding(.horizontal,edge)
                             .padding(.top,clip ? top+46 : full ? top : 0)
                             .padding(.bottom,clip ? dock+bottom : full ? bottom : 0)
                     }
@@ -932,7 +973,7 @@ private struct SnakeView: SwiftUI.View {
     private func backDrag(_ page: ApplePage, _ size: CGSize, _ top: CGFloat) -> some Gesture {
         DragGesture(minimumDistance:12)
             .onChanged { g in
-                guard page.action("BACK") != nil, !page.atRoot, !fullscreen, !typing else { return }
+                guard page.action("BACK") != nil, !page.atRoot, !fullscreen, !typing, size.width < size.height else { return }
                 let source = sign > 0 ? g.startLocation.x : size.width-g.startLocation.x
                 let delta = page.modal ? g.translation.height : sign * g.translation.width
                 let cross = page.modal ? g.translation.width : g.translation.height
@@ -1023,7 +1064,7 @@ private struct SnakeView: SwiftUI.View {
     }
 
     // All actions use the current CONTROL snapshot. The presentation never talks to WebKit.
-    private func movieControls(_ page: ApplePage, short: Bool, mini: Bool) -> some SwiftUI.View {
+    private func movieControls(_ page: ApplePage, short: Bool, mini: Bool, wide: Bool) -> some SwiftUI.View {
         let center = ["RESUME","PAUSE","RETRY_PLAYBACK"].compactMap { page.action($0) }
         let corner = page.playerItems.filter { !["STOP","PREVIOUS","NEXT","RESUME","PAUSE","RETRY_PLAYBACK"].contains($0.action) }
         return ZStack {
@@ -1045,9 +1086,12 @@ private struct SnakeView: SwiftUI.View {
                         mediaButton(stop,compact:true)
                     }
                     if !mini && !short {
-                        Glyph(name:fullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                              title:fullscreen ? "Свернуть" : "На весь экран") {
-                            withAnimation(motion) { fullscreen.toggle() }
+                        Glyph(name:fullscreen || wide ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                              title:fullscreen || wide ? "Свернуть" : "На весь экран") {
+                            if wide {
+                                fullscreen = false
+                                model.returnToPortrait?()
+                            } else { withAnimation(motion) { fullscreen.toggle() } }
                         }
                     }
                 }

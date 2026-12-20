@@ -21,6 +21,9 @@ def check(ipa, version):
         assert info["CFBundleShortVersionString"] == "0.1.0"
         assert info["UIDeviceFamily"] == [1]
         assert info["UIBackgroundModes"] == ["audio"]
+        assert set(info["UISupportedInterfaceOrientations"]) == {
+            "UIInterfaceOrientationPortrait", "UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight"
+        }
         assert info["CFBundleSupportedPlatforms"] == ["iPhoneOS"]
         assert info.get("DTPlatformName") == "iphoneos", "Expected Xcode device metadata"
         assert info["DTSDKName"].startswith("iphoneos")
