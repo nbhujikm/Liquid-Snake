@@ -1,6 +1,7 @@
 import UIKit
 import WebKit
 import SwiftUI
+import Combine
 import LiquidSnakeCore
 
 @main
@@ -392,7 +393,7 @@ private struct Timeline: SwiftUI.View {
                     .updating($tracking) { _,active,_ in active = true }
                     .onChanged { point in
                         guard seek != nil, duration > 0, scrub.begin(token) else { return }
-                        InteractionWindow.current?.claimControl()
+                        InteractionWindow.current?.claimControl(exclusive:true)
                         drag = duration * Double(min(1,max(0,point.location.x / width)))
                     }.onEnded { _ in
                         if scrub.owner == token, let selected = drag { seek?(selected) }
@@ -403,6 +404,9 @@ private struct Timeline: SwiftUI.View {
         }
         .onChange(of:tracking) { if !$0 { release() } }
         .onDisappear { release() }
+        .onReceive(NotificationCenter.default.publisher(for:UIApplication.willResignActiveNotification)) { _ in
+            release()
+        }
         .font(.caption.monospacedDigit())
         .accessibilityElement(children:.ignore)
         .accessibilityLabel("Позиция видео")
@@ -494,7 +498,7 @@ private struct Dock: SwiftUI.View {
                 guard !scrub.busy, abs(drag.translation.width) > abs(drag.translation.height),
                       abs(drag.location.y - barHeight/2) < barHeight else { state = nil; return }
                 transaction.disablesAnimations = true
-                InteractionWindow.current?.claimControl()
+                InteractionWindow.current?.claimControl(exclusive:true)
                 state = position(drag.location.x,count:count)
             }.onEnded { drag in
                 guard !scrub.busy, abs(drag.translation.width) > abs(drag.translation.height),
@@ -747,6 +751,7 @@ private struct ShareSheet: UIViewControllerRepresentable {
 }
 
 private struct ReaderSheet: SwiftUI.View {
+    @ObservedObject var hold = ControlHold.shared
     let panel: DetailPanel
     @ObservedObject var model: Presentation
     @Environment(\.dismiss) private var dismiss
@@ -755,9 +760,9 @@ private struct ReaderSheet: SwiftUI.View {
         if panel == .share, let source = model.page?.shareURL, let url = URL(string:source), url.scheme == "https" {
             ShareSheet(url:url)
         } else if #available(iOS 16.0, *) {
-            reader.presentationDetents([.medium,.large]).presentationDragIndicator(.visible)
+            reader.interactiveDismissDisabled(hold.active).presentationDetents([.medium,.large]).presentationDragIndicator(.visible)
         } else {
-            reader
+            reader.interactiveDismissDisabled(hold.active)
         }
     }
 
@@ -923,6 +928,7 @@ private struct SnakeView: SwiftUI.View {
                         if !message.isEmpty { withAnimation(motion) { translation = 0 } }
                     }
                     .onChange(of:page.viewedKey) { id in
+                        if landing && id != leavingKey { resetSwipe() }
                         if panel == .details || panel == .share || (panel == .comments && id != readingVideo) {
                             panel = nil
                         }
@@ -930,12 +936,8 @@ private struct SnakeView: SwiftUI.View {
                     .onChange(of:page.action("OPEN_COMMENTS") != nil) { available in
                         if available && panel == .comments { requestComments() }
                     }
-                    .onChange(of:page.activeKey) { id in
-                        if id != leavingKey { resetSwipe() }
+                    .onChange(of:page.activeKey) { _ in
                         controlsHidden = false
-                    }
-                    .onChange(of:page.pendingKey) { id in
-                        if landing && id.isEmpty { resetSwipe() }
                     }
                     .onChange(of:swiping) { active in
                         if !active && departing == 0 && slide != 0 { cancelSwipe() }
@@ -1048,9 +1050,6 @@ private struct SnakeView: SwiftUI.View {
                         Artwork(source:page.current?.imageURL ?? source?.image ?? "")
                             .frame(width:width,height:height)
                             .transition(.opacity).allowsHitTesting(false)
-                    } else if clip && !shown, let card = page.current {
-                        Artwork(source:card.imageURL).frame(width:width,height:height)
-                            .allowsHitTesting(false)
                     }
                 }
                 .gesture(moveMini(travel),including:mini ? .gesture : .subviews)
@@ -1246,6 +1245,12 @@ private struct SnakeView: SwiftUI.View {
                 .frame(width:width,height:height)
                 .offset(y:offset)
             if short {
+                // Keep a waiting clip draggable, even before its surface has a first frame.
+                if !landing && (!model.hasSurface || !page.pendingKey.isEmpty), let card = page.current {
+                    Artwork(source:card.imageURL)
+                        .frame(width:width,height:height).offset(y:offset)
+                        .allowsHitTesting(false)
+                }
                 // Mount both neighbours before the gesture. All slots move by the same offset.
                 if let next = neighbour(page,forward:true) {
                     ZStack {
@@ -1270,7 +1275,7 @@ private struct SnakeView: SwiftUI.View {
     }
 
     private func neighbour(_ page:ApplePage,forward:Bool) -> AppleCard? {
-        guard let i = page.rows.firstIndex(where:{ $0.key == page.activeKey }) else { return nil }
+        guard let i = page.rows.firstIndex(where:{ $0.key == page.viewedKey }) else { return nil }
         let index = i + (forward ? 1 : -1)
         return page.rows.indices.contains(index) ? page.rows[index] : nil
     }
@@ -1294,8 +1299,8 @@ private struct SnakeView: SwiftUI.View {
         if !reduceMotion {
             do { try await Task.sleep(nanoseconds:320_000_000) } catch { return }
         }
-        guard !Task.isCancelled, let current = model.page, current.playingShort,
-              current.activeKey == leavingKey, current.pendingKey.isEmpty,
+        guard !Task.isCancelled, let current = model.page, current.shorts,
+              current.viewedKey == leavingKey,
               let command = current.action(departing < 0 ? "NEXT" : "PREVIOUS") else {
             resetSwipe()
             return
@@ -1304,7 +1309,7 @@ private struct SnakeView: SwiftUI.View {
         landing = true
         model.perform(command)
         do { try await Task.sleep(nanoseconds:600_000_000) } catch { return }
-        if model.page?.pendingKey.isEmpty == true { resetSwipe() }
+        if landing { resetSwipe() }
     }
 
     @Environment(\.colorScheme) private var colorScheme
@@ -1344,7 +1349,7 @@ private struct SnakeView: SwiftUI.View {
             .updating($swiping) { _,value,_ in value = true }
             .onChanged { g in
                 let dy = g.translation.height
-                guard !gestureBlocked, departing == 0, page.playingShort, page.pendingKey.isEmpty,
+                guard !gestureBlocked, departing == 0, !page.viewedKey.isEmpty,
                       swipeBegan != nil || abs(dy) > abs(g.translation.width) else { return }
                 if swipeBegan == nil {
                     swipeBegan = g.time
@@ -1358,12 +1363,12 @@ private struct SnakeView: SwiftUI.View {
                 let dy = g.translation.height
                 let distance = abs(dy)
                 let milliseconds = max(1,g.time.timeIntervalSince(started)*1000)
-                guard page.playingShort, page.pendingKey.isEmpty,
+                guard !page.viewedKey.isEmpty,
                       distance > abs(g.translation.width), distance >= 24,
                       distance >= min(100,height*0.14) || Double(distance)/milliseconds >= 0.5,
                       page.action(dy < 0 ? "NEXT" : "PREVIOUS") != nil else { cancelSwipe(); return }
                 swipeBegan = nil
-                leavingKey = page.activeKey
+                leavingKey = page.viewedKey
                 departing = dy < 0 ? -1 : 1
                 withAnimation(pageTurn) { slide = departing * height }
             }

@@ -1,12 +1,20 @@
 import SwiftUI
 import UIKit
 
+final class ControlHold: ObservableObject {
+    static let shared = ControlHold()
+    @Published var active = false
+}
+
 // While a control is held, keep additional fingers out of that interaction. UIKit
 // keeps routing that finger to its original view, including outside its bounds.
 final class InteractionWindow: UIWindow {
     static weak var current: InteractionWindow?
     private var first: UITouch?
-    private var pressed = false
+    private var pressed: Bool {
+        get { ControlHold.shared.active }
+        set { if ControlHold.shared.active != newValue { ControlHold.shared.active = newValue } }
+    }
     private var blockedPans: [UIPanGestureRecognizer] = []
     static var holdingControl: Bool { current?.pressed == true }
 
@@ -30,7 +38,7 @@ final class InteractionWindow: UIWindow {
             var view = touch.view
             while let item = view {
                 if item is UIControl || item is UITextView {
-                    claimControl()
+                    claimControl(exclusive:item is UISlider || item is UISwitch)
                     break
                 }
                 view = item.superview
@@ -42,8 +50,14 @@ final class InteractionWindow: UIWindow {
         }
     }
 
-    func claimControl() {
-        guard let touch = first, !pressed else { return }
+    func claimControl(exclusive: Bool = false) {
+        guard let touch = first else { return }
+        if exclusive {
+            pressed = true
+            freezeScrolls(for:touch)
+            return
+        }
+        guard !pressed else { return }
         pressed = true
         // A quick flick on a card should still scroll. Once held, prevent an
         // ancestor pan from taking over, keeping the control's own drag intact.
@@ -52,15 +66,19 @@ final class InteractionWindow: UIWindow {
             guard let self, let touch, self.first === touch, self.pressed else { return }
             let point = touch.location(in:self)
             guard hypot(point.x-start.x,point.y-start.y) < 8 else { return }
-            var view = touch.view?.superview
-            while let item = view {
-                if let pan = (item as? UIScrollView)?.panGestureRecognizer,
-                   pan.isEnabled && pan.state == .possible {
-                    pan.isEnabled = false
-                    self.blockedPans.append(pan)
-                }
-                view = item.superview
+            self.freezeScrolls(for:touch)
+        }
+    }
+
+    private func freezeScrolls(for touch: UITouch) {
+        var view = touch.view
+        while let item = view {
+            if let pan = (item as? UIScrollView)?.panGestureRecognizer,
+               pan.isEnabled && pan.state == .possible {
+                pan.isEnabled = false
+                blockedPans.append(pan)
             }
+            view = item.superview
         }
     }
 
