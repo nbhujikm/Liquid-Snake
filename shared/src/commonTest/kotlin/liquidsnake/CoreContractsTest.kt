@@ -198,6 +198,101 @@ class CoreContractsTest {
     }
 
     @Test
+    fun coldStartKeepsHomeLoadingUntilSuggestionsResolve() = runTest {
+        for (available in listOf(true, false)) {
+            val storage = TestStorage().apply { values["liquid-snake.FEED"] = video }
+            val response = CompletableDeferred<HttpsReply>()
+            val net = TestNetwork().apply {
+                home = CompletableDeferred(HttpsReply(200, """{"contents":{"feedNudgeRenderer":{}}}"""))
+                watch = response
+            }
+            val host = host(net, storage, remember = true)
+            try {
+                runCurrent()
+                val ui = host.app.ui
+                assertEquals(1, net.watchRequests)
+                val waiting = assertNotNull(ui.collections.value.collection)
+                assertEquals(LoadState.LOADING, waiting.state)
+                assertNull(waiting.error)
+                assertNull(find(ui, Action.RETRY))
+                val content = if (available) """{"compactVideoRenderer":{"videoId":"$river"}}""" else ""
+                response.complete(HttpsReply(200, """{"contents":{"twoColumnWatchNextResults":{
+                    "secondaryResults":{"secondaryResults":{"results":[$content]}}}}}"""))
+                runCurrent()
+                val done = assertNotNull(ui.collections.value.collection)
+                assertEquals(available, done.fromLastVideo)
+                assertEquals(if (available) LoadState.READY else LoadState.ERROR, done.state)
+                assertEquals(!available, done.error != null)
+                // Users can retry the actual HOME even when the fallback is available.
+                assertNotNull(find(ui, Action.RETRY))
+                assertTrue(host.player.loads.isEmpty())
+            } finally { host.app.close() }
+        }
+    }
+
+    @Test
+    fun shortsWarmupReusesSingleSeedWithoutAutoplay() = runTest {
+        for (early in listOf(false, true)) {
+            val gate = CompletableDeferred<Unit>()
+            val net = TestNetwork().apply { delayShorts = gate }
+            val host = host(net, preload = true)
+            try {
+                val ui = host.app.ui
+                runCurrent()
+                assertEquals(1, net.seedRequests)
+                if (!early) {
+                    gate.complete(Unit)
+                    runCurrent()
+                    assertEquals(short, ui.collections.value.shortPreview?.id)
+                }
+                assertEquals("HOME", ui.navigation.value.navigation.context)
+                assertTrue(host.player.loads.isEmpty())
+                val entering = async { ui.activate(command(ui, Action.SELECT_ROOT, "SHORTS")) }
+                runCurrent()
+                if (early) gate.complete(Unit)
+                assertIs<Accepted>(entering.await())
+                runCurrent()
+                assertEquals(1, net.seedRequests)
+                assertEquals(listOf(short), host.player.loads.map { it.contentId })
+                assertEquals(short, ui.playback.value.active?.contentId)
+            } finally { host.app.close() }
+        }
+    }
+
+    @Test
+    fun shortsFromRootFeedsKeepNavigationAndCloseOnTabChange() = runTest {
+        for (root in listOf("HOME", "SEARCH")) {
+            val net = TestNetwork().apply {
+                home = CompletableDeferred(HttpsReply(200, """{"contents":{"richGridRenderer":{"contents":[
+                    {"reelItemRenderer":{"videoId":"$river"}}]}}}"""))
+            }
+            val host = host(net)
+            try {
+                val ui = host.app.ui
+                runCurrent()
+                if (root == "SEARCH") {
+                    open(ui, root)
+                    assertIs<Accepted>(ui.activate(command(ui, Action.QUERY), Input.Text("clips")))
+                }
+                assertIs<Accepted>(ui.activate(command(ui, Action.PLAY, river)))
+                runCurrent()
+                assertEquals("SHORT_VIEW", ui.navigation.value.navigation.context)
+                assertEquals(river, ui.playback.value.active?.contentId)
+                assertNotNull(find(ui, Action.SELECT_ROOT, "SHORTS"))
+                assertIs<Accepted>(ui.activate(command(ui, Action.BACK)))
+                runCurrent()
+                assertEquals(root, ui.navigation.value.navigation.context)
+                assertIs<Accepted>(ui.activate(command(ui, Action.PLAY, river)))
+                open(ui, "SETTINGS")
+                runCurrent()
+                assertEquals("SETTINGS", ui.navigation.value.navigation.context)
+                assertNull(ui.playback.value.active)
+                assertNull(find(ui, Action.EXPAND))
+            } finally { host.app.close() }
+        }
+    }
+
+    @Test
     fun navigationChangesBeforeShortsResponse() = runTest {
         val net = TestNetwork()
         val gate = CompletableDeferred<Unit>()
@@ -716,7 +811,7 @@ class CoreContractsTest {
         } finally { host.app.close() }
     }
 
-    private suspend fun TestScope.host(network: TestNetwork = TestNetwork(), storage: TestStorage = TestStorage(), remember: Boolean = false): Host {
+    private suspend fun TestScope.host(network: TestNetwork = TestNetwork(), storage: TestStorage = TestStorage(), remember: Boolean = false, preload: Boolean = false): Host {
         val player = TestPlayer()
         lateinit var visibility: (Boolean) -> Unit
         val dispatcher = StandardTestDispatcher(testScheduler)
@@ -727,7 +822,7 @@ class CoreContractsTest {
                     listener(true)
                     return {}
                 }
-            }, parsingDispatcher = dispatcher, rememberLastVideo = remember)
+            }, parsingDispatcher = dispatcher, rememberLastVideo = remember, preloadShorts = preload)
         return Host(app, player, visibility)
     }
 
@@ -753,13 +848,17 @@ class CoreContractsTest {
         var sequence = false
         var homeRequests = 0
         var watchRequests = 0
+        var seedRequests = 0
         var delayShorts: CompletableDeferred<Unit>? = null
         var home: CompletableDeferred<HttpsReply>? = null
         var oldQuery: CompletableDeferred<HttpsReply>? = null
         var watch: CompletableDeferred<HttpsReply>? = null
 
         override suspend fun request(url: String, headers: Map<String, String>, body: String?): HttpsReply {
-            if ("/navigation/resolve_url?" in url) delayShorts?.await()
+            if ("/navigation/resolve_url?" in url) {
+                seedRequests++
+                delayShorts?.await()
+            }
             if ("/v1/next?" in url) watchRequests++
             if ("/v1/browse?" in url && body?.contains("FEwhat_to_watch") == true) {
                 homeRequests++
@@ -768,6 +867,8 @@ class CoreContractsTest {
             val json = when {
                 body == null -> """{"INNERTUBE_API_KEY":"fixture","INNERTUBE_CLIENT_VERSION":"1"}"""
                 "/v1/search?" in url -> when {
+                    """"query":"clips"""" in body -> """{"contents":{"twoColumnSearchResultsRenderer":{"primaryContents":{
+                        "sectionListRenderer":{"contents":[{"reelItemRenderer":{"videoId":"$river"}}]}}}}}"""
                     """"query":"old"""" in body -> return requireNotNull(oldQuery).await()
                     """"continuation":"next"""" in body -> """{"onResponseReceivedCommands":[{"appendContinuationItemsAction":
                         {"continuationItems":[{"videoRenderer":{"videoId":"$video"}},{"videoRenderer":{"videoId":"$other"}}]}}]}"""

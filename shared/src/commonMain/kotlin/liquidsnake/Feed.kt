@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -28,9 +29,11 @@ data class FeedView(
     val shortDetailsLoading: Boolean = false, val shortDescription: String = "",
     val shortChannel: Channel? = null, val channelInfoState: LoadState = LoadState.IDLE,
     val channelInfoError: String? = null,
+    val shortPreview: ContentRow? = null,
 )
 
-internal class Feed(private val scope: CoroutineScope, private val rememberLastVideo: Boolean) : CollectionSource, Executor, CommandProvider, Recoverable {
+internal class Feed(private val scope: CoroutineScope, private val rememberLastVideo: Boolean,
+                    private val preloadShorts: Boolean = false) : CollectionSource, Executor, CommandProvider, Recoverable {
     override val address = Address.FEED
     private class Collection(
         val id: Long, var request: RequestContext, val retention: Retention,
@@ -77,6 +80,8 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
     private lateinit var readLast: Port<Unit, String?>
     private lateinit var writeLast: Port<String, Unit>
     private var restoring: Job? = null
+    private var initialHome: Long? = null
+    private var warming: Job? = null
     private var saving: Job? = null
     private val browse get() = control.browse
     private var pinned = emptySet<Long>()
@@ -108,32 +113,49 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         roots["SHORTS"] = create(RequestContext(ContextKind.SHORTS), Retention.CACHE, shorts = true).id
         publish()
         val home = current() ?: return
+        if (rememberLastVideo) initialHome = home.revision + 1
         val initial = load(home)
         val initialRevision = home.revision
-        if (rememberLastVideo) restoring = scope.launch {
+        if (preloadShorts) warming = scope.launch {
             initial.join()
-            // The real HOME always wins. Do not open WATCH or create a playback session.
-            fun eligible() = collections[home.id] === home && home.revision == initialRevision &&
-                confirmedWatch == null && home.rows.isEmpty() && (homeNudge || home.state == LoadState.READY)
-            if (!eligible()) return@launch
-            try {
-                val id = readLast(Unit)?.takeIf(videoId::matches) ?: return@launch
-                if (!eligible()) return@launch
-                val request = RequestContext(ContextKind.WATCH, contentId = id)
-                val page = pageRequest(PageRequest(request), Dispatch())
-                if (!eligible() || page.rows.isEmpty()) return@launch
-                suggestions = page.rows.map { it.copy(images = it.images.snapshotList()) }.snapshotList()
-                suggestions.forEach(::rememberMetadata)
-                metadataRevision++
-                publish()
-            } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { supervisor.record(Address.FEED, "Не удалось восстановить рекомендации") }
+            val clips = collections[roots["SHORTS"]] ?: return@launch
+            if (clips.state == LoadState.IDLE && (home.state == LoadState.READY || homeNudge)) {
+                load(clips, speculative = true).join()
+            }
         }
+        if (rememberLastVideo) restoring = scope.launch {
+            try {
+                restoreHome(home, initial, initialRevision)
+            } finally {
+                initialHome = null
+                publish()
+            }
+        }
+    }
+
+    private suspend fun restoreHome(home: Collection, initial: Deferred<Outcome>, initialRevision: Long) {
+        initial.join()
+        // The real HOME always wins. Do not open WATCH or create a playback session.
+        fun eligible() = collections[home.id] === home && home.revision == initialRevision &&
+            confirmedWatch == null && home.rows.isEmpty() && (homeNudge || home.state == LoadState.READY)
+        if (!eligible()) return
+        try {
+            val id = readLast(Unit)?.takeIf(videoId::matches) ?: return
+            if (!eligible()) return
+            val request = RequestContext(ContextKind.WATCH, contentId = id)
+            val page = pageRequest(PageRequest(request), Dispatch())
+            if (!eligible() || page.rows.isEmpty()) return
+            suggestions = page.rows.map { it.copy(images = it.images.snapshotList()) }.snapshotList()
+            suggestions.forEach(::rememberMetadata)
+            metadataRevision++
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { supervisor.record(Address.FEED, "Не удалось восстановить рекомендации") }
     }
 
     override suspend fun dispose() {
         restoring?.cancel()
         restoring?.join()
+        warming?.cancelAndJoin()
         saving?.join()
         val tasks = collections.values.flatMap { listOfNotNull(it.load, it.authorJob, it.ahead) }
         tasks.forEach { it.cancel() }
@@ -192,9 +214,15 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
     fun metadata(id: String): ContentRow? = catalog.entries.firstOrNull { it.key.second == id }?.value
     fun channelInfo(id: String): Channel? = collections[channels[id]]?.channel
 
+    // A HOME nudge is provisional until its saved recommendations have been resolved.
+    private fun initializing(c: Collection) = c.request.kind == ContextKind.HOME &&
+        c.revision == initialHome && c.rows.isEmpty() && (homeNudge || c.state == LoadState.READY)
+
     private fun toView(c: Collection, base: Collection) = CollectionView(c.id, c.request, c.retention, c.parent,
         items(c.id), if (base.sections.isEmpty()) emptyList() else
-            listOf(SectionMenu(base.sections.snapshotList(), selected(base))), c.cursor, c.state, c.error.takeUnless { useSuggestions(c) },
+            listOf(SectionMenu(base.sections.snapshotList(), selected(base))), c.cursor,
+        if (initializing(c)) LoadState.LOADING else if (useSuggestions(c)) LoadState.READY else c.state,
+        c.error.takeUnless { initializing(c) || useSuggestions(c) },
         base.channel, fromLastVideo = useSuggestions(c))
 
     private fun rememberMetadata(row: ContentRow) {
@@ -225,10 +253,15 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         val author = c?.let(::focusedAuthor)
         val info = author?.let { collections[channels[it]] }
         val shortIndex = if (c?.shorts == true) c.rows.indexOfFirst { it.id == (c.focused ?: c.lastShort) }.coerceAtLeast(0) else null
+        val preview = if (preloadShorts && nav.atRoot && nav.root != "SHORTS") {
+            collections[roots["SHORTS"]]?.let { clips ->
+                clips.rows.firstOrNull { it.id == clips.lastShort } ?: clips.rows.firstOrNull()
+            }
+        } else null
         view.value = FeedView(c?.let { toView(it, root ?: it) }, c?.current?.let(::decorate),
             comments?.let { toView(it, it) }, comments?.count ?: c?.commentInfo?.count, shortIndex,
             c?.takeIf { shortIndex != null }?.rows?.size ?: 0, c?.detailsLoading == true, c?.shortDescription.orEmpty(),
-            info?.channel?.takeIf { it.id == author }, info?.state ?: LoadState.IDLE, info?.error)
+            info?.channel?.takeIf { it.id == author }, info?.state ?: LoadState.IDLE, info?.error, preview)
         val actions = offers(nav)
         control.batch {
             offerPublisher.publish { actions }
@@ -247,7 +280,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         for (section in owner.sections) {
             if (section.id != selected(owner)) route(Action.SELECT_SECTION, section.id, binding.copy(collection = owner.id))
         }
-        if (c.state != LoadState.LOADING) {
+        if (c.state != LoadState.LOADING && !initializing(c)) {
             if (c.state == LoadState.ERROR) data(Action.RETRY)
             else if (c.request.kind != ContextKind.SEARCH && !(c.shorts && c.id in pinned)) data(Action.REFRESH)
             if (c.state == LoadState.READY && c.cursor != null && !(c.shorts && c.id in pinned)) data(Action.LOAD_MORE)
@@ -275,7 +308,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         }
     }
 
-    private fun load(c: Collection, append: Boolean = false, dispatch: Dispatch = Dispatch()): Deferred<Outcome> {
+    private fun load(c: Collection, append: Boolean = false, dispatch: Dispatch = Dispatch(), speculative: Boolean = false): Deferred<Outcome> {
         c.load?.let { if (c.state == LoadState.LOADING && c.retryAppend == append) return it }
         val cursor = if (append) c.cursor else null
         c.load?.cancel()
@@ -295,6 +328,10 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
             } catch (error: Exception) {
                 if (collections[c.id] !== c || c.revision != revision) return@async Rejected("Загрузка заменена", cancelled = true)
                 val message = if (error is ProviderFailure) error.message.orEmpty() else "Ошибка соединения с YouTube"
+                if (speculative && current() !== c) {
+                    c.state = LoadState.IDLE
+                    return@async Rejected(message, retryable = true)
+                }
                 c.state = LoadState.ERROR
                 if (request.kind == ContextKind.HOME) homeNudge = (error as? ProviderFailure)?.homeNudge == true
                 c.error = message
@@ -399,6 +436,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
             val watch = collections[watchId]?.takeIf { it.request.kind == ContextKind.WATCH }
             confirmedWatch = watch?.id
             suggestions = watch?.rows.orEmpty()
+            initialHome = null
             restoring?.cancel()
             val id = watch?.request?.contentId
             if (rememberLastVideo && id != null && videoId.matches(id)) {
