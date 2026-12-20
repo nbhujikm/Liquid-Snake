@@ -8,6 +8,8 @@ import kotlin.test.*
 class WebPlayerTest {
     private class Surface : WebSurface {
         var audio = true
+        var system = false
+        override fun remoteControls() = system
         override fun backgroundReady() = audio
         var token = 0
         var last = ""
@@ -111,6 +113,31 @@ class WebPlayerTest {
             assertNotEquals(4000L,p.snapshot()?.position)
             p.release()
         }
+    }
+
+    @Test fun systemPlayInBackgroundRequiresExplicitResumeOfPausedItem() = runTest {
+        val s = Surface().apply { system = true }
+        val p = WebPlayer(s)
+        val load = async(start = CoroutineStart.UNDISPATCHED) {
+            p.load(PlayerRequest(1,"a",0,false,null))
+        }
+        p.update(s.token,"a",1,1.0,9.0,-1,0)
+        load.await()
+        p.foreground = false
+        p.pause()
+        p.update(s.token,"a",2,1.0,9.0,-1,0)
+        assertTrue(p.capabilities.background)
+        assertFalse(p.canStartInBackground)
+        p.update(s.token,"a",1,2.0,9.0,-1,0)
+        assertEquals("pause",s.last)
+        assertEquals(PlaybackState.PAUSED,p.snapshot()?.state)
+        p.resume()
+        assertEquals("play",s.last)
+        p.update(s.token,"a",1,3.0,9.0,-1,0)
+        assertEquals(3000L,p.snapshot()?.position)
+        p.update(s.token,"a",0,9.0,9.0,-1,0)
+        assertFalse(p.capabilities.background)
+        p.release()
     }
 
     @Test fun delayedStartInBackgroundCannotConfirmPlayback() = runTest {

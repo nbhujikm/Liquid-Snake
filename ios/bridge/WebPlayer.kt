@@ -5,6 +5,7 @@ import kotlinx.coroutines.*
 
 interface WebSurface {
     fun backgroundReady(): Boolean = false
+    fun remoteControls(): Boolean = false
     fun prepare(video: String, image: String) {}
     fun present(token: Int, video: String, listId: String, index: Int, seconds: Double, paused: Boolean)
     fun send(operation: String, seconds: Double)
@@ -14,7 +15,8 @@ interface WebSurface {
 internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter {
     override val canStartInBackground = false
     override val capabilities get() = PlayerCapabilities(video = true, playlist = true,
-        background = surface.backgroundReady() && (foreground || continuing != null))
+        background = surface.backgroundReady() && (foreground || continuing != null || remoteResumeAvailable()))
+    private fun remoteResumeAvailable() = frame?.state == PlaybackState.PAUSED && surface.remoteControls()
     private val observers = mutableSetOf<(PlayerFrame) -> Unit>()
     private var serial = 0
     private var request: PlayerRequest? = null
@@ -136,7 +138,10 @@ internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter {
         surface.send("pause", 0.0)
     }
     override fun resume() {
-        if (!foreground) return
+        if (!foreground) {
+            if (!surface.backgroundReady() || !remoteResumeAvailable()) return
+            continuing = frame
+        }
         pauseRequested = false
         surface.send("play", 0.0)
     }

@@ -50,11 +50,54 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
     })();
     """
 
+    // Only the playing embed sees a stable visibility state. No synthetic play or resume.
+    private static let mediaPage = """
+    (() => {
+        if (location.origin !== "https://www.youtube.com" || !location.pathname.startsWith("/embed/")) return;
+        let current = null;
+        const live = () => current && !current.paused && !current.ended && current.isConnected;
+        for (const name of ["hidden", "visibilityState", "webkitHidden", "webkitVisibilityState"]) {
+            const getter = Object.getOwnPropertyDescriptor(Document.prototype, name)?.get;
+            if (!getter) continue;
+            Object.defineProperty(document, name, { configurable:true, get() {
+                if (!live()) return getter.call(document);
+                return name.toLowerCase().endsWith("hidden") ? false : "visible";
+            }});
+        }
+        for (const name of ["visibilitychange", "webkitvisibilitychange"]) {
+            document.addEventListener(name, event => {
+                if (live()) event.stopImmediatePropagation();
+            }, true);
+        }
+        const measure = event => {
+            const video = event.target;
+            if (!(video instanceof HTMLVideoElement)) return;
+            if (event.type === "playing") current = video;
+            if (video !== current || !video.videoWidth || !video.videoHeight) return;
+            window.webkit.messageHandlers.playback.postMessage({width:video.videoWidth, height:video.videoHeight});
+        };
+        document.addEventListener("playing",measure,true);
+        document.addEventListener("resize",measure,true);
+    })();
+    """
+
+    var aspectChanged: ((CGFloat) -> Void)?
+    var diagnostic: ((String) -> Void)?
+    private var reportedPause = false
     private let dataStore: WKWebsiteDataStore
     init(dataStore: WKWebsiteDataStore) {
         self.dataStore = dataStore
         super.init()
+        NotificationCenter.default.addObserver(self,selector:#selector(interrupted(_:)),
+            name:AVAudioSession.interruptionNotification,object:AVAudioSession.sharedInstance())
     }
+    @objc private func interrupted(_ notification:Notification) {
+        guard browser != nil, let type = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? NSNumber,
+              type.uintValue == AVAudioSession.InterruptionType.began.rawValue else { return }
+        audioActive = false
+        diagnostic?("iOS прервала аудиосессию.")
+    }
+    func remoteControls() -> Bool { browser != nil }
     weak var host: AppleHost?
     private var browser: WKWebView?
     private var token: Int32 = 0
@@ -71,6 +114,7 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
         } catch {
             // Keep foreground playback available. MEDIA pauses on background if activation failed.
             audioActive = false
+            diagnostic?("iOS не удалось активировать аудиосессию для фона.")
         }
     }
     private weak var parent: UIView?
@@ -99,6 +143,8 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
     func present(token: Int32, video: String, listId: String, index: Int32, seconds: Double, paused: Bool) {
         clear()
         self.token = token
+        aspectChanged?(16/9)
+        reportedPause = false
         if !paused { activateAudio() }
         if listId.isEmpty && !paused && seconds == 0 && video == preparedID && preparedReady,
            let ready = prepared {
@@ -171,6 +217,8 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
         options.userContentController.addUserScript(WKUserScript(
             source: Self.inlineVideo, injectionTime: .atDocumentStart,
             forMainFrameOnly: false, in: .defaultClient))
+        options.userContentController.addUserScript(WKUserScript(
+            source:Self.mediaPage,injectionTime:.atDocumentStart,forMainFrameOnly:false,in:.page))
         options.userContentController.add(self, name: "playback")
         let web = WKWebView(frame: parent?.bounds ?? .zero, configuration: options)
         web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -232,11 +280,25 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
             else if payload["code"] != nil { discardPrepared() }
             return
         }
+        if let web = browser, message.webView === web, !message.frameInfo.isMainFrame,
+           message.frameInfo.securityOrigin.host == "www.youtube.com",
+           message.frameInfo.securityOrigin.protocol == "https",
+           let frame = message.body as? [String:NSNumber],
+           let w = frame["width"]?.doubleValue, let h = frame["height"]?.doubleValue,
+           w.isFinite, h.isFinite, w > 0, h > 0, (0.25...4).contains(w / h) {
+            aspectChanged?(CGFloat(w/h))
+            return
+        }
         guard let web = browser, message.webView === web, message.frameInfo.isMainFrame,
               let data = message.body as? [String:Any], let video = data["video"] as? String,
               let code = data["code"] as? NSNumber, let time = data["time"] as? NSNumber,
               let duration = data["duration"] as? NSNumber, let index = data["index"] as? NSNumber,
               let length = data["length"] as? NSNumber else { return }
+        if code.intValue == 1 { reportedPause = false }
+        if code.intValue == 2 && UIApplication.shared.applicationState != .active && !reportedPause {
+            reportedPause = true
+            diagnostic?("В фоне веб-плеер сообщил о паузе.")
+        }
         host?.receive(token: token, video: video, code: code.int32Value, time: time.doubleValue,
                       duration: duration.doubleValue, index: index.int32Value, length: length.int32Value)
     }

@@ -73,6 +73,10 @@ class ApplePage internal constructor(nav: ControlSnapshot, feed: FeedView, media
     val duration = (media.active?.duration ?: 0L) / 1000.0
     val playingShort = media.active?.kind == PlayKind.SHORT
     val activeKey = media.active?.contentId.orEmpty()
+    val playing = media.active?.state == PlaybackState.PLAYING
+    val paused = media.active?.state == PlaybackState.PAUSED
+    val sessionKey = media.active?.sessionId?.toString().orEmpty()
+    val elapsed = (media.active?.position ?: 0L) / 1000.0
     val pendingKey = media.pendingId.orEmpty()
     val shareURL = activeKey.takeIf { it.matches(Regex("[a-zA-Z0-9_-]{11}")) && pendingKey.isEmpty() }
         ?.let { if (playingShort) "https://www.youtube.com/shorts/$it" else "https://www.youtube.com/watch?v=$it" }.orEmpty()

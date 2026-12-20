@@ -160,3 +160,44 @@ test("inline script prepares only videos in an embed, including replacements", (
     notify([{type:"attributes",target:second}]);
     assert.equal(second.controls,false);
 });
+
+test("only the playing embed holds visibility, reports dimensions and releases on pause or end", () => {
+    const swift = readFileSync(__dirname + "/../app/Movie.swift","utf8");
+    const code = swift.split('let mediaPage = """')[1].split('"""')[0];
+    const handlers = {}, frames = [];
+    class Document {
+        get hidden() { return true; }
+        get visibilityState() { return "hidden"; }
+        addEventListener(name, f) { handlers[name] = f; }
+    }
+    class HTMLVideoElement {}
+    const document = new Document();
+    const env = { Document, document, HTMLVideoElement, location:new URL("https://www.youtube.com/"),
+        window:{webkit:{messageHandlers:{playback:{postMessage:m=>frames.push(m)}}}} };
+    vm.runInNewContext(code, env);
+    assert.equal(Object.keys(handlers).length,0);
+    env.location = new URL("https://www.youtube.com/embed/test");
+    vm.runInNewContext(code, env);
+    assert.equal(document.hidden,true);
+    const video = Object.assign(new HTMLVideoElement(),{videoWidth:1920,videoHeight:1080,isConnected:true});
+    handlers.playing({type:"playing",target:video});
+    assert.equal(document.visibilityState,"visible");
+    assert.equal(document.hidden,false);
+    let stopped = 0;
+    const event = {stopImmediatePropagation(){ stopped++; }};
+    handlers.visibilitychange(event);
+    assert.equal(stopped,1);
+    Object.assign(video,{videoWidth:720,videoHeight:1280});
+    handlers.resize({type:"resize",target:video});
+    assert.deepEqual(frames.map(m=>m.width/m.height),[16/9,9/16]);
+    video.paused = true;
+    handlers.visibilitychange(event);
+    assert.equal(stopped,1);
+    assert.equal(document.hidden,true);
+    video.paused = false;
+    video.ended = true;
+    assert.equal(document.visibilityState,"hidden");
+    video.ended = false;
+    video.isConnected = false;
+    assert.equal(document.hidden,true);
+});
