@@ -404,11 +404,12 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
         if (!connected) return
         val choice = pending?.selection
         val watch = choice?.takeIf { it.kind == PlayKind.VIDEO }?.containerId ?: ordinary()?.containerId
-        val short = choice?.takeIf { it.kind == PlayKind.SHORT }?.containerId ?: active?.takeIf { it.kind == PlayKind.SHORT }?.containerId
-        control.browse.show(watch, short)
+        // Details follow selection. Playback and history still require a confirmed frame.
+        val focus = choice?.takeIf { it.kind == PlayKind.SHORT }?.let { it.containerId to it.contentId }
+            ?: active?.takeIf { it.kind == PlayKind.SHORT }?.let { it.containerId to it.contentId }
+        control.browse.show(watch, focus?.first)
         if (ordinary() == null) history = null
-        feed.retain(setOfNotNull(active?.containerId, saved?.containerId, choice?.containerId),
-            active?.takeIf { it.kind == PlayKind.SHORT }?.let { it.containerId to it.contentId })
+        feed.retain(setOfNotNull(active?.containerId, saved?.containerId, choice?.containerId), focus)
     }
 
     private fun confirm(launch: Launch, prior: Session?, dispatch: Dispatch) {
@@ -681,6 +682,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
             if (pending !== op || active?.sessionId != session.sessionId) return@runOperation Rejected("Сессия заменена")
             val launch = Launch(item, session.kind, session.containerId, op.scope, sessionId = session.sessionId, direction = action)
             op.selection = launch
+            if (launch.kind == PlayKind.SHORT) retainCollections()
             start(op, launch)
         }
 

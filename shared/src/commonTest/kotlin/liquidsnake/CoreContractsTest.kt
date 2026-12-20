@@ -258,6 +258,39 @@ class CoreContractsTest {
     }
 
     @Test
+    fun shortsExposeSelectedDetailsBeforePlayback() = runTest {
+        val host = host(TestNetwork().apply { sequence = true })
+        try {
+            val ui = host.app.ui
+            val gate = CompletableDeferred<Unit>()
+            host.player.nextLoad = gate
+            val opening = async { ui.activate(command(ui, Action.SELECT_ROOT, "SHORTS")) }
+            runCurrent()
+            assertEquals(short, ui.playback.value.pendingId)
+            assertNull(ui.playback.value.active)
+            assertEquals(0, ui.collections.value.shortsIndex)
+            assertIs<Accepted>(ui.activate(command(ui, Action.OPEN_COMMENTS)))
+            runCurrent()
+            assertEquals(short, ui.collections.value.comments?.request?.contentId)
+            assertEquals("First comment", ui.collections.value.comments?.rows?.single()?.text)
+            gate.complete(Unit)
+            assertIs<Accepted>(opening.await())
+            assertEquals(short, ui.playback.value.active?.contentId)
+            assertEquals(short, ui.collections.value.comments?.request?.contentId)
+            val next = CompletableDeferred<Unit>()
+            host.player.nextLoad = next
+            val moving = async { ui.activate(command(ui, Action.NEXT)) }
+            runCurrent()
+            assertEquals(river, ui.playback.value.pendingId)
+            assertEquals(1, ui.collections.value.shortsIndex)
+            assertNull(ui.collections.value.comments)
+            assertNull(find(ui, Action.OPEN_COMMENTS))
+            next.complete(Unit)
+            assertIs<Accepted>(moving.await())
+        } finally { host.app.close() }
+    }
+
+    @Test
     fun shortPrefetchAndCommentsBelongToOneClip() = runTest {
         val net = TestNetwork()
         net.sequence = true

@@ -25,6 +25,7 @@ data class FeedView(
     val collection: CollectionView? = null, val current: ContentRow? = null,
     val comments: CollectionView? = null, val commentsCount: Int? = null,
     val shortsIndex: Int? = null, val shortsCount: Int = 0,
+    val shortDetailsLoading: Boolean = false,
 )
 
 internal class Feed(private val scope: CoroutineScope, private val rememberLastVideo: Boolean) : CollectionSource, Executor, CommandProvider, Recoverable {
@@ -51,6 +52,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         var links: PlaybackLinks? = null
         var focused: String? = null
         var authorJob: Job? = null
+        var detailsLoading = false
         var ahead: Job? = null
         var commentInfo: Comments? = null
         var commentsId: Long? = null
@@ -214,7 +216,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         val shortIndex = if (c?.shorts == true) c.rows.indexOfFirst { it.id == c.focused }.coerceAtLeast(0) else null
         view.value = FeedView(c?.let { toView(it, root ?: it) }, c?.current?.let(::decorate),
             comments?.let { toView(it, it) }, comments?.count ?: c?.commentInfo?.count, shortIndex,
-            c?.takeIf { shortIndex != null }?.rows?.size ?: 0)
+            c?.takeIf { shortIndex != null }?.rows?.size ?: 0, c?.detailsLoading == true)
         val actions = offers(nav)
         control.batch {
             offerPublisher.publish { actions }
@@ -479,6 +481,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
             c.focused = id
             c.authorJob?.cancel()
             c.ahead?.cancel()
+            c.detailsLoading = id != null
             c.authorJob = id?.let { loadShortDetails(c, it) }
             c.ahead = id?.let { prefetchShorts(c, it) }
         }
@@ -502,10 +505,15 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
                 throw cancelled
             } catch (_: Exception) {
                 supervisor.record(Address.FEED, "Не удалось получить автора Shorts", id)
-                return@launch
+                null
             }
             if (collections[c.id] !== c || c.focused != id) return@launch
-            val current = items(c.id).find { it.id == id } ?: return@launch
+            c.detailsLoading = false
+            val current = items(c.id).find { it.id == id }
+            if (details == null || current == null) {
+                publish()
+                return@launch
+            }
             val owner = details.current
             if (owner != null && owner.id == id &&
                 (current.channelId == null || owner.channelId == null || current.channelId == owner.channelId)) {
