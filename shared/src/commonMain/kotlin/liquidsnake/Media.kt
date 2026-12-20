@@ -232,8 +232,15 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
             addAll(selectionOffers())
             fun playerAction(action: Action, binding: Binding = b) =
                 add(Offer.to(Address.MEDIA, Group.PLAYER, action, binding))
-            // Until the first frame STOP belongs to the incoming Short, not the previous video.
+            // A swipe can replace a slow load as soon as its neighbour is in the feed.
             val starting = pending
+            if (starting?.kind == PlayKind.SHORT && starting.generation != null && canStart()) {
+                val source = Binding(scope = starting.scope, collection = starting.selection?.containerId,
+                    content = starting.contentId, session = starting.generation)
+                if (pendingNeighbor(starting, Action.NEXT) != null) playerAction(Action.NEXT, source)
+                if (pendingNeighbor(starting, Action.PREVIOUS) != null) playerAction(Action.PREVIOUS, source)
+            }
+            // Until the first frame STOP belongs to the incoming Short, not the previous video.
             if (starting?.kind == PlayKind.SHORT && session?.kind != PlayKind.SHORT) {
                 playerAction(Action.STOP, Binding(scope = starting.scope, content = starting.selection?.contentId))
                 return@buildList
@@ -673,6 +680,17 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
         publish()
     }
 
+    private fun pendingNeighbor(op: Operation, action: Action): Launch? {
+        val source = op.selection ?: return null
+        if (source.kind != PlayKind.SHORT || op.scope != control.navigationSnapshot().scope) return null
+        val rows = feed.collection(source.containerId)?.rows ?: return null
+        val index = rows.indexOfFirst { it.id == source.contentId }
+        if (index < 0) return null
+        val item = rows.getOrNull(index + if (action == Action.NEXT) 1 else -1) ?: return null
+        if (item.kind != ContentKind.SHORT || item.id == source.contentId) return null
+        return source.copy(item = item, direction = action)
+    }
+
     private suspend fun adjacent(action: Action, session: Session, dispatch: Dispatch): Outcome =
         runOperation(Operation(dispatch, session.kind, control.navigationSnapshot().scope)) { op ->
             val item = (if (session.kind == PlayKind.SHORT)
@@ -720,6 +738,12 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
             return select(command, dispatch)
         val session = active
         val starting = pending
+        if (starting?.kind == PlayKind.SHORT && (action == Action.NEXT || action == Action.PREVIOUS)) {
+            if (!canStart() || starting.generation == null || command.offer.binding?.session != starting.generation)
+                return Rejected("Загрузка уже заменена")
+            val next = pendingNeighbor(starting, action) ?: return Rejected("Соседний ролик недоступен")
+            return begin(next, dispatch)
+        }
         if (action == Action.STOP && starting?.kind == PlayKind.SHORT && session?.kind != PlayKind.SHORT) {
             if (command.offer.binding?.scope != starting.scope ||
                 command.offer.binding.content != starting.selection?.contentId) return Rejected("Выбор уже заменён")
