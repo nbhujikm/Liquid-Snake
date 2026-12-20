@@ -41,13 +41,28 @@ class AppleBrowseTest {
         override fun cancel(ticket: Int) {}
         override fun send(operation: String, seconds: Double) {}
         override fun fetch(ticket: Int, url: String, headers: Map<String, String>, body: String?) {
+            val creator = "UC1234567890123456789012"
             val reply = when {
                 body == null -> """{"INNERTUBE_API_KEY":"fixture","INNERTUBE_CLIENT_VERSION":"1"}"""
                 "/navigation/resolve_url?" in url -> """{"endpoint":{"reelWatchEndpoint":{"params":"seed"}}}"""
                 "/reel/reel_item_watch?" in url -> """{"replacementEndpoint":{"reelWatchEndpoint":{"videoId":"SSSSSSSSSSS"}},
                     "sequenceContinuation":"nextReel","playerResponse":{"videoDetails":{"videoId":"SSSSSSSSSSS"}}}"""
                 "/reel/reel_watch_sequence?" in url -> """{"entries":[{"command":{"reelWatchEndpoint":{"videoId":"TTTTTTTTTTT"}}}]}"""
-                "/v1/next?" in url && "SSSSSSSSSSS" in body ->
+                "/v1/browse?" in url && creator in body && "clips" in body ->
+                    """{"contents":{"richGridRenderer":{"contents":[{"reelItemRenderer":{"videoId":"VVVVVVVVVVV"}}]}}}"""
+                "/v1/browse?" in url && creator in body -> """{"metadata":{"channelMetadataRenderer":{
+                    "externalId":"$creator","title":"Author"}},"contents":{"twoColumnBrowseResultsRenderer":{"tabs":[
+                    {"tabRenderer":{"title":"Home","selected":true,"endpoint":{"browseEndpoint":{"browseId":"$creator"}},
+                        "content":{"richGridRenderer":{"contents":[]}}}},
+                    {"tabRenderer":{"title":"Shorts","endpoint":{"browseEndpoint":{"browseId":"$creator","params":"clips"},
+                        "commandMetadata":{"webCommandMetadata":{"url":"/@author/shorts"}}}}}
+                ]}}}"""
+                "/v1/next?" in url && "SSSSSSSSSSS" in body -> """{"currentVideoEndpoint":{"watchEndpoint":{"videoId":"SSSSSSSSSSS"}},
+                    "contents":{"twoColumnWatchNextResults":{"results":{"results":{"contents":[
+                        {"videoSecondaryInfoRenderer":{"owner":{"videoOwnerRenderer":{"navigationEndpoint":{
+                            "browseEndpoint":{"browseId":"$creator"}},"title":{"simpleText":"Author"}}}}}
+                    ]}},"secondaryResults":{"secondaryResults":{"results":[]}}}}}"""
+                "/v1/next?" in url && "VVVVVVVVVVV" in body ->
                     """{"contents":{"twoColumnWatchNextResults":{"secondaryResults":{"secondaryResults":{"results":[]}}}}}"""
                 "FEsubscriptions" in body -> { subscriptions = ticket; return }
                 "/v1/search?" in url -> """{"contents":{"twoColumnSearchResultsRenderer":{"primaryContents":{"sectionListRenderer":{"contents":[
@@ -123,6 +138,46 @@ class AppleBrowseTest {
         } finally {
             d.shutdown()
         }
+    }
+
+    @Test fun channelClipEnteredFromRootShortsKeepsItsOwnScreenAndReturnsToGrid() = runBlocking {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val d = Device()
+        try {
+            withTimeout(10000) {
+                d.host.start()
+                val home = d.until { it.context == "HOME" && it.upNext != null }
+                d.click(home, "SELECT_ROOT", "SHORTS")
+                val (firstToken, first) = d.presented.receive()
+                d.host.receive(firstToken, first, 1, 0.5, 20.0, -1, 0)
+                val root = d.until { it.playingShort && it.activeKey == first && it.items.any { i -> i.action == "OPEN_CHANNEL" } }
+                d.click(root, "OPEN_CHANNEL", "UC1234567890123456789012")
+                val channel = d.until { it.context.startsWith("CHANNEL:") && it.items.any { i -> i.action == "SELECT_SECTION" } }
+                d.click(channel, "SELECT_SECTION", "shorts")
+                val grid = d.until { it.context == channel.context && it.rows.firstOrNull()?.key == "VVVVVVVVVVV" &&
+                    it.items.any { i -> i.action == "PLAY" } }
+                assertFalse(grid.shorts)
+                assertEquals(1, d.loads)
+                d.click(grid, "PLAY", "VVVVVVVVVVV")
+                val (token, id) = d.presented.receive()
+                assertEquals("VVVVVVVVVVV", id)
+                val pending = d.until { it.shorts && it.viewedKey == id && it.pendingKey == id }
+                assertEquals(listOf(root.scopeKey, grid.scopeKey, pending.scopeKey), pending.pathKeys)
+                assertFalse(pending.modal)
+                assertTrue(pending.items.any { it.action == "SELECT_ROOT" && it.target == "SEARCH" })
+                assertTrue(pending.items.any { it.action == "BACK" })
+                d.host.receive(firstToken, first, 1, 1.0, 20.0, -1, 0)
+                d.host.receive(token, id, 1, 0.5, 20.0, -1, 0)
+                val playing = d.until { it.playingShort && it.activeKey == id && it.playing }
+                assertEquals(id, playing.viewedKey)
+                assertEquals(pending.scopeKey, playing.scopeKey)
+                d.click(playing, "BACK")
+                val back = d.until { it.scopeKey == grid.scopeKey && it.activeKey.isEmpty() && it.rows.firstOrNull()?.key == id }
+                assertFalse(back.shorts)
+                assertEquals(2, d.loads)
+                Unit
+            }
+        } finally { d.shutdown() }
     }
 
     @Test fun slowSubscriptionsPublishBeforeResponseAndCannotReopenTab() = runBlocking {

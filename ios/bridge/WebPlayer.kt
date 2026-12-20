@@ -2,6 +2,7 @@ package liquidsnake.ios
 
 import liquidsnake.*
 import kotlinx.coroutines.*
+import kotlin.time.TimeSource
 
 interface WebSurface {
     fun backgroundReady(): Boolean = false
@@ -28,6 +29,36 @@ internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter {
     private var continuing: PlayerFrame? = null
     private var pauseRequested = false
     private var confirmedPlayback = false
+    private class Handoff(val owner: PlayerFrame) {
+        private val start = TimeSource.Monotonic.markNow()
+        fun matches(item: PlayerFrame) = start.elapsedNow().inWholeMilliseconds < 1800 &&
+            item.generation == owner.generation && item.contentId == owner.contentId &&
+            item.playlist?.index == owner.playlist?.index
+    }
+    private var handoff: Handoff? = null
+
+    fun leavingForeground() {
+        handoff = frame?.takeIf {
+            foreground && confirmedPlayback && !pauseRequested && surface.backgroundReady() &&
+                loading == null && moving == null && it.state == PlaybackState.PLAYING
+        }?.let(::Handoff)
+    }
+
+    fun cancelHandoff() { handoff = null }
+
+    // WebKit can report PAUSED either side of didEnterBackground. Only retry
+    // on that transition and keep reporting PAUSED until a real frame arrives.
+    private fun continueAfterTransition() {
+        val candidate = handoff ?: return
+        val item = frame ?: return
+        if (foreground || item.state != PlaybackState.PAUSED) return
+        handoff = null
+        if (!candidate.matches(item) || pauseRequested || !surface.backgroundReady() ||
+            moving != null || loading != null || released) return
+        continuing = item
+        surface.send("play", 0.0)
+    }
+
     var foreground = true
         set(value) {
             if (value == field) return
@@ -38,6 +69,7 @@ internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter {
                     (it.state == PlaybackState.PLAYING || it.state == PlaybackState.BUFFERING) &&
                     moving == null && loading == null && surface.backgroundReady()
             }
+            if (value) cancelHandoff() else continueAfterTransition()
         }
 
     override fun observe(listener: (PlayerFrame) -> Unit): () -> Unit {
@@ -85,6 +117,7 @@ internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter {
                     (current.playlist != null && current.playlist.index != index))) return
         }
         if (code < -1) {
+            cancelHandoff()
             val failure = PlayerFailure("Ошибка YouTube " + -code)
             loading?.completeExceptionally(failure)
             moving?.completeExceptionally(failure)
@@ -109,10 +142,12 @@ internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter {
         if (moving != null && (index != target || state != PlaybackState.PLAYING)) return
         val next = PlayerFrame(r.generation, video, state, (time * 1000).toLong().coerceAtLeast(0),
             (duration * 1000).toLong().coerceAtLeast(0), playlist)
+        if (code == 0 || code == 5 || handoff?.matches(next) == false) cancelHandoff()
         val start = loading
         val transition = moving
         publish(next)
         if (serial == token) {
+            if (code == 2) continueAfterTransition()
             start?.complete(next)
             transition?.complete(next)
         }
@@ -130,6 +165,7 @@ internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter {
         observers.toList().forEach { it(next) }
     }
     override suspend fun advance(action: Action): PlayerFrame {
+        cancelHandoff()
         val list = frame?.playlist ?: throw PlayerFailure("Нет плейлиста")
         if (moving != null || action !in listOf(Action.NEXT, Action.PREVIOUS)) throw PlayerFailure("Переход недоступен")
         target = list.index + if (action == Action.NEXT) 1 else -1
@@ -144,12 +180,14 @@ internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter {
         }
     }
     override fun pause() {
+        cancelHandoff()
         continuing = null
         pauseRequested = true
         confirmedPlayback = false
         surface.send("pause", 0.0)
     }
     override fun resume() {
+        cancelHandoff()
         if (!foreground) {
             if (!surface.backgroundReady() || !remoteResumeAvailable()) return
             continuing = frame
@@ -160,6 +198,7 @@ internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter {
     override fun seek(position: Long) = surface.send("seek", position / 1000.0)
     override fun cancelLoad(generation: Long) { if (request?.generation == generation) stop() }
     override fun stop() {
+        cancelHandoff()
         serial++
         continuing = null
         pauseRequested = false

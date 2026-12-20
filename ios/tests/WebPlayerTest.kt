@@ -112,6 +112,55 @@ class WebPlayerTest {
         player.release()
     }
 
+    @Test fun transitionPauseCanResumeOnlyOnceOnBothSidesOfBackgroundEntry() = runTest {
+        for (early in listOf(true, false)) {
+            val surface = Surface()
+            val player = WebPlayer(surface)
+            val loading = async(start = CoroutineStart.UNDISPATCHED) {
+                player.load(PlayerRequest(7, "a", 0, false, null))
+            }
+            player.update(surface.token, "a", 1, 1.0, 12.0, -1, 0)
+            loading.await()
+            player.leavingForeground()
+            if (early) player.update(surface.token, "a", 2, 1.1, 12.0, -1, 0)
+            assertNotEquals("play", surface.last)
+            player.foreground = false
+            if (!early) player.update(surface.token, "a", 2, 1.1, 12.0, -1, 0)
+            assertEquals("play", surface.last)
+            assertEquals(PlaybackState.PAUSED, player.snapshot()?.state)
+            surface.last = ""
+            player.update(surface.token, "a", 1, 2.5, 12.0, -1, 0)
+            assertEquals(2500L, player.snapshot()?.position)
+            player.update(surface.token, "a", 2, 2.6, 12.0, -1, 0)
+            assertEquals("", surface.last)
+            assertEquals(PlaybackState.PAUSED, player.snapshot()?.state)
+            player.release()
+        }
+    }
+
+    @Test fun userPauseOrInterruptedTransitionNeverTriggersAutomaticPlay() = runTest {
+        for (reason in listOf("user", "route", "interruption", "foreground", "ended")) {
+            val surface = Surface()
+            val player = WebPlayer(surface)
+            val loading = async(start = CoroutineStart.UNDISPATCHED) {
+                player.load(PlayerRequest(7, "a", 0, false, null))
+            }
+            player.update(surface.token, "a", 1, 1.0, 12.0, -1, 0)
+            loading.await()
+            player.leavingForeground()
+            when (reason) {
+                "user" -> player.pause()
+                "route", "foreground" -> player.cancelHandoff()
+                "interruption" -> surface.audio = false
+                "ended" -> player.update(surface.token, "a", 0, 12.0, 12.0, -1, 0)
+            }
+            if (reason != "foreground") player.foreground = false
+            player.update(surface.token, "a", 2, 1.1, 12.0, -1, 0)
+            assertNotEquals("play", surface.last, reason)
+            player.release()
+        }
+    }
+
     @Test fun noBackgroundResumeAfterPauseInterruptionOrAudioFailure() = runTest {
         for (reason in listOf("pause","interruption","failure","end")) {
             val s = Surface()

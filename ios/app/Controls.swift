@@ -155,16 +155,58 @@ struct RCButton: ButtonStyle {
     }
 }
 
-// The three pieces share a bottom baseline and use the same path in either direction.
-// UIKit owns the full bar. SwiftUI merges the glass while the pieces are close.
-struct DockGlass<Content: View>: View {
-    @ViewBuilder let content: () -> Content
-    @ViewBuilder var body: some View {
-        if #available(iOS 26.0, *) {
-            GlassEffectContainer(spacing: 7) { content() }
+// One continuous contour until the two necks separate. The return journey
+// samples exactly the same geometry in the opposite direction.
+struct DockOutline: Shape {
+    var phase: CGFloat
+    let pair: Bool
+    var animatableData: CGFloat {
+        get { phase }
+        set { phase = newValue }
+    }
+    func path(in rect: CGRect) -> Path {
+        let p = min(1,max(0,phase))
+        let w = rect.width, h = rect.height, r = h/2
+        let cut = RCMotion.ease((p-0.06)/0.53)
+        let gap = 8*RCMotion.ease((p-0.59)/0.21)
+        let join = RCMotion.ease((0.93-p)/0.34)
+        let side = pair ? h+((w-gap)/2-h)*join : h
+        let centres = pair ? [w/2] : [side,w-side]
+        var path = Path()
+        if p >= 0.59 {
+            let left = CGRect(x:0,y:0,width:side,height:h)
+            path.addPath(Capsule().path(in:left))
+            path.addPath(Capsule().path(in:left.offsetBy(dx:w-side,dy:0)))
+            if !pair {
+                let body = CGRect(x:side+gap,y:0,width:max(1,w-2*(side+gap)),height:h)
+                path.addPath(Capsule().path(in:body))
+            }
         } else {
-            content()
+            // Reverse the same two cubic segments for the lower edge.
+            func edge(_ points:[CGFloat], _ bottom:Bool) {
+                let y:CGFloat = bottom ? h : 0
+                let neck = bottom ? h-r*cut : r*cut
+                let dir:CGFloat = bottom ? -1 : 1
+                for x in points {
+                    path.addLine(to:CGPoint(x:x-dir*r,y:y))
+                    path.addCurve(to:CGPoint(x:x,y:neck),
+                        control1:CGPoint(x:x-dir*r*0.45,y:y),
+                        control2:CGPoint(x:x,y:y+(neck-y)*0.45))
+                    path.addCurve(to:CGPoint(x:x+dir*r,y:y),
+                        control1:CGPoint(x:x,y:y+(neck-y)*0.45),
+                        control2:CGPoint(x:x+dir*r*0.45,y:y))
+                }
+            }
+            path.move(to:CGPoint(x:r,y:0))
+            edge(centres,false)
+            path.addLine(to:CGPoint(x:w-r,y:0))
+            path.addArc(center:CGPoint(x:w-r,y:r),radius:r,startAngle:.degrees(-90),endAngle:.degrees(90),clockwise:false)
+            edge(Array(centres.reversed()),true)
+            path.addLine(to:CGPoint(x:r,y:h))
+            path.addArc(center:CGPoint(x:r,y:r),radius:r,startAngle:.degrees(90),endAngle:.degrees(270),clockwise:false)
+            path.closeSubpath()
         }
+        return path.applying(CGAffineTransform(translationX:rect.minX,y:rect.minY))
     }
 }
 
@@ -194,7 +236,10 @@ struct ContextExit: AnimatableModifier {
         let sink = RCMotion.ease((t-0.63)/0.37)
         let w = width+(diameter-width)*shrink
         return content
-            .mask(Capsule().frame(width:w,height:44))
+            .opacity(Double(1-RCMotion.ease(t/0.27)))
+            .frame(width:w,height:44)
+            .clipped()
+            .controlGlass(Capsule())
             .scaleEffect(x:1-0.62*sink,y:1-0.34*sink,anchor:.bottom)
             .offset(y:35*sink)
             .opacity(Double(1-RCMotion.ease((t-0.82)/0.18)))

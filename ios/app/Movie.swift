@@ -96,11 +96,19 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
         super.init()
         NotificationCenter.default.addObserver(self,selector:#selector(interrupted(_:)),
             name:AVAudioSession.interruptionNotification,object:AVAudioSession.sharedInstance())
+        NotificationCenter.default.addObserver(self,selector:#selector(routeChanged(_:)),
+            name:AVAudioSession.routeChangeNotification,object:AVAudioSession.sharedInstance())
+    }
+    @objc private func routeChanged(_ notification:Notification) {
+        guard let reason = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? NSNumber,
+              reason.uintValue == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue else { return }
+        DispatchQueue.main.async { [weak self] in self?.host?.cancelHandoff() }
     }
     @objc private func interrupted(_ notification:Notification) {
         guard browser != nil, let type = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? NSNumber else { return }
         interruptedBySystem = type.uintValue == AVAudioSession.InterruptionType.began.rawValue
         guard interruptedBySystem else { return }
+        host?.cancelHandoff()
         audioActive = false
         diagnostic?("iOS прервала аудиосессию.")
     }
@@ -276,7 +284,13 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
 
     func send(operation: String, seconds: Double) {
         guard seconds.isFinite else { return }
-        if operation == "play" && browser != nil { activateAudio() }
+        if operation == "play" && browser != nil {
+            guard !interruptedBySystem else { return }
+            activateAudio()
+            if UIApplication.shared.applicationState == .background {
+                diagnostic?("В фоне запрошено продолжение текущего видео.")
+            }
+        }
         browser?.callAsyncJavaScript("control(op, value)", arguments: ["op":operation, "value":seconds],
                                     in: nil, in: .page, completionHandler: nil)
     }
@@ -328,6 +342,9 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
               let duration = data["duration"] as? NSNumber, let index = data["index"] as? NSNumber,
               let length = data["length"] as? NSNumber else { return }
         if code.intValue == 1 {
+            if reportedPause && UIApplication.shared.applicationState == .background {
+                diagnostic?("Плеер подтвердил воспроизведение после фоновой паузы.")
+            }
             reportedPause = false
             // A cued or previously interrupted item may first acquire audio after load.
             if !audioActive && UIApplication.shared.applicationState == .active { activateAudio() }
