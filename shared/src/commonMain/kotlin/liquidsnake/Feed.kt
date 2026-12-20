@@ -25,7 +25,7 @@ data class FeedView(
     val collection: CollectionView? = null, val current: ContentRow? = null,
     val comments: CollectionView? = null, val commentsCount: Int? = null,
     val shortsIndex: Int? = null, val shortsCount: Int = 0,
-    val shortDetailsLoading: Boolean = false,
+    val shortDetailsLoading: Boolean = false, val shortDescription: String = "",
     val shortChannel: Channel? = null, val channelInfoState: LoadState = LoadState.IDLE,
     val channelInfoError: String? = null,
 )
@@ -53,6 +53,8 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         var current: ContentRow? = null
         var links: PlaybackLinks? = null
         var focused: String? = null
+        var lastShort: String? = null
+        var shortDescription = ""
         var authorJob: Job? = null
         var detailsLoading = false
         var ahead: Job? = null
@@ -222,10 +224,10 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         val comments = c?.takeIf { browse.comments == it.id }?.commentsId?.let(collections::get)
         val author = c?.let(::focusedAuthor)
         val info = author?.let { collections[channels[it]] }
-        val shortIndex = if (c?.shorts == true) c.rows.indexOfFirst { it.id == c.focused }.coerceAtLeast(0) else null
+        val shortIndex = if (c?.shorts == true) c.rows.indexOfFirst { it.id == (c.focused ?: c.lastShort) }.coerceAtLeast(0) else null
         view.value = FeedView(c?.let { toView(it, root ?: it) }, c?.current?.let(::decorate),
             comments?.let { toView(it, it) }, comments?.count ?: c?.commentInfo?.count, shortIndex,
-            c?.takeIf { shortIndex != null }?.rows?.size ?: 0, c?.detailsLoading == true,
+            c?.takeIf { shortIndex != null }?.rows?.size ?: 0, c?.detailsLoading == true, c?.shortDescription.orEmpty(),
             info?.channel?.takeIf { it.id == author }, info?.state ?: LoadState.IDLE, info?.error)
         val actions = offers(nav)
         control.batch {
@@ -262,6 +264,9 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         val visibleRows = if (c.shorts) listOfNotNull(rows.find { it.id == c.focused } ?: rows.firstOrNull()) else rows
         val authorIds = visibleRows.mapNotNullTo(linkedSetOf()) { it.channelId }
         c.current?.let(::decorate)?.channelId?.let(authorIds::add)
+        if (browse.comments == c.id) {
+            collections[c.commentsId]?.rows?.mapNotNullTo(authorIds) { it.channelId }
+        }
         authorIds.forEach { route(Action.OPEN_CHANNEL, it) }
         focusedAuthor(c)?.let { id ->
             val info = collections[channels[id]]
@@ -386,6 +391,9 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
     }
 
     override fun confirmSelection(watchId: Long?) {
+        if (watchId == null) {
+            collections[browse.shortView]?.let { it.lastShort = it.focused }
+        }
         // A ready or late WATCH response can supply cards, never its cursor, comments or playback links.
         if (watchId != null) {
             val watch = collections[watchId]?.takeIf { it.request.kind == ContextKind.WATCH }
@@ -440,6 +448,9 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
     }
 
     private fun onNavigation(next: Navigation) {
+        collections.values.filter { it.retention == Retention.SESSION && it.shorts &&
+            it.id !in pinned && it.id != browse.shortView && !browse.retainsShort(it.id) }
+            .map { it.id }.forEach(::drop)
         browse.channel(next.context)?.let { id ->
             channels[id] = channels.remove(id) ?: create(RequestContext(ContextKind.CHANNEL, channelId = id), Retention.CACHE).id
         }
@@ -485,7 +496,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
     /** Keep opaque collection references only. The caller owns the reason for retention. */
     override fun retain(ids: Set<Long>, focus: Pair<Long, String>?) {
         pinned = ids
-        collections.values.filter { it.retention == Retention.SESSION && it.id !in ids }.map { it.id }.forEach(::drop)
+        collections.values.filter { it.retention == Retention.SESSION && it.id !in ids && !browse.retainsShort(it.id) }.map { it.id }.forEach(::drop)
         for (c in collections.values.filter { it.shorts }) {
             val id = focus?.takeIf { it.first == c.id }?.second
             if (id == c.focused) continue
@@ -493,6 +504,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
             c.commentsId?.let(::drop)
             c.commentsId = null
             c.commentInfo = null
+            c.shortDescription = ""
             c.focused = id
             c.authorJob?.cancel()
             c.ahead?.cancel()
@@ -530,6 +542,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
                 return@launch
             }
             val owner = details.current
+            c.shortDescription = owner?.takeIf { it.id == id }?.text.orEmpty()
             if (owner != null && owner.id == id &&
                 (current.channelId == null || owner.channelId == null || current.channelId == owner.channelId)) {
                 rememberMetadata(current.copy(channelId = owner.channelId ?: current.channelId,

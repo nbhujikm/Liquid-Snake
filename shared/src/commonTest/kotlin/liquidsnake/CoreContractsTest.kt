@@ -412,6 +412,55 @@ class CoreContractsTest {
     }
 
     @Test
+    fun shortsReturnToLastConfirmedCardAndChannelDoesNotCreateMiniPlayer() = runTest {
+        val host = host(TestNetwork().apply { sequence = true })
+        try {
+            val ui = host.app.ui
+            open(ui,"SHORTS")
+            runCurrent()
+            assertEquals("Short description", ui.collections.value.shortDescription)
+            assertIs<Accepted>(ui.activate(command(ui,Action.OPEN_COMMENTS)))
+            runCurrent()
+            assertIs<Accepted>(ui.activate(command(ui,Action.OPEN_CHANNEL,commenter)))
+            runCurrent()
+            assertNull(ui.playback.value.active)
+            assertNull(find(ui,Action.EXPAND))
+            assertTrue(ui.navigation.value.navigation.context.startsWith("CHANNEL:"))
+            assertIs<Accepted>(ui.activate(command(ui,Action.BACK)))
+            runCurrent()
+            assertEquals(short,ui.playback.value.active?.contentId)
+            assertIs<Accepted>(ui.activate(command(ui,Action.NEXT)))
+            runCurrent()
+            open(ui,"SEARCH")
+            open(ui,"SHORTS")
+            runCurrent()
+            assertEquals(river,ui.playback.value.active?.contentId)
+            assertEquals(1,ui.collections.value.shortsIndex)
+            assertEquals("",ui.collections.value.shortDescription)
+        } finally { host.app.close() }
+    }
+
+    @Test
+    fun watchChannelReturnsToSearchAndKeepsVideoInMini() = runTest {
+        val host = host()
+        try {
+            val ui = host.app.ui
+            open(ui,"SEARCH")
+            ui.activate(command(ui,Action.QUERY),Input.Text("nature"))
+            ui.activate(command(ui,Action.PLAY,video))
+            runCurrent()
+            val session = ui.playback.value.active?.sessionId
+            assertNotNull(session)
+            assertIs<Accepted>(ui.activate(command(ui,Action.OPEN_CHANNEL,creator)))
+            runCurrent()
+            assertNotNull(find(ui, Action.EXPAND))
+            assertIs<Accepted>(ui.activate(command(ui,Action.BACK)))
+            assertEquals("SEARCH",ui.navigation.value.navigation.context)
+            assertEquals(session,ui.playback.value.active?.sessionId)
+        } finally { host.app.close() }
+    }
+
+    @Test
     fun channelShortsBrowseBeforePlayingAndReturnToSameTab() = runTest {
         val host = host()
         try {
@@ -441,11 +490,22 @@ class CoreContractsTest {
             assertEquals(river, ui.playback.value.active?.contentId)
             assertEquals(creator, ui.collections.value.collection?.rows?.first()?.channelId)
             assertEquals(loads + 1, host.player.loads.size)
+            val shortCollection = ui.collections.value.collection?.id
+            assertIs<Accepted>(ui.activate(command(ui, Action.OPEN_CHANNEL, creator)))
+            runCurrent()
+            assertNull(ui.playback.value.active)
+            assertNull(find(ui, Action.EXPAND))
+            assertIs<Accepted>(ui.activate(command(ui, Action.BACK)))
+            runCurrent()
+            assertEquals("SHORT_VIEW", ui.navigation.value.navigation.context)
+            assertEquals(shortCollection, ui.collections.value.collection?.id)
+            assertEquals(river, ui.playback.value.active?.contentId)
+            val afterReturn = host.player.loads.size
             assertIs<Accepted>(ui.activate(command(ui, Action.BACK)))
             runCurrent()
             assertEquals(tab.id, ui.collections.value.collection?.id)
             assertNull(ui.playback.value.active)
-            assertEquals(loads + 1, host.player.loads.size)
+            assertEquals(afterReturn, host.player.loads.size)
         } finally { host.app.close() }
     }
 
@@ -681,7 +741,7 @@ class CoreContractsTest {
                 "/v1/browse?" in url && "topicPage" in body -> """{"onResponseReceivedActions":[
                     {"reloadContinuationItemsCommand":{"continuationItems":[{"videoRenderer":{"videoId":"$river"}}]}}]}"""
                 "/v1/next?" in url && "thread123" in body -> """{"continuationContents":{"itemSectionContinuation":{
-                    "contents":[{"commentRenderer":{"commentId":"m1","authorText":{"simpleText":"A"},
+                    "contents":[{"commentRenderer":{"commentId":"m1","authorEndpoint":{"browseEndpoint":{"browseId":"$commenter"}},"authorText":{"simpleText":"A"},
                     "contentText":{"simpleText":"First comment"}}}]}}}"""
                 "/v1/next?" in url && watch != null -> return requireNotNull(watch).await()
                 "/v1/next?" in url && short in body -> ownerResponse()
@@ -697,6 +757,9 @@ class CoreContractsTest {
                             "commandMetadata":{"webCommandMetadata":{"url":"/@author/shorts"}}}}}
                     ]}}}"""
                 "/v1/next?" in url && video in body -> """{"contents":{"twoColumnWatchNextResults":{
+                    "results":{"results":{"contents":[{"videoSecondaryInfoRenderer":{"owner":{"videoOwnerRenderer":{
+                        "navigationEndpoint":{"browseEndpoint":{"browseId":"$creator"}},"title":{"simpleText":"Author"}
+                    }}}}] }},
                     "autoplay":{"autoplay":{"sets":[{"autoplayVideo":{"watchEndpoint":{"videoId":"$other"}}}]}},
                     "secondaryResults":{"secondaryResults":{"results":[
                         {"compactVideoRenderer":{"videoId":"$other","title":{"simpleText":"Forest"}}},
@@ -763,13 +826,14 @@ class CoreContractsTest {
         const val video = "AAAAAAAAAAA"
         const val river = "DDDDDDDDDDD"
         const val other = "CCCCCCCCCCC"
+        const val commenter = "UC1234567890123456789013"
         const val creator = "UC1234567890123456789012"
         const val short = "BBBBBBBBBBB"
         fun ownerResponse() = """{"currentVideoEndpoint":{"watchEndpoint":{"videoId":"$short"}},
                     "contents":{"twoColumnWatchNextResults":{"results":{"results":{"contents":[
                         {"itemSectionRenderer":{"sectionIdentifier":"comment-item-section","contents":[
                             {"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"thread123"}}}}]}},
-                        {"videoSecondaryInfoRenderer":{"owner":{"videoOwnerRenderer":{
+                        {"videoSecondaryInfoRenderer":{"attributedDescription":{"content":"Short description"},"owner":{"videoOwnerRenderer":{
                             "navigationEndpoint":{"browseEndpoint":{"browseId":"$creator"}},
                             "title":{"simpleText":"Author"},"thumbnail":{"thumbnails":[{"url":"//yt3.ggpht.com/avatar"}]}
                         }}}}

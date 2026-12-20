@@ -189,7 +189,11 @@ private fun comments(response: JsonObject, context: RequestContext, endpoint: En
             unresolved = true
             return@mapNotNull null
         }
-        ContentRow(id, ContentKind.COMMENT, text = text, author = author,
+        val channel = entity.at("author").field("channelId")
+            ?: entity.at("author", "channelCommand", "innertubeCommand", "browseEndpoint").field("browseId")
+            ?: old.at("authorEndpoint", "browseEndpoint").field("browseId")
+            ?: old.at("authorText").authorId()
+        ContentRow(id, ContentKind.COMMENT, text = text, author = author, channelId = channel?.takeIf { it.startsWith("UC") },
             thumbnail = entity.at("author").field("avatarThumbnailUrl") ?: old.at("authorThumbnail").image(),
             published = props.field("publishedTime") ?: old.at("publishedTimeText").label(),
             countText = entity.at("toolbar").field("likeCountNotliked") ?: old.at("voteCount").label())
