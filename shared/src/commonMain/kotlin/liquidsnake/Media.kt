@@ -402,9 +402,9 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
             control.browse.closeComments(page.id)
             val inlineShort = short && feed.isShorts(page.id)
             if (short && !inlineShort) {
-                // Root feed clips keep a navigation path. A channel or WATCH clip remains modal.
-                if (nav.atRoot && nav.root in setOf("HOME", "SEARCH")) control.push(Modal.SHORT_VIEW.name, "SHORT_VIEW")
-                else control.openModal(Modal.SHORT_VIEW, "SHORT_VIEW",
+                // Keep the same tab commands for every clip. BACK pops to the source,
+                // restoring WATCH only if its previous video is still retained.
+                control.push(Modal.SHORT_VIEW.name, "SHORT_VIEW",
                     if (fromWatch) ({ previous != null && ordinary()?.containerId == previous }) else null)
             } else if (!short && !fromWatch) control.openModal(Modal.WATCH, "WATCH")
             val id = when {
