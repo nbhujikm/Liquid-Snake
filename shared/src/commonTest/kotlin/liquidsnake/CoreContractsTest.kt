@@ -619,6 +619,34 @@ class CoreContractsTest {
     }
 
     @Test
+    fun watchShortKeepsTabsAndBackRestoresTheOriginalVideo() = runTest {
+        val network = TestNetwork().apply {
+            watch = CompletableDeferred(HttpsReply(200, """{"contents":{"twoColumnWatchNextResults":{
+                "secondaryResults":{"secondaryResults":{"results":[{"reelItemRenderer":{"videoId":"$river"}}]}}}}}"""))
+        }
+        val host = host(network)
+        try {
+            val ui = host.app.ui
+            open(ui, "SEARCH")
+            assertIs<Accepted>(ui.activate(command(ui, Action.QUERY), Input.Text("nature")))
+            assertIs<Accepted>(ui.activate(command(ui, Action.PLAY, video)))
+            runCurrent()
+            val original = assertNotNull(ui.playback.value.active)
+            assertIs<Accepted>(ui.activate(command(ui, Action.PLAY, river)))
+            runCurrent()
+            assertEquals("SHORT_VIEW", ui.navigation.value.navigation.context)
+            assertEquals(river, ui.playback.value.active?.contentId)
+            assertNotNull(find(ui, Action.SELECT_ROOT, "SEARCH"))
+            assertIs<Accepted>(ui.activate(command(ui, Action.BACK)))
+            runCurrent()
+            assertEquals("WATCH", ui.navigation.value.navigation.context)
+            assertEquals(video, ui.playback.value.active?.contentId)
+            assertEquals(original.sessionId, ui.playback.value.active?.sessionId)
+            assertNull(find(ui, Action.SELECT_ROOT, "SEARCH"))
+        } finally { host.app.close() }
+    }
+
+    @Test
     fun channelShortsBrowseBeforePlayingAndReturnToSameTab() = runTest {
         val host = host()
         try {
@@ -648,6 +676,10 @@ class CoreContractsTest {
             assertEquals(river, ui.playback.value.active?.contentId)
             assertEquals(creator, ui.collections.value.collection?.rows?.first()?.channelId)
             assertEquals(loads + 1, host.player.loads.size)
+            assertEquals("SHORT_VIEW", ui.navigation.value.navigation.context)
+            assertNull(ui.navigation.value.navigation.modal)
+            assertNotNull(find(ui, Action.SELECT_ROOT, "SEARCH"))
+            assertNotNull(find(ui, Action.BACK))
             val shortCollection = ui.collections.value.collection?.id
             assertIs<Accepted>(ui.activate(command(ui, Action.OPEN_CHANNEL, creator)))
             runCurrent()
@@ -664,6 +696,27 @@ class CoreContractsTest {
             assertEquals(tab.id, ui.collections.value.collection?.id)
             assertNull(ui.playback.value.active)
             assertEquals(afterReturn, host.player.loads.size)
+
+            // A second clip may be loading when the user closes it or changes tabs.
+            for (back in listOf(true, false)) {
+                val gate = CompletableDeferred<Unit>()
+                host.player.nextLoad = gate
+                val opening = async { ui.activate(command(ui, Action.PLAY, river)) }
+                runCurrent()
+                assertEquals(river, ui.playback.value.pendingId)
+                assertEquals("SHORT_VIEW", ui.navigation.value.navigation.context)
+                val searchTab = command(ui, Action.SELECT_ROOT, "SEARCH")
+                val exit = command(ui, Action.BACK)
+                assertIs<Accepted>(ui.activate(if (back) exit else searchTab))
+                gate.complete(Unit)
+                assertIs<Rejected>(opening.await())
+                runCurrent()
+                assertNull(ui.playback.value.active)
+                assertNull(ui.playback.value.pendingId)
+                assertNull(find(ui, Action.EXPAND))
+                if (back) assertEquals(tab.id, ui.collections.value.collection?.id)
+                else assertEquals("SEARCH", ui.navigation.value.navigation.context)
+            }
         } finally { host.app.close() }
     }
 
