@@ -57,16 +57,16 @@ class Search(private val scope: CoroutineScope) : Executor, CommandProvider, Rec
         val task = scope.async(start = CoroutineStart.LAZY) {
             try {
                 val page = pageRequest(PageRequest(RequestContext(ContextKind.SEARCH, query = query)), message.dispatch)
-                if (operation != revision) return@async Rejected("Запрос заменён")
+                if (operation != revision) return@async Rejected("Запрос заменён", cancelled = true)
                 control.batch {
                     feed.replace(query, page)
                     current.value = SearchView(query)
                 }
                 Accepted()
             } catch (_: CancellationException) {
-                Rejected("Запрос заменён")
+                Rejected("Запрос заменён", cancelled = true)
             } catch (failure: Exception) {
-                if (operation != revision) return@async Rejected("Запрос заменён")
+                if (operation != revision) return@async Rejected("Запрос заменён", cancelled = true)
                 val message = (failure as? ProviderFailure)?.message ?: "Не удалось получить результаты YouTube"
                 current.value = current.value.copy(pending = null, error = message)
                 supervisor.record(Address.SEARCH, message)
@@ -77,7 +77,7 @@ class Search(private val scope: CoroutineScope) : Executor, CommandProvider, Rec
         }
         request = task
         task.start()
-        return try { task.await() } catch (_: CancellationException) { Rejected("Запрос отменён") }
+        return try { task.await() } catch (_: CancellationException) { Rejected("Запрос отменён", cancelled = true) }
     }
 
     private fun cancel() {

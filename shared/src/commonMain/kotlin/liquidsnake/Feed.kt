@@ -26,6 +26,8 @@ data class FeedView(
     val comments: CollectionView? = null, val commentsCount: Int? = null,
     val shortsIndex: Int? = null, val shortsCount: Int = 0,
     val shortDetailsLoading: Boolean = false,
+    val shortChannel: Channel? = null, val channelInfoState: LoadState = LoadState.IDLE,
+    val channelInfoError: String? = null,
 )
 
 internal class Feed(private val scope: CoroutineScope, private val rememberLastVideo: Boolean) : CollectionSource, Executor, CommandProvider, Recoverable {
@@ -204,6 +206,11 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         return if (row == metadata) row else merge(row, metadata)
     }
 
+    private fun focusedAuthor(c: Collection): String? {
+        val id = c.focused ?: return null
+        return items(c.id).firstOrNull { it.id == id }?.channelId
+    }
+
     private fun publish() {
         if (pruneNeeded) {
             pruneCatalog()
@@ -213,10 +220,13 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         val c = current(nav.context)
         val root = base(nav.context)
         val comments = c?.takeIf { browse.comments == it.id }?.commentsId?.let(collections::get)
+        val author = c?.let(::focusedAuthor)
+        val info = author?.let { collections[channels[it]] }
         val shortIndex = if (c?.shorts == true) c.rows.indexOfFirst { it.id == c.focused }.coerceAtLeast(0) else null
         view.value = FeedView(c?.let { toView(it, root ?: it) }, c?.current?.let(::decorate),
             comments?.let { toView(it, it) }, comments?.count ?: c?.commentInfo?.count, shortIndex,
-            c?.takeIf { shortIndex != null }?.rows?.size ?: 0, c?.detailsLoading == true)
+            c?.takeIf { shortIndex != null }?.rows?.size ?: 0, c?.detailsLoading == true,
+            info?.channel?.takeIf { it.id == author }, info?.state ?: LoadState.IDLE, info?.error)
         val actions = offers(nav)
         control.batch {
             offerPublisher.publish { actions }
@@ -253,6 +263,11 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         val authorIds = visibleRows.mapNotNullTo(linkedSetOf()) { it.channelId }
         c.current?.let(::decorate)?.channelId?.let(authorIds::add)
         authorIds.forEach { route(Action.OPEN_CHANNEL, it) }
+        focusedAuthor(c)?.let { id ->
+            val info = collections[channels[id]]
+            if (info == null || info.state == LoadState.IDLE || info.state == LoadState.ERROR)
+                add(Offer.to(Address.FEED, Group.FEED, Action.CHANNEL_INFO, binding, id))
+        }
     }
 
     private fun load(c: Collection, append: Boolean = false, dispatch: Dispatch = Dispatch()): Deferred<Outcome> {
@@ -267,13 +282,13 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         val task = scope.async(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
                 val page = pageRequest(PageRequest(request, cursor), dispatch)
-                if (collections[c.id] !== c || c.revision != revision) return@async Rejected("Загрузка заменена")
+                if (collections[c.id] !== c || c.revision != revision) return@async Rejected("Загрузка заменена", cancelled = true)
                 applyPage(c, page, append, cursor)
                 Accepted()
             } catch (_: CancellationException) {
-                Rejected("Загрузка отменена")
+                Rejected("Загрузка отменена", cancelled = true)
             } catch (error: Exception) {
-                if (collections[c.id] !== c || c.revision != revision) return@async Rejected("Загрузка заменена")
+                if (collections[c.id] !== c || c.revision != revision) return@async Rejected("Загрузка заменена", cancelled = true)
                 val message = if (error is ProviderFailure) error.message.orEmpty() else "Ошибка соединения с YouTube"
                 c.state = LoadState.ERROR
                 if (request.kind == ContextKind.HOME) homeNudge = (error as? ProviderFailure)?.homeNudge == true
@@ -575,6 +590,16 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         if (binding?.scope != control.navigationSnapshot().scope || binding.collection != c.id)
             return Rejected("Представление изменилось")
         return when (action) {
+            Action.CHANNEL_INFO -> {
+                val author = focusedAuthor(c)?.takeIf { it == command.offer.contentId && c.focused == binding.content }
+                    ?: return Rejected("Автор изменился", cancelled = true)
+                // Reuse the channel cache without pushing a route or touching the playback queue.
+                val id = channels.remove(author) ?: create(RequestContext(ContextKind.CHANNEL, channelId = author), Retention.CACHE).id
+                channels[author] = id
+                trimChannels()
+                val info = collections[id] ?: return Rejected("Канал недоступен")
+                load(info, dispatch = message.dispatch).await()
+            }
             Action.REFRESH -> load(c, dispatch = message.dispatch).await()
             Action.LOAD_MORE -> load(c, append = true, dispatch = message.dispatch).await()
             Action.RETRY -> load(c, c.retryAppend, message.dispatch).await()

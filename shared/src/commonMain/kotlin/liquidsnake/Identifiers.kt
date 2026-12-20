@@ -52,6 +52,7 @@ data class Action(val name: String) {
         val RETRY = Action("RETRY")
         val SELECT_SECTION = Action("SELECT_SECTION")
         val OPEN_CHANNEL = Action("OPEN_CHANNEL")
+        val CHANNEL_INFO = Action("CHANNEL_INFO")
         val OPEN_COMMENTS = Action("OPEN_COMMENTS")
         val CLOSE_COMMENTS = Action("CLOSE_COMMENTS")
         val MORE_COMMENTS = Action("MORE_COMMENTS")
