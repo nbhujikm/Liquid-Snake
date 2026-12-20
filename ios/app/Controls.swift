@@ -330,14 +330,15 @@ struct DetachVideo: ViewModifier, Animatable {
     }
 }
 
-struct DockVisibility: ViewModifier, Animatable {
+struct FlightVisibility: ViewModifier, Animatable {
+    let start, end: CGFloat
     var phase: CGFloat
     var animatableData: CGFloat {
         get { phase }
         set { phase = newValue }
     }
     func body(content: Content) -> some View {
-        content.opacity(Double(1-RCMotion.ease(phase/0.32)))
+        content.opacity(Double(1-RCMotion.ease((phase-start)/(end-start))))
     }
 }
 

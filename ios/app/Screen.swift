@@ -1123,7 +1123,7 @@ private struct SnakeView: SwiftUI.View {
         let flight = WatchFlight(source:source?.rect ?? target,target:target,bar:bar,screen:size)
         let clock:CGFloat = page.watch && !full && !reduceMotion ? flightTime : 1
         let radius = page.watch && !full ? WatchFlight.corner*(1-fraction) + 12*fraction : 12*fraction
-        let settled = page.watch && !full && progress == 0 && clock == 1
+        let panelPhase: CGFloat = page.watch && !full ? clock*(1-progress) : 0
         return ZStack(alignment:.topLeading) {
             if !page.watch && !full, let prior = model.shortBackground, let card = prior.current {
                 Artwork(source:card.imageURL).frame(width:size.width,height:size.height)
@@ -1133,7 +1133,8 @@ private struct SnakeView: SwiftUI.View {
             ZStack {
                 if let base = underneath {
                     hierarchy(base,size,top,bottom)
-                        .opacity(settled ? 0 : 1)
+                        // Keep the feed visible behind the expanding glass until it covers the screen.
+                        .modifier(FlightVisibility(start:0.90,end:1,phase:panelPhase))
                         .allowsHitTesting(!page.watch && !full && !scrub.busy)
                         .accessibilityHidden(page.watch || full)
                         .transition(reduceMotion ? .identity : .move(edge:.trailing))
@@ -1221,7 +1222,7 @@ private struct SnakeView: SwiftUI.View {
                 Dock(page:base,model:model,shortVideo:short,width:size.width,expanded:$expanded,absorbing:$absorbing,namespace:detailsZoom)
                     .padding(.bottom,bottom)
                     .frame(width:size.width,height:size.height,alignment:.bottom)
-                    .modifier(DockVisibility(phase:page.watch ? clock*(1-progress) : 0))
+                    .modifier(FlightVisibility(start:0,end:0.32,phase:panelPhase))
                     .allowsHitTesting(!page.watch).accessibilityHidden(page.watch)
                     .zIndex(0.5)
                     .transition(.move(edge:.bottom).combined(with:.opacity))
