@@ -51,6 +51,9 @@ class ApplePage internal constructor(nav: ControlSnapshot, feed: FeedView, media
     val atRoot = nav.navigation.atRoot
     val modal = nav.navigation.modal != null
     val scopeKey = nav.navigation.scope.toString()
+    val pathKeys = nav.navigation.path.map { it.scope.toString() }
+    val depth = nav.navigation.path.size
+    val commentOwner = feed.comments?.request?.contentId.orEmpty()
     val query = search.query
     val fromLastVideo = feed.collection?.fromLastVideo == true
     val rows = feed.collection?.rows.orEmpty().map(::AppleCard)
@@ -60,8 +63,8 @@ class ApplePage internal constructor(nav: ControlSnapshot, feed: FeedView, media
     val channelName = feed.collection?.channel?.name.orEmpty()
     val channelImage = feed.collection?.channel?.avatar.orEmpty()
     val channelText = feed.collection?.channel?.description.orEmpty()
-    val comments = feed.comments?.rows.orEmpty().map(::AppleCard)
-    val commentsOpen = feed.comments != null
+    val commentsOpen = commentOwner.isNotEmpty() && commentOwner == media.active?.contentId
+    val comments = if (commentsOpen) feed.comments?.rows.orEmpty().map(::AppleCard) else emptyList()
     val commentsLoading = feed.comments?.state == LoadState.LOADING
     val commentsError = feed.comments?.error.orEmpty()
     val canMinimize = media.config.pip && media.active?.kind == PlayKind.VIDEO

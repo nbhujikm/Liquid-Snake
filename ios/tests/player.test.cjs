@@ -121,6 +121,20 @@ test("prepared Short remains silent until promoted and starts once", () => {
     s.timeout();
     assert.equal(s.calls.length,2);
 });
+test("a delayed cue can be promoted even if the iframe omitted the cue callback", () => {
+    const state = {video:"b",seconds:0,prepare:true,state:-1};
+    const s=simulate(state);
+    s.tick();
+    assert.equal(s.frames.length,0);
+    state.state=5;
+    s.tick();
+    s.events.onStateChange({data:5});
+    assert.equal(s.frames.length,1);
+    assert.equal(s.frames[0].prepared,"b");
+    assert.deepEqual(s.calls.map(c=>c[0]),["cueVideoById"]);
+    s.control("activate");
+    assert.equal(s.calls.filter(c=>c[0]==="playVideo").length,1);
+});
 test("paused playlist preserves index and uses provider navigation", () => {
     const {calls,frames,control} = simulate({list:"abc",index:1,paused:true,seconds:2});
     assert.equal(calls[0][0],"cuePlaylist");

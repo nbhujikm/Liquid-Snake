@@ -146,13 +146,14 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
         aspectChanged?(16/9)
         reportedPause = false
         if !paused { activateAudio() }
-        if listId.isEmpty && !paused && seconds == 0 && video == preparedID && preparedReady,
-           let ready = prepared {
+        if listId.isEmpty && !paused && seconds == 0 && video == preparedID, let ready = prepared {
+            let canActivate = preparedReady
             prepared = nil
             discardPrepared()
             browser = ready
             if let view = parent { attach(container:view) }
-            send(operation:"activate",seconds:0)
+            if canActivate { send(operation:"activate",seconds:0) }
+            else { promoting = video }
             return
         }
         discardPrepared()
@@ -162,6 +163,9 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
         if let view = parent { attach(container:view) }
     }
 
+    weak var preview: UIView?
+    var previewChanged: ((String) -> Void)?
+    private var promoting = ""
     private var prepared: WKWebView?
     private var preparedID = ""
     private var preparedReady = false
@@ -186,6 +190,11 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
         }
         preparedID = video
         prepared = makeWeb(video:video,listId:"",index:0,seconds:0,paused:false,preparing:true)
+        if let web = prepared, let slot = preview {
+            web.frame = slot.bounds
+            web.accessibilityElementsHidden = true
+            slot.addSubview(web)
+        }
     }
 
     func discardPrepared() {
@@ -194,6 +203,8 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
         prepared?.configuration.userContentController.removeScriptMessageHandler(forName:"playback")
         prepared?.navigationDelegate = nil
         prepared?.stopLoading()
+        prepared?.removeFromSuperview()
+        if preparedReady { previewChanged?("") }
         prepared = nil
         preparedID = ""
         preparedReady = false
@@ -238,6 +249,7 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
     }
 
     func clear() {
+        promoting = ""
         browser?.configuration.userContentController.removeScriptMessageHandler(forName: "playback")
         browser?.navigationDelegate = nil
         browser?.stopLoading()
@@ -276,8 +288,17 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         if let next = prepared, message.webView === next {
             guard message.frameInfo.isMainFrame, let payload = message.body as? [String:Any] else { return }
-            if payload["prepared"] as? String == preparedID { preparedReady = true }
+            if payload["prepared"] as? String == preparedID {
+                preparedReady = true
+                previewChanged?(preparedID)
+            }
             else if payload["code"] != nil { discardPrepared() }
+            return
+        }
+        if !promoting.isEmpty, let web = browser, message.webView === web, message.frameInfo.isMainFrame,
+           let payload = message.body as? [String:Any], payload["prepared"] as? String == promoting {
+            promoting = ""
+            send(operation:"activate",seconds:0)
             return
         }
         if let web = browser, message.webView === web, !message.frameInfo.isMainFrame,

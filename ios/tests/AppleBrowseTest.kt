@@ -36,9 +36,19 @@ class AppleBrowseTest {
                     {"videoRenderer":{"videoId":"AAAAAAAAAAA","title":{"simpleText":"First"}}},
                     {"videoRenderer":{"videoId":"BBBBBBBBBBB","title":{"simpleText":"Second"}}}
                 ]}}}}}"""
+                "/v1/next?" in url && "commentPage" in body -> """{"continuationContents":{"itemSectionContinuation":{
+                    "contents":[{"commentRenderer":{"commentId":"first","authorText":{"simpleText":"Reader"},
+                    "contentText":{"simpleText":"A real comment"}}}]}}}"""
                 "/v1/next?" in url -> {
                     check("AAAAAAAAAAA" in body)
-                    """{"contents":{"twoColumnWatchNextResults":{"secondaryResults":{"secondaryResults":{"results":[
+                    """{"contents":{"twoColumnWatchNextResults":{
+                        "results":{"results":{"contents":[
+                          {"itemSectionRenderer":{"sectionIdentifier":"comment-item-section","contents":[
+                            {"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"commentPage"}}}}]}},
+                          {"videoSecondaryInfoRenderer":{"attributedDescription":{"content":"Description only"},
+                            "owner":{"videoOwnerRenderer":{"title":{"simpleText":"Creator"}}}}}
+                        ]}},
+                        "secondaryResults":{"secondaryResults":{"results":[
                         {"compactVideoRenderer":{"videoId":"CCCCCCCCCCC","title":{"simpleText":"Watch only"}}},
                         {"compactVideoRenderer":{"videoId":"EEEEEEEEEEE","title":{"simpleText":"More"}}}
                     ]}}}}}"""
@@ -85,7 +95,22 @@ class AppleBrowseTest {
                 d.host.receive(token, video, 1, 2.0, 60.0, -1, 0)
                 while (d.positions.receive() != 2.0) { currentCoroutineContext().ensureActive() }
                 assertEquals(2, d.homes)
-                d.click(watch, "BACK")
+                assertEquals(listOf(results.scopeKey),watch.pathKeys)
+                assertEquals(1,watch.depth)
+                assertEquals("Description only",watch.current?.bodyText)
+                assertFalse(watch.commentsOpen)
+                val ready = if (watch.items.any { it.action == "OPEN_COMMENTS" }) watch
+                    else d.until { it.context == "WATCH" && it.items.any { item -> item.action == "OPEN_COMMENTS" } }
+                d.click(ready, "OPEN_COMMENTS")
+                val list = d.until { it.commentsOpen && it.comments.isNotEmpty() }
+                assertEquals(video, list.commentOwner)
+                assertEquals(watch.pathKeys, list.pathKeys)
+                assertEquals(watch.scopeKey,list.scopeKey)
+                assertEquals("A real comment",list.comments.single().bodyText)
+                assertEquals("Description only",list.current?.bodyText)
+                d.click(list,"CLOSE_COMMENTS")
+                val closed = d.until { !it.commentsOpen && it.context=="WATCH" && it.items.any { i -> i.action=="OPEN_COMMENTS" } }
+                d.click(closed, "BACK")
                 val back = d.until { it.atRoot && it.root == "SEARCH" && it.activeKey == video }
                 d.click(back, "SELECT_ROOT", "HOME")
                 val home = d.until { p -> p.atRoot && p.context == "HOME" && !p.loading &&

@@ -5,7 +5,7 @@
 "use strict";
 const config = __CONFIG__;
 let player, timer, retry, failed = false, started = false;
-let warming = !!config.prepare;
+let warming = !!config.prepare, cueReported = false;
 let seekTarget = 0, staleSamples = 0;
 
 function dispose() {
@@ -38,7 +38,8 @@ function fail(code) {
 }
 function emit(code) {
     if (warming && !failed) {
-        if (code === 5) {
+        if (code === 5 && !cueReported) {
+            cueReported = true;
             clearInterval(timer);
             webkit.messageHandlers.playback.postMessage({prepared:config.video});
         }
@@ -81,6 +82,12 @@ function onYouTubeIframeAPIReady() {
                 const method = config.paused ? "cue" : "load";
                 if (warming) {
                     player.cueVideoById({videoId:config.video,startSeconds:0});
+                    // A reused iframe may already be cued and omit a second onStateChange.
+                    if (!cueReported && !failed) {
+                        timer = setInterval(() => {
+                            if (warming && !failed && player.getPlayerState() === 5) emit(5);
+                        }, 150);
+                    }
                     return;
                 }
                 if (config.list) {

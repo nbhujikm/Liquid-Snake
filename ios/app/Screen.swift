@@ -13,6 +13,8 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, WKHTTPC
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey:Any]? = nil) -> Bool {
         let window = UIWindow(frame: UIScreen.main.bounds)
         movie.host = host
+        movie.preview = screen.preview
+        movie.previewChanged = { [weak self] key in self?.screen.prepared(key) }
         movie.aspectChanged = { [weak self] in self?.screen.videoAspect($0) }
         movie.diagnostic = { [weak self] in self?.screen.diagnostic($0) }
         screen.ui = host.screen
@@ -119,6 +121,8 @@ final class Screen: UIViewController, AppleDisplay {
     }
     var ui: AppleScreen!
     private let movie = UIView()
+    let preview = UIView()
+    func prepared(_ key:String) { model.previewKey = key }
     private var visibility: NSKeyValueObservation?
     private var allowLandscape = false
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
@@ -168,7 +172,7 @@ final class Screen: UIViewController, AppleDisplay {
         model.activate = { [weak self] item, text, seconds in
             self?.ui.activate(item: item, text: text, seconds: seconds)
         }
-        let child = UIHostingController(rootView: SnakeView(model: model, movie: movie))
+        let child = UIHostingController(rootView: SnakeView(model: model, movie: movie, preview:preview))
         addChild(child)
         child.view.frame = view.bounds
         child.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -190,6 +194,7 @@ final class Screen: UIViewController, AppleDisplay {
         model.problem = ""
         model.record(page.message)
         model.metrics.received(page)
+        model.rememberParents(for:page)
         if page.watch && model.page?.watch != true { model.beneathWatch = model.page }
         if !page.watch { model.beneathWatch = nil }
         model.page = page
@@ -208,9 +213,25 @@ private final class Presentation: ObservableObject {
     @Published var page: ApplePage?
     // Keep the existing scroll view mounted while WATCH is presented.
     var beneathWatch: ApplePage?
+    private var parents = [String:ApplePage]()
+    func rememberParents(for next:ApplePage) {
+        let earlier = next.pathKeys.dropLast()
+        parents = parents.filter { earlier.contains($0.key) }
+        if let old = page, !old.modal, earlier.contains(old.scopeKey) {
+            parents[old.scopeKey] = old
+        }
+        if let old = beneathWatch, earlier.contains(old.scopeKey) {
+            parents[old.scopeKey] = old
+        }
+    }
+    func layers(for page:ApplePage) -> [ApplePage] {
+        page.pathKeys.dropLast().suffix(1).compactMap { parents[$0] } + [page]
+    }
+    var tappedVideo: VideoOrigin?
     var returnToPortrait: (() -> Void)?
     @Published var problem = ""
     @Published var hasSurface = false
+    @Published var previewKey = ""
     @Published var videoAspect: CGFloat = 16/9
     let clock = PlaybackClock()
     let metrics = FeedMetrics()
@@ -279,7 +300,7 @@ private struct Glyph: SwiftUI.View {
         Button(action:hit) {
             Image(systemName:name).font(.system(size:18, weight:.medium))
                 .frame(width:44, height:44).contentShape(Rectangle())
-        }.accessibilityLabel(Text(title))
+        }.buttonStyle(RCButton(.circle)).accessibilityLabel(Text(title))
     }
 }
 
@@ -367,6 +388,11 @@ private struct Dock: SwiftUI.View {
     let shortVideo: Bool
     let width: CGFloat
     @SwiftUI.Binding var expanded: Bool
+    var reducedSize: Bool
+    @State private var twoEdges = false
+    private var span:CGFloat { min(560,max(1,width-32)) }
+    private var side:CGFloat { max(44,min(52,width*0.123)) }
+    private var barHeight:CGFloat { max(50,min(58,width*0.1365)) }
     @Namespace private var layout
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.sizeCategory) private var typeSize
@@ -382,7 +408,10 @@ private struct Dock: SwiftUI.View {
         let folding = page.shortRoot && key == "SHORTS" && shortVideo
         let target = page.action("SELECT_ROOT", key)
         return Button {
-            if folding { expanded.toggle() } else { model.perform(target) }
+            if folding {
+                twoEdges = true
+                withAnimation(reduceMotion ? nil : RCMotion.control(0.44)) { expanded.toggle() }
+            } else { model.perform(target) }
         } label: {
             VStack(spacing:2) {
                 Image(systemName:symbols[key] ?? "square.grid.2x2")
@@ -391,19 +420,19 @@ private struct Dock: SwiftUI.View {
                     Text(labels[key] ?? key).font(.system(size:10, weight:.medium))
                         .lineLimit(1).minimumScaleFactor(0.8)
                 }
-            }.frame(maxWidth:.infinity).frame(height:46)
+            }.frame(maxWidth:.infinity).frame(height:compact ? side-6 : barHeight-8)
                 .foregroundColor(selected ? .accentColor : .primary)
-                .overlay(alignment:.bottom) {
+                .background {
                     if selected {
-                        Capsule().fill(Color.accentColor).frame(width:18,height:2)
-                            .matchedGeometryEffect(id:"selection", in:layout)
+                        Capsule().fill(Color.accentColor.opacity(0.21))
+                            .matchedGeometryEffect(id:"selection",in:layout)
                     }
                 }.contentShape(Capsule())
         }
         .disabled(target == nil && !folding)
         .accessibilityLabel(Text(folding ? (compact ? "Раскрыть навигацию" : "Свернуть навигацию") : labels[key] ?? key))
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .buttonStyle(.plain)
+        .buttonStyle(RCButton(.shared))
         .matchedGeometryEffect(id:"tab-"+key,in:layout)
     }
     private var accessory: some SwiftUI.View {
@@ -420,34 +449,52 @@ private struct Dock: SwiftUI.View {
                     Spacer(minLength:0)
                     if channel != nil { Image(systemName:"chevron.forward").font(.caption.bold()).foregroundColor(.secondary) }
                 }.frame(height:30*unit).contentShape(Rectangle())
-            }.disabled(channel == nil).buttonStyle(.plain)
+            }.disabled(channel == nil).buttonStyle(RCButton(.shared))
                 .accessibilityLabel(Text("Канал " + name))
             Timeline(clock:model.clock,duration:page.playingShort ? page.duration : 0,compact:true,trackHeight:15*unit,
                      seek:command.map { item in { value in model.perform(item,seconds:value) } })
         }
         .padding(.horizontal,compact ? 9 : 14)
         .frame(maxWidth:.infinity).frame(height:max(46,(compact ? 49 : 55)*unit))
-        .matchedGeometryEffect(id:"accessory",in:layout)
+    }
+    @ViewBuilder private var contextCapsule: some SwiftUI.View {
+        if twoEdges || !page.shortRoot || expanded {
+            accessory.controlGlass(Capsule()).matchedGeometryEffect(id:"accessory",in:layout)
+        } else {
+            accessory.matchedGeometryEffect(id:"accessory",in:layout)
+        }
     }
     var body: some SwiftUI.View {
-        VStack(spacing:8) {
-            if shortVideo && !compact { accessory }
+        let split = compact && tabs.contains("SEARCH")
+        let duration = twoEdges ? 0.44 : 0.36
+        return VStack(spacing:8) {
+            if shortVideo && !split { contextCapsule }
             if !tabs.isEmpty {
-                if compact {
-                    HStack(spacing:8) {
-                        tab("SHORTS").frame(width:46).padding(3)
-                        accessory
-                        if tabs.contains("SEARCH") { tab("SEARCH").frame(width:46).padding(3) }
+                ZStack(alignment:.bottom) {
+                    DockPlate(width:span,height:barHeight,side:side,two:twoEdges,
+                              joined:!split,reduced:reduceMotion).equatable()
+                    if split {
+                        HStack(spacing:8) {
+                            tab("SHORTS").frame(width:side-6).padding(3)
+                            contextCapsule
+                            tab("SEARCH").frame(width:side-6).padding(3)
+                        }.frame(width:span,height:side)
+                        .transition(.opacity)
+                    } else {
+                        HStack(spacing:0) {
+                            ForEach(tabs,id:\.self) { key in tab(key) }
+                        }.padding(4).frame(width:span,height:barHeight)
+                        .transition(.opacity)
                     }
-                } else {
-                    HStack(spacing:0) {
-                        ForEach(tabs,id:\.self) { key in tab(key) }
-                    }.padding(4)
                 }
             }
         }
-        .frame(maxWidth:560).padding(.horizontal,16)
-        .animation(reduceMotion ? nil : .spring(response:0.38,dampingFraction:0.87),value:compact)
+        .frame(width:span)
+        .scaleEffect(reducedSize && !shortVideo ? 0.9 : 1,anchor:.bottom)
+        .animation(reduceMotion ? nil : RCMotion.control(0.16),value:page.root)
+        .animation(reduceMotion ? nil : RCMotion.control(duration),value:split)
+        .animation(reduceMotion ? nil : RCMotion.control(0.20),value:reducedSize)
+        .onChange(of:page.root) { _ in twoEdges = false }
     }
 }
 
@@ -465,24 +512,34 @@ private struct FeedCard: SwiftUI.View {
         let info = [row.author,row.subtitle].filter { !$0.isEmpty }.joined(separator:" · ")
         VStack(alignment:.leading,spacing:0) {
             if play != nil || row.kind == "SHORT" || row.kind == "VIDEO" {
-                Button { model.perform(play) } label: {
-                    ZStack(alignment:.bottomTrailing) {
-                        Artwork(source:row.imageURL)
-                        if row.kind == "PLAYLIST" {
-                            Label("Плейлист",systemImage:"rectangle.stack.fill").font(.caption.bold())
-                                .padding(7).background(.black.opacity(0.75),in:Capsule()).foregroundColor(.white).padding(8)
+                GeometryReader { source in
+                    Button {
+                        if row.kind != "SHORT" {
+                            model.tappedVideo = VideoOrigin(key:row.key,image:row.imageURL,rect:source.frame(in:.named("display")))
                         }
-                    }
-                    .frame(width:width,height:width * (narrow ? 16.0/9.0 : 9.0/16.0))
-                    .clipShape(RoundedRectangle(cornerRadius:narrow ? 14 : 0,style:.continuous))
-                }.disabled(play == nil).buttonStyle(.plain).accessibilityLabel(Text(row.title.isEmpty ? "Воспроизвести" : row.title))
+                        model.perform(play)
+                    } label: {
+                        ZStack(alignment:.bottomTrailing) {
+                            Artwork(source:row.imageURL)
+                            if row.kind == "PLAYLIST" {
+                                Label("Плейлист",systemImage:"rectangle.stack.fill").font(.caption.bold())
+                                    .padding(7).controlGlass(Capsule()).padding(8)
+                            } else if play != nil {
+                                Image(systemName:"play.fill").font(.caption.bold())
+                                    .frame(width:32,height:32).controlGlass(Circle()).padding(10)
+                            }
+                        }
+                        .frame(width:width,height:width * (narrow ? 16.0/9.0 : 9.0/16.0))
+                        .clipShape(RoundedRectangle(cornerRadius:narrow ? 14 : 0,style:.continuous))
+                    }.disabled(play == nil).buttonStyle(RCButton(.shared)).accessibilityLabel(Text(row.title.isEmpty ? "Воспроизвести" : row.title))
+                }.frame(width:width,height:width * (narrow ? 16.0/9.0 : 9.0/16.0))
             }
             HStack(alignment:.top,spacing:10) {
                 if !narrow && (!row.author.isEmpty || channel != nil) {
                     Button { model.perform(channel) } label: {
                         Artwork(source:row.avatarURL,avatar:true,fallback:row.author)
                             .frame(width:36,height:36).clipShape(Circle()).frame(width:44,height:44)
-                    }.disabled(channel == nil).buttonStyle(.plain)
+                    }.disabled(channel == nil).buttonStyle(RCButton(.circle))
                         .accessibilityLabel(Text("Канал " + row.author))
                 }
                 VStack(alignment:.leading,spacing:4) {
@@ -581,6 +638,11 @@ private struct Preferences: SwiftUI.View {
     }
 }
 
+private struct ScrollOrigin: PreferenceKey {
+    static var defaultValue:CGFloat = 0
+    static func reduce(value:inout CGFloat,nextValue:()->CGFloat) { value = nextValue() }
+}
+
 private struct ScrollMarker: PreferenceKey {
     static var defaultValue: [String:CGFloat] = [:]
     static func reduce(value: inout [String:CGFloat], nextValue: () -> [String:CGFloat]) {
@@ -644,7 +706,9 @@ private struct ReaderSheet: SwiftUI.View {
                                 }
                             }
                         case .comments:
-                            comments(page)
+                            if page.commentsOpen && page.commentOwner == page.activeKey {
+                                comments(page)
+                            } else { ProgressView() }
                         case .notices:
                             if model.notices.isEmpty {
                                 Label("Пока нет уведомлений",systemImage:"bell").foregroundColor(.secondary)
@@ -681,7 +745,7 @@ private struct ReaderSheet: SwiftUI.View {
         else if !page.commentsError.isEmpty { Text(page.commentsError).foregroundColor(.secondary) }
         else if page.comments.isEmpty { Text("Пока нет комментариев").foregroundColor(.secondary) }
         if let more = page.action("MORE_COMMENTS") ?? page.action("RETRY_COMMENTS") {
-            Button(labels[more.action] ?? more.action) { model.perform(more) }.frame(minHeight:44)
+            Button { model.perform(more) } label: { Text(labels[more.action] ?? more.action).padding(.horizontal,16).frame(minHeight:44) }.buttonStyle(RCButton())
         }
     }
 }
@@ -689,12 +753,19 @@ private struct ReaderSheet: SwiftUI.View {
 private struct SnakeView: SwiftUI.View {
     @ObservedObject var model: Presentation
     let movie: UIView
+    let preview: UIView
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var direction
     @State private var expanded = false
     @State private var fullscreen = false
     @State private var topicsOpen = false
+    @State private var smallDock = false
+    @State private var lastScroll:CGFloat = 0
+    @State private var scrollTravel:CGFloat = 0
+    @Namespace private var toolbarFrames
     @State private var panel: DetailPanel?
+    @State private var showComments = false
+    @State private var readingVideo = ""
     @State private var draft = ""
     @FocusState private var typing: Bool
     @State private var bookmarks: [String:String] = [:]
@@ -704,10 +775,23 @@ private struct SnakeView: SwiftUI.View {
     @State private var controlsHidden = false
     @GestureState private var touching = false
     @State private var pocket = CGPoint(x:1,y:1)
+    @State private var flightTime:CGFloat = 0
+    @State private var finishing:String?
+    @State private var tapped:VideoOrigin?
+    @State private var expandingMini = false
     @GestureState private var grab: CGPoint?
-    @GestureState(resetTransaction:Transaction(animation:.easeOut(duration:0.18))) private var slide: CGFloat = 0
+    @GestureState private var swiping = false
+    @State private var slide: CGFloat = 0
+    @State private var swipeBegan: Date?
     @State private var departing: CGFloat = 0
-    private var motion: Animation? { reduceMotion ? nil : .easeInOut(duration:0.28) }
+    @State private var leavingKey = ""
+    @State private var landing = false
+    @State private var landingImage: String?
+    private var pageTurn: Animation? {
+        reduceMotion ? nil : .timingCurve(0.2,0.75,0.25,1,duration:0.32)
+    }
+    private var motion: Animation? { reduceMotion ? nil : RCMotion.control(0.28) }
+    private var pipMotion: Animation? { reduceMotion ? nil : RCMotion.control(0.32) }
     private var sign: CGFloat { direction == .rightToLeft ? -1 : 1 }
 
     var body: some SwiftUI.View {
@@ -720,17 +804,33 @@ private struct SnakeView: SwiftUI.View {
                 let extent = CGSize(width:proxy.size.width + (wide ? proxy.safeAreaInsets.leading + proxy.safeAreaInsets.trailing : 0),
                                     height:proxy.size.height + top + bottom)
                 layout(page,extent,top,4 + min(bottom,extent.height * 20 / 910),wide,edge)
+                    .coordinateSpace(name:"display")
                     .offset(x:wide ? -proxy.safeAreaInsets.leading : 0,y:-top)
-                    .offset(x:page.modal ? 0 : sign * translation,y:page.modal && !(page.watch && page.canMinimize) ? translation : 0)
+                    .offset(y:page.modal && !(page.watch && page.canMinimize) ? translation : 0)
                     .simultaneousGesture(backDrag(page,extent,top), including: page.action("BACK") == nil ? .subviews : .all)
+                    .onChange(of:page.watch) { watch in
+                        if watch {
+                            pocket = CGPoint(x:1,y:1)
+                            tapped = expandingMini ? nil : model.tappedVideo
+                            model.tappedVideo = nil
+                            expandingMini = false
+                        } else {
+                            flightTime = 0
+                            tapped = nil
+                            finishing = nil
+                        }
+                    }
                     .onChange(of:page.scopeKey) { _ in
                         expanded = false
                         topicsOpen = false
+                        smallDock = false
+                        lastScroll = 0
+                        scrollTravel = 0
                         panel = nil
                         fullscreen = false
                         translation = 0
                         edgeScope = nil
-                        departing = 0
+                        resetSwipe()
                         controlsHidden = false
                         typing = page.context == "SEARCH" && page.rows.isEmpty
                     }
@@ -738,26 +838,30 @@ private struct SnakeView: SwiftUI.View {
                         if !message.isEmpty { withAnimation(motion) { translation = 0 } }
                     }
                     .onChange(of:page.commentsOpen) { open in
-                        if open { panel = .comments }
-                        else if panel == .comments { panel = nil }
+                        if open && page.commentOwner == page.activeKey {
+                            readingVideo = page.commentOwner
+                            showComments = true
+                        } else { showComments = false }
                     }
-                    .onChange(of:page.activeKey) { _ in
+                    .onChange(of:page.activeKey) { id in
                         if panel == .details || panel == .share { panel = nil }
-                        departing = 0
+                        if id != leavingKey { resetSwipe() }
                         controlsHidden = false
                     }
                     .onChange(of:page.pendingKey) { id in
-                        if id.isEmpty { departing = 0 }
+                        if landing && id.isEmpty { resetSwipe() }
                     }
-                    .onChange(of:page.message) { _ in departing = 0 }
+                    .onChange(of:swiping) { active in
+                        if !active && departing == 0 && slide != 0 { cancelSwipe() }
+                    }
+                    .onChange(of:page.message) { error in
+                        if !error.isEmpty && landing { resetSwipe() }
+                    }
                     .onChange(of:model.hasSurface) { active in
                         if !active { fullscreen = false }
                     }
-                    .task(id:departing) {
-                        guard departing != 0 else { return }
-                        do { try await Task.sleep(nanoseconds:450_000_000) } catch { return }
-                        if model.page?.pendingKey.isEmpty == true { departing = 0 }
-                    }
+                    .task(id:departing) { await finishSwipe() }
+                    .task(id:finishing) { await finishMinimize() }
                     .onAppear { draft = page.query }
             } else {
                 VStack(spacing:15) {
@@ -765,10 +869,16 @@ private struct SnakeView: SwiftUI.View {
                 }.frame(maxWidth:.infinity,maxHeight:.infinity)
             }
         }
-        .sheet(item:$panel,onDismiss:{
-            if let close = model.page?.action("CLOSE_COMMENTS") { model.perform(close) }
-        }) { item in
-            ReaderSheet(panel:item,model:model)
+        .sheet(item:$panel) { item in
+            ReaderSheet(panel:item,model:model).id(item)
+        }
+        .sheet(isPresented:$showComments,onDismiss:{
+            if let current = model.page, current.commentOwner == readingVideo {
+                model.perform(current.action("CLOSE_COMMENTS"))
+            }
+            readingVideo = ""
+        }) {
+            ReaderSheet(panel:.comments,model:model).id("comments-" + readingVideo)
         }
     }
 
@@ -791,38 +901,52 @@ private struct SnakeView: SwiftUI.View {
         let fraction: CGFloat = mini ? 1 : progress
         let regularHeight = min(size.height-top,size.width*9/16)
         let width = size.width + fraction*(miniWidth-size.width)
-        let height: CGFloat = !shown ? 0 : clip || full ? size.height
+        let height: CGFloat = !shown && !page.watch ? 0 : clip || full ? size.height
             : regularHeight + fraction*(miniWidth/ratio-regularHeight)
         let underDock = underneath?.roots.isEmpty == false && !typing
         let travel = CGSize(width:max(0,size.width-miniWidth-24),
                             height:max(0,size.height-miniWidth/ratio-top-bottom-(underDock ? 64 : 0)-24))
         let origin = CGPoint(x:12+pocket.x*travel.width,y:top+12+pocket.y*travel.height)
         let playerTop: CGFloat = clip || full ? 0 : top+fraction*(origin.y-top)
-        let watchSpace = shown ? top+regularHeight : top
+        let target = CGRect(x:0,y:top,width:size.width,height:regularHeight)
+        let source = page.watch && !reduceMotion ? (tapped ?? model.tappedVideo) : nil
+        let bar = CGRect(x:widthInset(size.width),y:size.height-bottom-54,
+                         width:size.width-2*widthInset(size.width),height:54)
+        let flight = WatchFlight(source:source?.rect ?? target,target:target,bar:bar,screen:size)
+        let clock:CGFloat = source != nil && !full ? flightTime : 1
         return ZStack(alignment:.topLeading) {
             if let base = underneath {
-                browsing(base,size,top,bottom)
+                hierarchy(base,size,top,bottom)
                     .allowsHitTesting(!page.watch && !full)
                     .accessibilityHidden(page.watch || full)
             }
             if page.watch && !full {
                 VStack(spacing:0) {
-                    Color.clear.frame(height:watchSpace)
                     if !shown { navigation(page).frame(height:50) }
                     status(page)
                     feed(page,size.width,top:top,bottom:bottom)
                 }
-                .frame(width:size.width,height:size.height)
-                .background(Color(uiColor:.systemBackground))
-                .offset(y:progress*size.height)
-                .opacity(1-progress)
-                .allowsHitTesting(progress == 0)
+                .modifier(WatchPanel(flight:flight,time:clock,shrink:progress))
+                .zIndex(1)
+                .task(id:source?.key) {
+                    guard source != nil else { return }
+                    await Task.yield()
+                    if !Task.isCancelled {
+                        withAnimation(.linear(duration:Double(flight.total)/1000)) { flightTime = 1 }
+                    }
+                }
             }
             // Move the same movie view in every mode. Only its bounds change.
             viewport(page,width,height,clip)
+                .overlay {
+                    if let cover = source, page.watch && !full && (!shown || page.buffering) {
+                        Artwork(source:cover.image).frame(width:width,height:regularHeight)
+                            .transition(.opacity).allowsHitTesting(false)
+                    }
+                }
                 .gesture(moveMini(travel),including:mini ? .gesture : .subviews)
                 .onTapGesture {
-                    if mini { model.perform(page.action("EXPAND")) }
+                    if mini { expandingMini = true; model.perform(page.action("EXPAND")) }
                     else if canHide { withAnimation(motion) { controlsHidden.toggle() } }
                 }
                 .overlay(alignment:.bottomTrailing) {
@@ -838,12 +962,13 @@ private struct SnakeView: SwiftUI.View {
                             .padding(.bottom,clip ? dock+bottom : full ? bottom : 0)
                     }
                 }
-                .clipShape(RoundedRectangle(cornerRadius:15*fraction,style:.continuous))
-                .shadow(color:.black.opacity(mini ? 0.3 : 0),radius:9,y:4)
+                .clipShape(RoundedRectangle(cornerRadius:12*fraction,style:.continuous))
+                .shadow(color:.black.opacity(0.16*Double(fraction)),radius:8,y:4)
+                .modifier(DetachVideo(flight:flight,time:clock))
                 .offset(x:origin.x*fraction,y:playerTop)
-                .animation(motion,value:mini)
+                .animation(pipMotion,value:mini)
                 .allowsHitTesting(shown)
-                .zIndex(mini ? 1 : 0)
+                .zIndex(clip ? 0 : 2)
 
             if short {
                 edgeBlur(top:top+82,bottom:bottom+dock+20)
@@ -856,17 +981,26 @@ private struct SnakeView: SwiftUI.View {
                         else { footer(page) }
                         Spacer(minLength:0)
                     }
-                    Dock(page:page,model:model,shortVideo:true,width:size.width,expanded:$expanded)
+                    Color.clear.frame(height:dock).allowsHitTesting(false)
                 }
                 .padding(.top,top).padding(.bottom,bottom)
                 .frame(width:size.width,height:size.height)
                 .shadow(color:.black.opacity(0.65),radius:2,y:1)
             }
+            if let base = short ? page : underneath, !full && !typing && (short || !base.roots.isEmpty) {
+                Dock(page:base,model:model,shortVideo:short,width:size.width,expanded:$expanded,reducedSize:smallDock)
+                    .padding(.bottom,bottom)
+                    .frame(width:size.width,height:size.height,alignment:.bottom)
+                    .allowsHitTesting(!page.watch).accessibilityHidden(page.watch)
+                    .zIndex(0.5)
+                    .transition(.move(edge:.bottom).combined(with:.opacity))
+            }
         }
         .frame(width:size.width,height:size.height,alignment:.topLeading)
         .background((short || full) ? Color.black : Color(uiColor:.systemBackground))
         .environment(\.colorScheme,(short || full) ? .dark : colorScheme)
-        .animation(motion,value:expanded)
+        .animation(reduceMotion ? nil : RCMotion.control(0.44),value:expanded)
+        .animation(motion,value:typing)
         .onChange(of:canHide) { if !$0 { controlsHidden = false } }
         .task(id:canHide && visible && !touching && slide == 0 && !expanded ? page.activeKey : "") {
             guard canHide, visible, !touching, slide == 0, !expanded, !page.activeKey.isEmpty else { return }
@@ -888,6 +1022,23 @@ private struct SnakeView: SwiftUI.View {
         }
     }
 
+    private func hierarchy(_ base:ApplePage, _ size:CGSize, _ top:CGFloat, _ bottom:CGFloat) -> some SwiftUI.View {
+        let drag = !base.modal && base.scopeKey == edgeScope ? min(size.width,translation) : 0
+        return ZStack {
+            ForEach(model.layers(for:base),id:\.depth) { layer in
+                let front = layer.depth == base.depth
+                browsing(layer,size,top,bottom)
+                    .background(Color(uiColor:.systemBackground))
+                    .offset(x:sign*(front ? drag : (drag-size.width)*0.27))
+                    .zIndex(Double(layer.depth))
+                    .allowsHitTesting(front)
+                    .accessibilityHidden(!front)
+                    .transition(reduceMotion ? .identity : .move(edge:.trailing))
+            }
+        }
+        .animation(reduceMotion ? nil : .timingCurve(0.2,0.75,0.25,1,duration:0.32),value:base.depth)
+    }
+
     private func browsing(_ page: ApplePage, _ size: CGSize, _ top: CGFloat, _ bottom: CGFloat) -> some SwiftUI.View {
         let inset = !page.roots.isEmpty && !typing
         let back = page.action("BACK") != nil
@@ -904,21 +1055,51 @@ private struct SnakeView: SwiftUI.View {
                 } else if let submit = page.action("QUERY") { searchField(submit) }
                 status(page)
                 Spacer(minLength:0)
-                if inset {
-                    Dock(page:page,model:model,shortVideo:false,width:size.width,expanded:$expanded)
-                }
             }.padding(.top,top).padding(.bottom,bottom)
+                .animation(motion,value:page.context)
+                .animation(reduceMotion ? nil : RCMotion.control(0.18),value:topicsOpen)
         }.frame(width:size.width,height:size.height)
     }
 
-    private func edgeBlur(top: CGFloat, bottom: CGFloat) -> some SwiftUI.View {
-        VStack(spacing:0) {
-            Rectangle().fill(.ultraThinMaterial).frame(height:top)
-                .mask(LinearGradient(colors:[.black,.black,.clear],startPoint:.top,endPoint:.bottom))
+    private func edgeBlur(top:CGFloat, bottom:CGFloat) -> some SwiftUI.View {
+        let stops = (0...16).map { index -> Gradient.Stop in
+            let t = CGFloat(index)/16
+            let strength = 1-RCMotion.ease(t)
+            return Gradient.Stop(color:.black.opacity(Double(strength)),location:t)
+        }
+        return VStack(spacing:0) {
+            Rectangle().fill(.ultraThinMaterial).frame(height:top*1.26)
+                .mask(LinearGradient(stops:stops,startPoint:.top,endPoint:.bottom))
             Spacer(minLength:0)
-            Rectangle().fill(.ultraThinMaterial).frame(height:bottom)
-                .mask(LinearGradient(colors:[.clear,.black,.black],startPoint:.top,endPoint:.bottom))
+            Rectangle().fill(.ultraThinMaterial).frame(height:bottom*1.35)
+                .mask(LinearGradient(stops:stops,startPoint:.bottom,endPoint:.top))
         }.allowsHitTesting(false).accessibilityHidden(true)
+    }
+
+    private func widthInset(_ width:CGFloat) -> CGFloat { max(16,(width-560)/2) }
+
+    private func minimize(_ page:ApplePage) {
+        guard finishing == nil else { return }
+        guard page.canMinimize && !reduceMotion && !fullscreen else {
+            fullscreen = false
+            model.perform(page.action("BACK"))
+            return
+        }
+        finishing = page.scopeKey
+        withAnimation(pipMotion) { translation = 1600 }
+    }
+
+    private func finishMinimize() async {
+        guard let owner = finishing else { return }
+        do { try await Task.sleep(nanoseconds:320_000_000) } catch { return }
+        guard let current = model.page, current.watch && current.scopeKey == owner,
+              let back = current.action("BACK") else {
+            finishing = nil
+            withAnimation(pipMotion) { translation = 0 }
+            return
+        }
+        model.perform(back)
+        finishing = nil
     }
 
     private func moveMini(_ travel: CGSize) -> some Gesture {
@@ -938,20 +1119,36 @@ private struct SnakeView: SwiftUI.View {
                         y:travel.height > 0 ? min(1,max(0,start.y + gesture.translation.height/travel.height)) : start.y)
                 }
             }
+            .onEnded { _ in
+                let corner = CGPoint(x:pocket.x < 0.5 ? 0 : 1,y:pocket.y < 0.5 ? 0 : 1)
+                withAnimation(reduceMotion ? nil : RCMotion.control(0.20)) { pocket = corner }
+            }
     }
 
     private func viewport(_ page: ApplePage, _ width: CGFloat, _ height: CGFloat, _ short: Bool) -> some SwiftUI.View {
-        let offset = short && !reduceMotion ? (departing == 0 ? slide : departing) : 0
+        let offset = short && !reduceMotion && !landing ? slide : 0
         return ZStack {
             MovieSlot(movie:movie)
                 .allowsHitTesting(false).accessibilityHidden(true)
                 .frame(width:width,height:height)
                 .offset(y:offset)
-            if offset != 0 {
-                adjacentCover(page,forward:offset < 0)
-                    .frame(width:width,height:height)
-                    .offset(y:offset + (offset < 0 ? height : -height))
-                    .allowsHitTesting(false).accessibilityHidden(true)
+            if short {
+                // Mount both neighbours before the gesture. All slots move by the same offset.
+                if let next = neighbour(page,forward:true) {
+                    ZStack {
+                        Artwork(source:next.imageURL)
+                        MovieSlot(movie:preview)
+                            .opacity(model.previewKey == next.key ? 1 : 0)
+                    }.frame(width:width,height:height).offset(y:offset+height)
+                }
+                if let previous = neighbour(page,forward:false) {
+                    Artwork(source:previous.imageURL)
+                        .frame(width:width,height:height).offset(y:offset-height)
+                }
+                if let image = landingImage {
+                    Artwork(source:image).frame(width:width,height:height)
+                        .transition(.opacity)
+                }
             }
         }
         .frame(width:width,height:height)
@@ -959,13 +1156,42 @@ private struct SnakeView: SwiftUI.View {
         .gesture(shortDrag(page,height:height),including:short ? .gesture : .subviews)
     }
 
-    @ViewBuilder private func adjacentCover(_ page: ApplePage, forward: Bool) -> some SwiftUI.View {
-        if let current = page.rows.firstIndex(where:{ $0.key == page.activeKey }),
-           page.rows.indices.contains(current + (forward ? 1 : -1)) {
-            Artwork(source:page.rows[current + (forward ? 1 : -1)].imageURL)
-        } else {
-            Color.black.overlay(ProgressView().tint(.white))
+    private func neighbour(_ page:ApplePage,forward:Bool) -> AppleCard? {
+        guard let i = page.rows.firstIndex(where:{ $0.key == page.activeKey }) else { return nil }
+        let index = i + (forward ? 1 : -1)
+        return page.rows.indices.contains(index) ? page.rows[index] : nil
+    }
+
+    private func cancelSwipe() {
+        swipeBegan = nil
+        withAnimation(pageTurn) { slide = 0 }
+    }
+
+    private func resetSwipe() {
+        swipeBegan = nil
+        departing = 0
+        slide = 0
+        leavingKey = ""
+        landing = false
+        withAnimation(reduceMotion ? nil : .easeOut(duration:0.14)) { landingImage = nil }
+    }
+
+    private func finishSwipe() async {
+        guard departing != 0 else { return }
+        if !reduceMotion {
+            do { try await Task.sleep(nanoseconds:320_000_000) } catch { return }
         }
+        guard !Task.isCancelled, let current = model.page, current.playingShort,
+              current.activeKey == leavingKey, current.pendingKey.isEmpty,
+              let command = current.action(departing < 0 ? "NEXT" : "PREVIOUS") else {
+            resetSwipe()
+            return
+        }
+        landingImage = neighbour(current,forward:departing < 0)?.imageURL
+        landing = true
+        model.perform(command)
+        do { try await Task.sleep(nanoseconds:600_000_000) } catch { return }
+        if model.page?.pendingKey.isEmpty == true { resetSwipe() }
     }
 
     @Environment(\.colorScheme) private var colorScheme
@@ -973,7 +1199,7 @@ private struct SnakeView: SwiftUI.View {
     private func backDrag(_ page: ApplePage, _ size: CGSize, _ top: CGFloat) -> some Gesture {
         DragGesture(minimumDistance:12)
             .onChanged { g in
-                guard page.action("BACK") != nil, !page.atRoot, !fullscreen, !typing, size.width < size.height else { return }
+                guard finishing == nil, page.action("BACK") != nil, !page.atRoot, !fullscreen, !typing, size.width < size.height else { return }
                 let source = sign > 0 ? g.startLocation.x : size.width-g.startLocation.x
                 let delta = page.modal ? g.translation.height : sign * g.translation.width
                 let cross = page.modal ? g.translation.width : g.translation.height
@@ -987,39 +1213,45 @@ private struct SnakeView: SwiftUI.View {
                 let distance = page.modal ? g.translation.height : sign * g.translation.width
                 let commit = edgeScope == page.scopeKey && distance > 36 &&
                     predicted > (page.watch && page.canMinimize ? 100 : (page.modal ? size.height : size.width) * 0.34)
-                edgeScope = nil
                 if commit && page.watch && page.canMinimize {
-                    withAnimation(motion) { translation = size.height }
+                    edgeScope = nil
+                    minimize(page)
+                } else if commit && !page.modal {
                     model.perform(page.action("BACK"))
                 } else {
-                    withAnimation(motion) { translation = 0 }
+                    withAnimation(motion) { translation = 0; edgeScope = nil }
                     if commit { model.perform(page.action("BACK")) }
                 }
             }
     }
 
     private func shortDrag(_ page: ApplePage, height: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance:9,coordinateSpace:.global)
-            .updating($slide) { g, value, transaction in
+        DragGesture(minimumDistance:8,coordinateSpace:.global)
+            .updating($swiping) { _,value,_ in value = true }
+            .onChanged { g in
                 let dy = g.translation.height
                 guard departing == 0, page.playingShort, page.pendingKey.isEmpty,
-                      abs(dy) > abs(g.translation.width) * 1.25 else { return }
-                transaction.animation = nil
+                      swipeBegan != nil || abs(dy) > abs(g.translation.width) else { return }
+                if swipeBegan == nil {
+                    swipeBegan = g.time
+                    if expanded { expanded = false }
+                }
                 let available = page.action(dy < 0 ? "NEXT" : "PREVIOUS") != nil
-                let distance = min(abs(dy),height)
-                value = (dy < 0 ? -1 : 1) * (available ? distance : min(30,distance * 0.12))
+                slide = max(-height,min(height,dy)) * (available ? 1 : 0.23)
             }
             .onEnded { g in
+                guard let started = swipeBegan, departing == 0 else { return }
                 let dy = g.translation.height
-                let projected = g.predictedEndTranslation.height
-                guard departing == 0, page.playingShort, page.pendingKey.isEmpty,
-                      abs(dy) > abs(g.translation.width) * 1.25, abs(dy) > 22,
-                      abs(dy) > height * 0.22 || (projected*dy > 0 && abs(projected) > height * 0.35),
-                      let command = page.action(dy < 0 ? "NEXT" : "PREVIOUS") else { return }
-                if !reduceMotion {
-                    withAnimation(.easeOut(duration:0.20)) { departing = dy < 0 ? -height : height }
-                }
-                model.perform(command)
+                let distance = abs(dy)
+                let milliseconds = max(1,g.time.timeIntervalSince(started)*1000)
+                guard page.playingShort, page.pendingKey.isEmpty,
+                      distance > abs(g.translation.width), distance >= 24,
+                      distance >= min(100,height*0.14) || Double(distance)/milliseconds >= 0.5,
+                      page.action(dy < 0 ? "NEXT" : "PREVIOUS") != nil else { cancelSwipe(); return }
+                swipeBegan = nil
+                leavingKey = page.activeKey
+                departing = dy < 0 ? -1 : 1
+                withAnimation(pageTurn) { slide = departing * height }
             }
     }
 
@@ -1060,7 +1292,7 @@ private struct SnakeView: SwiftUI.View {
                 .font(.system(size:primary ? side * 0.45 : 18,weight:.semibold))
                 .frame(width:side,height:side)
                 .contentShape(Circle())
-        }.buttonStyle(.plain).accessibilityLabel(Text(labels[item.action] ?? item.action))
+        }.buttonStyle(RCButton(.circle)).accessibilityLabel(Text(labels[item.action] ?? item.action))
     }
 
     // All actions use the current CONTROL snapshot. The presentation never talks to WebKit.
@@ -1072,8 +1304,8 @@ private struct SnakeView: SwiftUI.View {
                 HStack(spacing:6) {
                     if page.watch && !mini, let back = page.action("BACK") {
                         Glyph(name:"chevron.down",title:page.canMinimize ? "Свернуть в мини-плеер" : "Назад") {
-                            fullscreen = false
-                            model.perform(back)
+                            if page.canMinimize { minimize(page) }
+                            else { fullscreen = false; model.perform(back) }
                         }
                     } else if !page.shortRoot, let close = page.action("STOP") {
                         mediaButton(close,compact:true)
@@ -1100,8 +1332,9 @@ private struct SnakeView: SwiftUI.View {
                     if mini {
                         Timeline(clock:model.clock,duration:page.duration,compact:true,
                                  seek:page.action("SEEK").map { item in { t in model.perform(item,seconds:t) } })
+                            .padding(.horizontal,9).padding(.vertical,2).controlGlass(Capsule())
                     } else {
-                        timeline(page).padding(.horizontal,6)
+                        timeline(page).padding(.horizontal,14).controlGlass(Capsule())
                     }
                 }
             }
@@ -1114,7 +1347,7 @@ private struct SnakeView: SwiftUI.View {
                 else { Color.clear.frame(width:44,height:44).allowsHitTesting(false) }
             }
         }
-        .foregroundColor(.white).shadow(color:.black.opacity(0.78),radius:3,y:1)
+        .foregroundColor(.white)
         .environment(\.colorScheme,.dark)
         .simultaneousGesture(DragGesture(minimumDistance:0).updating($touching) { _,value,_ in value = true })
         .transition(.opacity)
@@ -1140,9 +1373,14 @@ private struct SnakeView: SwiftUI.View {
                 Glyph(name:"xmark.circle.fill",title:"Очистить") { draft = "" }.foregroundColor(.secondary)
             }
             if typing {
-                Button("Готово") { typing = false }.font(.subheadline)
+                Button { typing = false } label: {
+                    Text("Готово").font(.subheadline).frame(minHeight:44)
+                }.buttonStyle(RCButton(.shared))
             }
-        }.frame(minHeight:48).padding(.horizontal,15).padding(.horizontal,16).padding(.vertical,9)
+        }.frame(minHeight:48).padding(.horizontal,15)
+            .controlGlass(Capsule())
+            .matchedGeometryEffect(id:"topic-to-search",in:toolbarFrames)
+            .padding(.horizontal,16).padding(.vertical,6)
     }
 
     private func feed(_ page: ApplePage, _ width: CGFloat, top: CGFloat, bottom: CGFloat) -> some SwiftUI.View {
@@ -1174,10 +1412,11 @@ private struct SnakeView: SwiftUI.View {
                             HStack {
                                 ForEach(page.sections,id:\.key) { section in
                                     let choice = page.action("SELECT_SECTION",section.key)
-                                    Button(section.title) { model.perform(choice) }
-                                        .buttonStyle(.plain).font(.subheadline.weight(.medium))
-                                        .padding(.horizontal,14).frame(height:44)
-                                        .background(section.selected ? Color.accentColor.opacity(0.16) : Color.secondary.opacity(0.09),in:Capsule())
+                                    Button { model.perform(choice) } label: {
+                                        Text(section.title).font(.subheadline.weight(.medium))
+                                            .foregroundColor(section.selected ? .accentColor : .primary)
+                                            .padding(.horizontal,13).frame(height:44)
+                                    }.buttonStyle(RCButton())
                                         .disabled(choice == nil)
                                         .accessibilityAddTraits(section.selected ? .isSelected : [])
                                 }
@@ -1191,7 +1430,7 @@ private struct SnakeView: SwiftUI.View {
                     if let start = page.action("START_SHORTS") {
                         Button { model.perform(start) } label: {
                             Label("Смотреть Shorts",systemImage:"play.fill").frame(maxWidth:.infinity,minHeight:44)
-                        }.buttonStyle(.borderedProminent).padding()
+                        }.buttonStyle(RCButton()).padding()
                     }
                     ForEach(blocks) { block in
                         blockContent(block,page,width)
@@ -1201,10 +1440,22 @@ private struct SnakeView: SwiftUI.View {
                     }
                     footer(page)
                     Color.clear.frame(height:bottom+(page.roots.isEmpty ? 12 : 68)).accessibilityHidden(true)
-                }
+                }.background(GeometryReader { box in
+                    Color.clear.preference(key:ScrollOrigin.self,value:box.frame(in:.named(scrollKey)).minY)
+                })
             }
             .frame(width:width)
             .coordinateSpace(name:scrollKey)
+            .onPreferenceChange(ScrollOrigin.self) { y in
+                guard model.page?.scopeKey == page.scopeKey, ["HOME","SEARCH"].contains(page.context) else { return }
+                let distance = max(0,-y)
+                let delta = distance-lastScroll
+                lastScroll = distance
+                if distance <= 1 { smallDock = false; scrollTravel = 0; return }
+                if delta == 0 { return }
+                scrollTravel = (delta*scrollTravel > 0 ? scrollTravel : 0) + delta
+                if abs(scrollTravel) >= 12 { smallDock = scrollTravel > 0; scrollTravel = 0 }
+            }
             .onPreferenceChange(ScrollMarker.self) { values in
                 if let first = values.filter({ $0.value <= 1 }).max(by:{ $0.value < $1.value }) {
                     bookmarks[scrollKey] = first.key
@@ -1266,7 +1517,8 @@ private struct SnakeView: SwiftUI.View {
                             Image(systemName:"chevron.down").imageScale(.small)
                         }.font(.subheadline)
                     }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityHint("Показать описание")
+                    .padding(12)
+                }.buttonStyle(RCButton(.card)).accessibilityIdentifier("watch.description").accessibilityHint("Показать описание")
                 HStack(spacing:10) {
                     let channel = page.action("OPEN_CHANNEL",card.channelKey)
                     Button { model.perform(channel) } label: {
@@ -1275,14 +1527,15 @@ private struct SnakeView: SwiftUI.View {
                                 .frame(width:36,height:36).clipShape(Circle())
                             Text(card.author).font(.subheadline.bold()).lineLimit(1)
                         }.frame(minHeight:44).contentShape(Rectangle())
-                    }.buttonStyle(.plain).disabled(channel == nil)
+                        .padding(.horizontal,10)
+                    }.buttonStyle(RCButton()).disabled(channel == nil)
                     Spacer(minLength:0)
                     if !page.shareURL.isEmpty {
                         Button { panel = .share } label: {
                             Label("Поделиться",systemImage:"square.and.arrow.up")
                                 .font(.subheadline.weight(.medium)).padding(.horizontal,13)
-                                .frame(height:38).background(Color.secondary.opacity(0.12),in:Capsule())
-                        }.buttonStyle(.plain)
+                                .frame(height:44)
+                        }.buttonStyle(RCButton())
                     }
                 }
             }
@@ -1294,8 +1547,7 @@ private struct SnakeView: SwiftUI.View {
                         Spacer()
                         Image(systemName:"chevron.up.chevron.down").font(.caption)
                     }.frame(minHeight:48).padding(.horizontal,14)
-                        .background(Color.secondary.opacity(0.11),in:RoundedRectangle(cornerRadius:15))
-                }.buttonStyle(.plain)
+                }.buttonStyle(RCButton(.card)).accessibilityIdentifier("watch.comments")
             }
             if !page.rows.isEmpty { Text("По теме видео").font(.headline).padding(.top,4) }
         }.padding(.horizontal,16).padding(.vertical,12)
@@ -1304,6 +1556,7 @@ private struct SnakeView: SwiftUI.View {
     private func homeToolbar(_ page: ApplePage) -> some SwiftUI.View {
         HStack(spacing:10) {
             if !page.sections.isEmpty {
+                ZStack(alignment:.leading) {
                 if topicsOpen {
                     ScrollView(.horizontal,showsIndicators:false) {
                         HStack(spacing:4) {
@@ -1320,21 +1573,27 @@ private struct SnakeView: SwiftUI.View {
                                     .accessibilityAddTraits(section.selected ? .isSelected : [])
                             }
                         }.padding(3)
-                    }
+                    }.frame(height:50)
+                        .transition(.scale(scale:0.85,anchor:.leading).combined(with:.opacity))
                 } else {
-                    Button { withAnimation(motion) { topicsOpen = true } } label: {
+                    Button { withAnimation(reduceMotion ? nil : RCMotion.control(0.18)) { topicsOpen = true } } label: {
                         Label(page.sections.first(where: { $0.selected })?.title ?? "Разделы",systemImage:"line.3.horizontal.decrease")
                             .font(.subheadline.weight(.medium)).lineLimit(1)
                             .frame(minHeight:46).padding(.horizontal,16)
-                    }
+                    }.transition(.opacity)
                 }
+                }
+                .controlGlass(Capsule())
+                .matchedGeometryEffect(id:"topic-to-search",in:toolbarFrames)
             }
             Spacer(minLength:0)
             Glyph(name:topicsOpen ? "xmark" : "bell",title:topicsOpen ? "Свернуть разделы" : "Уведомления") {
                 if topicsOpen { withAnimation(motion) { topicsOpen = false } }
                 else { panel = .notices }
-            }.padding(1)
-        }.buttonStyle(.plain).padding(.horizontal,16).padding(.top,6)
+            }.id(topicsOpen)
+                .transition(.scale(scale:0.7).combined(with:.opacity))
+                .padding(1)
+        }.buttonStyle(RCButton(.shared)).padding(.horizontal,16).padding(.top,6)
     }
 
     private func shortActions(_ page: ApplePage) -> some SwiftUI.View {
@@ -1349,7 +1608,7 @@ private struct SnakeView: SwiftUI.View {
                 Glyph(name:"square.and.arrow.up",title:"Поделиться") { panel = .share }
             }
         }
-        .buttonStyle(.plain).foregroundColor(.white).padding(3)
+        .foregroundColor(.white).padding(3)
     }
 
     private func footer(_ page: ApplePage) -> some SwiftUI.View {
@@ -1362,7 +1621,7 @@ private struct SnakeView: SwiftUI.View {
                 Text("По запросу «" + page.query + "» ничего не найдено").foregroundColor(.secondary)
             }
             ForEach(page.items.filter { ["LOAD_MORE","RETRY","REFRESH"].contains($0.action) },id:\.action) { item in
-                Button(labels[item.action] ?? item.action) { model.perform(item) }.frame(minHeight:44)
+                Button { model.perform(item) } label: { Text(labels[item.action] ?? item.action).padding(.horizontal,16).frame(minHeight:44) }.buttonStyle(RCButton())
             }
         }.frame(maxWidth:.infinity).padding()
     }

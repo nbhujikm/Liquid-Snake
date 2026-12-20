@@ -1,0 +1,283 @@
+import SwiftUI
+
+// The normalized damped response from RC.4 prototype/js/core/physics.mjs.
+@available(iOS 17.0, *)
+private struct ControlEase: CustomAnimation {
+    let seconds: Double
+    func animate<V:VectorArithmetic>(value: V, time: TimeInterval, context: inout AnimationContext<V>) -> V? {
+        guard time < seconds else { return nil }
+        let t = 7 * max(time,0) / seconds
+        var result = value
+        result.scale(by:(1-(1+t)*exp(-t))/(1-8*exp(-7.0)))
+        return result
+    }
+}
+
+enum RCMotion {
+    static func control(_ seconds:Double) -> Animation {
+        if #available(iOS 17.0, *) { return Animation(ControlEase(seconds:seconds)) }
+        return .timingCurve(0.4,0,0.2,1,duration:seconds)
+    }
+    static func ease(_ x:CGFloat) -> CGFloat {
+        let t = min(1,max(0,x))
+        return t*t*(3-2*t)
+    }
+}
+
+extension View {
+    @ViewBuilder func controlGlass<S:Shape>(_ shape:S) -> some View {
+#if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            self.glassEffect(.regular.interactive(),in:shape)
+        } else {
+            self.background(.regularMaterial,in:shape)
+        }
+#else
+        self.background(.regularMaterial,in:shape)
+#endif
+    }
+}
+
+// Grouped controls use the glass of their single shared surface.
+struct RCButton: ButtonStyle {
+    enum Surface { case capsule, circle, card, shared }
+    let surface:Surface
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    init(_ surface:Surface = .capsule) { self.surface = surface }
+    func makeBody(configuration:Configuration) -> some View {
+        styled(configuration.label)
+            .brightness(configuration.isPressed ? -0.08 : 0)
+            .animation(reduced ? nil : RCMotion.control(configuration.isPressed ? 0.10 : 0.16),value:configuration.isPressed)
+    }
+    @ViewBuilder private func styled(_ label:Configuration.Label) -> some View {
+        switch surface {
+        case .circle: label.controlGlass(Circle())
+        case .capsule: label.controlGlass(Capsule())
+        case .card: label.controlGlass(RoundedRectangle(cornerRadius:19,style:.continuous))
+        case .shared: label
+        }
+    }
+}
+
+// Both 3-way separation and 2-way reunion are sampled in reverse on cancellation.
+// Left/right gaps are symmetric, so the two seams use one nine-node spring profile.
+struct DockMesh {
+    let width, height, side, gap: CGFloat
+    let two:Bool
+    private var samples = [[CGFloat]]()
+    init(width:CGFloat,height:CGFloat,side:CGFloat,gap:CGFloat,two:Bool) {
+        self.width = width
+        self.height = height
+        self.side = side
+        self.gap = gap
+        self.two = two
+        var nodes = [CGFloat](repeating:0,count:9)
+        var velocity = nodes
+        samples.append(nodes)
+        let dt: CGFloat = two ? 0.0022 : 0.0036
+        for i in 1...100 {
+            let target = RCMotion.ease((geometry(CGFloat(i)/100).contact-0.03)/0.78)
+            for _ in 0..<(two ? 2 : 1) {
+                let prev = nodes
+                for j in 0..<9 {
+                    let x = CGFloat(j)/4-1
+                    let desired = target+(1-target)*x*x
+                    let neighbour = (prev[max(0,j-1)]+prev[min(8,j+1)])/2
+                    let force = 560*(desired-prev[j])+180*(neighbour-prev[j])-33*velocity[j]
+                    velocity[j] += force*dt
+                    nodes[j] += velocity[j]*dt
+                    if nodes[j] < 0 || nodes[j] > 1.045 {
+                        nodes[j] = min(1.045,max(0,nodes[j]))
+                        velocity[j] = 0
+                    }
+                }
+            }
+            samples.append(nodes)
+        }
+    }
+    func geometry(_ progress:CGFloat) -> (rects:[CGRect],contact:CGFloat,radius:CGFloat) {
+        let t = RCMotion.ease(progress/0.72)
+        let half = height/2
+        let seam = two ? width/2 : width*side/max(1,width-2*gap)
+        let w = side+(seam+half-side)*t
+        let h = side+(height-side)*t
+        let x = side+gap+(seam-half-side-gap)*t
+        let a = CGRect(x:0,y:height-h,width:w,height:h)
+        let b = CGRect(x:width-w,y:height-h,width:w,height:h)
+        let c = CGRect(x:x,y:height-h,width:width-2*x,height:h)
+        let r = h/2
+        let distance = (two ? b.minX : c.minX)-a.maxX
+        let contact = RCMotion.ease((0.42*r-distance)/(1.65*r))
+        return (two ? [a,b] : [a,c,b],contact,r)
+    }
+    func outline(_ progress:CGFloat) -> Path {
+        let t = max(0,min(1,progress))
+        if t >= 1 { return Capsule().path(in:CGRect(x:0,y:0,width:width,height:height)) }
+        let g = geometry(t)
+        var path = Path()
+        for rect in g.rects { path.addRoundedRect(in:rect,cornerSize:CGSize(width:g.radius,height:g.radius)) }
+        if g.contact == 0 { return path }
+        let i = min(99,Int(t*100))
+        let mix = t*100-CGFloat(i)
+        let settle = RCMotion.ease((t-0.72)/0.25)
+        let radius = g.radius+(height/2-g.radius)*settle
+        for (a,b) in zip(g.rects,g.rects.dropFirst()) {
+            let middle = (a.maxX+b.minX)/2
+            let left = min(a.maxX-g.radius,middle-g.radius*0.12)
+            let right = max(b.minX+g.radius,middle+g.radius*0.12)
+            var upper = [CGPoint](), lower = [CGPoint]()
+            for j in 0..<9 {
+                let n = samples[i][j]+(samples[i+1][j]-samples[i][j])*mix
+                let k = CGFloat(j)/8
+                let blend = n+(1-n)*settle
+                let d = 2*k-1
+                let h = radius*min(1.025,max(0.002,blend*g.contact+d*d*(1-g.contact)*0.30))
+                let x = left+(right-left)*k
+                upper.append(CGPoint(x:x,y:a.midY-h))
+                lower.append(CGPoint(x:x,y:a.midY+h))
+            }
+            path.move(to:upper[0])
+            for row in [upper,Array(lower.reversed())] {
+                path.addLine(to:row[0])
+                for j in 0..<8 {
+                    let p = row[j], q = row[j+1], before = row[max(0,j-1)], after = row[min(8,j+2)]
+                    let c1 = CGPoint(x:p.x+(q.x-before.x)/6,y:p.y+(q.y-before.y)/6)
+                    let c2 = CGPoint(x:q.x-(after.x-p.x)/6,y:q.y-(after.y-p.y)/6)
+                    path.addCurve(to:q,control1:c1,control2:c2)
+                }
+            }
+            path.closeSubpath()
+        }
+        return path
+    }
+}
+
+struct DockContour: Shape {
+    let mesh:DockMesh
+    var progress:CGFloat
+    var animatableData:CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+    func path(in rect:CGRect) -> Path {
+        mesh.outline(progress).applying(CGAffineTransform(translationX:rect.minX,y:rect.minY))
+    }
+}
+
+struct DockPlate: View, Equatable {
+    let width, height, side:CGFloat
+    let two, joined, reduced:Bool
+    var body: some View {
+        let mesh = DockMesh(width:width,height:height,side:side,gap:8,two:two)
+        Color.clear.frame(width:width,height:height)
+            .controlGlass(DockContour(mesh:mesh,progress:joined ? 1 : 0))
+            .animation(reduced ? nil : .linear(duration:two ? 0.44 : 0.36),value:joined)
+            .allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+struct VideoOrigin {
+    let key: String
+    let image: String
+    let rect: CGRect
+}
+
+// RC.4 watchDetachGeometry / watchBarGeometry. The panel starts moving
+// only once the thumbnail has cleared the top of the floating bar.
+struct WatchFlight {
+    let source: CGRect
+    let target: CGRect
+    let bar:CGRect
+    let screen:CGSize
+    let escapeY, escape, duration, bias:CGFloat
+    private(set) var delay:CGFloat = 0
+    private(set) var panelDuration:CGFloat = 0
+    private(set) var panelBias:CGFloat = 0.56
+    var total:CGFloat { max(duration,delay+panelDuration) }
+    init(source:CGRect, target:CGRect, bar:CGRect, screen:CGSize) {
+        self.source = source
+        self.target = target
+        self.bar = bar
+        self.screen = screen
+        let h = max(screen.height,1)
+        let hidden = source.minY < target.minY+56
+        escapeY = hidden ? target.minY+64 : source.minY
+        let distance = min(1,abs(escapeY-target.minY)/(h*0.8))
+        escape = hidden ? 90+65*min(1,abs(escapeY-source.minY)/(h*0.3)) : 0
+        duration = 180+140*distance+escape
+        bias = 0.60+0.18*distance
+        delay = escape
+        if frame(at:delay).maxY > bar.minY-4 {
+            var low = delay, high = duration
+            for _ in 0..<24 {
+                let mid = (low+high)/2
+                if frame(at:mid).maxY <= bar.minY-4 { high = mid } else { low = mid }
+            }
+            delay = high
+        }
+        let gap = min(1,max(0,bar.minY-source.maxY)/(h*0.65))
+        panelDuration = max(duration-delay,310-120*gap)
+        panelBias = 0.48+0.30*gap
+    }
+    static func ease(_ t:CGFloat, _ bias:CGFloat) -> CGFloat {
+        let u = min(1,max(0,t)), v = 1-u
+        let a = 20*v*v*v*bias + 15*v*v*u
+        return u*u*u*(a + 6*v*u*u + u*u*u)
+    }
+    func frame(at ms:CGFloat) -> CGRect {
+        if ms < escape {
+            let p = Self.ease(ms/escape,0.58)
+            return source.offsetBy(dx:0,dy:(escapeY-source.minY)*p)
+        }
+        let p = Self.ease((ms-escape)/(duration-escape),bias)
+        return CGRect(x:source.minX*(1-p),y:escapeY+(target.minY-escapeY)*p,
+                      width:source.width+(target.width-source.width)*p,
+                      height:source.height+(target.height-source.height)*p)
+    }
+}
+
+struct DetachVideo: ViewModifier, Animatable {
+    let flight: WatchFlight
+    var time:CGFloat
+    var animatableData:CGFloat {
+        get { time }
+        set { time = newValue }
+    }
+    func body(content:Content) -> some View {
+        let r = flight.frame(at:time*flight.total)
+        let dest = flight.target
+        return content.scaleEffect(x:r.width/max(1,dest.width),y:r.height/max(1,dest.height),anchor:.topLeading)
+            .offset(x:r.minX,y:r.minY-dest.minY)
+    }
+}
+
+struct WatchPanel: ViewModifier, Animatable {
+    let flight:WatchFlight
+    var time:CGFloat
+    var shrink:CGFloat
+    var animatableData:AnimatablePair<CGFloat,CGFloat> {
+        get { AnimatablePair(time,shrink) }
+        set { time = newValue.first; shrink = newValue.second }
+    }
+    func body(content:Content) -> some View {
+        let ms = time*flight.total
+        let opening = WatchFlight.ease((ms-flight.delay)/max(1,flight.panelDuration),flight.panelBias)
+        let p = min(opening, WatchFlight.ease(1-shrink,0.56))
+        let bar = flight.bar
+        let screen = flight.screen
+        let ceiling = max(flight.target.maxY,flight.frame(at:ms).maxY)
+        let y = max(ceiling,bar.minY+(flight.target.maxY-bar.minY)*p)
+        let bottom = bar.maxY+(screen.height-bar.maxY)*p
+        let w = bar.width+(screen.width-bar.width)*p
+        let h = max(0,bottom-y)
+        return content
+            .frame(width:screen.width,height:max(0,screen.height-flight.target.maxY),alignment:.top)
+            .background(Color(uiColor:.systemBackground))
+            .mask(alignment:.top) {
+                RoundedRectangle(cornerRadius:bar.height/2*(1-p),style:.continuous)
+                    .frame(width:w,height:p > 0 ? h : 0)
+            }
+            .offset(y:y)
+            .allowsHitTesting(p == 1)
+    }
+}

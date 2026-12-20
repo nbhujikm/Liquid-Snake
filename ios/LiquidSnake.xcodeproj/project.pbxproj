@@ -31,6 +31,7 @@
                 200000000000000000000004,
                 200000000000000000000006,
                 200000000000000000000007,
+                200000000000000000000008,
                 100000000000000000000004,
             );
             sourceTree = "<group>";
@@ -104,6 +105,8 @@
         200000000000000000000005 = {isa = PBXFileReference; explicitFileType = wrapper.application; path = LiquidSnake.app; sourceTree = BUILT_PRODUCTS_DIR; };
         200000000000000000000006 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/GuestPolicy.swift; sourceTree = "<group>"; };
         200000000000000000000007 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/SystemPlayback.swift; sourceTree = "<group>"; };
+        200000000000000000000008 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/Controls.swift; sourceTree = "<group>"; };
+        300000000000000000000008 = {isa = PBXBuildFile; fileRef = 200000000000000000000008; };
         300000000000000000000007 = {isa = PBXBuildFile; fileRef = 200000000000000000000007; };
         300000000000000000000006 = {isa = PBXBuildFile; fileRef = 200000000000000000000006; };
         300000000000000000000001 = {isa = PBXBuildFile; fileRef = 200000000000000000000001; };
@@ -113,7 +116,7 @@
         400000000000000000000001 = {
             isa = PBXSourcesBuildPhase;
             buildActionMask = 2147483647;
-            files = (300000000000000000000001, 300000000000000000000002, 300000000000000000000006, 300000000000000000000007);
+            files = (300000000000000000000001, 300000000000000000000002, 300000000000000000000006, 300000000000000000000007, 300000000000000000000008);
             runOnlyForDeploymentPostprocessing = 0;
         };
         400000000000000000000002 = {
