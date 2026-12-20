@@ -71,7 +71,10 @@ class ApplePage internal constructor(nav: ControlSnapshot, feed: FeedView, media
     val comments = if (commentsOpen) feed.comments?.rows.orEmpty().map(::AppleCard) else emptyList()
     val commentsLoading = feed.comments?.state == LoadState.LOADING
     val commentsError = feed.comments?.error.orEmpty()
-    val canMinimize = media.config.pip && media.active?.kind == PlayKind.VIDEO
+    val canMinimize = media.config.pip && (media.pendingVideo || media.active?.kind == PlayKind.VIDEO)
+    val authorDescription = feed.shortChannel?.description.orEmpty()
+    val authorLoading = feed.channelInfoState == LoadState.LOADING
+    val authorError = feed.channelInfoError.orEmpty()
     val commentCount = feed.commentsCount?.toString().orEmpty()
     val loading = feed.collection?.state == LoadState.LOADING || search.pending != null
     val message = media.error ?: search.error ?: feed.collection?.error.orEmpty()
@@ -192,7 +195,7 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
         scope.launch {
             try {
                 val result = ui.activate(item.command, input)
-                if (result is Rejected) display.report(result.reason)
+                if (result is Rejected && !result.cancelled && item.action != "CHANNEL_INFO") display.report(result.reason)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { display.report("Не удалось выполнить команду") }
         }

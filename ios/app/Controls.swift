@@ -260,18 +260,19 @@ struct DockContour: Shape {
     }
 }
 
-// A single reversible timeline keeps the centre capsule clear of the joining edges.
+// RC.4 has two different paths. Entering Shorts divides the bar into three.
+ // Raising the centre lets just the two outer controls reunite.
 struct DockMotion<BodyContent: View>: View, Animatable {
-    var phase: CGFloat
-    let render: (CGFloat, CGFloat) -> BodyContent
-    var animatableData: CGFloat {
-        get { phase }
-        set { phase = newValue }
+    var split, raised: CGFloat
+    let render: (CGFloat, CGFloat, Bool) -> BodyContent
+    var animatableData: AnimatablePair<CGFloat,CGFloat> {
+        get { AnimatablePair(split,raised) }
+        set { split = newValue.first; raised = newValue.second }
     }
     var body: some View {
-        let lift = RCMotion.ease(phase / 0.42)
-        let join = min(1, max(0, (phase - 0.42) / 0.58))
-        render(lift, join)
+        let lift = RCMotion.ease(raised / 0.42)
+        let join = min(1,max(0,(raised-0.42)/0.58))
+        render(lift, max(1-min(1,max(0,split)),join), raised > 0)
     }
 }
 
@@ -313,6 +314,17 @@ struct DetachVideo: ViewModifier, Animatable {
     }
 }
 
+struct DockVisibility: ViewModifier, Animatable {
+    var phase: CGFloat
+    var animatableData: CGFloat {
+        get { phase }
+        set { phase = newValue }
+    }
+    func body(content: Content) -> some View {
+        content.opacity(Double(1-RCMotion.ease(phase/0.16)))
+    }
+}
+
 struct WatchPanel: ViewModifier, Animatable {
     let flight:WatchFlight
     var time:CGFloat
@@ -324,18 +336,25 @@ struct WatchPanel: ViewModifier, Animatable {
     func body(content:Content) -> some View {
         let bar = flight.bar
         let screen = flight.screen
-        let p = RCMotion.ease(1-shrink)
-        let top = flight.target.maxY
-        let y = shrink > 0 ? bar.minY+(top-bar.minY)*p : flight.frame(at:time).maxY
+        let p = min(1,max(0,time*(1-shrink)))
+        let panelTop = flight.target.maxY
+        let boundary = min(bar.minY,max(panelTop,flight.frame(at:time).maxY))
+        let y = bar.minY + (boundary-bar.minY)*p
         let bottom = bar.maxY+(screen.height-bar.maxY)*p
         let w = bar.width+(screen.width-bar.width)*p
         let h = max(0,bottom-y)
+        let radius = WatchFlight.corner*p+bar.height/2*(1-p)
         return content
-            .frame(width:screen.width,height:max(0,screen.height-flight.target.maxY),alignment:.top)
-            .background(Color(uiColor:.secondarySystemGroupedBackground))
+            .frame(width:screen.width,height:max(0,screen.height-panelTop),alignment:.top)
+            .opacity(Double(RCMotion.ease((p-0.55)/0.45)))
+            .background {
+                ZStack {
+                    Rectangle().fill(.regularMaterial)
+                    Color(uiColor:.secondarySystemGroupedBackground).opacity(Double(p))
+                }
+            }
             .mask(alignment:.top) {
-                RoundedRectangle(cornerRadius:WatchFlight.corner*p+bar.height/2*(1-p),style:.continuous)
-                    .frame(width:w,height:p > 0 ? h : 0)
+                RoundedRectangle(cornerRadius:radius,style:.continuous).frame(width:w,height:h)
             }
             .offset(y:y)
             .allowsHitTesting(time >= 0.999 && shrink <= 0.001)

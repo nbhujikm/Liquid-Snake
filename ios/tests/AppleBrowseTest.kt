@@ -90,7 +90,15 @@ class AppleBrowseTest {
                 assertEquals("AAAAAAAAAAA", video)
                 d.host.receive(token, video, 3, 0.0, 60.0, -1, 0)
                 assertEquals(1, d.homes)
-                if (!anonymous) d.host.receive(token, video, 1, 0.5, 60.0, -1, 0)
+                if (anonymous) {
+                    val pending = d.until { it.context == "WATCH" && it.pendingKey == video && it.items.any { i -> i.action == "BACK" } }
+                    assertEquals(true, pending.canMinimize)
+                    d.click(pending, "BACK")
+                    val mini = d.until { it.context == "SEARCH" && it.items.any { i -> i.action == "EXPAND" } }
+                    assertEquals(2, mini.rows.size)
+                    assertEquals(video, mini.pendingKey)
+                    d.click(mini, "EXPAND")
+                } else d.host.receive(token, video, 1, 0.5, 60.0, -1, 0)
                 val watch = d.until { it.context == "WATCH" && it.rows.firstOrNull()?.title == "Watch only" }
                 assertEquals(listOf(results.scopeKey),watch.pathKeys)
                 assertEquals(1,watch.depth)
