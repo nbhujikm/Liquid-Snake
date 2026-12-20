@@ -353,7 +353,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
         val binding = Binding(scope = nav.scope, collection = page.id, content = page.request.contentId)
         fun select(action: Action, id: String? = null) =
             add(Offer.to(Address.MEDIA, Group.FEED, action, binding, id))
-        if (shorts && nav.modal == null) select(Action.START_SHORTS)
+        if (shorts && (nav.modal == null || nav.context == Modal.SHORT_VIEW.name)) select(Action.START_SHORTS)
         for (row in if (shorts) page.rows.take(1) else page.rows) {
             when (row.kind) {
                 ContentKind.VIDEO, ContentKind.SHORT -> select(Action.PLAY, row.id)
@@ -364,10 +364,13 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
     }
 
     private fun autoStart(next: Navigation, previous: Navigation) {
-        if (next.modal != null || previous.modal != null || !supportsVideo || next.scope == previous.scope) return
+        val returningToShort = next.context == Modal.SHORT_VIEW.name && previous.context.startsWith("CHANNEL:")
+            && next.path.size < previous.path.size
+        if (!supportsVideo || next.scope == previous.scope) return
+        if (!returningToShort && (next.modal != null || previous.modal != null)) return
         val id = feed.snapshots.value.collection?.id ?: return
         if (!feed.isShorts(id)) return
-        val loading = feed.loading(id)
+        val loading = if (feed.collection(id)?.rows.isNullOrEmpty()) feed.loading(id) else null
         val serial = intent
         val task = scope.async(start = CoroutineStart.LAZY) {
             val loaded = loading?.invoke()
@@ -387,7 +390,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
         val nav = control.navigationSnapshot()
         val page = feed.snapshots.value.collection?.takeIf { it.id == offer.binding?.collection && nav.scope == offer.binding.scope }
             ?: return Rejected("Коллекция изменилась")
-        val selected = (if (offer.action == Action.START_SHORTS) page.rows.firstOrNull()
+        val selected = (if (offer.action == Action.START_SHORTS) page.rows.getOrNull(feed.snapshots.value.shortsIndex ?: 0)
             else page.rows.find { it.id == offer.contentId }) ?: return Rejected("Карточка недоступна")
         val playlist = selected.playlist.takeIf { offer.action == Action.PLAY_PLAYLIST }
         val item = playlist?.watchItem() ?: selected
@@ -656,8 +659,12 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
             player.stop()
             currentGeneration = null
             if (ended) {
-                active = saved
-                saved = null
+                // Do not surface an older, suspended video behind the Short's author page.
+                if (control.navigationSnapshot().context.startsWith("CHANNEL:")) active = null
+                else {
+                    active = saved
+                    saved = null
+                }
             }
             val previous = active
             if (previous == null) time.value = Position() else restore(previous)

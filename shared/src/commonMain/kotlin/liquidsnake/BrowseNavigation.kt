@@ -4,6 +4,10 @@ package liquidsnake
 internal class BrowseNavigation(private val control: Control) {
     private var visit = 0L
     private val channels = mutableMapOf<String, String>()
+    // Keep a nested Short's collection while its author is on the navigation stack.
+    // The video itself is stopped, never transferred into the mini player.
+    private val shortParents = mutableMapOf<String, Pair<Long, Long>>()
+    fun retainsShort(id: Long) = shortParents.values.any { it.second == id }
     private val selections = mutableMapOf<Long, String>()
     var comments: Long? = null
         private set
@@ -28,7 +32,11 @@ internal class BrowseNavigation(private val control: Control) {
     }
 
     fun moved(next: Navigation) {
+        if (next.context == Modal.SHORT_VIEW.name) {
+            shortParents.values.firstOrNull { it.first == next.scope }?.let { shortView = it.second }
+        }
         channels.keys.retainAll(next.path.map { it.context }.toSet())
+        shortParents.keys.retainAll(channels.keys)
         if (comments != when (next.context) {
             Modal.WATCH.name -> watch
             Modal.SHORT_VIEW.name, "SHORTS" -> shortView
@@ -45,9 +53,12 @@ internal class BrowseNavigation(private val control: Control) {
                 val id = offer.contentId ?: return Rejected("Нет канала")
                 val route = "CHANNEL:${++visit}"
                 channels[route] = id
-                val previous = watch.takeIf { nav.context == Modal.WATCH.name }
-                val restore = if (nav.modal == null) null else ({ previous != null && watch == previous })
+                val nested = nav.context == Modal.SHORT_VIEW.name
+                if (nested) shortParents[route] = nav.scope to owner
+                // WATCH returns to the original feed with the mini player. Only Shorts restore a modal.
+                val restore = if (nav.modal == null) null else ({ nested })
                 if (!control.push(route, route, restore)) {
+                    shortParents.remove(route)
                     channels.remove(route)
                     return Rejected("Канал недоступен")
                 }
