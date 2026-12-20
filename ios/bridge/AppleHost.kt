@@ -198,6 +198,8 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
             catch (e: Exception) { display.report("Не удалось выполнить команду") }
         }
     }
+    internal suspend fun awaitClosed() = scope.coroutineContext.job.join()
+
     fun close() {
         nextClip = null
         stage()

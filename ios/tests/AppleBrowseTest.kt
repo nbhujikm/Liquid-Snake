@@ -63,6 +63,16 @@ class AppleBrowseTest {
             }
             host.reply(ticket, 200, reply)
         }
+        suspend fun shutdown() {
+            // Closing the bridge also cancels requests and state collectors on Main.
+            // A single yield may leave their callbacks targeting the next test.
+            try {
+                host.close()
+                withTimeout(10000) { host.awaitClosed() }
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
         suspend fun until(check: (ApplePage) -> Boolean): ApplePage {
             for (page in updates) if (check(page)) return page
             error("No screen")
@@ -94,9 +104,7 @@ class AppleBrowseTest {
                 assertEquals("First", results.rows.first().title)
             }
         } finally {
-            d.host.close()
-            yield()
-            Dispatchers.resetMain()
+            d.shutdown()
         }
     }
 
@@ -172,9 +180,7 @@ class AppleBrowseTest {
                 assertEquals(2, d.homes)
             }
         } finally {
-            d.host.close()
-            yield()
-            Dispatchers.resetMain()
+            d.shutdown()
         }
     }
 }
