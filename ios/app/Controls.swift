@@ -1,4 +1,79 @@
 import SwiftUI
+import UIKit
+
+// While a control is held, keep additional fingers out of that interaction. UIKit
+// keeps routing that finger to its original view, including outside its bounds.
+final class InteractionWindow: UIWindow {
+    static weak var current: InteractionWindow?
+    private var first: UITouch?
+    private var pressed = false
+    private var blockedPans: [UIPanGestureRecognizer] = []
+    static var holdingControl: Bool { current?.pressed == true }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        // At initial hit-testing UIKit may not yet include the new touch in allTouches.
+        if pressed, event?.type == .touches, let first,
+           first.phase != .ended && first.phase != .cancelled {
+            return self
+        }
+        return super.hitTest(point,with:event)
+    }
+
+    override func sendEvent(_ event: UIEvent) {
+        guard event.type == .touches, let touches = event.allTouches else {
+            super.sendEvent(event)
+            return
+        }
+        if first == nil, let touch = touches.first(where: { $0.phase == .began && $0.type == .direct && $0.window === self }) {
+            first = touch
+            pressed = false
+            var view = touch.view
+            while let item = view {
+                if item is UIControl || item is UITextView {
+                    claimControl()
+                    break
+                }
+                view = item.superview
+            }
+        }
+        super.sendEvent(event)
+        if let first, first.phase == .ended || first.phase == .cancelled {
+            releaseTouch()
+        }
+    }
+
+    func claimControl() {
+        guard let touch = first, !pressed else { return }
+        pressed = true
+        // A quick flick on a card should still scroll. Once held, prevent an
+        // ancestor pan from taking over, keeping the control's own drag intact.
+        let start = touch.location(in:self)
+        DispatchQueue.main.asyncAfter(deadline:.now() + 0.20) { [weak self, weak touch] in
+            guard let self, let touch, self.first === touch, self.pressed else { return }
+            let point = touch.location(in:self)
+            guard hypot(point.x-start.x,point.y-start.y) < 8 else { return }
+            var view = touch.view?.superview
+            while let item = view {
+                if let pan = (item as? UIScrollView)?.panGestureRecognizer,
+                   pan.isEnabled && pan.state == .possible {
+                    pan.isEnabled = false
+                    self.blockedPans.append(pan)
+                }
+                view = item.superview
+            }
+        }
+    }
+
+    func releaseTouch() {
+        first = nil
+        // Allow the recognizers for this touch to finish before clearing the hold.
+        DispatchQueue.main.async { [weak self] in
+            if self?.first == nil { self?.pressed = false }
+        }
+        for pan in blockedPans { pan.isEnabled = true }
+        blockedPans.removeAll()
+    }
+}
 
 // The normalized damped response from RC.4 prototype/js/core/physics.mjs.
 @available(iOS 17.0, *)
@@ -46,6 +121,9 @@ struct RCButton: ButtonStyle {
     init(_ surface:Surface = .capsule) { self.surface = surface }
     func makeBody(configuration:Configuration) -> some View {
         styled(configuration.label)
+            .onChange(of:configuration.isPressed) { down in
+                if down { InteractionWindow.current?.claimControl() }
+            }
             .brightness(configuration.isPressed ? -0.08 : 0)
             .animation(reduced ? nil : RCMotion.control(configuration.isPressed ? 0.10 : 0.16),value:configuration.isPressed)
     }

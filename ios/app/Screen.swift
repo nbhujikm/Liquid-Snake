@@ -11,7 +11,8 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, WKHTTPC
     private let screen = Screen()
     private lazy var host = AppleHost(services:self, surface:movie, mount:movie, display:screen)
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey:Any]? = nil) -> Bool {
-        let window = UIWindow(frame: UIScreen.main.bounds)
+        let window = InteractionWindow(frame: UIScreen.main.bounds)
+        InteractionWindow.current = window
         movie.host = host
         movie.preview = screen.preview
         movie.previewChanged = { [weak self] key in self?.screen.prepared(key) }
@@ -41,6 +42,9 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, WKHTTPC
             guard self?.cookieGeneration == revision else { return }
             GuestVault.save(entries)
         }
+    }
+    func applicationWillResignActive(_ application: UIApplication) {
+        InteractionWindow.current?.releaseTouch()
     }
     func applicationDidEnterBackground(_ application: UIApplication) { host.foreground(active:false) }
     func applicationWillEnterForeground(_ application: UIApplication) { host.foreground(active:true) }
@@ -388,6 +392,7 @@ private struct Timeline: SwiftUI.View {
                     .updating($tracking) { _,active,_ in active = true }
                     .onChanged { point in
                         guard seek != nil, duration > 0, scrub.begin(token) else { return }
+                        InteractionWindow.current?.claimControl()
                         drag = duration * Double(min(1,max(0,point.location.x / width)))
                     }.onEnded { _ in
                         if scrub.owner == token, let selected = drag { seek?(selected) }
@@ -489,6 +494,7 @@ private struct Dock: SwiftUI.View {
                 guard !scrub.busy, abs(drag.translation.width) > abs(drag.translation.height),
                       abs(drag.location.y - barHeight/2) < barHeight else { state = nil; return }
                 transaction.disablesAnimations = true
+                InteractionWindow.current?.claimControl()
                 state = position(drag.location.x,count:count)
             }.onEnded { drag in
                 guard !scrub.busy, abs(drag.translation.width) > abs(drag.translation.height),
@@ -865,6 +871,7 @@ private struct SnakeView: SwiftUI.View {
     @State private var leavingKey = ""
     @State private var landing = false
     @State private var landingImage: String?
+    private var gestureBlocked: Bool { scrub.busy || InteractionWindow.holdingControl }
     private var pageTurn: Animation? {
         reduceMotion ? nil : .timingCurve(0.2,0.75,0.25,1,duration:0.32)
     }
@@ -1048,7 +1055,7 @@ private struct SnakeView: SwiftUI.View {
                 }
                 .gesture(moveMini(travel),including:mini ? .gesture : .subviews)
                 .onTapGesture {
-                    guard !scrub.busy else { return }
+                    guard !gestureBlocked else { return }
                     if mini { expandingMini = true; model.perform(page.action("EXPAND")) }
                     else if canHide { withAnimation(motion) { controlsHidden.toggle() } }
                 }
@@ -1213,7 +1220,7 @@ private struct SnakeView: SwiftUI.View {
                 if start == nil { start = pocket }
             }
             .onChanged { gesture in
-                guard !scrub.busy else { return }
+                guard !gestureBlocked else { return }
                 let start = grab ?? pocket
                 // Commit every frame. Ending or cancelling the drag only drops the anchor.
                 var transaction = Transaction(animation:nil)
@@ -1225,7 +1232,7 @@ private struct SnakeView: SwiftUI.View {
                 }
             }
             .onEnded { _ in
-                guard !scrub.busy else { return }
+                guard !gestureBlocked else { return }
                 let corner = CGPoint(x:pocket.x < 0.5 ? 0 : 1,y:pocket.y < 0.5 ? 0 : 1)
                 withAnimation(reduceMotion ? nil : RCMotion.control(0.20)) { pocket = corner }
             }
@@ -1305,7 +1312,7 @@ private struct SnakeView: SwiftUI.View {
     private func backDrag(_ page: ApplePage, _ size: CGSize, _ top: CGFloat) -> some Gesture {
         DragGesture(minimumDistance:12)
             .onChanged { g in
-                guard !scrub.busy, finishing == nil, page.action("BACK") != nil, !page.atRoot, !fullscreen, !typing, size.width < size.height else { return }
+                guard !gestureBlocked, finishing == nil, page.action("BACK") != nil, !page.atRoot, !fullscreen, !typing, size.width < size.height else { return }
                 let source = sign > 0 ? g.startLocation.x : size.width-g.startLocation.x
                 let delta = page.modal ? g.translation.height : sign * g.translation.width
                 let cross = page.modal ? g.translation.width : g.translation.height
@@ -1315,7 +1322,7 @@ private struct SnakeView: SwiftUI.View {
                 edgeScope = page.scopeKey
                 translation = reduceMotion ? 0 : max(0,delta)
             }.onEnded { g in
-                guard !scrub.busy else { return }
+                guard !gestureBlocked else { return }
                 let predicted = page.modal ? g.predictedEndTranslation.height : sign * g.predictedEndTranslation.width
                 let distance = page.modal ? g.translation.height : sign * g.translation.width
                 let commit = edgeScope == page.scopeKey && distance > 36 &&
@@ -1337,7 +1344,7 @@ private struct SnakeView: SwiftUI.View {
             .updating($swiping) { _,value,_ in value = true }
             .onChanged { g in
                 let dy = g.translation.height
-                guard !scrub.busy, departing == 0, page.playingShort, page.pendingKey.isEmpty,
+                guard !gestureBlocked, departing == 0, page.playingShort, page.pendingKey.isEmpty,
                       swipeBegan != nil || abs(dy) > abs(g.translation.width) else { return }
                 if swipeBegan == nil {
                     swipeBegan = g.time
@@ -1347,7 +1354,7 @@ private struct SnakeView: SwiftUI.View {
                 slide = max(-height,min(height,dy)) * (available ? 1 : 0.23)
             }
             .onEnded { g in
-                guard !scrub.busy, let started = swipeBegan, departing == 0 else { return }
+                guard !gestureBlocked, let started = swipeBegan, departing == 0 else { return }
                 let dy = g.translation.height
                 let distance = abs(dy)
                 let milliseconds = max(1,g.time.timeIntervalSince(started)*1000)
