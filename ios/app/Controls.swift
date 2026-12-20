@@ -157,6 +157,20 @@ struct RCButton: ButtonStyle {
 
 // Both 3-way separation and 2-way reunion are sampled in reverse on cancellation.
 // Left/right gaps are symmetric, so the two seams use one nine-node spring profile.
+// Sampling the spring depends only on geometry. Keep one pair per dock across progress updates.
+final class DockShapes: ObservableObject {
+    private var cached: (DockMesh, DockMesh)?
+    func meshes(width:CGFloat,height:CGFloat,side:CGFloat) -> (DockMesh, DockMesh) {
+        if let pair = cached, pair.0.width == width, pair.0.height == height, pair.0.side == side {
+            return pair
+        }
+        let pair = (DockMesh(width:width,height:height,side:side,gap:8,two:false),
+                    DockMesh(width:width,height:height,side:side,gap:8,two:true))
+        cached = pair
+        return pair
+    }
+}
+
 struct DockMesh {
     let width, height, side, gap: CGFloat
     let two:Bool
@@ -270,8 +284,10 @@ struct DockMotion<BodyContent: View>: View, Animatable {
         set { split = newValue.first; raised = newValue.second }
     }
     var body: some View {
-        let lift = RCMotion.ease(raised / 0.42)
-        let join = min(1,max(0,(raised-0.42)/0.58))
+        // The carrier leads the side pieces, then settles a little above its resting position.
+        let phase = min(1,max(0,raised))
+        let lift = RCMotion.ease(phase/0.48) + 0.05*sin(.pi*phase) + max(0,raised-1)
+        let join = RCMotion.ease((phase-0.45)/0.55)
         render(lift, max(1-min(1,max(0,split)),join), raised > 0)
     }
 }
@@ -321,7 +337,7 @@ struct DockVisibility: ViewModifier, Animatable {
         set { phase = newValue }
     }
     func body(content: Content) -> some View {
-        content.opacity(Double(1-RCMotion.ease(phase/0.16)))
+        content.opacity(Double(1-RCMotion.ease(phase/0.32)))
     }
 }
 
@@ -338,8 +354,8 @@ struct WatchPanel: ViewModifier, Animatable {
         let screen = flight.screen
         let p = min(1,max(0,time*(1-shrink)))
         let panelTop = flight.target.maxY
-        let boundary = min(bar.minY,max(panelTop,flight.frame(at:time).maxY))
-        let y = bar.minY + (boundary-bar.minY)*p
+        // Match the measured tab bar at zero. The bottom edge travels only the safe-area inset.
+        let y = bar.minY + (panelTop-bar.minY)*p
         let bottom = bar.maxY+(screen.height-bar.maxY)*p
         let w = bar.width+(screen.width-bar.width)*p
         let h = max(0,bottom-y)
@@ -349,14 +365,63 @@ struct WatchPanel: ViewModifier, Animatable {
             .opacity(Double(RCMotion.ease((p-0.55)/0.45)))
             .background {
                 ZStack {
-                    Rectangle().fill(.regularMaterial)
-                    Color(uiColor:.secondarySystemGroupedBackground).opacity(Double(p))
+                    Rectangle().fill(.ultraThinMaterial).opacity(Double(RCMotion.ease(p/0.45)))
+                    Color(uiColor:.secondarySystemGroupedBackground)
+                        .opacity(Double(RCMotion.ease((p-0.14)/0.86)))
                 }
             }
             .mask(alignment:.top) {
                 RoundedRectangle(cornerRadius:radius,style:.continuous).frame(width:w,height:h)
             }
-            .offset(y:y)
+            .offset(x:(bar.midX-screen.width/2)*(1-p),y:y)
             .allowsHitTesting(time >= 0.999 && shrink <= 0.001)
+    }
+}
+
+struct NavigationBounds: PreferenceKey {
+    static var defaultValue: CGRect { .zero }
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        let next = nextValue()
+        if !next.isEmpty { value = next }
+    }
+}
+
+// The field grows towards the leading edge from the notification button.
+struct SearchReveal: AnimatableModifier {
+    var progress: CGFloat
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+    func body(content: Content) -> some View {
+        let t = min(1,max(0,progress))
+        content.mask(alignment:.trailing) {
+            GeometryReader { proxy in
+                let width = min(proxy.size.width,44+(proxy.size.width-44)*t)
+                Capsule().frame(width:width).frame(maxWidth:.infinity,alignment:.trailing)
+            }
+        }
+        .offset(x:56*(1-progress))
+        .opacity(Double(RCMotion.ease(t/0.20)))
+    }
+}
+
+struct FeedPlaceholder: View {
+    let width: CGFloat
+    var body: some View {
+        VStack(alignment:.leading,spacing:12) {
+            ForEach(0..<3,id:\.self) { _ in
+                RoundedRectangle(cornerRadius:16).frame(height:max(1,width*9/16))
+                HStack {
+                    Circle().frame(width:40,height:40)
+                    VStack(alignment:.leading,spacing:8) {
+                        Capsule().frame(width:width*0.62,height:12)
+                        Capsule().frame(width:width*0.35,height:10)
+                    }
+                }.padding(.horizontal,16).padding(.bottom,10)
+            }
+        }.foregroundColor(Color(uiColor:.tertiarySystemFill))
+            .allowsHitTesting(false).accessibilityElement(children:.ignore)
+            .accessibilityLabel("Загрузка ленты")
     }
 }

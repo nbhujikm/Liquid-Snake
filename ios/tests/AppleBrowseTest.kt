@@ -12,6 +12,7 @@ class AppleBrowseTest {
         val updates = Channel<ApplePage>(Channel.UNLIMITED)
         val presented = Channel<Pair<Int,String>>(Channel.UNLIMITED)
         val positions = Channel<Double>(Channel.UNLIMITED)
+        var subscriptions: Int? = null
         var loads = 0
         var homes = 0
         val host = AppleHost(this, this, this, this)
@@ -32,6 +33,7 @@ class AppleBrowseTest {
         override fun fetch(ticket: Int, url: String, headers: Map<String, String>, body: String?) {
             val reply = when {
                 body == null -> """{"INNERTUBE_API_KEY":"fixture","INNERTUBE_CLIENT_VERSION":"1"}"""
+                "FEsubscriptions" in body -> { subscriptions = ticket; return }
                 "/v1/search?" in url -> """{"contents":{"twoColumnSearchResultsRenderer":{"primaryContents":{"sectionListRenderer":{"contents":[
                     {"videoRenderer":{"videoId":"AAAAAAAAAAA","title":{"simpleText":"First"}}},
                     {"videoRenderer":{"videoId":"BBBBBBBBBBB","title":{"simpleText":"Second"}}}
@@ -68,6 +70,33 @@ class AppleBrowseTest {
         fun click(page: ApplePage, action: String, target: String = "", text: String = "") {
             val item = page.items.single { it.action == action && it.target == target }
             host.screen.activate(item, text, 0.0)
+        }
+    }
+
+    @Test fun slowSubscriptionsPublishBeforeResponseAndCannotReopenTab() = runBlocking {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val d = Device()
+        try {
+            withTimeout(10000) {
+                d.host.start()
+                val initial = d.until { it.atRoot && it.root == "HOME" && d.homes == 1 && !it.loading }
+                d.click(initial, "SELECT_ROOT", "SUBSCRIPTIONS")
+                val empty = d.until { it.context == "SUBSCRIPTIONS" && it.loading }
+                assertEquals(0, empty.rows.size)
+                d.click(empty, "SELECT_ROOT", "SEARCH")
+                val search = d.until { it.context == "SEARCH" && !it.loading && it.items.any { i -> i.action == "QUERY" } }
+                d.host.reply(checkNotNull(d.subscriptions), 200, """{"contents":{"richGridRenderer":{"contents":[
+                    {"videoRenderer":{"videoId":"DDDDDDDDDDD","title":{"simpleText":"Subscription"}}}
+                ]}}}""")
+                d.click(search, "QUERY", text = "nature")
+                val results = d.until { it.context == "SEARCH" && it.rows.size == 2 }
+                assertEquals(search.scopeKey, results.scopeKey)
+                assertEquals("First", results.rows.first().title)
+            }
+        } finally {
+            d.host.close()
+            yield()
+            Dispatchers.resetMain()
         }
     }
 

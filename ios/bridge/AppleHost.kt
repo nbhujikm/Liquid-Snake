@@ -72,11 +72,9 @@ class ApplePage internal constructor(nav: ControlSnapshot, feed: FeedView, media
     val commentsLoading = feed.comments?.state == LoadState.LOADING
     val commentsError = feed.comments?.error.orEmpty()
     val canMinimize = media.config.pip && (media.pendingVideo || media.active?.kind == PlayKind.VIDEO)
-    val authorDescription = feed.shortChannel?.description.orEmpty()
-    val authorLoading = feed.channelInfoState == LoadState.LOADING
-    val authorError = feed.channelInfoError.orEmpty()
+    val shortDescription = feed.shortDescription
     val commentCount = feed.commentsCount?.toString().orEmpty()
-    val loading = feed.collection?.state == LoadState.LOADING || search.pending != null
+    val loading = feed.collection?.state == LoadState.LOADING || (context == "SEARCH" && search.pending != null)
     val message = media.error ?: search.error ?: feed.collection?.error.orEmpty()
     val duration = (media.active?.duration ?: 0L) / 1000.0
     val playingShort = media.active?.kind == PlayKind.SHORT
