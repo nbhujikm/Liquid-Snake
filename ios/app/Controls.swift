@@ -155,140 +155,50 @@ struct RCButton: ButtonStyle {
     }
 }
 
-// Both 3-way separation and 2-way reunion are sampled in reverse on cancellation.
-// Left/right gaps are symmetric, so the two seams use one nine-node spring profile.
-// Sampling the spring depends only on geometry. Keep one pair per dock across progress updates.
-final class DockShapes: ObservableObject {
-    private var cached: (DockMesh, DockMesh)?
-    func meshes(width:CGFloat,height:CGFloat,side:CGFloat) -> (DockMesh, DockMesh) {
-        if let pair = cached, pair.0.width == width, pair.0.height == height, pair.0.side == side {
-            return pair
+// The three pieces share a bottom baseline and use the same path in either direction.
+// UIKit owns the full bar. SwiftUI merges the glass while the pieces are close.
+struct DockGlass<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    @ViewBuilder var body: some View {
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: 7) { content() }
+        } else {
+            content()
         }
-        let pair = (DockMesh(width:width,height:height,side:side,gap:8,two:false),
-                    DockMesh(width:width,height:height,side:side,gap:8,two:true))
-        cached = pair
-        return pair
     }
 }
 
-struct DockMesh {
-    let width, height, side, gap: CGFloat
-    let two:Bool
-    private var samples = [[CGFloat]]()
-    init(width:CGFloat,height:CGFloat,side:CGFloat,gap:CGFloat,two:Bool) {
-        self.width = width
-        self.height = height
-        self.side = side
-        self.gap = gap
-        self.two = two
-        var nodes = [CGFloat](repeating:0,count:9)
-        var velocity = nodes
-        samples.append(nodes)
-        let dt: CGFloat = two ? 0.0022 : 0.0036
-        for i in 1...100 {
-            let target = RCMotion.ease((geometry(CGFloat(i)/100).contact-0.03)/0.78)
-            for _ in 0..<(two ? 2 : 1) {
-                let prev = nodes
-                for j in 0..<9 {
-                    let x = CGFloat(j)/4-1
-                    let desired = target+(1-target)*x*x
-                    let neighbour = (prev[max(0,j-1)]+prev[min(8,j+1)])/2
-                    let force = 560*(desired-prev[j])+180*(neighbour-prev[j])-33*velocity[j]
-                    velocity[j] += force*dt
-                    nodes[j] += velocity[j]*dt
-                    if nodes[j] < 0 || nodes[j] > 1.045 {
-                        nodes[j] = min(1.045,max(0,nodes[j]))
-                        velocity[j] = 0
-                    }
-                }
-            }
-            samples.append(nodes)
-        }
-    }
-    func geometry(_ progress:CGFloat) -> (rects:[CGRect],contact:CGFloat,radius:CGFloat) {
-        let t = RCMotion.ease(progress/0.72)
-        let half = height/2
-        let seam = two ? width/2 : width*side/max(1,width-2*gap)
-        let w = side+(seam+half-side)*t
-        let h = side+(height-side)*t
-        let x = side+gap+(seam-half-side-gap)*t
-        let a = CGRect(x:0,y:height-h,width:w,height:h)
-        let b = CGRect(x:width-w,y:height-h,width:w,height:h)
-        let c = CGRect(x:x,y:height-h,width:width-2*x,height:h)
-        let r = h/2
-        let distance = (two ? b.minX : c.minX)-a.maxX
-        let contact = RCMotion.ease((0.42*r-distance)/(1.65*r))
-        return (two ? [a,b] : [a,c,b],contact,r)
-    }
-    func outline(_ progress:CGFloat) -> Path {
-        let t = max(0,min(1,progress))
-        if t >= 1 { return Capsule().path(in:CGRect(x:0,y:0,width:width,height:height)) }
-        let g = geometry(t)
-        var path = Path()
-        for rect in g.rects { path.addRoundedRect(in:rect,cornerSize:CGSize(width:g.radius,height:g.radius)) }
-        if g.contact == 0 { return path }
-        let i = min(99,Int(t*100))
-        let mix = t*100-CGFloat(i)
-        let settle = RCMotion.ease((t-0.72)/0.25)
-        let radius = g.radius+(height/2-g.radius)*settle
-        for (a,b) in zip(g.rects,g.rects.dropFirst()) {
-            let middle = (a.maxX+b.minX)/2
-            let left = min(a.maxX-g.radius,middle-g.radius*0.12)
-            let right = max(b.minX+g.radius,middle+g.radius*0.12)
-            var upper = [CGPoint](), lower = [CGPoint]()
-            for j in 0..<9 {
-                let n = samples[i][j]+(samples[i+1][j]-samples[i][j])*mix
-                let k = CGFloat(j)/8
-                let blend = n+(1-n)*settle
-                let d = 2*k-1
-                let h = radius*min(1.025,max(0.002,blend*g.contact+d*d*(1-g.contact)*0.30))
-                let x = left+(right-left)*k
-                upper.append(CGPoint(x:x,y:a.midY-h))
-                lower.append(CGPoint(x:x,y:a.midY+h))
-            }
-            path.move(to:upper[0])
-            for row in [upper,Array(lower.reversed())] {
-                path.addLine(to:row[0])
-                for j in 0..<8 {
-                    let p = row[j], q = row[j+1], before = row[max(0,j-1)], after = row[min(8,j+2)]
-                    let c1 = CGPoint(x:p.x+(q.x-before.x)/6,y:p.y+(q.y-before.y)/6)
-                    let c2 = CGPoint(x:q.x-(after.x-p.x)/6,y:q.y-(after.y-p.y)/6)
-                    path.addCurve(to:q,control1:c1,control2:c2)
-                }
-            }
-            path.closeSubpath()
-        }
-        return path
-    }
-}
-
-struct DockContour: Shape {
-    let mesh:DockMesh
-    var progress:CGFloat
-    var animatableData:CGFloat {
-        get { progress }
-        set { progress = newValue }
-    }
-    func path(in rect:CGRect) -> Path {
-        mesh.outline(progress).applying(CGAffineTransform(translationX:rect.minX,y:rect.minY))
-    }
-}
-
-// RC.4 has two different paths. Entering Shorts divides the bar into three.
- // Raising the centre lets just the two outer controls reunite.
 struct DockMotion<BodyContent: View>: View, Animatable {
-    var split, raised: CGFloat
-    let render: (CGFloat, CGFloat, Bool) -> BodyContent
+    var spread, lift: CGFloat
+    let render: (CGFloat, CGFloat) -> BodyContent
     var animatableData: AnimatablePair<CGFloat,CGFloat> {
-        get { AnimatablePair(split,raised) }
-        set { split = newValue.first; raised = newValue.second }
+        get { AnimatablePair(spread,lift) }
+        set { spread = newValue.first; lift = newValue.second }
     }
-    var body: some View {
-        // The carrier leads the side pieces, then settles a little above its resting position.
-        let phase = min(1,max(0,raised))
-        let lift = RCMotion.ease(phase/0.48) + 0.05*sin(.pi*phase) + max(0,raised-1)
-        let join = RCMotion.ease((phase-0.45)/0.55)
-        render(lift, max(1-min(1,max(0,split)),join), raised > 0)
+    var body: some View { render(min(1,max(0,spread)), max(0,lift)) }
+}
+
+// In the second reference the text disappears first. The glass contracts to a
+// circle above the active bar, then the circle sinks into the top edge.
+struct ContextExit: AnimatableModifier {
+    var phase: CGFloat
+    let width: CGFloat
+    var animatableData: CGFloat {
+        get { phase }
+        set { phase = newValue }
+    }
+    func body(content: Content) -> some View {
+        let t = min(1,max(0,phase))
+        let diameter = min(width,44)
+        let shrink = RCMotion.ease((t-0.14)/0.54)
+        let sink = RCMotion.ease((t-0.63)/0.37)
+        let w = width+(diameter-width)*shrink
+        return content
+            .mask(Capsule().frame(width:w,height:44))
+            .scaleEffect(x:1-0.62*sink,y:1-0.34*sink,anchor:.bottom)
+            .offset(y:35*sink)
+            .opacity(Double(1-RCMotion.ease((t-0.82)/0.18)))
+            .allowsHitTesting(t == 0)
     }
 }
 
@@ -326,7 +236,7 @@ struct DetachVideo: ViewModifier, Animatable {
         let r = flight.frame(at:time)
         let dest = flight.target
         return content.scaleEffect(x:r.width/max(1,dest.width),y:r.height/max(1,dest.height),anchor:.topLeading)
-            .offset(x:r.minX,y:r.minY-dest.minY)
+            .offset(x:r.minX-dest.minX,y:r.minY-dest.minY)
     }
 }
 

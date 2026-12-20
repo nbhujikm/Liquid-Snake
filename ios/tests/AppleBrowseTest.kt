@@ -12,6 +12,13 @@ class AppleBrowseTest {
         val updates = Channel<ApplePage>(Channel.UNLIMITED)
         val presented = Channel<Pair<Int,String>>(Channel.UNLIMITED)
         val positions = Channel<Double>(Channel.UNLIMITED)
+        val prepared = Channel<String>(Channel.UNLIMITED)
+        val stagedAtStart = mutableListOf<String>()
+        private var staged = ""
+        override fun prepare(video: String, image: String) {
+            staged = video
+            if (video.isNotEmpty()) prepared.trySend(video)
+        }
         var subscriptions: Int? = null
         var loads = 0
         var homes = 0
@@ -22,6 +29,7 @@ class AppleBrowseTest {
         override fun attach(container: Any) {}
         override fun detach(container: Any) {}
         override fun present(token: Int, video: String, listId: String, index: Int, seconds: Double, paused: Boolean) {
+            stagedAtStart.add(staged)
             loads++
             presented.trySend(token to video)
         }
@@ -33,6 +41,12 @@ class AppleBrowseTest {
         override fun fetch(ticket: Int, url: String, headers: Map<String, String>, body: String?) {
             val reply = when {
                 body == null -> """{"INNERTUBE_API_KEY":"fixture","INNERTUBE_CLIENT_VERSION":"1"}"""
+                "/navigation/resolve_url?" in url -> """{"endpoint":{"reelWatchEndpoint":{"params":"seed"}}}"""
+                "/reel/reel_item_watch?" in url -> """{"replacementEndpoint":{"reelWatchEndpoint":{"videoId":"SSSSSSSSSSS"}},
+                    "sequenceContinuation":"nextReel","playerResponse":{"videoDetails":{"videoId":"SSSSSSSSSSS"}}}"""
+                "/reel/reel_watch_sequence?" in url -> """{"entries":[{"command":{"reelWatchEndpoint":{"videoId":"TTTTTTTTTTT"}}}]}"""
+                "/v1/next?" in url && "SSSSSSSSSSS" in body ->
+                    """{"contents":{"twoColumnWatchNextResults":{"secondaryResults":{"secondaryResults":{"results":[]}}}}}"""
                 "FEsubscriptions" in body -> { subscriptions = ticket; return }
                 "/v1/search?" in url -> """{"contents":{"twoColumnSearchResultsRenderer":{"primaryContents":{"sectionListRenderer":{"contents":[
                     {"videoRenderer":{"videoId":"AAAAAAAAAAA","title":{"simpleText":"First"}}},
@@ -80,6 +94,31 @@ class AppleBrowseTest {
         fun click(page: ApplePage, action: String, target: String = "", text: String = "") {
             val item = page.items.single { it.action == action && it.target == target }
             host.screen.activate(item, text, 0.0)
+        }
+    }
+
+    @Test fun shortsSeedSurvivesTabChangeAndNeighbourStagesBeforeFirstFrame() = runBlocking {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val d = Device()
+        try {
+            withTimeout(10000) {
+                d.host.start()
+                val home = d.until { it.context == "HOME" && it.upNext?.key == "SSSSSSSSSSS" }
+                assertEquals("SSSSSSSSSSS", d.prepared.receive())
+                assertEquals(0, d.loads)
+                d.click(home, "SELECT_ROOT", "SHORTS")
+                val (token, video) = d.presented.receive()
+                assertEquals("SSSSSSSSSSS", video)
+                assertEquals(listOf(video), d.stagedAtStart.toList())
+                assertEquals("TTTTTTTTTTT", d.prepared.receive())
+                assertEquals(1, d.loads)
+                d.host.receive(token, video, 1, 0.5, 20.0, -1, 0)
+                d.until { it.playingShort && it.activeKey == video && it.playing }
+                assertEquals(1, d.loads)
+                Unit
+            }
+        } finally {
+            d.shutdown()
         }
     }
 

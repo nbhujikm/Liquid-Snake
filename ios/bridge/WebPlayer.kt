@@ -41,6 +41,7 @@ internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter {
         observers.add(listener)
         return { observers.remove(listener) }
     }
+    internal fun presenting(key: String) = request?.contentId == key
     override fun snapshot() = frame
 
     override suspend fun load(request: PlayerRequest): PlayerFrame {

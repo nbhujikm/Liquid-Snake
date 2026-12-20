@@ -74,8 +74,10 @@ class ApplePage internal constructor(nav: ControlSnapshot, feed: FeedView, media
     val canMinimize = media.config.pip && (media.pendingVideo || media.active?.kind == PlayKind.VIDEO)
     val shortDescription = feed.shortDescription
     val commentCount = feed.commentsCount?.toString().orEmpty()
-    val loading = feed.collection?.state == LoadState.LOADING || (context == "SEARCH" && search.pending != null)
-    val message = media.error ?: search.error ?: feed.collection?.error.orEmpty()
+    val loading = feed.collection?.state == LoadState.LOADING ||
+        (context == "HOME" && (feed.collection == null || feed.collection.state == LoadState.IDLE)) ||
+        (context == "SEARCH" && search.pending != null)
+    val message = media.error ?: search.error?.takeIf { context == "SEARCH" } ?: feed.collection?.error.orEmpty()
     val duration = (media.active?.duration ?: 0L) / 1000.0
     val playingShort = media.active?.kind == PlayKind.SHORT
     val activeKey = media.active?.contentId.orEmpty()
@@ -86,8 +88,12 @@ class ApplePage internal constructor(nav: ControlSnapshot, feed: FeedView, media
     val pendingKey = media.pendingId.orEmpty()
     val shareURL = viewedKey.takeIf { it.matches(Regex("[a-zA-Z0-9_-]{11}")) }
         ?.let { if (shorts) "https://www.youtube.com/shorts/$it" else "https://www.youtube.com/watch?v=$it" }.orEmpty()
-    internal val upNext = if (shorts && playingShort && pendingKey.isEmpty() && current?.key == activeKey)
-        feed.shortsIndex?.let { rows.getOrNull(it + 1) }?.takeIf { it.kind == "SHORT" && it.key != activeKey } else null
+    internal val upNext = when {
+        shorts && viewedKey.isNotEmpty() && viewedKey == pendingKey.ifEmpty { activeKey } ->
+            feed.shortsIndex?.let { rows.getOrNull(it + 1) }?.takeIf { it.kind == "SHORT" && it.key != viewedKey }
+        !shorts && activeKey.isEmpty() && pendingKey.isEmpty() -> feed.shortPreview?.let(::AppleCard)
+        else -> null
+    }
     val buffering = media.active?.state == PlaybackState.BUFFERING || media.pendingId != null
 }
 
@@ -162,13 +168,15 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
     fun start() {
         scope.launch {
             try {
-                val instance = Application.create(Dispatchers.Main.immediate, storage, network, player, lifecycle, rememberLastVideo = true)
+                val instance = Application.create(Dispatchers.Main.immediate, storage, network, player, lifecycle, rememberLastVideo = true, preloadShorts = true)
                 app = instance
                 val ui = instance.ui
                 launch { ui.positions.collect { display.progress(it.milliseconds / 1000.0) } }
                 combine(ui.navigation, ui.collections, ui.playback, ui.query, ui.settings, ::ApplePage)
                     .collect { page ->
-                        if (page.pendingKey.isEmpty() || !page.shorts) {
+                        // Keep a primed seed through navigation. Move on to its neighbour only
+                        // once present() has taken ownership, even if PLAYING has not arrived.
+                        if (!page.shorts || player.presenting(page.viewedKey) || page.message.isNotEmpty()) {
                             val next = page.upNext
                             if (next?.key != nextClip?.key) {
                                 nextClip = next

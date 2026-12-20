@@ -191,6 +191,10 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
         preparedID = video
         prepared = makeWeb(video:video,listId:"",index:0,seconds:0,paused:false,preparing:true)
         if let web = prepared, let slot = preview {
+            // The initial Shorts slot has not yet been laid out on a cold HOME.
+            if slot.bounds.isEmpty, let size = parent?.window?.bounds.size {
+                slot.bounds = CGRect(origin:.zero,size:size)
+            }
             web.frame = slot.bounds
             web.accessibilityElementsHidden = true
             slot.addSubview(web)
