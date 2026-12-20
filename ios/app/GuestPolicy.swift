@@ -47,30 +47,52 @@ enum GuestPolicy {
         return select(cookies,for:URL(string:"https://www.youtube.com/")!)
     }
 
-    static func initialCookies(_ response: HTTPURLResponse) -> [HTTPCookie] {
-        guard (200..<300).contains(response.statusCode),
-              let url = response.url, url.absoluteString == "https://www.youtube.com/",
+    static func responseCookies(_ response: HTTPURLResponse) -> [HTTPCookie] {
+        guard (200..<300).contains(response.statusCode), let url = response.url, accepts(url),
+              url.path == "/" || url.path.hasPrefix("/youtubei/v1/"),
               let value = response.value(forHTTPHeaderField:"Set-Cookie") else { return [] }
-        return select(HTTPCookie.cookies(withResponseHeaderFields:["Set-Cookie":value],for:url),for:url)
+        // Foundation may combine Set-Cookie fields. Never split a date such as "Wed, 09 Jun ...".
+        let fields = value.replacingOccurrences(of:#",\s*(?=[A-Za-z0-9_-]+=)"#,
+            with:"\n",options:.regularExpression).components(separatedBy:"\n")
+        return fields.flatMap { field in
+            HTTPCookie.cookies(withResponseHeaderFields:["Set-Cookie":field],for:url)
+        }.filter { cookie in
+            allowed.contains(cookie.name) && cookie.path == "/" &&
+                [".youtube.com",".www.youtube.com","www.youtube.com"].contains(cookie.domain.lowercased())
+        }
     }
 }
 
 enum GuestVault {
-    private static var item: [String:Any] {
+    private static func key(_ account: String) -> [String:Any] {
         [kSecClass as String:kSecClassGenericPassword,
          kSecAttrService as String:(Bundle.main.bundleIdentifier ?? "LiquidSnake") + ".guest",
-         kSecAttrAccount as String:"youtube.visitor"]
+         kSecAttrAccount as String:account]
     }
     static func load() -> [HTTPCookie] {
-        var query = item
+        guard let data = read("youtube.visitor") else { return [] }
+        return GuestPolicy.restore(data)
+    }
+    static func lastVideo() -> String? {
+        read("youtube.last").flatMap { String(data:$0,encoding:.utf8) }
+    }
+    static func saveVideo(_ id:String) {
+        guard id.range(of:"^[A-Za-z0-9_-]{11}$",options:.regularExpression) != nil else { return }
+        write(Data(id.utf8),"youtube.last")
+    }
+    private static func read(_ account:String) -> Data? {
+        var query = key(account)
         query[kSecReturnData as String] = true
         var value: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary,&value) == errSecSuccess,
-              let data = value as? Data else { return [] }
-        return GuestPolicy.restore(data)
+        guard SecItemCopyMatching(query as CFDictionary,&value) == errSecSuccess else { return nil }
+        return value as? Data
     }
     static func save(_ cookies: [HTTPCookie]) {
         guard let data = try? GuestPolicy.archive(cookies) else { return }
+        write(data,"youtube.visitor")
+    }
+    private static func write(_ data: Data, _ account: String) {
+        let item = key(account)
         let fields: [String:Any] = [kSecValueData as String:data,
             kSecAttrAccessible as String:kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
         if SecItemUpdate(item as CFDictionary,fields as CFDictionary) == errSecItemNotFound {

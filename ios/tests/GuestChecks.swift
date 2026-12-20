@@ -19,9 +19,19 @@ struct GuestChecks {
             HTTPURLResponse(url:url,statusCode:code,httpVersion:nil,
                 headerFields:["Set-Cookie":"YSC=fixture; Domain=.youtube.com; Path=/; Secure"])!
         }
-        precondition(GuestPolicy.initialCookies(response(home,200)).map(\.name) == ["YSC"])
-        precondition(GuestPolicy.initialCookies(response(home,403)).isEmpty)
-        precondition(GuestPolicy.initialCookies(response(browse,200)).isEmpty)
+        precondition(GuestPolicy.responseCookies(response(home,200)).map(\.name) == ["YSC"])
+        precondition(GuestPolicy.responseCookies(response(home,403)).isEmpty)
+        precondition(GuestPolicy.responseCookies(response(browse,200)).map(\.name) == ["YSC"])
+        precondition(GuestPolicy.responseCookies(response(URL(string:"https://example.org/")!,200)).isEmpty)
+        let combined = HTTPURLResponse(url:home,statusCode:200,httpVersion:nil,headerFields:[
+            "Set-Cookie":"YSC=fixture; Path=/; Secure, VISITOR_INFO1_LIVE=visitor; Domain=.youtube.com; Path=/; Expires=Wed, 09 Jun 2038 10:18:14 GMT; Secure; HttpOnly, SID=ignored; Path=/; Secure"
+        ])!
+        let cookies = GuestPolicy.responseCookies(combined)
+        precondition(cookies.map(\.name) == ["YSC","VISITOR_INFO1_LIVE"])
+        let roundTrip = GuestPolicy.restore(try! GuestPolicy.archive(cookies))
+        precondition(roundTrip.map(\.name) == ["VISITOR_INFO1_LIVE"])
+        let headers = HTTPCookie.requestHeaderFields(with:GuestPolicy.select(roundTrip,for:browse))
+        precondition(headers["Cookie"] == "VISITOR_INFO1_LIVE=visitor")
         func lasting(_ name:String, _ ttl:Double) -> HTTPCookie {
             HTTPCookie(properties:[.name:name,.domain:".youtube.com",.path:"/",.value:"fixture",
                                    .expires:Date().addingTimeInterval(ttl),.secure:"TRUE"])!

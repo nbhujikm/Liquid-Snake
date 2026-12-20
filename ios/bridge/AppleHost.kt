@@ -152,7 +152,7 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
     fun start() {
         scope.launch {
             try {
-                val instance = Application.create(Dispatchers.Main.immediate, storage, network, player, lifecycle)
+                val instance = Application.create(Dispatchers.Main.immediate, storage, network, player, lifecycle, rememberLastVideo = true)
                 app = instance
                 val ui = instance.ui
                 launch { ui.positions.collect { display.progress(it.milliseconds / 1000.0) } }

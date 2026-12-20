@@ -53,8 +53,13 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, WKHTTPC
         config.urlCache = nil
         return URLSession(configuration:config,delegate:RedirectGuard(),delegateQueue:nil)
     }()
-    func read(key: String) -> String? { UserDefaults.standard.string(forKey:key) }
-    func save(key: String, value: String) { UserDefaults.standard.set(value,forKey:key) }
+    func read(key: String) -> String? {
+        key == "liquid-snake.FEED" ? GuestVault.lastVideo() : UserDefaults.standard.string(forKey:key)
+    }
+    func save(key: String, value: String) {
+        if key == "liquid-snake.FEED" { GuestVault.saveVideo(value) }
+        else { UserDefaults.standard.set(value,forKey:key) }
+    }
     func cancel(ticket: Int32) { tasks.removeValue(forKey:ticket)?.cancel() }
     func fetch(ticket: Int32, url: String, headers: [String:String], body: String?) {
         guard let endpoint = URL(string:url), GuestPolicy.accepts(endpoint) else {
@@ -81,11 +86,16 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, WKHTTPC
                 let (data,response) = try await self.session.data(for:request)
                 try Task.checkCancellation()
                 guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-                if body == nil && endpoint.absoluteString == "https://www.youtube.com/" {
-                    for cookie in GuestPolicy.initialCookies(http) {
+                let updates = GuestPolicy.responseCookies(http)
+                if !updates.isEmpty {
+                    for cookie in updates {
                         try Task.checkCancellation()
                         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                            jar.setCookie(cookie) { continuation.resume() }
+                            if cookie.value.isEmpty || (cookie.expiresDate.map { $0 <= Date() } ?? false) {
+                                jar.delete(cookie) { continuation.resume() }
+                            } else {
+                                jar.setCookie(cookie) { continuation.resume() }
+                            }
                         }
                     }
                     self.cookiesDidChange(in:jar)
