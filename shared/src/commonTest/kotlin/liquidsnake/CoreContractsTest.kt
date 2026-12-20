@@ -441,6 +441,41 @@ class CoreContractsTest {
     }
 
     @Test
+    fun openingChannelWhileFirstShortLoadsDoesNotRestorePreviousVideo() = runTest {
+        val host = host(TestNetwork().apply { sequence = true })
+        try {
+            val ui = host.app.ui
+            open(ui, "SEARCH")
+            assertIs<Accepted>(ui.activate(command(ui, Action.QUERY), Input.Text("nature")))
+            assertIs<Accepted>(ui.activate(command(ui, Action.PLAY, video)))
+            assertIs<Accepted>(ui.activate(command(ui, Action.BACK)))
+            val first = CompletableDeferred<Unit>()
+            host.player.nextLoad = first
+            val entering = async { ui.activate(command(ui, Action.SELECT_ROOT, "SHORTS")) }
+            runCurrent()
+            assertEquals(short, ui.playback.value.pendingId)
+            assertEquals(video, ui.playback.value.active?.contentId)
+            assertIs<Accepted>(ui.activate(command(ui, Action.OPEN_COMMENTS)))
+            runCurrent()
+            assertEquals(short, ui.collections.value.comments?.request?.contentId)
+            assertIs<Accepted>(ui.activate(command(ui, Action.OPEN_CHANNEL, commenter)))
+            first.complete(Unit)
+            assertIs<Rejected>(entering.await())
+            runCurrent()
+            assertTrue(ui.navigation.value.navigation.context.startsWith("CHANNEL:"))
+            assertNull(ui.playback.value.pendingId)
+            assertNull(ui.playback.value.active)
+            assertNull(find(ui, Action.EXPAND))
+            assertIs<Accepted>(ui.activate(command(ui, Action.BACK)))
+            runCurrent()
+            assertEquals(short, ui.playback.value.active?.contentId)
+            open(ui, "SEARCH")
+            runCurrent()
+            assertEquals(video, ui.playback.value.active?.contentId)
+        } finally { host.app.close() }
+    }
+
+    @Test
     fun watchChannelReturnsToSearchAndKeepsVideoInMini() = runTest {
         val host = host()
         try {

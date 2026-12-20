@@ -655,16 +655,17 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
         if (replacing != null) cancelPending()
         retry = null
         error = null
-        if (ended || replacing?.generation != null) {
+        val toChannel = !explicit && control.navigationSnapshot().context.startsWith("CHANNEL:")
+        if (ended || replacing?.generation != null || (toChannel && replacing != null)) {
+            // Before the first Short frame the original video is still the rollback session.
+            // Park it just as we do after a confirmed Short, until the user leaves Shorts.
+            if (toChannel && !ended && config.pip) saved = snapshotPosition(active) ?: saved
             player.stop()
             currentGeneration = null
-            if (ended) {
-                // Do not surface an older, suspended video behind the Short's author page.
-                if (control.navigationSnapshot().context.startsWith("CHANNEL:")) active = null
-                else {
-                    active = saved
-                    saved = null
-                }
+            if (toChannel) active = null
+            else if (ended) {
+                active = saved
+                saved = null
             }
             val previous = active
             if (previous == null) time.value = Position() else restore(previous)
