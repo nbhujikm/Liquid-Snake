@@ -151,8 +151,14 @@ internal class YouTubeSource(
         fun field(key: String) = Regex(""""$key"\s*:\s*"([^"]+)"""").find(html)?.groupValues?.get(1)
         val key = field("INNERTUBE_API_KEY") ?: throw ProviderFailure("Недоступна конфигурация YouTube")
         val version = field("INNERTUBE_CLIENT_VERSION") ?: throw ProviderFailure("Недоступна версия клиента YouTube")
-        val visitor = field("VISITOR_DATA")
-        val context = objectField(html, "INNERTUBE_CONTEXT") ?: buildJsonObject {
+        val supplied = objectField(html, "INNERTUBE_CONTEXT")
+        val profile = supplied?.get("client") as? JsonObject
+        // Bind the header and JSON to the same fresh identity from this cookie-bound bootstrap.
+        val visitor = listOf((profile?.get("visitorData") as? JsonPrimitive)?.takeIf { it.isString }?.content, field("VISITOR_DATA"))
+            .filterNotNull().firstOrNull { it.length in 1..4096 && it.all { ch -> ch in '!'..'~' } }
+        val context = if (supplied != null && profile != null && visitor != null)
+            JsonObject(supplied + ("client" to JsonObject(profile + ("visitorData" to JsonPrimitive(visitor)))))
+        else supplied ?: buildJsonObject {
             put("client", buildJsonObject {
                 put("hl", "en")
                 put("gl", "RU")

@@ -27,7 +27,7 @@ data class FeedView(
     val shortsIndex: Int? = null, val shortsCount: Int = 0,
 )
 
-internal class Feed(private val scope: CoroutineScope) : CollectionSource, Executor, CommandProvider, Recoverable {
+internal class Feed(private val scope: CoroutineScope, private val rememberLastVideo: Boolean) : CollectionSource, Executor, CommandProvider, Recoverable {
     override val address = Address.FEED
     private class Collection(
         val id: Long, var request: RequestContext, val retention: Retention,
@@ -68,6 +68,10 @@ internal class Feed(private val scope: CoroutineScope) : CollectionSource, Execu
     private var confirmedWatch: Long? = null
     private var suggestions = emptyList<ContentRow>()
     private var homeNudge = false
+    private lateinit var readLast: Port<Unit, String?>
+    private lateinit var writeLast: Port<String, Unit>
+    private var restoring: Job? = null
+    private var saving: Job? = null
     private val browse get() = control.browse
     private var pinned = emptySet<Long>()
     private var serial = 0L
@@ -84,6 +88,9 @@ internal class Feed(private val scope: CoroutineScope) : CollectionSource, Execu
 
     override fun connect(links: Links) {
         pageRequest = links.port(links.require<Net>(Address.NET), Net::page)
+        val storage = links.require<PersistentStorage>(Address.PERSISTENT_STORAGE)
+        readLast = links.port(storage, PersistentStorage::read)
+        writeLast = links.port(storage, PersistentStorage::write)
         control = links.require(Address.CONTROL)
         supervisor = links.require(Address.SUPERVISOR)
         links.observe(control.navigationChanges) { onNavigation(it.next) }
@@ -94,10 +101,34 @@ internal class Feed(private val scope: CoroutineScope) : CollectionSource, Execu
         roots["SUBSCRIPTIONS"] = create(RequestContext(ContextKind.SUBSCRIPTIONS), Retention.CACHE).id
         roots["SHORTS"] = create(RequestContext(ContextKind.SHORTS), Retention.CACHE, shorts = true).id
         publish()
-        current()?.let { load(it) }
+        val home = current() ?: return
+        val initial = load(home)
+        val initialRevision = home.revision
+        if (rememberLastVideo) restoring = scope.launch {
+            initial.join()
+            // The real HOME always wins. Do not open WATCH or create a playback session.
+            fun eligible() = collections[home.id] === home && home.revision == initialRevision &&
+                confirmedWatch == null && home.rows.isEmpty() && (homeNudge || home.state == LoadState.READY)
+            if (!eligible()) return@launch
+            try {
+                val id = readLast(Unit)?.takeIf(videoId::matches) ?: return@launch
+                if (!eligible()) return@launch
+                val request = RequestContext(ContextKind.WATCH, contentId = id)
+                val page = pageRequest(PageRequest(request), Dispatch())
+                if (!eligible() || page.rows.isEmpty()) return@launch
+                suggestions = page.rows.map { it.copy(images = it.images.snapshotList()) }.snapshotList()
+                suggestions.forEach(::rememberMetadata)
+                metadataRevision++
+                publish()
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { supervisor.record(Address.FEED, "Не удалось восстановить рекомендации") }
+        }
     }
 
     override suspend fun dispose() {
+        restoring?.cancel()
+        restoring?.join()
+        saving?.join()
         val tasks = collections.values.flatMap { listOfNotNull(it.load, it.authorJob, it.ahead) }
         tasks.forEach { it.cancel() }
         tasks.forEach { it.join() }
@@ -343,6 +374,17 @@ internal class Feed(private val scope: CoroutineScope) : CollectionSource, Execu
             val watch = collections[watchId]?.takeIf { it.request.kind == ContextKind.WATCH }
             confirmedWatch = watch?.id
             suggestions = watch?.rows.orEmpty()
+            restoring?.cancel()
+            val id = watch?.request?.contentId
+            if (rememberLastVideo && id != null && videoId.matches(id)) {
+                val previous = saving
+                saving = scope.launch {
+                    previous?.join()
+                    try { writeLast(id) }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { supervisor.record(Address.FEED, "Не удалось сохранить последний просмотр") }
+                }
+            }
         }
         val home = collections.getValue(roots.getValue("HOME"))
         val revision = home.revision
