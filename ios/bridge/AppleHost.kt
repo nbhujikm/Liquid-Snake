@@ -63,7 +63,11 @@ class ApplePage internal constructor(nav: ControlSnapshot, feed: FeedView, media
     val channelName = feed.collection?.channel?.name.orEmpty()
     val channelImage = feed.collection?.channel?.avatar.orEmpty()
     val channelText = feed.collection?.channel?.description.orEmpty()
-    val commentsOpen = commentOwner.isNotEmpty() && commentOwner == media.active?.contentId
+    val shorts = feed.shortsIndex != null || context == "SHORT_VIEW" || context == "SHORTS"
+    val current = feed.current?.let(::AppleCard) ?: feed.shortsIndex?.let { rows.getOrNull(it) }
+    val viewedKey = if (context == "WATCH" || shorts) current?.key.orEmpty() else ""
+    val detailsLoading = if (shorts) feed.shortDetailsLoading else feed.collection?.state == LoadState.LOADING
+    val commentsOpen = commentOwner.isNotEmpty() && commentOwner == viewedKey
     val comments = if (commentsOpen) feed.comments?.rows.orEmpty().map(::AppleCard) else emptyList()
     val commentsLoading = feed.comments?.state == LoadState.LOADING
     val commentsError = feed.comments?.error.orEmpty()
@@ -71,8 +75,6 @@ class ApplePage internal constructor(nav: ControlSnapshot, feed: FeedView, media
     val commentCount = feed.commentsCount?.toString().orEmpty()
     val loading = feed.collection?.state == LoadState.LOADING || search.pending != null
     val message = media.error ?: search.error ?: feed.collection?.error.orEmpty()
-    val shorts = feed.shortsIndex != null || context == "SHORT_VIEW" || context == "SHORTS"
-    val current = feed.current?.let(::AppleCard) ?: feed.shortsIndex?.let { rows.getOrNull(it) }
     val duration = (media.active?.duration ?: 0L) / 1000.0
     val playingShort = media.active?.kind == PlayKind.SHORT
     val activeKey = media.active?.contentId.orEmpty()
@@ -81,8 +83,8 @@ class ApplePage internal constructor(nav: ControlSnapshot, feed: FeedView, media
     val sessionKey = media.active?.sessionId?.toString().orEmpty()
     val elapsed = (media.active?.position ?: 0L) / 1000.0
     val pendingKey = media.pendingId.orEmpty()
-    val shareURL = activeKey.takeIf { it.matches(Regex("[a-zA-Z0-9_-]{11}")) && pendingKey.isEmpty() }
-        ?.let { if (playingShort) "https://www.youtube.com/shorts/$it" else "https://www.youtube.com/watch?v=$it" }.orEmpty()
+    val shareURL = viewedKey.takeIf { it.matches(Regex("[a-zA-Z0-9_-]{11}")) }
+        ?.let { if (shorts) "https://www.youtube.com/shorts/$it" else "https://www.youtube.com/watch?v=$it" }.orEmpty()
     internal val upNext = if (shorts && playingShort && pendingKey.isEmpty() && current?.key == activeKey)
         feed.shortsIndex?.let { rows.getOrNull(it + 1) }?.takeIf { it.kind == "SHORT" && it.key != activeKey } else null
     val buffering = media.active?.state == PlaybackState.BUFFERING || media.pendingId != null

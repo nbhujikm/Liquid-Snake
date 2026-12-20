@@ -90,11 +90,8 @@ class AppleBrowseTest {
                 assertEquals("AAAAAAAAAAA", video)
                 d.host.receive(token, video, 3, 0.0, 60.0, -1, 0)
                 assertEquals(1, d.homes)
-                d.host.receive(token, video, 1, 0.5, 60.0, -1, 0)
+                if (!anonymous) d.host.receive(token, video, 1, 0.5, 60.0, -1, 0)
                 val watch = d.until { it.context == "WATCH" && it.rows.firstOrNull()?.title == "Watch only" }
-                d.host.receive(token, video, 1, 2.0, 60.0, -1, 0)
-                while (d.positions.receive() != 2.0) { currentCoroutineContext().ensureActive() }
-                assertEquals(2, d.homes)
                 assertEquals(listOf(results.scopeKey),watch.pathKeys)
                 assertEquals(1,watch.depth)
                 assertEquals("Description only",watch.current?.bodyText)
@@ -108,7 +105,21 @@ class AppleBrowseTest {
                 assertEquals(watch.scopeKey,list.scopeKey)
                 assertEquals("A real comment",list.comments.single().bodyText)
                 assertEquals("Description only",list.current?.bodyText)
-                d.click(list,"CLOSE_COMMENTS")
+                assertEquals(video, list.viewedKey)
+                assertEquals("https://www.youtube.com/watch?v=$video", list.shareURL)
+                if (anonymous) {
+                    assertEquals("", list.activeKey)
+                    assertEquals(video, list.pendingKey)
+                    assertEquals(1, d.homes)
+                    d.host.receive(token, video, 1, 0.5, 60.0, -1, 0)
+                }
+                val playing = if (list.activeKey == video) list else d.until {
+                    it.activeKey == video && it.commentsOpen && it.comments.isNotEmpty()
+                }
+                d.host.receive(token, video, 1, 2.0, 60.0, -1, 0)
+                while (d.positions.receive() != 2.0) { currentCoroutineContext().ensureActive() }
+                assertEquals(2, d.homes)
+                d.click(playing,"CLOSE_COMMENTS")
                 val closed = d.until { !it.commentsOpen && it.context=="WATCH" && it.items.any { i -> i.action=="OPEN_COMMENTS" } }
                 d.click(closed, "BACK")
                 val back = d.until { it.atRoot && it.root == "SEARCH" && it.activeKey == video }

@@ -164,15 +164,18 @@ struct DockContour: Shape {
     }
 }
 
-struct DockPlate: View, Equatable {
-    let width, height, side:CGFloat
-    let two, joined, reduced:Bool
+// A single reversible timeline keeps the centre capsule clear of the joining edges.
+struct DockMotion<BodyContent: View>: View, Animatable {
+    var phase: CGFloat
+    let render: (CGFloat, CGFloat) -> BodyContent
+    var animatableData: CGFloat {
+        get { phase }
+        set { phase = newValue }
+    }
     var body: some View {
-        let mesh = DockMesh(width:width,height:height,side:side,gap:8,two:two)
-        Color.clear.frame(width:width,height:height)
-            .controlGlass(DockContour(mesh:mesh,progress:joined ? 1 : 0))
-            .animation(reduced ? nil : .linear(duration:two ? 0.44 : 0.36),value:joined)
-            .allowsHitTesting(false).accessibilityHidden(true)
+        let lift = RCMotion.ease(phase / 0.42)
+        let join = min(1, max(0, (phase - 0.42) / 0.58))
+        render(lift, join)
     }
 }
 
@@ -182,57 +185,20 @@ struct VideoOrigin {
     let rect: CGRect
 }
 
-// RC.4 watchDetachGeometry / watchBarGeometry. The panel starts moving
-// only once the thumbnail has cleared the top of the floating bar.
+// Move directly from the tapped thumbnail. Only minimization uses the dock bounds.
 struct WatchFlight {
+    static let corner: CGFloat = 20
     let source: CGRect
     let target: CGRect
-    let bar:CGRect
-    let screen:CGSize
-    let escapeY, escape, duration, bias:CGFloat
-    private(set) var delay:CGFloat = 0
-    private(set) var panelDuration:CGFloat = 0
-    private(set) var panelBias:CGFloat = 0.56
-    var total:CGFloat { max(duration,delay+panelDuration) }
-    init(source:CGRect, target:CGRect, bar:CGRect, screen:CGSize) {
-        self.source = source
-        self.target = target
-        self.bar = bar
-        self.screen = screen
-        let h = max(screen.height,1)
-        let hidden = source.minY < target.minY+56
-        escapeY = hidden ? target.minY+64 : source.minY
-        let distance = min(1,abs(escapeY-target.minY)/(h*0.8))
-        escape = hidden ? 90+65*min(1,abs(escapeY-source.minY)/(h*0.3)) : 0
-        duration = 180+140*distance+escape
-        bias = 0.60+0.18*distance
-        delay = escape
-        if frame(at:delay).maxY > bar.minY-4 {
-            var low = delay, high = duration
-            for _ in 0..<24 {
-                let mid = (low+high)/2
-                if frame(at:mid).maxY <= bar.minY-4 { high = mid } else { low = mid }
-            }
-            delay = high
-        }
-        let gap = min(1,max(0,bar.minY-source.maxY)/(h*0.65))
-        panelDuration = max(duration-delay,310-120*gap)
-        panelBias = 0.48+0.30*gap
-    }
-    static func ease(_ t:CGFloat, _ bias:CGFloat) -> CGFloat {
-        let u = min(1,max(0,t)), v = 1-u
-        let a = 20*v*v*v*bias + 15*v*v*u
-        return u*u*u*(a + 6*v*u*u + u*u*u)
-    }
-    func frame(at ms:CGFloat) -> CGRect {
-        if ms < escape {
-            let p = Self.ease(ms/escape,0.58)
-            return source.offsetBy(dx:0,dy:(escapeY-source.minY)*p)
-        }
-        let p = Self.ease((ms-escape)/(duration-escape),bias)
-        return CGRect(x:source.minX*(1-p),y:escapeY+(target.minY-escapeY)*p,
-                      width:source.width+(target.width-source.width)*p,
-                      height:source.height+(target.height-source.height)*p)
+    let bar: CGRect
+    let screen: CGSize
+
+    func frame(at progress: CGFloat) -> CGRect {
+        let t = min(1,max(0,progress))
+        return CGRect(x:source.minX+(target.minX-source.minX)*t,
+                      y:source.minY+(target.minY-source.minY)*t,
+                      width:source.width+(target.width-source.width)*t,
+                      height:source.height+(target.height-source.height)*t)
     }
 }
 
@@ -244,7 +210,7 @@ struct DetachVideo: ViewModifier, Animatable {
         set { time = newValue }
     }
     func body(content:Content) -> some View {
-        let r = flight.frame(at:time*flight.total)
+        let r = flight.frame(at:time)
         let dest = flight.target
         return content.scaleEffect(x:r.width/max(1,dest.width),y:r.height/max(1,dest.height),anchor:.topLeading)
             .offset(x:r.minX,y:r.minY-dest.minY)
@@ -260,24 +226,22 @@ struct WatchPanel: ViewModifier, Animatable {
         set { time = newValue.first; shrink = newValue.second }
     }
     func body(content:Content) -> some View {
-        let ms = time*flight.total
-        let opening = WatchFlight.ease((ms-flight.delay)/max(1,flight.panelDuration),flight.panelBias)
-        let p = min(opening, WatchFlight.ease(1-shrink,0.56))
         let bar = flight.bar
         let screen = flight.screen
-        let ceiling = max(flight.target.maxY,flight.frame(at:ms).maxY)
-        let y = max(ceiling,bar.minY+(flight.target.maxY-bar.minY)*p)
+        let p = RCMotion.ease(1-shrink)
+        let top = flight.target.maxY
+        let y = shrink > 0 ? bar.minY+(top-bar.minY)*p : flight.frame(at:time).maxY
         let bottom = bar.maxY+(screen.height-bar.maxY)*p
         let w = bar.width+(screen.width-bar.width)*p
         let h = max(0,bottom-y)
         return content
             .frame(width:screen.width,height:max(0,screen.height-flight.target.maxY),alignment:.top)
-            .background(Color(uiColor:.systemBackground))
+            .background(Color(uiColor:.secondarySystemGroupedBackground))
             .mask(alignment:.top) {
-                RoundedRectangle(cornerRadius:bar.height/2*(1-p),style:.continuous)
+                RoundedRectangle(cornerRadius:WatchFlight.corner*p+bar.height/2*(1-p),style:.continuous)
                     .frame(width:w,height:p > 0 ? h : 0)
             }
             .offset(y:y)
-            .allowsHitTesting(p == 1)
+            .allowsHitTesting(time >= 0.999 && shrink <= 0.001)
     }
 }
