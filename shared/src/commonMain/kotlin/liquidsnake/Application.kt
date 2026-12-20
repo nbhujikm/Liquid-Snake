@@ -31,6 +31,7 @@ class Application private constructor(
             lifecycle: LifecycleSource,
             parsingDispatcher: CoroutineDispatcher = Dispatchers.Default,
             modules: List<Block> = emptyList(),
+            rememberLastVideo: Boolean = false,
         ): Application = withContext(dispatcher) {
             val scope = CoroutineScope(dispatcher + SupervisorJob())
             try {
@@ -40,7 +41,7 @@ class Application private constructor(
                     Net(scope, transport, parsingDispatcher),
                     Control(scope),
                     Media(scope, player),
-                    Feed(scope),
+                    Feed(scope, rememberLastVideo),
                     Search(scope),
                     Settings(),
                 ) + modules
