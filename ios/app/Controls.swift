@@ -1,3 +1,6 @@
+import Foundation
+
+#if canImport(UIKit)
 import SwiftUI
 import UIKit
 
@@ -154,6 +157,8 @@ struct RCButton: ButtonStyle {
         }
     }
 }
+
+#endif
 
 enum ShortsVariant: String, CaseIterable {
     case dropletFirst, edgeSplit
@@ -446,11 +451,12 @@ struct PanelMotion {
     }
 }
 
+#if canImport(UIKit)
 @MainActor final class PanelDriver: NSObject, ObservableObject {
     @Published private(set) var motion = PanelMotion()
     private var link: CADisplayLink?
     private var last: CFTimeInterval = 0
-    private var active = true
+    private var active = false
 
     func move(_ form: PanelMotion.Form, choice: ShortsVariant, reduce: Bool) {
         motion.move(to:form,choice:choice,reduce:reduce)
@@ -477,8 +483,10 @@ struct PanelMotion {
         link = display
     }
     @objc private func frame(_ display: CADisplayLink) {
+        guard display === link else { return }
         let now = display.targetTimestamp
-        motion.tick(CGFloat(max(0,now-(last == 0 ? display.timestamp : last))))
+        let interval = now - (last == 0 ? display.timestamp : last)
+        motion.tick(CGFloat(interval > 0 ? interval : display.duration))
         last = now
         synchronize()
     }
@@ -619,3 +627,4 @@ struct FeedPlaceholder: View {
             .accessibilityLabel("Загрузка ленты")
     }
 }
+#endif

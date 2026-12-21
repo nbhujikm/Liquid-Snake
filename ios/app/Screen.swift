@@ -531,7 +531,6 @@ private struct ShortsPanel: SwiftUI.View {
     @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
-    @Environment(\.scenePhase) private var scene
     @AppStorage(variantKey) private var choice = ShortsVariant.dropletFirst.rawValue
     @ObservedObject var driver: PanelDriver
     @State private var pendingSearch: String?
@@ -558,7 +557,13 @@ private struct ShortsPanel: SwiftUI.View {
 
     @ViewBuilder private func surface(_ id: String, _ w: CGFloat, _ h: CGFloat, bump: CGFloat = 0) -> some SwiftUI.View {
         let shape = PanelSurface(bump:bump)
-        let base = Color.clear.frame(width:max(0,w*scale),height:max(0,h*scale))
+        // Controls sit above this surface. During a split or an unavailable
+        // command the glass still owns its footprint, including button gaps.
+        let base = Color.clear
+            .frame(width:max(0,w*scale),height:max(0,h*scale))
+            .contentShape(shape)
+            .onTapGesture { }
+            .accessibilityHidden(true)
         if opaque || contrast == .increased {
             base.background(Color(uiColor:.secondarySystemBackground),in:shape)
         } else {
@@ -587,7 +592,7 @@ private struct ShortsPanel: SwiftUI.View {
             if g.width > 0 {
                 surface("player",g.width,g.height).offset(y:(g.y-138)*scale)
             }
-        }.allowsHitTesting(false).accessibilityHidden(true)
+        }.accessibilityHidden(true)
     }
 
     @ViewBuilder private func glassGroup(_ g: PanelLayout) -> some SwiftUI.View {
@@ -723,10 +728,10 @@ private struct ShortsPanel: SwiftUI.View {
 
     var body: some SwiftUI.View {
         let g = driver.motion.layout
-        let ready = g.content > 0.95 && page.shortRoot
+        let ready = g.content > 0.95 && page.shortRoot && !absorbing && !typing
         ZStack {
             glassGroup(g)
-            tabs(g)
+            tabs(g).allowsHitTesting(!typing && !absorbing)
             if page.shortRoot && g.content > 0 {
                 player(g)
                     .opacity(Double(g.content)).blur(radius:4*g.blur*(1-g.content))
@@ -741,14 +746,24 @@ private struct ShortsPanel: SwiftUI.View {
             }
         }
         .frame(width:width,height:60*scale)
+        // Include the upper row inside the panel's layout bounds. The clear
+        // space surrounding the capsules has no gesture or content shape.
+        .padding(.top,72*scale)
         .opacity(typing && !driver.motion.running ? 0 : 1)
-        .allowsHitTesting(!typing && !absorbing).accessibilityHidden(typing || absorbing)
+        .allowsHitTesting(!typing || driver.motion.running)
+        .accessibilityHidden(typing || absorbing)
         .animation(reduceMotion ? .easeOut(duration:0.14) : nil,value:form)
-        .onAppear { driver.resume(scene == .active); update() }
+        .onAppear {
+            driver.resume(UIApplication.shared.applicationState != .background)
+            update()
+        }
         .onDisappear { pendingSearch = nil; driver.resume(false) }
-        .onChange(of:scene) { phase in
-            if phase != .active { pendingSearch = nil }
-            driver.resume(phase == .active)
+        .onReceive(NotificationCenter.default.publisher(for:UIApplication.didEnterBackgroundNotification)) { _ in
+            pendingSearch = nil
+            driver.resume(false)
+        }
+        .onReceive(NotificationCenter.default.publisher(for:UIApplication.didBecomeActiveNotification)) { _ in
+            driver.resume(true)
         }
         .onChange(of:backProgress) { value in
             if value > 0 { driver.previewBack(value,expanded:expanded) }
