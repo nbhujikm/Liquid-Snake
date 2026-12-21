@@ -537,6 +537,8 @@ private struct ShortsPanel: SwiftUI.View {
     @GestureState private var finger: CGFloat?
     @Namespace private var glass
     private var scale: CGFloat { max(0.1,min(1,(width-32)/380)) }
+    // Only the accepted CONTROL route and the local disclosure change
+    // the target. Player readiness and feed data affect the contents only.
     private var form: PanelMotion.Form {
         if page.shortRoot { return expanded ? .expanded : .compact }
         return page.root == "SHORTS" ? .channel : .normal

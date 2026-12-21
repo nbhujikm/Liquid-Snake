@@ -17,11 +17,18 @@ struct PanelChecks {
         let interval = 1 / CGFloat(fps)
         func advance(to form: PanelMotion.Form) -> [PanelLayout] {
             panel.move(to:form,choice:variant,reduce:false)
+            // A feed or playback publication can rebuild the view on any
+            // frame. Repeating the same target must not retime the path.
+            var uninterrupted = panel
             var frames = [PanelLayout]()
             while panel.running {
                 precondition(frames.count < fps*3, "Panel did not settle")
+                panel.move(to:form,choice:variant,reduce:false)
                 panel.tick(interval)
+                uninterrupted.tick(interval)
                 let g = panel.layout
+                precondition(g == uninterrupted.layout)
+                precondition(panel.running == uninterrupted.running)
                 precondition(g.width.isFinite && g.height.isFinite && g.y.isFinite)
                 frames.append(g)
             }

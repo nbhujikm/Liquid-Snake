@@ -199,7 +199,7 @@ func panelEase(_ value: CGFloat) -> CGFloat {
     return t*t*(3-2*t)
 }
 
-struct PanelLayout {
+struct PanelLayout: Equatable {
     var left: CGFloat = -160
     var right: CGFloat = 160
     var radius: CGFloat = 30

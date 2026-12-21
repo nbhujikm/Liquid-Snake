@@ -6,9 +6,17 @@ permissions:
   contents: read
 jobs:
   ipa:
-    runs-on: xcode-27
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: xcode-27
+            sdk: '27'
+          - runner: macos-15-intel
+            sdk: '26'
+    runs-on: ${{ matrix.runner }}
     env:
-      IOS_SDK_MAJOR: "27"
+      IOS_SDK_MAJOR: ${{ matrix.sdk }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -30,7 +38,16 @@ jobs:
         run: bash ios/package.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: LiquidSnake-unsigned
+          name: LiquidSnake-unsigned-sdk${{ matrix.sdk }}
           path: build/ios/*.ipa
           if-no-files-found: error
+          retention-days: 3
+      - name: Test panel taps in iPhone Simulator
+        run: bash ios/tests/panel-simulator.sh
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: Panel-results-sdk${{ matrix.sdk }}
+          path: ${{ runner.temp }}/Panel.xcresult
+          if-no-files-found: ignore
           retention-days: 3

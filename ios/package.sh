@@ -51,7 +51,7 @@ xcrun lipo "$app/LiquidSnake" -verify_arch arm64
 otool -L "$app/LiquidSnake"
 if otool -L "$app/LiquidSnake" | grep -q '@rpath/LiquidSnakeCore'; then exit 1; fi
 if codesign -d "$app/LiquidSnake" 2>/dev/null; then echo "Unexpected signature"; exit 1; fi
-file="$out/LiquidSnake-0.1.0-$number-$(git rev-parse --short HEAD).ipa"
+file="$out/LiquidSnake-0.1.0-$number-sdk${sdk%%.*}-$(git rev-parse --short HEAD).ipa"
 test ! -e "$file"
 (cd "$stage" && /usr/bin/zip -Xqr "$file" Payload)
 unzip -tq "$file"
