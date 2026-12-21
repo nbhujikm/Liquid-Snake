@@ -21,6 +21,11 @@ def check(ipa, version):
         assert info["CFBundleShortVersionString"] == "0.1.0"
         assert info["UIDeviceFamily"] == [1]
         assert info["UIBackgroundModes"] == ["audio"]
+        scenes = info["UIApplicationSceneManifest"]
+        assert not scenes["UIApplicationSupportsMultipleScenes"]
+        config, = scenes["UISceneConfigurations"]["UIWindowSceneSessionRoleApplication"]
+        assert config["UISceneDelegateClassName"] == "LiquidSnake.SceneDelegate"
+        assert "UILaunchScreen" in info or "UILaunchStoryboardName" in info
         assert set(info["UISupportedInterfaceOrientations"]) == {
             "UIInterfaceOrientationPortrait", "UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight"
         }

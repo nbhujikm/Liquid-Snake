@@ -8,19 +8,37 @@ stage="$(mktemp -d "$out/package.XXXXXXXX")"
 app="$stage/Payload/LiquidSnake.app"
 mkdir -p "$stage/Payload"
 
+# Select the newest installed stable Xcode for the requested major version.
+# Some runner images also alias release candidates as Xcode_<version>.app.
+if [[ -n "${IOS_SDK_MAJOR:-}" ]]; then
+    DEVELOPER_DIR="$(python3 - "$IOS_SDK_MAJOR" <<'PY'
+import pathlib, re, sys
+apps = []
+for app in pathlib.Path("/Applications").glob("Xcode*.app"):
+    match = re.fullmatch(r"Xcode_([0-9.]+)\.app", app.name)
+    if not match or not re.fullmatch(r"Xcode_[0-9.]+\.app", app.resolve().name):
+        continue
+    version = tuple(map(int, match[1].split(".")))
+    if version[0] == int(sys.argv[1]):
+        apps.append((version, app))
+if not apps:
+    sys.exit("Requested stable Xcode is missing")
+print(max(apps)[1] / "Contents/Developer")
+PY
+)"
+    export DEVELOPER_DIR
+fi
+xcodebuild -version
+sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
+echo "Device SDK $sdk"
+[[ -z "${IOS_SDK_MAJOR:-}" || "${sdk%%.*}" == "$IOS_SDK_MAJOR" ]]
 plutil -lint ios/LiquidSnake.xcodeproj/project.pbxproj
+xcrun swiftc -parse-as-library ios/app/Controls.swift ios/tests/PanelChecks.swift -o "$stage/PanelChecks"
+"$stage/PanelChecks"
 xcrun swiftc -parse-as-library ios/app/GuestPolicy.swift ios/tests/GuestChecks.swift -o "$stage/GuestChecks"
 "$stage/GuestChecks"
 xcrun swift ios/MakeAppIcon.swift "$PWD/ios/build/Assets.xcassets"
 ./gradlew :shared:linkReleaseFrameworkIosArm64
-# Compile SwiftUI with the iOS 26 SDK, keeping the runner's default toolchain for Kotlin/Native.
-for xcode in /Applications/Xcode_26{.3,.2,.1.1,.0.1}.app; do
-    if [[ -d "$xcode/Contents/Developer" ]]; then
-        export DEVELOPER_DIR="$xcode/Contents/Developer"
-        break
-    fi
-done
-xcodebuild -version
 xcodebuild -quiet -project ios/LiquidSnake.xcodeproj -target LiquidSnake \
     -configuration Release -sdk iphoneos ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
     CURRENT_PROJECT_VERSION="$number" CONFIGURATION_BUILD_DIR="$stage/products" \
