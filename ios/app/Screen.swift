@@ -6,14 +6,20 @@ import LiquidSnakeCore
 
 @main
 final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, WKHTTPCookieStoreObserver {
-    var window: UIWindow?
+    private var started = false
+    private var background = false
     private let guest = WKWebsiteDataStore.nonPersistent()
     private lazy var movie = Movie(dataStore: guest)
     private let screen = Screen()
     private lazy var host = AppleHost(services:self, surface:movie, mount:movie, display:screen)
-    func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey:Any]? = nil) -> Bool {
-        let window = InteractionWindow(frame: UIScreen.main.bounds)
+    fileprivate func connect(_ window: InteractionWindow) {
         InteractionWindow.current = window
+        if started {
+            window.rootViewController = screen
+            window.makeKeyAndVisible()
+            return
+        }
+        started = true
         movie.host = host
         movie.preview = screen.preview
         movie.previewChanged = { [weak self] key in self?.screen.prepared(key) }
@@ -21,7 +27,6 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, WKHTTPC
         movie.diagnostic = { [weak self] in self?.screen.diagnostic($0) }
         screen.ui = host.screen
         window.rootViewController = screen
-        self.window = window
         window.makeKeyAndVisible()
         let jar = guest.httpCookieStore
         Task { @MainActor in
@@ -33,7 +38,6 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, WKHTTPC
             jar.add(self)
             host.start()
         }
-        return true
     }
     private var cookieGeneration = 0
     func cookiesDidChange(in cookieStore: WKHTTPCookieStore) {
@@ -44,16 +48,20 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, WKHTTPC
             GuestVault.save(entries)
         }
     }
-    func applicationWillResignActive(_ application: UIApplication) {
+    fileprivate func resignActive() {
         InteractionWindow.current?.releaseTouch()
         host.leavingForeground()
     }
-    func applicationDidBecomeActive(_ application: UIApplication) { host.cancelHandoff() }
-    func applicationDidEnterBackground(_ application: UIApplication) {
+    fileprivate func becomeActive() { host.cancelHandoff() }
+    fileprivate func enterBackground() {
+        guard !background else { return }
+        background = true
         screen.setBackground(true)
         host.foreground(active:false)
     }
-    func applicationWillEnterForeground(_ application: UIApplication) {
+    fileprivate func enterForeground() {
+        guard background else { return }
+        background = false
         screen.setBackground(false)
         host.foreground(active:true)
     }
@@ -124,6 +132,34 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, WKHTTPC
                 self.host.reply(ticket:ticket,status:503,text:"")
             }
         }
+    }
+}
+
+// A scene may reconnect during the same application lifetime. Keep the
+// existing host and guest session, and only replace the scene's window.
+final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
+    private weak var owner: Delegate?
+
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
+               options connectionOptions: UIScene.ConnectionOptions) {
+        guard let scene = scene as? UIWindowScene,
+              let app = UIApplication.shared.delegate as? Delegate else { return }
+        owner = app
+        let window = InteractionWindow(windowScene:scene)
+        self.window = window
+        app.connect(window)
+    }
+
+    func sceneWillResignActive(_ scene: UIScene) { owner?.resignActive() }
+    func sceneDidBecomeActive(_ scene: UIScene) { owner?.becomeActive() }
+    func sceneDidEnterBackground(_ scene: UIScene) { owner?.enterBackground() }
+    func sceneWillEnterForeground(_ scene: UIScene) { owner?.enterForeground() }
+
+    func sceneDidDisconnect(_ scene: UIScene) {
+        window?.rootViewController = nil
+        window = nil
+        owner = nil
     }
 }
 
