@@ -34,6 +34,10 @@ struct PanelChecks {
             }
             precondition(panel.tabsReady == (form != .compact))
             precondition(panel.compactReady == (form == .compact))
+            if form == .normal || form == .channel {
+                precondition(panel.layout == PanelLayout())
+                precondition(frames.last?.width == 0)
+            }
             return frames
         }
         func compact() {
@@ -73,6 +77,12 @@ struct PanelChecks {
             let exit = advance(to:.normal)
             precondition(exit.contains { $0.hand == 1 } && panel.layout.hand == 0)
         }
+        // Leave at the first usable frame of disclosure, before settling.
+        _ = advance(to:.compact)
+        panel.move(to:.expanded,choice:variant,reduce:false)
+        for _ in 0..<fps where !panel.tabsReady { panel.tick(interval) }
+        precondition(panel.tabsReady && panel.layout.width > 370)
+        _ = advance(to:.normal)
         panel.move(to:.compact,choice:variant,reduce:true)
         compact()
         panel.move(to:.expanded,choice:variant,reduce:true)

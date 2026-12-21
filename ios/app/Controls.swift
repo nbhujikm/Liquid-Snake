@@ -371,6 +371,9 @@ struct PanelMotion {
 
     var layout: PanelLayout {
         var g = PanelLayout()
+        // A finished exit has no player surface, regardless of which path
+        // brought it here. The interactive pop still owns its preview.
+        if leaving && !running && !previewing { return g }
         if fadingHand {
             g.width = 44.2
             g.height = 44.2
@@ -443,7 +446,6 @@ struct PanelMotion {
                 g.blur = panelEase(p/0.43)
                 g.content = panelEase((p-0.71)/0.29)
             }
-            if p == 0 && !running && leaving { return PanelLayout() }
         }
         if g.edgeTravel == 0 && g.blur == 0 { g.edgeTravel = 20.4*g.shift }
         g.bump = deformation.x

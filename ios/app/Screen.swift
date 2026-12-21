@@ -517,6 +517,61 @@ private struct PanelSurface: Shape {
     }
 }
 
+// UIKit owns the glass selection lens, including drag tracking and reselection.
+// This is the only bottom surface in the full and two-row layouts.
+private struct RootTabStrip: UIViewRepresentable {
+    let roots: [String]
+    let selected: String
+    let select: (String) -> Void
+
+    final class Coordinator: NSObject, UITabBarDelegate {
+        var keys: [String] = []
+        var choose: ((String) -> Void)?
+
+        func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
+            guard keys.indices.contains(item.tag) else { return }
+            choose?(keys[item.tag])
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeUIView(context: Context) -> UITabBar {
+        let view = UITabBar()
+        view.delegate = context.coordinator
+        return view
+    }
+
+    func updateUIView(_ view: UITabBar, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.choose = select
+        if roots != coordinator.keys {
+            coordinator.keys = roots
+            view.items = roots.enumerated().map { index, key in
+                let item = UITabBarItem(title:labels[key] ?? key,
+                    image:UIImage(systemName:symbols[key] ?? "square.grid.2x2"),tag:index)
+                item.accessibilityIdentifier = "tab." + key
+                return item
+            }
+        }
+        if let index = roots.firstIndex(of:selected), view.selectedItem?.tag != index {
+            view.selectedItem = view.items?[index]
+        }
+    }
+
+    static func dismantleUIView(_ view: UITabBar, coordinator: Coordinator) {
+        view.delegate = nil
+        coordinator.choose = nil
+    }
+}
+
+private struct PanelTarget: Equatable {
+    let form: PanelMotion.Form
+    let expanded: Bool
+    let progress: CGFloat
+    let choice: ShortsVariant
+    let reduced: Bool
+}
+
 private struct ShortsPanel: SwiftUI.View {
     let page: ApplePage
     let model: Presentation
@@ -530,11 +585,9 @@ private struct ShortsPanel: SwiftUI.View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @AppStorage(variantKey) private var choice = ShortsVariant.dropletFirst.rawValue
     @ObservedObject var driver: PanelDriver
     @State private var pendingSearch: String?
-    @GestureState private var finger: CGFloat?
     @Namespace private var glass
     private var scale: CGFloat { max(0.1,min(1,(width-32)/380)) }
     // Only the accepted CONTROL route and the local disclosure change
@@ -543,10 +596,24 @@ private struct ShortsPanel: SwiftUI.View {
         if page.shortRoot { return expanded ? .expanded : .compact }
         return page.root == "SHORTS" ? .channel : .normal
     }
-    private func update() {
-        if form != .expanded || pendingSearch != page.scopeKey { pendingSearch = nil }
-        driver.move(form,choice:ShortsVariant(rawValue:choice) ?? .dropletFirst,reduce:reduceMotion)
+    private var target: PanelTarget {
+        PanelTarget(form:form,expanded:expanded,progress:backProgress,
+                    choice:ShortsVariant(rawValue:choice) ?? .dropletFirst,reduced:reduceMotion)
     }
+    private func update(_ next: PanelTarget) {
+        // The one-argument SwiftUI onChange closure captures the previous
+        // view. Use the supplied new value for every part of the target.
+        if next.form != .expanded { pendingSearch = nil }
+        if next.progress > 0 && next.form == .channel && !next.reduced {
+            driver.previewBack(next.progress,expanded:next.expanded)
+        } else {
+            driver.move(next.form,choice:next.choice,reduce:next.reduced)
+        }
+    }
+    private var systemTabs: Bool {
+        form != .compact && driver.motion.tabsReady
+    }
+
     private func select(_ key: String) {
         guard !scrub.busy, !absorbing, let current = model.page, current.scopeKey == page.scopeKey else { return }
         pendingSearch = nil
@@ -584,12 +651,14 @@ private struct ShortsPanel: SwiftUI.View {
         let stretch = 1-0.034*g.bump
         let paired = g.reach >= g.right-g.left-0.01
         return ZStack {
-            surface("left",(diameter+g.reach)*stretch,diameter,bump:max(0,g.bump))
-                .offset(x:(g.left+g.reach/2)*scale)
-            if !paired {
-                let rightReach = g.symmetric ? g.reach : 0
-                surface("right",diameter+rightReach,diameter)
-                    .offset(x:(g.right-rightReach/2)*scale)
+            if !systemTabs {
+                surface("left",(diameter+g.reach)*stretch,diameter,bump:max(0,g.bump))
+                    .offset(x:(g.left+g.reach/2)*scale)
+                if !paired {
+                    let rightReach = g.symmetric ? g.reach : 0
+                    surface("right",diameter+rightReach,diameter)
+                        .offset(x:(g.right-rightReach/2)*scale)
+                }
             }
             if g.width > 0 {
                 surface("player",g.width,g.height).offset(y:(g.y-138)*scale)
@@ -615,7 +684,7 @@ private struct ShortsPanel: SwiftUI.View {
         let active = key == page.root
         let reveal = g.opening.map { panelEase(($0-0.065*CGFloat(index))/0.63) } ?? g.labels
         let opacity = left || right ? 1 : key == "HOME" && g.blur > 0 ? g.home : reveal
-        let ready = driver.motion.tabsReady || (driver.motion.compactReady && (left || right))
+        let ready = compact && driver.motion.compactReady && (left || right)
         let title = labels[key] ?? key
         return Button { select(key) } label: {
             VStack(spacing:1) {
@@ -639,28 +708,17 @@ private struct ShortsPanel: SwiftUI.View {
     }
 
     private func tabs(_ g: PanelLayout) -> some SwiftUI.View {
-        let step = 72.8*scale
-        let half = CGFloat(page.roots.count-1)/2
-        let selected = CGFloat(page.roots.firstIndex(of:page.root) ?? 0)-half
-        let x = min(half*step,max(-half*step,finger ?? selected*step))
-        let drag = DragGesture(minimumDistance:8,coordinateSpace:.named("panel"))
-            .updating($finger) { value,state,_ in state = value.location.x-width/2 }
-            .onEnded { value in
-                let index = Int(((value.location.x-width/2)/step+half).rounded())
-                if driver.motion.tabsReady && page.roots.indices.contains(index) && abs(value.translation.height) < 44 {
-                    select(page.roots[index])
-                }
+        ZStack {
+            if systemTabs {
+                RootTabStrip(roots:page.roots,selected:page.root,select:select)
+                    .frame(width:min(width,412),height:68)
+                    .offset(y:4)
+                    .allowsHitTesting(!scrub.busy)
+            } else {
+                ForEach(page.roots.indices,id:\.self) { i in tab(i,g) }
             }
-        return ZStack {
-            Capsule().fill(Color.blue.opacity(0.14))
-                .frame(width:step+(finger == nil ? 0 : 10),height:max(42,49*scale))
-                .offset(x:x).opacity(Double(g.labels)).allowsHitTesting(false)
-                .animation(reduceMotion || finger != nil ? nil : .spring(response:0.32,dampingFraction:0.78),value:x)
-            ForEach(page.roots.indices,id:\.self) { i in tab(i,g) }
         }
         .frame(width:width,height:max(44,60*scale))
-        .coordinateSpace(name:"panel")
-        .highPriorityGesture(drag,including:driver.motion.tabsReady && !voiceOver && !scrub.busy ? .all : .subviews)
         .background(GeometryReader { proxy in
             Color.clear.preference(key:NavigationBounds.self,value:proxy.frame(in:.named("display")).insetBy(dx:(width-380*scale)/2,dy:0))
         })
@@ -694,6 +752,7 @@ private struct ShortsPanel: SwiftUI.View {
                         Text(name).font(.caption2).foregroundColor(.secondary)
                     }.lineLimit(1).frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
                 }.buttonStyle(RCButton(.shared)).disabled(channel == nil)
+                    .accessibilityIdentifier("shorts.author")
                 Timeline(clock:model.clock,duration:confirmed ? page.duration : 0,compact:true,trackHeight:12,
                          seek:seek.map { _ in { value in
                              guard let current = model.page, current.sessionKey == page.sessionKey,
@@ -732,7 +791,9 @@ private struct ShortsPanel: SwiftUI.View {
         let g = driver.motion.layout
         let ready = g.content > 0.95 && page.shortRoot && !absorbing && !typing
         ZStack {
-            glassGroup(g)
+            if !systemTabs || g.width > 0 {
+                glassGroup(g).transition(.identity)
+            }
             tabs(g).allowsHitTesting(!typing && !absorbing)
             if page.shortRoot && g.content > 0 {
                 player(g)
@@ -757,7 +818,7 @@ private struct ShortsPanel: SwiftUI.View {
         .animation(reduceMotion ? .easeOut(duration:0.14) : nil,value:form)
         .onAppear {
             driver.resume(UIApplication.shared.applicationState != .background)
-            update()
+            update(target)
         }
         .onDisappear { pendingSearch = nil; driver.resume(false) }
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.didEnterBackgroundNotification)) { _ in
@@ -767,14 +828,9 @@ private struct ShortsPanel: SwiftUI.View {
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.didBecomeActiveNotification)) { _ in
             driver.resume(true)
         }
-        .onChange(of:backProgress) { value in
-            if value > 0 { driver.previewBack(value,expanded:expanded) }
-            else { update() }
-        }
-        .onChange(of:form) { _ in update() }
+        .onChange(of:target) { next in update(next) }
         .onChange(of:page.scopeKey) { _ in pendingSearch = nil }
         .onChange(of:absorbing) { value in if value { pendingSearch = nil } }
-        .onChange(of:reduceMotion) { _ in update() }
         .onChange(of:driver.motion.tabsReady) { ready in
             if ready, pendingSearch == page.scopeKey, expanded, page.shortRoot {
                 pendingSearch = nil
@@ -1153,7 +1209,8 @@ private struct SnakeView: SwiftUI.View {
                         if panel != nil { panel = nil }
                         else { openChannel() }
                     }
-                    .onChange(of:page.scopeKey) { _ in
+                    .onChange(of:page.scopeKey) { key in
+                        guard let page = model.page, page.scopeKey == key else { return }
                         if page.root != "SHORTS" { expanded = false }
                         topicsOpen = false
                         absorbing = false
