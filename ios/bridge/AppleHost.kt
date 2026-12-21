@@ -63,7 +63,8 @@ class ApplePage internal constructor(nav: ControlSnapshot, feed: FeedView, media
     val channelName = feed.collection?.channel?.name.orEmpty()
     val channelImage = feed.collection?.channel?.avatar.orEmpty()
     val channelText = feed.collection?.channel?.description.orEmpty()
-    val shorts = feed.shortsIndex != null || context == "SHORT_VIEW" || context == "SHORTS"
+    // A cached feed may still belong to the outgoing route. Only CONTROL opens the viewer.
+    val shorts = context == "SHORT_VIEW" || context == "SHORTS"
     val current = feed.current?.let(::AppleCard) ?: feed.shortsIndex?.let { rows.getOrNull(it) }
     val viewedKey = if (context == "WATCH" || shorts) current?.key.orEmpty() else ""
     val detailsLoading = if (shorts) feed.shortDetailsLoading else feed.collection?.state == LoadState.LOADING
@@ -155,6 +156,8 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
     fun reply(ticket: Int, status: Int, text: String) {
         requests[ticket]?.complete(HttpsReply(status, text))
     }
+    fun leavingForeground() = player.leavingForeground()
+    fun cancelHandoff() = player.cancelHandoff()
     fun foreground(active: Boolean) {
         player.foreground = active
         visible = active
