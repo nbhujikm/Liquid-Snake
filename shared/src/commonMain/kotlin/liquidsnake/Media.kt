@@ -82,6 +82,8 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
     private var removePlayer: (() -> Unit)? = null
     private var active: Session? = null
     private var saved: Session? = null
+    // Only a surviving Shorts root visit can reclaim this confirmed session.
+    private var channelShort: Session? = null
     private var currentGeneration: Long? = null
     private var serial = 0L
     private var pending: Operation? = null
@@ -370,6 +372,18 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
         if (!returningToShort && (next.modal != null || previous.modal != null || next.context == Modal.SHORT_VIEW.name)) return
         val id = feed.snapshots.value.collection?.id ?: return
         if (!feed.isShorts(id)) return
+        if (next.atRoot && next.context == "SHORTS") {
+            val parked = channelShort
+            channelShort = null
+            if (parked != null && parked.scope == next.scope && parked.containerId == id &&
+                previous.context.startsWith("CHANNEL:") && active == null && pending == null &&
+                feed.collection(id)?.rows?.any { it.id == parked.contentId } == true) {
+                val task = restore(parked)
+                retainCollections()
+                control.trackNavigation(next.revision, task)
+                return
+            }
+        }
         val loading = if (feed.collection(id)?.rows.isNullOrEmpty()) feed.loading(id) else null
         val serial = intent
         val task = scope.async(start = CoroutineStart.LAZY) {
@@ -625,7 +639,14 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
         if (next.scope == previous.scope) return
         val short = active?.takeIf { it.kind == PlayKind.SHORT && it.scope != next.scope }
         val inFlight = pending?.takeIf { it.kind == PlayKind.SHORT && it.scope != next.scope }
-        if (short != null || inFlight != null) closeShorts(explicit = false)
+        if (channelShort?.scope != next.path.first().scope) channelShort = null
+        if (short != null || inFlight != null) {
+            if (previous.atRoot && previous.context == "SHORTS" && next.context.startsWith("CHANNEL:")) {
+                channelShort = snapshotPosition(short)
+            }
+            cancelRestore()
+            closeShorts(explicit = false)
+        }
         if (next.context == Modal.WATCH.name && active?.kind == PlayKind.VIDEO && pending == null) {
             active = active?.copy(viewScope = next.scope)
         }
@@ -678,6 +699,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
     }
 
     private fun stop() {
+        channelShort = null
         cancelPending()
         cancelRestore()
         autoplayJob?.cancel()

@@ -541,6 +541,9 @@ class CoreContractsTest {
             val ui = host.app.ui
             open(ui,"SHORTS")
             runCurrent()
+            val session = ui.playback.value.active?.sessionId
+            assertIs<Accepted>(ui.activate(command(ui, Action.PAUSE)))
+            assertIs<Accepted>(ui.activate(command(ui, Action.SEEK), Input.Position(12_000)))
             assertEquals("Short description", ui.collections.value.shortDescription)
             assertIs<Accepted>(ui.activate(command(ui,Action.OPEN_COMMENTS)))
             runCurrent()
@@ -552,6 +555,9 @@ class CoreContractsTest {
             assertIs<Accepted>(ui.activate(command(ui,Action.BACK)))
             runCurrent()
             assertEquals(short,ui.playback.value.active?.contentId)
+            assertEquals(session, ui.playback.value.active?.sessionId)
+            assertEquals(12_000L, host.player.snapshot()?.position)
+            assertEquals(PlaybackState.PAUSED, host.player.snapshot()?.state)
             assertIs<Accepted>(ui.activate(command(ui,Action.NEXT)))
             runCurrent()
             open(ui,"SEARCH")
