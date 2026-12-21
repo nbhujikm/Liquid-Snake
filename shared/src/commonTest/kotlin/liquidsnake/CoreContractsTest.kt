@@ -570,6 +570,41 @@ class CoreContractsTest {
     }
 
     @Test
+    fun playingShortResumesOnlyWhenReturningToTheSameRootVisit() = runTest {
+        val host = host(TestNetwork().apply { sequence = true })
+        try {
+            val ui = host.app.ui
+            open(ui, "SHORTS")
+            runCurrent()
+            val session = assertNotNull(ui.playback.value.active).sessionId
+            assertIs<Accepted>(ui.activate(command(ui, Action.SEEK), Input.Position(7_000)))
+            repeat(2) { visit ->
+                assertIs<Accepted>(ui.activate(command(ui, Action.OPEN_COMMENTS)))
+                runCurrent()
+                assertIs<Accepted>(ui.activate(command(ui, Action.OPEN_CHANNEL, commenter)))
+                runCurrent()
+                assertNull(host.player.snapshot())
+                if (visit == 0) {
+                    assertIs<Accepted>(ui.activate(command(ui, Action.BACK)))
+                    runCurrent()
+                    assertEquals(session, ui.playback.value.active?.sessionId)
+                    assertEquals(7_000L, host.player.snapshot()?.position)
+                    assertEquals(PlaybackState.PLAYING, host.player.snapshot()?.state)
+                } else {
+                    val loads = host.player.loads.size
+                    open(ui, "SEARCH")
+                    runCurrent()
+                    assertEquals(loads, host.player.loads.size)
+                    assertNull(host.player.snapshot())
+                    open(ui, "SHORTS")
+                    runCurrent()
+                    assertTrue(assertNotNull(ui.playback.value.active).sessionId != session)
+                }
+            }
+        } finally { host.app.close() }
+    }
+
+    @Test
     fun openingChannelWhileFirstShortLoadsDoesNotRestorePreviousVideo() = runTest {
         val host = host(TestNetwork().apply { sequence = true })
         try {
