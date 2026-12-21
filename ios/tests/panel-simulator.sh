@@ -14,7 +14,7 @@ case "$(uname -m)" in
     x86_64) target=iosX64 ;;
 esac
 task="$(echo "$target" | sed 's/^i/I/')"
-./gradlew ":shared:linkDebugFramework$task"
+repo="$PWD"
 export FRAMEWORK_DIR="$PWD/shared/build/bin/$target/debugFramework"
 cd "$work"
 if ! ruby -rxcodeproj -e 'exit'; then
@@ -29,6 +29,7 @@ app.build_configurations.each do |c|
 end
 ui = project.new_target(:ui_test_bundle, 'PanelUITests', :ios, '16.0')
 ui.add_dependency(app)
+project.root_object.attributes ||= {}
 project.root_object.attributes['TargetAttributes'] = {ui.uuid => {'TestTargetID' => app.uuid}}
 ui.add_file_references([project.main_group.new_file('ShortsPanelUITests.swift')])
 ui.build_configurations.each do |c|
@@ -42,6 +43,7 @@ scheme.configure_with_targets(app, ui)
 scheme.test_action.build_configuration = 'Release'
 scheme.save_as(project.path, 'Panel', true)
 RUBY
+(cd "$repo" && ./gradlew ":shared:linkDebugFramework$task")
 device="$(xcrun simctl list devices available -j | python3 -c '
 import json,sys
 devices=json.load(sys.stdin)["devices"]
