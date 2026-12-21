@@ -2,6 +2,10 @@
 # Run in an isolated copy so simulator settings cannot reach device packaging.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+xcodebuild -version
+sdk="$(xcrun --sdk iphonesimulator --show-sdk-version)"
+echo "Simulator SDK $sdk"
+[[ "${sdk%%.*}" == "$IOS_SDK_MAJOR" ]]
 work="$(mktemp -d)"
 cp -R ios/app ios/LiquidSnake.xcodeproj ios/tests/ShortsPanelUITests.swift "$work/"
 xcrun swift ios/MakeAppIcon.swift "$work/build/Assets.xcassets"
@@ -25,9 +29,11 @@ app.build_configurations.each do |c|
 end
 ui = project.new_target(:ui_test_bundle, 'PanelUITests', :ios, '16.0')
 ui.add_dependency(app)
+project.root_object.attributes['TargetAttributes'] = {ui.uuid => {'TestTargetID' => app.uuid}}
 ui.add_file_references([project.main_group.new_file('ShortsPanelUITests.swift')])
 ui.build_configurations.each do |c|
   c.build_settings.merge!('GENERATE_INFOPLIST_FILE' => 'YES', 'SWIFT_VERSION' => '5.0',
+    'PRODUCT_NAME' => 'PanelUITests', 'TARGETED_DEVICE_FAMILY' => '1',
     'PRODUCT_BUNDLE_IDENTIFIER' => 'com.nbhujikm.liquidsnake.paneltests', 'TEST_TARGET_NAME' => app.name)
 end
 project.save

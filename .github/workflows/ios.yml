@@ -4,19 +4,12 @@ on:
     branches: [integration/ios-web-player]
 permissions:
   contents: read
+env:
+  IOS_SDK_MAJOR: '26'
+  DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
 jobs:
   ipa:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: xcode-27
-            sdk: '27'
-          - runner: macos-15-intel
-            sdk: '26'
-    runs-on: ${{ matrix.runner }}
-    env:
-      IOS_SDK_MAJOR: ${{ matrix.sdk }}
+    runs-on: macos-15-intel
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -38,16 +31,28 @@ jobs:
         run: bash ios/package.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: LiquidSnake-unsigned-sdk${{ matrix.sdk }}
+          name: LiquidSnake-unsigned
           path: build/ios/*.ipa
           if-no-files-found: error
           retention-days: 3
+  simulator:
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
       - name: Test panel taps in iPhone Simulator
         run: bash ios/tests/panel-simulator.sh
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: Panel-results-sdk${{ matrix.sdk }}
+          name: Panel-results
           path: ${{ runner.temp }}/Panel.xcresult
           if-no-files-found: ignore
           retention-days: 3

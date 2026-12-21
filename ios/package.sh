@@ -8,26 +8,7 @@ stage="$(mktemp -d "$out/package.XXXXXXXX")"
 app="$stage/Payload/LiquidSnake.app"
 mkdir -p "$stage/Payload"
 
-# Select the newest installed stable Xcode for the requested major version.
-# Some runner images also alias release candidates as Xcode_<version>.app.
-if [[ -n "${IOS_SDK_MAJOR:-}" ]]; then
-    DEVELOPER_DIR="$(python3 - "$IOS_SDK_MAJOR" <<'PY'
-import pathlib, re, sys
-apps = []
-for app in pathlib.Path("/Applications").glob("Xcode*.app"):
-    match = re.fullmatch(r"Xcode_([0-9.]+)\.app", app.name)
-    if not match or not re.fullmatch(r"Xcode_[0-9.]+\.app", app.resolve().name):
-        continue
-    version = tuple(map(int, match[1].split(".")))
-    if version[0] == int(sys.argv[1]):
-        apps.append((version, app))
-if not apps:
-    sys.exit("Requested stable Xcode is missing")
-print(max(apps)[1] / "Contents/Developer")
-PY
-)"
-    export DEVELOPER_DIR
-fi
+# CI selects the same Xcode for the device and simulator.
 xcodebuild -version
 sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
 echo "Device SDK $sdk"
