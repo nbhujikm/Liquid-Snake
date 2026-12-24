@@ -1,7 +1,7 @@
 name: iOS unsigned
 on:
   push:
-    branches: [integration/ios-web-player]
+    branches: [coreios]
 permissions:
   contents: read
 env:
