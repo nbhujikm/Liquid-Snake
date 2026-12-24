@@ -1,0 +1,33 @@
+workflows:
+  ios-unsigned:
+    name: Liquid Snake iOS SDK 26
+    instance_type: mac_mini_m2
+    max_build_duration: 40
+    environment:
+      xcode: 26.3
+      java: 21
+      vars:
+        IOS_SDK_MAJOR: "26"
+    scripts:
+      - name: Check coreios against core
+        script: |
+          set -eu
+          test "$CM_BRANCH" = coreios
+          if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+            git fetch --unshallow origin coreios
+          fi
+          git fetch origin refs/heads/core:refs/remotes/origin/core
+          git merge-base --is-ancestor origin/core HEAD
+          git diff --exit-code origin/core HEAD -- shared AGENTS.md ACCEPTANCE.md tools/check-core.sh
+      - name: Test playback
+        script: |
+          set -eu
+          node --test ios/tests/player.test.cjs
+          ./gradlew :shared:desktopTest
+          test -f shared/build/test-results/desktopTest/TEST-liquidsnake.ios.WebPlayerTest.xml
+      - name: Package and inspect arm64 IPA
+        script: |
+          set -eu
+          GITHUB_RUN_NUMBER="$BUILD_NUMBER" bash ios/package.sh
+    artifacts:
+      - build/ios/*.ipa
