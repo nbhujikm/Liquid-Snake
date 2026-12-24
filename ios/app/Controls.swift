@@ -193,10 +193,10 @@ struct PanelMetrics {
     let baseline: CGFloat
 
     init(width: CGFloat, floating: Bool) {
-        tabWidth = min(412,width)
+        tabWidth = min(440,width)
         // Measured on the standalone iOS 26 tab strip, including its
         // transparent bottom margin. Earlier versions use an edge-to-edge bar.
-        glassWidth = max(1,tabWidth - (floating ? 44 : 0))
+        glassWidth = max(1,tabWidth - (floating ? 42 : 0))
         tabHeight = floating ? 68 : 49
         glassHeight = floating ? 62 : 49
         tabOffset = floating ? 11 : 0
@@ -204,14 +204,20 @@ struct PanelMetrics {
     }
 
     var scale: CGFloat { glassWidth/380 }
+    // In the reference the two outside circles move in by 8 pt each.
+    // Keep the full row and its accessory on the same visible edges.
+    var compactScale: CGFloat { max(1, glassWidth - (tabOffset == 0 ? 0 : 16))/380 }
+    func scale(for g: PanelLayout) -> CGFloat {
+        scale + (compactScale-scale)*g.compactness
+    }
     var rowHeight: CGFloat { max(44,46*scale) }
     var gap: CGFloat { 7 }
     var rise: CGFloat { (glassHeight+rowHeight)/2 + gap }
-    var compactHeight: CGFloat { max(44,48*scale) }
+    var compactHeight: CGFloat { max(44,48*compactScale) }
 
     func playerY(_ g: PanelLayout) -> CGFloat { (g.y-138)*rise/60 }
     func playerHeight(_ g: PanelLayout) -> CGFloat {
-        max(g.height*scale, min(44,g.height))
+        max(g.height*scale(for:g), min(44,g.height))
     }
 
     // UITabBar owns a separate material. As the droplet reaches its rim,
@@ -219,7 +225,7 @@ struct PanelMetrics {
     func playerFrame(_ g: PanelLayout, overSystemBar: Bool) -> PlayerGlass {
         let h = playerHeight(g)
         let y = playerY(g)
-        let w = max(h,g.width*scale)
+        let w = max(h,g.width*scale(for:g))
         let top = y-h/2
         let rim = -glassHeight/2
         let gap = rim-(y+h/2)
@@ -251,6 +257,11 @@ struct PlayerGlass {
 struct PanelLayout: Equatable {
     var droplet = false
     var nativeBlend: CGFloat = 0
+    var compactness: CGFloat = 0
+    // Keep a complete material beneath the incoming system tab strip.
+    // Glyphs still crossfade, but the glass never fades through the video.
+    var lowerGlassOpacity: CGFloat { 1-panelEase((nativeBlend-0.75)/0.25) }
+    var stripOpacity: CGFloat { panelEase(nativeBlend/0.75) }
     var alignment: CGFloat = 0
     var left: CGFloat = -160
     var right: CGFloat = 160
@@ -457,12 +468,14 @@ struct PanelMotion {
             g.y = 78+60*d+30*over-60*under
             g.labels = 1-panelEase(p/(collapsing ? 0.34 : 0.54))
             g.shift = z
+            g.compactness = z
             g.content = 1
             if !collapsing { g.opening = 1-p }
         case .split:
             // Edge split is also the reverse path back to the full bar.
             if tabsReady { return PanelLayout() }
             let e = panelEase(p/0.48), b = panelEase((p-0.49)/0.51)
+            g.compactness = b
             let radius = 30/(1+0.25*e)
             g.radius = radius-2*sin(.pi*b)
             g.right = 190+9*e*(1-b)-g.radius

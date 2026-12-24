@@ -58,6 +58,11 @@ struct PanelChecks {
                     precondition(abs(g.width*m.scale-m.glassWidth) < 0.001)
                 } else if form == .compact {
                     precondition(m.playerY(g) == 0 && m.playerHeight(g) == m.compactHeight)
+                    precondition(abs(380*m.scale(for:g) - (m.glassWidth-16)) < 0.001)
+                    if width == 440 {
+                        precondition(abs(m.glassWidth/width-0.91) < 0.01)
+                        precondition(abs(380*m.scale(for:g)/width-0.88) < 0.015)
+                    }
                 }
             }
             return frames
@@ -88,6 +93,7 @@ struct PanelChecks {
             precondition(panel.layout.width == 380 && panel.layout.y == 78)
             let closing = advance(to:.compact)
             for frames in [opening,closing] {
+                precondition(frames.allSatisfy { max($0.stripOpacity,$0.lowerGlassOpacity) == 1 })
                 let overlap = frames.filter { $0.nativeBlend > 0 && $0.nativeBlend < 1 }
                 precondition(overlap.count >= 2)
                 for g in overlap where g.nativeBlend >= 0.5 {
@@ -119,6 +125,14 @@ struct PanelChecks {
         }
         // Leave at the first usable frame of disclosure, before settling.
         _ = advance(to:.compact)
+        // A swipe can reverse disclosure while the native bar is appearing.
+        for _ in 0..<3 {
+            panel.move(to:.expanded,reduce:false)
+            for _ in 0..<fps where panel.layout.nativeBlend == 0 { panel.tick(interval) }
+            precondition(panel.layout.nativeBlend > 0)
+            _ = advance(to:.compact)
+            compact()
+        }
         panel.move(to:.expanded,reduce:false)
         for _ in 0..<fps where !panel.tabsReady { panel.tick(interval) }
         precondition(panel.tabsReady && panel.layout.width > 370)

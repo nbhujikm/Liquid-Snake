@@ -503,6 +503,7 @@ private struct SeekAccessibility: ViewModifier {
 private struct RootTabStrip: UIViewRepresentable {
     let roots: [String]
     let selected: String
+    let interactive: Bool
     let select: (String) -> Void
 
     final class Coordinator: NSObject, UITabBarDelegate {
@@ -524,7 +525,9 @@ private struct RootTabStrip: UIViewRepresentable {
 
     func updateUIView(_ view: UITabBar, context: Context) {
         let coordinator = context.coordinator
-        coordinator.choose = select
+        view.isUserInteractionEnabled = interactive
+        view.accessibilityElementsHidden = !interactive
+        coordinator.choose = interactive ? select : nil
         if roots != coordinator.keys {
             coordinator.keys = roots
             view.items = roots.enumerated().map { index, key in
@@ -677,6 +680,7 @@ private struct ShortsPanel: SwiftUI.View {
     }
 
     private func materials(_ g: PanelLayout) -> some SwiftUI.View {
+        let scale = metrics.scale(for:g)
         let diameter = 2*g.radius
         let expansion = panelEase((diameter-48)/12)
         let height = metrics.compactHeight+(metrics.glassHeight-metrics.compactHeight)*expansion
@@ -686,7 +690,7 @@ private struct ShortsPanel: SwiftUI.View {
         let leftWidth = max(height,(diameter+g.reach)*scale)
         return ZStack {
             if !systemTabs {
-                surface("left",leftWidth*stretch,height,opacity:1-g.nativeBlend)
+                surface("left",leftWidth*stretch,height,opacity:g.lowerGlassOpacity)
                     .offset(x:-outer+leftWidth/2)
 #if compiler(>=6.2)
                 if #available(iOS 26.0,*), paired, g.bump > 0, !opaque, contrast != .increased {
@@ -697,7 +701,7 @@ private struct ShortsPanel: SwiftUI.View {
                 }
 #endif
                 if !paired {
-                    surface("right",height,height,opacity:1-g.nativeBlend)
+                    surface("right",height,height,opacity:g.lowerGlassOpacity)
                         .offset(x:outer-height/2)
                 }
             }
@@ -723,6 +727,7 @@ private struct ShortsPanel: SwiftUI.View {
     }
 
     private func tab(_ index: Int, _ g: PanelLayout) -> some SwiftUI.View {
+        let scale = metrics.scale(for:g)
         let key = page.roots[index]
         let left = key == "SHORTS", right = key == "SEARCH"
         let position = g.tabPosition(index,count:page.roots.count,key:key)
@@ -750,22 +755,23 @@ private struct ShortsPanel: SwiftUI.View {
         .accessibilityIdentifier(compact && left ? "shorts.sections" : compact && right ? "shorts.search" : "tab."+key)
         .blur(radius:index == 2 || index == 3 ? 4*g.blur : 0)
         .scaleEffect(key == "HOME" ? 1-0.36*(1-g.home) : 1)
-        .opacity(Double(opacity*(1-g.nativeBlend))).offset(x:x)
+        .opacity(Double(opacity*(1-g.stripOpacity))).offset(x:x)
         .allowsHitTesting(ready && !scrub.busy && opacity > 0.9)
         .accessibilityHidden(!ready || opacity <= 0.9)
     }
 
     private func tabs(_ g: PanelLayout) -> some SwiftUI.View {
-        ZStack {
-            if systemTabs || g.nativeBlend > 0 {
-                RootTabStrip(roots:page.roots,selected:page.root,select:select)
-                    .frame(width:metrics.tabWidth,height:metrics.tabHeight)
-                    .scaleEffect(x:1-0.034*min(0,g.bump),y:1)
-                    .offset(y:metrics.tabOffset)
-                    .opacity(systemTabs ? 1 : Double(g.nativeBlend))
-                    .allowsHitTesting(systemTabs && !scrub.busy)
-                    .accessibilityHidden(!systemTabs)
-            }
+        let interactive = systemTabs && !scrub.busy && !typing && !absorbing
+        return ZStack {
+            // Keep UIKit and its selection lens mounted through the swipe.
+            // Only the visible, settled controls may receive touches.
+            RootTabStrip(roots:page.roots,selected:page.root,interactive:interactive,select:select)
+                .frame(width:metrics.tabWidth,height:metrics.tabHeight)
+                .scaleEffect(x:1-0.034*min(0,g.bump),y:1)
+                .offset(y:metrics.tabOffset)
+                .opacity(systemTabs ? 1 : Double(g.stripOpacity))
+                .allowsHitTesting(interactive)
+                .accessibilityHidden(!interactive)
             if !systemTabs {
                 ForEach(page.roots.indices,id:\.self) { i in tab(i,g) }
             }
@@ -833,7 +839,7 @@ private struct ShortsPanel: SwiftUI.View {
     }
 
     @ViewBuilder private func player(_ g: PanelLayout) -> some SwiftUI.View {
-        let row = accessory(g).frame(width:max(1,g.width*scale),height:44)
+        let row = accessory(g).frame(width:max(1,g.width*metrics.scale(for:g)),height:44)
         if #available(iOS 18.0,*), !reduceMotion {
             row.matchedTransitionSource(id:"shortDetails",in:namespace)
         } else { row }
@@ -1297,6 +1303,11 @@ private struct SnakeView: SwiftUI.View {
             }
         }
         .environmentObject(scrub)
+        .onReceive(ControlHold.shared.$active.removeDuplicates()) { held in
+            // A card replacement can cancel the timeline's drag. The window
+            // still knows when the finger was lifted, even if the row is gone.
+            if !held, let owner = scrub.owner { scrub.end(owner) }
+        }
         .onChange(of:scrub.busy) { active in
             guard active else { return }
             edgeScope = nil
@@ -1472,9 +1483,14 @@ private struct SnakeView: SwiftUI.View {
                 .opacity(mini || clip || page.watch ? 1 : 0)
                 .allowsHitTesting(mini || clip || page.watch)
                 .accessibilityHidden(!mini && !clip && !page.watch)
-                .zIndex(clip ? 0 : 2)
+                .zIndex(short ? 0 : 2)
 
             if short {
+                if page.shortRoot && expanded && !clip {
+                    Color.clear.contentShape(Rectangle())
+                        .onTapGesture { if !gestureBlocked { expanded = false } }
+                        .accessibilityHidden(true)
+                }
                 edgeBlur(top:top+82,bottom:bottom+dock+20)
                 VStack(spacing:0) {
                     shortHeader(page).allowsHitTesting(!scrub.busy)
@@ -1500,12 +1516,21 @@ private struct SnakeView: SwiftUI.View {
                     .frame(width:size.width,height:size.height,alignment:.bottom)
                     .modifier(FlightVisibility(start:0,end:0.32,phase:panelPhase))
                     .allowsHitTesting(!page.watch).accessibilityHidden(page.watch)
-                    .zIndex(0.5)
+                    .zIndex(short ? 3 : 0.5)
                     .transition(.move(edge:.bottom).combined(with:.opacity))
             }
         }
         .frame(width:size.width,height:size.height,alignment:.topLeading)
         .background((short || full) ? Color.black : Color(uiColor:page.watch ? .systemGroupedBackground : .systemBackground))
+        // A vertical gesture in the viewing area folds the panel even when
+        // the viewport has no item or its previous page turn is in flight.
+        // Only shortDrag below can commit a change of video.
+        .simultaneousGesture(DragGesture(minimumDistance:8).onChanged { drag in
+            guard page.shortRoot, expanded, !gestureBlocked, !absorbing,
+                  drag.startLocation.y < size.height-bottom-dock,
+                  abs(drag.translation.height) > abs(drag.translation.width) else { return }
+            expanded = false
+        }, including:page.shortRoot ? .all : .subviews)
         .environment(\.colorScheme,(short || full) ? .dark : colorScheme)
         .onPreferenceChange(NavigationBounds.self) { rect in
             if !page.watch && !short && !typing && !rect.isEmpty && rect != navigationBounds {
@@ -1767,10 +1792,7 @@ private struct SnakeView: SwiftUI.View {
                 let dy = g.translation.height
                 guard !gestureBlocked, departing == 0, !page.viewedKey.isEmpty,
                       swipeBegan != nil || abs(dy) > abs(g.translation.width) else { return }
-                if swipeBegan == nil {
-                    swipeBegan = g.time
-                    if expanded { expanded = false }
-                }
+                if swipeBegan == nil { swipeBegan = g.time }
                 let available = page.action(dy < 0 ? "NEXT" : "PREVIOUS") != nil
                 slide = max(-height,min(height,dy)) * (available ? 1 : 0.23)
             }

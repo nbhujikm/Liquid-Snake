@@ -43,7 +43,14 @@ final class ShortsPanelUITests: XCTestCase {
             XCTAssertEqual(expanded.frame.midX,originalX,accuracy:6)
             XCTAssertLessThan(author.frame.midY,expanded.frame.midY - 36)
             if pass == 0 { capture("expanded") }
-            expanded.tap()
+            if pass == 0 {
+                expanded.tap()
+            } else {
+                // No wait for a playing item, thumbnail or first video frame.
+                let from = app.coordinate(withNormalizedOffset:CGVector(dx:0.30,dy:0.66))
+                let to = app.coordinate(withNormalizedOffset:CGVector(dx:0.30,dy:0.30))
+                from.press(forDuration:0.05,thenDragTo:to)
+            }
             let folded = button("shorts.sections")
             XCTAssertEqual(author.frame.midY,folded.frame.midY,accuracy:18)
             folded.tap()
