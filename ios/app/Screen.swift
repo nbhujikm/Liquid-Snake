@@ -559,6 +559,38 @@ private extension PanelMetrics {
     }
 }
 
+// A circular end cap rolls out into a shallow dome on the tab bar rim.
+// Keep the same glass identity from the wide player through absorption.
+private struct PanelGlassShape: Shape {
+    let contact: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        guard contact > 0 else { return Capsule().path(in:rect) }
+        let k: CGFloat = 0.55228475
+        let rx = rect.width/2
+        let ry = rect.height/2
+        let side = rect.midY + contact*ry
+        let slope = k*ry*(1-contact)
+        let flare = 0.55*rx*contact
+        var path = Path()
+        path.move(to:CGPoint(x:rect.midX,y:rect.minY))
+        path.addCurve(to:CGPoint(x:rect.maxX,y:side),
+                      control1:CGPoint(x:rect.midX+k*rx,y:rect.minY),
+                      control2:CGPoint(x:rect.maxX-flare,y:side-slope))
+        path.addCurve(to:CGPoint(x:rect.midX,y:rect.maxY),
+                      control1:CGPoint(x:rect.maxX,y:side+slope),
+                      control2:CGPoint(x:rect.midX+k*rx,y:rect.maxY))
+        path.addCurve(to:CGPoint(x:rect.minX,y:side),
+                      control1:CGPoint(x:rect.midX-k*rx,y:rect.maxY),
+                      control2:CGPoint(x:rect.minX,y:side+slope))
+        path.addCurve(to:CGPoint(x:rect.midX,y:rect.minY),
+                      control1:CGPoint(x:rect.minX+flare,y:side-slope),
+                      control2:CGPoint(x:rect.midX-k*rx,y:rect.minY))
+        path.closeSubpath()
+        return path
+    }
+}
+
 private struct ShortsPanel: SwiftUI.View {
     let page: ApplePage
     let model: Presentation
@@ -612,27 +644,20 @@ private struct ShortsPanel: SwiftUI.View {
     }
 
     @ViewBuilder private func surface(_ id: String, _ w: CGFloat, _ h: CGFloat,
-                                      contact: CGFloat = 0) -> some SwiftUI.View {
-        if #available(iOS 17.0,*) {
-            let radius = min(w,h)/2
-            let foot = radius*(1-contact)
-            material(id,w,h,shape:UnevenRoundedRectangle(topLeadingRadius:radius,
-                bottomLeadingRadius:foot,bottomTrailingRadius:foot,topTrailingRadius:radius,
-                style:.continuous))
-        } else {
-            material(id,w,h,shape:Capsule())
-        }
-    }
-
-    @ViewBuilder private func material<S: Shape>(_ id: String, _ w: CGFloat, _ h: CGFloat,
-                                                  shape: S) -> some SwiftUI.View {
+                                      contact: CGFloat = 0, opacity: CGFloat = 1) -> some SwiftUI.View {
         // Controls sit above this surface. During a split or an unavailable
         // command the glass still owns its footprint, including button gaps.
-        let base = Color.clear
-            .frame(width:max(0,w),height:max(0,h))
+        let shape = PanelGlassShape(contact:contact)
+        material(id,w,h,shape:shape)
+            .opacity(Double(opacity))
             .contentShape(shape)
             .onTapGesture { }
             .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private func material(_ id: String, _ w: CGFloat, _ h: CGFloat,
+                                       shape: PanelGlassShape) -> some SwiftUI.View {
+        let base = Color.clear.frame(width:max(0,w),height:max(0,h))
         if opaque || contrast == .increased {
             base.background(Color(uiColor:.secondarySystemBackground),in:shape)
         } else {
@@ -661,7 +686,7 @@ private struct ShortsPanel: SwiftUI.View {
         let leftWidth = max(height,(diameter+g.reach)*scale)
         return ZStack {
             if !systemTabs {
-                surface("left",leftWidth*stretch,height)
+                surface("left",leftWidth*stretch,height,opacity:1-g.nativeBlend)
                     .offset(x:-outer+leftWidth/2)
 #if compiler(>=6.2)
                 if #available(iOS 26.0,*), paired, g.bump > 0, !opaque, contrast != .increased {
@@ -672,7 +697,7 @@ private struct ShortsPanel: SwiftUI.View {
                 }
 #endif
                 if !paired {
-                    surface("right",height,height)
+                    surface("right",height,height,opacity:1-g.nativeBlend)
                         .offset(x:outer-height/2)
                 }
             }
@@ -701,7 +726,7 @@ private struct ShortsPanel: SwiftUI.View {
         let key = page.roots[index]
         let left = key == "SHORTS", right = key == "SEARCH"
         let position = g.tabPosition(index,count:page.roots.count,key:key)
-        let inset = (metrics.compactHeight-48*scale)*g.shift/2
+        let inset = (metrics.compactHeight-48*scale)*g.shift*(1-g.alignment)/2
         let x = position*scale + (left ? inset : right ? -inset : 0)
         let compact = form == .compact
         let active = key == page.root
@@ -710,9 +735,9 @@ private struct ShortsPanel: SwiftUI.View {
         let ready = compact && driver.motion.compactReady && (left || right)
         let title = labels[key] ?? key
         return Button { select(key) } label: {
-            VStack(spacing:1) {
+            VStack(spacing:1+g.alignment) {
                 Image(systemName:symbols[key] ?? "square.grid.2x2")
-                    .font(.system(size:20,weight:.medium))
+                    .font(.system(size:20+2*g.alignment,weight:.medium))
                 Text(title).font(.caption2).lineLimit(1).minimumScaleFactor(0.65)
                     .frame(height:14*g.labels).opacity(Double(g.labels)).clipped()
             }
@@ -725,20 +750,23 @@ private struct ShortsPanel: SwiftUI.View {
         .accessibilityIdentifier(compact && left ? "shorts.sections" : compact && right ? "shorts.search" : "tab."+key)
         .blur(radius:index == 2 || index == 3 ? 4*g.blur : 0)
         .scaleEffect(key == "HOME" ? 1-0.36*(1-g.home) : 1)
-        .opacity(Double(opacity)).offset(x:x)
+        .opacity(Double(opacity*(1-g.nativeBlend))).offset(x:x)
         .allowsHitTesting(ready && !scrub.busy && opacity > 0.9)
         .accessibilityHidden(!ready || opacity <= 0.9)
     }
 
     private func tabs(_ g: PanelLayout) -> some SwiftUI.View {
         ZStack {
-            if systemTabs {
+            if systemTabs || g.nativeBlend > 0 {
                 RootTabStrip(roots:page.roots,selected:page.root,select:select)
                     .frame(width:metrics.tabWidth,height:metrics.tabHeight)
                     .scaleEffect(x:1-0.034*min(0,g.bump),y:1)
                     .offset(y:metrics.tabOffset)
-                    .allowsHitTesting(!scrub.busy)
-            } else {
+                    .opacity(systemTabs ? 1 : Double(g.nativeBlend))
+                    .allowsHitTesting(systemTabs && !scrub.busy)
+                    .accessibilityHidden(!systemTabs)
+            }
+            if !systemTabs {
                 ForEach(page.roots.indices,id:\.self) { i in tab(i,g) }
             }
         }

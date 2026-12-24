@@ -34,6 +34,8 @@ struct PanelChecks {
                     if glass.contact > 0 && glass.opacity > 0 {
                         let bottom = glass.centerY+glass.height/2
                         precondition(bottom <= -metrics.glassHeight/2+1.01)
+                        precondition(glass.width <= 2*glass.height)
+                        precondition(glass.width <= metrics.playerHeight(g)+0.001)
                     }
                     if metrics.handOpacity(g) > 0 {
                         precondition(-metrics.playerY(g) > metrics.glassHeight/2 + 17*metrics.scale)
@@ -82,9 +84,18 @@ struct PanelChecks {
             precondition(advance(to:.channel).allSatisfy { $0.hand == 0 })
             _ = advance(to:.compact)
             compact()
-            _ = advance(to:.expanded)
+            let opening = advance(to:.expanded)
             precondition(panel.layout.width == 380 && panel.layout.y == 78)
-            _ = advance(to:.compact)
+            let closing = advance(to:.compact)
+            for frames in [opening,closing] {
+                let overlap = frames.filter { $0.nativeBlend > 0 && $0.nativeBlend < 1 }
+                precondition(overlap.count >= 2)
+                for g in overlap where g.nativeBlend >= 0.5 {
+                    precondition(abs(g.tabPosition(1,count:5,key:"SHORTS")+72.8) < 0.001)
+                    precondition(abs(g.tabPosition(4,count:5,key:"SEARCH")-145.6) < 0.001)
+                }
+            }
+            precondition(opening.last?.nativeBlend == 1 && closing.last?.nativeBlend == 0)
             compact()
             _ = advance(to:.expanded)
             let channelExit = advance(to:.channel)

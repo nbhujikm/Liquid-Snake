@@ -226,11 +226,12 @@ struct PanelMetrics {
         guard overSystemBar, g.droplet, g.width > 0, gap < 5 else {
             return PlayerGlass(width:w,height:h,centerY:y)
         }
-        let contact = panelEase((5-gap)/5)
+        // Roll the sides into the rim progressively, even after first contact.
+        let contact = panelEase((5-gap)/(5+h*0.4))
         let exposed = max(0,rim-top)
-        let flow = panelEase(-gap/(h*0.72))
         let height = min(exposed,h)+contact*(max(0,gap)+1)
-        return PlayerGlass(width:w*(1+0.65*flow),height:height,centerY:top+height/2,
+        // Keep the crown round and let the footprint recede with the dome.
+        return PlayerGlass(width:min(w,height*2),height:height,centerY:top+height/2,
                            contact:contact,opacity:panelEase(exposed/14))
     }
 
@@ -249,6 +250,8 @@ struct PlayerGlass {
 
 struct PanelLayout: Equatable {
     var droplet = false
+    var nativeBlend: CGFloat = 0
+    var alignment: CGFloat = 0
     var left: CGFloat = -160
     var right: CGFloat = 160
     var radius: CGFloat = 30
@@ -270,8 +273,9 @@ struct PanelLayout: Equatable {
 
     func tabPosition(_ index: Int, count: Int, key: String) -> CGFloat {
         let x = (CGFloat(index)-CGFloat(count-1)/2)*72.8
-        if key == "SHORTS" { return (x-72.8*shift-edgeTravel)*edgeScale }
-        if key == "SEARCH" { return (x+edgeTravel)*edgeScale }
+        let travel = edgeTravel*(1-alignment)
+        if key == "SHORTS" { return (x-72.8*shift*(1-alignment)-travel)*edgeScale }
+        if key == "SEARCH" { return (x+travel)*edgeScale }
         if key == "HOME" { return (x-12*(1-home))*edgeScale }
         return (x-18*blur)*edgeScale
     }
@@ -435,6 +439,10 @@ struct PanelMotion {
             if leaving && !previewing && !cancellingBack { g.hand = panelEase((0.69-u)/0.12)*panelEase((u-0.29)/0.19) }
             if u <= 0 { g.width = 0 }
         case .rows:
+            // Align the moving glyphs before UIKit takes over. Drive the
+            // handoff from the same spring in both directions.
+            g.alignment = panelEase((0.48-p)/0.26)
+            g.nativeBlend = panelEase((0.30-p)/0.27)
             let z = collapsing ? panelEase(p/0.76) : p
             let w = collapsing ? panelEase(p/0.70) : p
             let d = collapsing ? panelEase((p-0.42)/0.58) : panelEase((p-0.36)/0.64)
