@@ -55,6 +55,11 @@ for runtime in sorted(devices,reverse=True):
         break
 else: raise SystemExit("No iPhone simulator")
 ')"
+# Capture the moving junction as well as the settled XCTest attachments.
+xcrun simctl bootstatus "$device" -b
+xcrun simctl io "$device" recordVideo --codec=h264 "$RUNNER_TEMP/Panel.mp4" &
+recorder=$!
+trap 'kill -INT "$recorder" 2>/dev/null || true; wait "$recorder" || true' EXIT
 xcodebuild test -project LiquidSnake.xcodeproj -scheme Panel -configuration Release \
     -sdk iphonesimulator -destination "platform=iOS Simulator,id=$device" \
     -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/Panel.xcresult" \

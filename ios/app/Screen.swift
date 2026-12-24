@@ -497,25 +497,6 @@ private struct SeekAccessibility: ViewModifier {
     }
 }
 
-private let variantKey = "liquidSnake.ui.shortsPanel.transitionVariant"
-
-private struct PanelSurface: Shape {
-    let bump: CGFloat
-    func path(in rect: CGRect) -> Path {
-        var path = Capsule().path(in:rect)
-        guard bump > 0, rect.width > rect.height else { return path }
-        let sx = rect.width/380
-        let edge = 1/sqrt(1+pow(CGFloat(160)/43,2))
-        path.move(to:CGPoint(x:rect.midX-160*sx,y:rect.minY))
-        for i in stride(from:-160,through:160,by:4) {
-            let f = 1/sqrt(1+pow(CGFloat(i)/43,2))
-            let rise = 10*bump*sx*(f-edge)/(1-edge)
-            path.addLine(to:CGPoint(x:rect.midX+CGFloat(i)*sx,y:rect.minY-rise))
-        }
-        path.closeSubpath()
-        return path
-    }
-}
 
 // UIKit owns the glass selection lens, including drag tracking and reselection.
 // This is the only bottom surface in the full and two-row layouts.
@@ -568,7 +549,6 @@ private struct PanelTarget: Equatable {
     let form: PanelMotion.Form
     let expanded: Bool
     let progress: CGFloat
-    let choice: ShortsVariant
     let reduced: Bool
 }
 
@@ -592,7 +572,6 @@ private struct ShortsPanel: SwiftUI.View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.colorSchemeContrast) private var contrast
-    @AppStorage(variantKey) private var choice = ShortsVariant.dropletFirst.rawValue
     @ObservedObject var driver: PanelDriver
     @State private var pendingSearch: String?
     @Namespace private var glass
@@ -606,7 +585,7 @@ private struct ShortsPanel: SwiftUI.View {
     }
     private var target: PanelTarget {
         PanelTarget(form:form,expanded:expanded,progress:backProgress,
-                    choice:ShortsVariant(rawValue:choice) ?? .dropletFirst,reduced:reduceMotion)
+                    reduced:reduceMotion)
     }
     private func update(_ next: PanelTarget) {
         // The one-argument SwiftUI onChange closure captures the previous
@@ -615,7 +594,7 @@ private struct ShortsPanel: SwiftUI.View {
         if next.progress > 0 && next.form == .channel && !next.reduced {
             driver.previewBack(next.progress,expanded:next.expanded)
         } else {
-            driver.move(next.form,choice:next.choice,reduce:next.reduced)
+            driver.move(next.form,reduce:next.reduced)
         }
     }
     private var systemTabs: Bool {
@@ -632,8 +611,21 @@ private struct ShortsPanel: SwiftUI.View {
         } else { model.perform(current.action("SELECT_ROOT",key)) }
     }
 
-    @ViewBuilder private func surface(_ id: String, _ w: CGFloat, _ h: CGFloat, bump: CGFloat = 0) -> some SwiftUI.View {
-        let shape = PanelSurface(bump:bump)
+    @ViewBuilder private func surface(_ id: String, _ w: CGFloat, _ h: CGFloat,
+                                      contact: CGFloat = 0) -> some SwiftUI.View {
+        if #available(iOS 17.0,*) {
+            let radius = min(w,h)/2
+            let foot = radius*(1-contact)
+            material(id,w,h,shape:UnevenRoundedRectangle(topLeadingRadius:radius,
+                bottomLeadingRadius:foot,bottomTrailingRadius:foot,topTrailingRadius:radius,
+                style:.continuous))
+        } else {
+            material(id,w,h,shape:Capsule())
+        }
+    }
+
+    @ViewBuilder private func material<S: Shape>(_ id: String, _ w: CGFloat, _ h: CGFloat,
+                                                  shape: S) -> some SwiftUI.View {
         // Controls sit above this surface. During a split or an unavailable
         // command the glass still owns its footprint, including button gaps.
         let base = Color.clear
@@ -646,7 +638,12 @@ private struct ShortsPanel: SwiftUI.View {
         } else {
 #if compiler(>=6.2)
             if #available(iOS 26.0,*) {
-                base.glassEffect(.regular,in:shape).glassEffectID(id,in:glass)
+                if id == "left" || id == "crest" {
+                    base.glassEffect(.regular,in:shape)
+                        .glassEffectUnion(id:"lower",namespace:glass)
+                } else {
+                    base.glassEffect(.regular,in:shape).glassEffectID(id,in:glass)
+                }
             } else { base.background(.regularMaterial,in:shape) }
 #else
             base.background(.regularMaterial,in:shape)
@@ -664,18 +661,28 @@ private struct ShortsPanel: SwiftUI.View {
         let leftWidth = max(height,(diameter+g.reach)*scale)
         return ZStack {
             if !systemTabs {
-                surface("left",leftWidth*stretch,height,bump:max(0,g.bump))
+                surface("left",leftWidth*stretch,height)
                     .offset(x:-outer+leftWidth/2)
+#if compiler(>=6.2)
+                if #available(iOS 26.0,*), paired, g.bump > 0, !opaque, contrast != .increased {
+                    // Union the raised lip with the same lower glass during lift.
+                    surface("crest",86*scale,height*0.7)
+                        .offset(y:-height*0.15-10*g.bump*scale)
+                        .allowsHitTesting(false)
+                }
+#endif
                 if !paired {
-                    let rightWidth = g.symmetric ? leftWidth : height
-                    surface("right",rightWidth,height)
-                        .offset(x:outer-rightWidth/2)
+                    surface("right",height,height)
+                        .offset(x:outer-height/2)
                 }
             }
             if g.width > 0 {
-                let h = metrics.playerHeight(g)
-                surface("player",max(h,g.width*scale),h)
-                    .offset(y:metrics.playerY(g))
+                let frame = metrics.playerFrame(g,overSystemBar:systemTabs)
+                if frame.opacity > 0 {
+                    surface("player",frame.width,frame.height,contact:frame.contact)
+                        .offset(y:frame.centerY)
+                        .opacity(Double(frame.opacity))
+                }
             }
         }.accessibilityHidden(true)
     }
@@ -728,6 +735,7 @@ private struct ShortsPanel: SwiftUI.View {
             if systemTabs {
                 RootTabStrip(roots:page.roots,selected:page.root,select:select)
                     .frame(width:metrics.tabWidth,height:metrics.tabHeight)
+                    .scaleEffect(x:1-0.034*min(0,g.bump),y:1)
                     .offset(y:metrics.tabOffset)
                     .allowsHitTesting(!scrub.busy)
             } else {
@@ -963,8 +971,6 @@ private final class FeedMetrics {
 }
 
 private struct Preferences: SwiftUI.View {
-    @AppStorage(variantKey) private var variant = ShortsVariant.dropletFirst.rawValue
-    private var choice: ShortsVariant { ShortsVariant(rawValue:variant) ?? .dropletFirst }
     let page: ApplePage
     let model: Presentation
     let top, bottom: CGFloat
@@ -980,14 +986,6 @@ private struct Preferences: SwiftUI.View {
                               systemImage:item.action == "AUTOPLAY" ? "play.circle" : "pip")
                     }
                 }
-            }
-            SwiftUI.Section(header:Text("Интерфейс"),footer:Text(choice.detail)) {
-                Picker("Анимация панели Shorts",selection:SwiftUI.Binding(
-                    get:{ choice },set:{ variant = $0.rawValue })) {
-                    ForEach(ShortsVariant.allCases,id:\.rawValue) { option in
-                        Text(option.label).tag(option)
-                    }
-                }.pickerStyle(.menu)
             }
             if !model.metrics.counts.isEmpty {
                 SwiftUI.Section(header:Text("Диагностика ленты"),

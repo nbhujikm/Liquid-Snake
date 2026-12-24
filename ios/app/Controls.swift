@@ -160,23 +160,6 @@ struct RCButton: ButtonStyle {
 
 #endif
 
-enum ShortsVariant: String, CaseIterable {
-    case dropletFirst, edgeSplit
-
-    var label: String {
-        switch self {
-        case .dropletFirst: return "Б · Сначала капля"
-        case .edgeSplit: return "В · От краёв"
-        }
-    }
-    var detail: String {
-        switch self {
-        case .dropletFirst: return "Сначала отделяется капля, затем разделяется панель."
-        case .edgeSplit: return "Панель вытягивается, и от её краёв отделяются две кнопки."
-        }
-    }
-}
-
 private struct PanelSpring {
     var x: CGFloat = 0
     var velocity: CGFloat = 0
@@ -231,6 +214,26 @@ struct PanelMetrics {
         max(g.height*scale, min(44,g.height))
     }
 
+    // UITabBar owns a separate material. As the droplet reaches its rim,
+    // keep the foot there and lower only the exposed part of the dome.
+    func playerFrame(_ g: PanelLayout, overSystemBar: Bool) -> PlayerGlass {
+        let h = playerHeight(g)
+        let y = playerY(g)
+        let w = max(h,g.width*scale)
+        let top = y-h/2
+        let rim = -glassHeight/2
+        let gap = rim-(y+h/2)
+        guard overSystemBar, g.droplet, g.width > 0, gap < 5 else {
+            return PlayerGlass(width:w,height:h,centerY:y)
+        }
+        let contact = panelEase((5-gap)/5)
+        let exposed = max(0,rim-top)
+        let flow = panelEase(-gap/(h*0.72))
+        let height = min(exposed,h)+contact*(max(0,gap)+1)
+        return PlayerGlass(width:w*(1+0.65*flow),height:height,centerY:top+height/2,
+                           contact:contact,opacity:panelEase(exposed/14))
+    }
+
     func handOpacity(_ g: PanelLayout) -> CGFloat {
         // Fade out while the rotated fingertips still clear the tab strip.
         let clearance = -playerY(g) - glassHeight/2
@@ -238,7 +241,14 @@ struct PanelMetrics {
     }
 }
 
+struct PlayerGlass {
+    let width, height, centerY: CGFloat
+    var contact: CGFloat = 0
+    var opacity: CGFloat = 1
+}
+
 struct PanelLayout: Equatable {
+    var droplet = false
     var left: CGFloat = -160
     var right: CGFloat = 160
     var radius: CGFloat = 30
@@ -257,7 +267,6 @@ struct PanelLayout: Equatable {
     var opening: CGFloat?
     var edgeScale: CGFloat = 1
     var edgeTravel: CGFloat = 0
-    var symmetric = false
 
     func tabPosition(_ index: Int, count: Int, key: String) -> CGFloat {
         let x = (CGFloat(index)-CGFloat(count-1)/2)*72.8
@@ -274,7 +283,6 @@ struct PanelMotion {
     private enum Path { case split, rows, drop, shrink }
     private var path = Path.split
     private(set) var form = Form.normal
-    private var variant = ShortsVariant.dropletFirst
     private var split = PanelSpring()
     private var lift = PanelSpring()
     private var roundness = PanelSpring()
@@ -291,7 +299,7 @@ struct PanelMotion {
     var compactReady: Bool { form == .compact && split.x >= 0.95 }
     private var leaving: Bool { form == .channel || form == .normal }
 
-    mutating func move(to next: Form, choice: ShortsVariant, reduce: Bool) {
+    mutating func move(to next: Form, reduce: Bool) {
         guard next != form || reduced != reduce || previewing else { return }
         cancellingBack = previewing && next == .channel
         previewing = false
@@ -301,14 +309,13 @@ struct PanelMotion {
         elapsed = 0
         running = true
         if old == .normal && next == .compact {
-            variant = choice
             if path == .shrink || (path == .drop && lift.x > 0.52) {
                 path = .drop
                 split = PanelSpring()
                 running = true
             }
         }
-        fadingHand = reduce && leaving && (old == .expanded || (old == .compact && variant == .dropletFirst))
+        fadingHand = reduce && leaving && old == .expanded
         if reduce {
             split = PanelSpring(x:next == .compact ? 1 : 0)
             lift = PanelSpring(x:next == .expanded ? 1 : 0)
@@ -326,8 +333,6 @@ struct PanelMotion {
                 path = .rows
                 collapsing = true
                 split = PanelSpring(x:1-panelEase((lift.x-0.52)/0.48))
-            } else if variant == .dropletFirst && split.x == 0 {
-                path = .drop
             } else { path = .split }
         case .expanded:
             if old == .compact {
@@ -337,11 +342,12 @@ struct PanelMotion {
             } else { path = .drop }
         case .normal, .channel:
             if old == .expanded {
-                path = next == .normal ? .shrink : .drop
+                // The same spring junction for every exit from two rows.
+                path = .shrink
                 split = PanelSpring()
             } else if old == .compact && path != .drop {
                 path = .split
-                lift = PanelSpring(x:variant == .dropletFirst ? 0.52 : 0)
+                lift = PanelSpring()
             }
         }
     }
@@ -357,18 +363,14 @@ struct PanelMotion {
         switch path {
         case .split, .rows:
             let goal: CGFloat = form == .compact ? 1 : 0
-            let edge = path == .split && variant == .edgeSplit
-            split.step(goal,dt,speed:edge ? 0.255 : 0.30)
-            if path == .split && variant == .dropletFirst && leaving && split.x <= 0.008 && lift.x > 0 {
-                split = PanelSpring()
-                lift = PanelSpring(x:0.52)
-                roundness = PanelSpring(x:1)
-                path = .drop
-            } else { running = split.x != goal || split.velocity != 0 }
+            split.step(goal,dt,speed:path == .split ? 0.255 : 0.30)
+            running = split.x != goal || split.velocity != 0
         case .shrink:
             lift.step(0.52,dt)
             roundness.step(1,dt)
             if lift.x <= 0.52384 {
+                // Render the circle once. Absorption starts from rest on
+                // the next display tick, without a separate hold timer.
                 lift = PanelSpring(x:0.52)
                 roundness = PanelSpring(x:1)
                 path = .drop
@@ -381,11 +383,7 @@ struct PanelMotion {
             let f = 1-lift.x
             target = leaving ? -panelEase((f-0.16)/0.40)*(1-panelEase((f-0.62)/0.33))
                 : panelEase(preparation.x*f/0.19)*(1-panelEase((lift.x-0.15)/0.55))
-            if form == .compact && lift.x >= 0.52 {
-                lift = PanelSpring(x:0.52)
-                roundness = PanelSpring(x:1)
-                path = .split
-            } else { running = lift.x != goal || lift.velocity != 0 || roundness.velocity != 0 }
+            running = lift.x != goal || lift.velocity != 0 || roundness.velocity != 0
         }
         deformation.step(target,dt,stiffness:1450,damping:51)
         running = running || deformation.x != 0 || deformation.velocity != 0
@@ -396,15 +394,15 @@ struct PanelMotion {
         previewing = true
         let t = min(1,max(0,fraction))
         running = false
-        if expanded || (variant == .dropletFirst && t < 0.33) {
+        if expanded {
             path = .drop
-            lift = PanelSpring(x:expanded ? t : 0.52*t/0.33)
+            lift = PanelSpring(x:t)
             roundness = PanelSpring(x:min(1,lift.x/0.52))
             split = PanelSpring()
         } else {
             path = .split
-            split = PanelSpring(x:variant == .dropletFirst ? (t-0.33)/0.67 : t)
-            lift = PanelSpring(x:variant == .dropletFirst ? 0.52 : 0)
+            split = PanelSpring(x:t)
+            lift = PanelSpring()
         }
     }
 
@@ -425,6 +423,7 @@ struct PanelMotion {
         g.angle = 0.47*sin(2*CGFloat.pi*4.4*elapsed-0.7)
         switch path {
         case .drop, .shrink:
+            g.droplet = u > 0 && u <= 0.52
             let l = panelEase((u+0.08*roundness.x)/0.60)
             let o = panelEase((u-0.52)/0.48)
             let r = 5.1*l*(1-o)
@@ -434,7 +433,7 @@ struct PanelMotion {
             g.y = 138-60*l-6*sin(.pi*o)-r
             g.content = panelEase((u-0.78)/0.22)
             if leaving && !previewing && !cancellingBack { g.hand = panelEase((0.69-u)/0.12)*panelEase((u-0.29)/0.19) }
-            if u == 0 { g.width = 0 }
+            if u <= 0 { g.width = 0 }
         case .rows:
             let z = collapsing ? panelEase(p/0.76) : p
             let w = collapsing ? panelEase(p/0.70) : p
@@ -453,38 +452,24 @@ struct PanelMotion {
             g.content = 1
             if !collapsing { g.opening = 1-p }
         case .split:
-            g.labels = 1-panelEase(p/0.34)
-            g.content = panelEase((p-0.52)/0.43)
-            g.shift = panelEase(p/0.76)
-            switch variant {
-            case .dropletFirst:
-                g.radius = 30-6*g.shift
-                g.right = 190-g.radius
-                g.left = -g.right
-                g.symmetric = true
-                g.reach = g.right*(1-g.shift)
-                g.width = 44.2+203.8*panelEase(p)
-                g.height = 44.2+3.8*p
-                g.y = 72.9+65.1*panelEase((p-0.27)/0.73)
-                if leaving && !previewing && !cancellingBack && lift.x > 0 { g.hand = panelEase((0.35-p)/0.23) }
-            case .edgeSplit:
-                let e = panelEase(p/0.48), b = panelEase((p-0.49)/0.51)
-                let radius = 30/(1+0.25*e)
-                g.radius = radius-2*sin(.pi*b)
-                g.right = 190+9*e*(1-b)-g.radius
-                g.left = -g.right
-                g.reach = 0
-                let line = g.right-(g.right-100)*panelEase((p-0.29)/0.48)
-                g.width = 2*(line+radius)
-                g.height = 2*radius
-                g.shift = panelEase(p/0.42)
-                g.edgeScale = (g.right+g.radius)/190
-                g.edgeTravel = (g.right/g.edgeScale-145.6)*panelEase((p-0.29)/0.26)
-                g.labels = 1-panelEase(p/0.43)
-                g.home = 1-panelEase((p-0.11)/0.24)
-                g.blur = panelEase(p/0.43)
-                g.content = panelEase((p-0.71)/0.29)
-            }
+            // Edge split is also the reverse path back to the full bar.
+            if tabsReady { return PanelLayout() }
+            let e = panelEase(p/0.48), b = panelEase((p-0.49)/0.51)
+            let radius = 30/(1+0.25*e)
+            g.radius = radius-2*sin(.pi*b)
+            g.right = 190+9*e*(1-b)-g.radius
+            g.left = -g.right
+            g.reach = 0
+            let line = g.right-(g.right-100)*panelEase((p-0.29)/0.48)
+            g.width = 2*(line+radius)
+            g.height = 2*radius
+            g.shift = panelEase(p/0.42)
+            g.edgeScale = (g.right+g.radius)/190
+            g.edgeTravel = (g.right/g.edgeScale-145.6)*panelEase((p-0.29)/0.26)
+            g.labels = 1-panelEase(p/0.43)
+            g.home = 1-panelEase((p-0.11)/0.24)
+            g.blur = panelEase(p/0.43)
+            g.content = panelEase((p-0.71)/0.29)
         }
         if g.edgeTravel == 0 && g.blur == 0 { g.edgeTravel = 20.4*g.shift }
         g.bump = deformation.x
@@ -499,8 +484,8 @@ struct PanelMotion {
     private var last: CFTimeInterval = 0
     private var active = false
 
-    func move(_ form: PanelMotion.Form, choice: ShortsVariant, reduce: Bool) {
-        motion.move(to:form,choice:choice,reduce:reduce)
+    func move(_ form: PanelMotion.Form, reduce: Bool) {
+        motion.move(to:form,reduce:reduce)
         synchronize()
     }
     func resume(_ value: Bool) {

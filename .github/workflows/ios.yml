@@ -5,11 +5,10 @@ on:
 permissions:
   contents: read
 env:
-  IOS_SDK_MAJOR: '26'
-  DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+  IOS_SDK_MAJOR: '27'
 jobs:
   ipa:
-    runs-on: macos-15-intel
+    runs-on: xcode-27
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -36,7 +35,7 @@ jobs:
           if-no-files-found: error
           retention-days: 3
   simulator:
-    runs-on: macos-15-intel
+    runs-on: xcode-27
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -56,3 +55,10 @@ jobs:
           path: ${{ runner.temp }}/Panel.xcresult
           if-no-files-found: ignore
           retention-days: 3
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Panel-film
+          path: ${{ runner.temp }}/Panel.mp4
+          if-no-files-found: ignore
+          retention-days: 1
