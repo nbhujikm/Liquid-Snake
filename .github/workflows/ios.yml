@@ -50,7 +50,7 @@ jobs:
       - name: Test panel taps in iPhone Simulator
         run: bash ios/tests/panel-simulator.sh
       - uses: actions/upload-artifact@v4
-        if: failure()
+        if: always()
         with:
           name: Panel-results
           path: ${{ runner.temp }}/Panel.xcresult

@@ -199,6 +199,45 @@ func panelEase(_ value: CGFloat) -> CGFloat {
     return t*t*(3-2*t)
 }
 
+// UITabBar's frame includes transparent margins. Keep the visible glass
+// centred at y = 0 and convert the motion model to points around that axis.
+struct PanelMetrics {
+    let tabWidth: CGFloat
+    let glassWidth: CGFloat
+    let tabHeight: CGFloat
+    let glassHeight: CGFloat
+    let tabOffset: CGFloat
+    let baseline: CGFloat
+
+    init(width: CGFloat, floating: Bool) {
+        tabWidth = min(412,width)
+        // Measured on the standalone iOS 26 tab strip, including its
+        // transparent bottom margin. Earlier versions use an edge-to-edge bar.
+        glassWidth = max(1,tabWidth - (floating ? 44 : 0))
+        tabHeight = floating ? 68 : 49
+        glassHeight = floating ? 62 : 49
+        tabOffset = floating ? 11 : 0
+        baseline = floating ? 37 : glassHeight/2
+    }
+
+    var scale: CGFloat { glassWidth/380 }
+    var rowHeight: CGFloat { max(44,46*scale) }
+    var gap: CGFloat { 7 }
+    var rise: CGFloat { (glassHeight+rowHeight)/2 + gap }
+    var compactHeight: CGFloat { max(44,48*scale) }
+
+    func playerY(_ g: PanelLayout) -> CGFloat { (g.y-138)*rise/60 }
+    func playerHeight(_ g: PanelLayout) -> CGFloat {
+        max(g.height*scale, min(44,g.height))
+    }
+
+    func handOpacity(_ g: PanelLayout) -> CGFloat {
+        // Fade out while the rotated fingertips still clear the tab strip.
+        let clearance = -playerY(g) - glassHeight/2
+        return g.hand * panelEase((clearance-17*scale)/(10*scale))
+    }
+}
+
 struct PanelLayout: Equatable {
     var left: CGFloat = -160
     var right: CGFloat = 160

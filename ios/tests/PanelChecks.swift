@@ -30,6 +30,12 @@ struct PanelChecks {
                 precondition(g == uninterrupted.layout)
                 precondition(panel.running == uninterrupted.running)
                 precondition(g.width.isFinite && g.height.isFinite && g.y.isFinite)
+                for width: CGFloat in [320,375,393,440] {
+                    let metrics = PanelMetrics(width:width,floating:true)
+                    if metrics.handOpacity(g) > 0 {
+                        precondition(-metrics.playerY(g) > metrics.glassHeight/2 + 17*metrics.scale)
+                    }
+                }
                 frames.append(g)
             }
             precondition(panel.tabsReady == (form != .compact))
@@ -37,6 +43,17 @@ struct PanelChecks {
             if form == .normal || form == .channel {
                 precondition(panel.layout == PanelLayout())
                 precondition(frames.last?.width == 0)
+            }
+            for width: CGFloat in [320,375,393,440] {
+                let m = PanelMetrics(width:width,floating:true)
+                let g = panel.layout
+                if form == .expanded {
+                    let gap = -m.playerY(g) - (m.glassHeight+m.playerHeight(g))/2
+                    precondition(abs(gap-7) < 0.001)
+                    precondition(abs(g.width*m.scale-m.glassWidth) < 0.001)
+                } else if form == .compact {
+                    precondition(m.playerY(g) == 0 && m.playerHeight(g) == m.compactHeight)
+                }
             }
             return frames
         }

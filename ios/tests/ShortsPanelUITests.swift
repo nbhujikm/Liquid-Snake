@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 
 final class ShortsPanelUITests: XCTestCase {
     @MainActor
@@ -13,9 +14,22 @@ final class ShortsPanelUITests: XCTestCase {
             return item
         }
 
-        for _ in 0..<2 {
+        @MainActor func capture(_ name: String) {
+            let screenshot = XCUIScreen.main.screenshot().image
+            guard let image = screenshot.cgImage else { return }
+            let height = ceil(180 * CGFloat(image.width) / app.frame.width)
+            let rect = CGRect(x:0,y:CGFloat(image.height)-height,width:CGFloat(image.width),height:height)
+            guard let strip = image.cropping(to:rect) else { return }
+            let attachment = XCTAttachment(image:UIImage(cgImage:strip),quality:.original)
+            attachment.name = "Panel-" + name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+
+        for pass in 0..<2 {
             let tab = button("tab.SHORTS")
             let originalX = tab.frame.midX
+            if pass == 0 { capture("normal") }
             tab.tap()
             let sections = button("shorts.sections")
             XCTAssertLessThan(sections.frame.midX, originalX - 35)
@@ -23,10 +37,12 @@ final class ShortsPanelUITests: XCTestCase {
             let author = app.buttons["shorts.author"]
             XCTAssertTrue(author.waitForExistence(timeout:5))
             XCTAssertEqual(author.frame.midY,sections.frame.midY,accuracy:18)
+            if pass == 0 { capture("compact") }
             sections.tap()
             let expanded = button("tab.SHORTS")
             XCTAssertEqual(expanded.frame.midX,originalX,accuracy:6)
             XCTAssertLessThan(author.frame.midY,expanded.frame.midY - 36)
+            if pass == 0 { capture("expanded") }
             expanded.tap()
             let folded = button("shorts.sections")
             XCTAssertEqual(author.frame.midY,folded.frame.midY,accuracy:18)

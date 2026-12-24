@@ -572,6 +572,13 @@ private struct PanelTarget: Equatable {
     let reduced: Bool
 }
 
+private extension PanelMetrics {
+    init(availableWidth: CGFloat) {
+        if #available(iOS 26.0,*) { self.init(width:availableWidth,floating:true) }
+        else { self.init(width:availableWidth,floating:false) }
+    }
+}
+
 private struct ShortsPanel: SwiftUI.View {
     let page: ApplePage
     let model: Presentation
@@ -589,7 +596,8 @@ private struct ShortsPanel: SwiftUI.View {
     @ObservedObject var driver: PanelDriver
     @State private var pendingSearch: String?
     @Namespace private var glass
-    private var scale: CGFloat { max(0.1,min(1,(width-32)/380)) }
+    private var metrics: PanelMetrics { PanelMetrics(availableWidth:width) }
+    private var scale: CGFloat { metrics.scale }
     // Only the accepted CONTROL route and the local disclosure change
     // the target. Player readiness and feed data affect the contents only.
     private var form: PanelMotion.Form {
@@ -629,7 +637,7 @@ private struct ShortsPanel: SwiftUI.View {
         // Controls sit above this surface. During a split or an unavailable
         // command the glass still owns its footprint, including button gaps.
         let base = Color.clear
-            .frame(width:max(0,w*scale),height:max(0,h*scale))
+            .frame(width:max(0,w),height:max(0,h))
             .contentShape(shape)
             .onTapGesture { }
             .accessibilityHidden(true)
@@ -647,21 +655,27 @@ private struct ShortsPanel: SwiftUI.View {
     }
 
     private func materials(_ g: PanelLayout) -> some SwiftUI.View {
-        let diameter = g.radius*2
+        let diameter = 2*g.radius
+        let expansion = panelEase((diameter-48)/12)
+        let height = metrics.compactHeight+(metrics.glassHeight-metrics.compactHeight)*expansion
         let stretch = 1-0.034*g.bump
         let paired = g.reach >= g.right-g.left-0.01
+        let outer = (g.right+g.radius)*scale
+        let leftWidth = max(height,(diameter+g.reach)*scale)
         return ZStack {
             if !systemTabs {
-                surface("left",(diameter+g.reach)*stretch,diameter,bump:max(0,g.bump))
-                    .offset(x:(g.left+g.reach/2)*scale)
+                surface("left",leftWidth*stretch,height,bump:max(0,g.bump))
+                    .offset(x:-outer+leftWidth/2)
                 if !paired {
-                    let rightReach = g.symmetric ? g.reach : 0
-                    surface("right",diameter+rightReach,diameter)
-                        .offset(x:(g.right-rightReach/2)*scale)
+                    let rightWidth = g.symmetric ? leftWidth : height
+                    surface("right",rightWidth,height)
+                        .offset(x:outer-rightWidth/2)
                 }
             }
             if g.width > 0 {
-                surface("player",g.width,g.height).offset(y:(g.y-138)*scale)
+                let h = metrics.playerHeight(g)
+                surface("player",max(h,g.width*scale),h)
+                    .offset(y:metrics.playerY(g))
             }
         }.accessibilityHidden(true)
     }
@@ -679,7 +693,9 @@ private struct ShortsPanel: SwiftUI.View {
     private func tab(_ index: Int, _ g: PanelLayout) -> some SwiftUI.View {
         let key = page.roots[index]
         let left = key == "SHORTS", right = key == "SEARCH"
-        let x = g.tabPosition(index,count:page.roots.count,key:key)
+        let position = g.tabPosition(index,count:page.roots.count,key:key)
+        let inset = (metrics.compactHeight-48*scale)*g.shift/2
+        let x = position*scale + (left ? inset : right ? -inset : 0)
         let compact = form == .compact
         let active = key == page.root
         let reveal = g.opening.map { panelEase(($0-0.065*CGFloat(index))/0.63) } ?? g.labels
@@ -702,7 +718,7 @@ private struct ShortsPanel: SwiftUI.View {
         .accessibilityIdentifier(compact && left ? "shorts.sections" : compact && right ? "shorts.search" : "tab."+key)
         .blur(radius:index == 2 || index == 3 ? 4*g.blur : 0)
         .scaleEffect(key == "HOME" ? 1-0.36*(1-g.home) : 1)
-        .opacity(Double(opacity)).offset(x:x*scale)
+        .opacity(Double(opacity)).offset(x:x)
         .allowsHitTesting(ready && !scrub.busy && opacity > 0.9)
         .accessibilityHidden(!ready || opacity <= 0.9)
     }
@@ -711,16 +727,16 @@ private struct ShortsPanel: SwiftUI.View {
         ZStack {
             if systemTabs {
                 RootTabStrip(roots:page.roots,selected:page.root,select:select)
-                    .frame(width:min(width,412),height:68)
-                    .offset(y:4)
+                    .frame(width:metrics.tabWidth,height:metrics.tabHeight)
+                    .offset(y:metrics.tabOffset)
                     .allowsHitTesting(!scrub.busy)
             } else {
                 ForEach(page.roots.indices,id:\.self) { i in tab(i,g) }
             }
         }
-        .frame(width:width,height:max(44,60*scale))
+        .frame(width:width,height:metrics.glassHeight)
         .background(GeometryReader { proxy in
-            Color.clear.preference(key:NavigationBounds.self,value:proxy.frame(in:.named("display")).insetBy(dx:(width-380*scale)/2,dy:0))
+            Color.clear.preference(key:NavigationBounds.self,value:proxy.frame(in:.named("display")).insetBy(dx:(width-metrics.glassWidth)/2,dy:0))
         })
     }
 
@@ -789,6 +805,7 @@ private struct ShortsPanel: SwiftUI.View {
 
     var body: some SwiftUI.View {
         let g = driver.motion.layout
+        let hand = metrics.handOpacity(g)
         let ready = g.content > 0.95 && page.shortRoot && !absorbing && !typing
         ZStack {
             if !systemTabs || g.width > 0 {
@@ -798,20 +815,20 @@ private struct ShortsPanel: SwiftUI.View {
             if page.shortRoot && g.content > 0 {
                 player(g)
                     .opacity(Double(g.content)).blur(radius:4*g.blur*(1-g.content))
-                    .offset(y:(g.y-138)*scale)
+                    .offset(y:metrics.playerY(g))
                     .allowsHitTesting(ready).accessibilityHidden(!ready)
             }
-            if g.hand > 0 {
+            if hand > 0 {
                 Text("✋").font(.system(size:24.5*scale))
                     .rotationEffect(.radians(Double(g.angle)),anchor:UnitPoint(x:0.5,y:0.8))
-                    .scaleEffect(0.64+0.36*g.hand).opacity(Double(g.hand))
-                    .offset(y:(g.y-138)*scale).allowsHitTesting(false).accessibilityHidden(true)
+                    .scaleEffect(0.64+0.36*hand).opacity(Double(hand))
+                    .offset(y:metrics.playerY(g)).allowsHitTesting(false).accessibilityHidden(true)
             }
         }
-        .frame(width:width,height:60*scale)
+        .frame(width:width,height:2*metrics.baseline)
         // Include the upper row inside the panel's layout bounds. The clear
         // space surrounding the capsules has no gesture or content shape.
-        .padding(.top,72*scale)
+        .padding(.top,metrics.rise+metrics.rowHeight/2)
         .opacity(typing && !driver.motion.running ? 0 : 1)
         .allowsHitTesting(!typing || driver.motion.running)
         .accessibilityHidden(typing || absorbing)
@@ -1319,7 +1336,10 @@ private struct SnakeView: SwiftUI.View {
         let mini = !page.watch && !short && page.action("EXPAND") != nil
         let canHide = shown && !mini && page.action("PAUSE") != nil && !page.buffering && !voiceOver
         let visible = !canHide || !controlsHidden
-        let dock: CGFloat = short ? (expanded ? 115 : 52) : 64
+        let panelMetrics = PanelMetrics(availableWidth:size.width)
+        let panelTop = panelMetrics.baseline + (expanded
+            ? panelMetrics.rise + panelMetrics.rowHeight/2 : panelMetrics.compactHeight/2)
+        let dock: CGFloat = page.shortRoot ? panelTop : short ? 52 : 64
         let ratio = model.videoAspect
         let maxWidth = min(244,max(1,size.width-24))
         let maxHeight = min(284,max(1,size.height-top-bottom-dock-24))
