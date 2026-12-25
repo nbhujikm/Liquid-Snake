@@ -1401,10 +1401,10 @@ private struct SnakeView: SwiftUI.View {
         let shown = model.hasSurface
         let short = page.shorts
         let clip = short && (!page.viewedKey.isEmpty || page.playingShort)
+        let embedded = youtubeControls && shown && (page.watch || clip)
         let full = (fullscreen || wide || embedded) && page.watch
         let mini = !page.watch && !short && page.action("EXPAND") != nil
         let canHide = shown && !mini && page.action("PAUSE") != nil && !page.buffering && !voiceOver
-        let embedded = youtubeControls && shown && (page.watch || clip)
         let visible = !embedded && (!canHide || !controlsHidden)
         let panelMetrics = PanelMetrics(availableWidth:size.width)
         let panelTop = panelMetrics.baseline + (expanded
