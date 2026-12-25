@@ -350,14 +350,14 @@ private let labels = [
     "OPEN_COMMENTS":"Комментарии", "CLOSE_COMMENTS":"Свернуть комментарии",
     "MORE_COMMENTS":"Ещё комментарии", "RETRY_COMMENTS":"Загрузить комментарии снова",
     "LOAD_MORE":"Показать ещё", "RETRY":"Повторить", "REFRESH":"Обновить",
-    "START_SHORTS":"Смотреть Shorts", "PIP_ENABLED":"Мини-плеер", "AUTOPLAY":"Автовоспроизведение"
+    "MEDIA.SYSTEM_PIP":"Картинка в картинке", "START_SHORTS":"Смотреть Shorts", "PIP_ENABLED":"Мини-плеер", "AUTOPLAY":"Автовоспроизведение"
 ]
 private let symbols = [
     "HOME":"house", "SHORTS":"play.rectangle.on.rectangle", "SUBSCRIPTIONS":"rectangle.stack",
     "SETTINGS":"gearshape", "SEARCH":"magnifyingglass", "PAUSE":"pause.fill",
     "RESUME":"play.fill", "NEXT":"forward.end.fill", "PREVIOUS":"backward.end.fill",
     "STOP":"xmark", "EXPAND":"arrow.up.left.and.arrow.down.right", "RESTORE":"arrow.uturn.backward",
-    "RETRY_PLAYBACK":"arrow.clockwise", "REFRESH":"arrow.clockwise", "BACK":"chevron.backward"
+    "MEDIA.SYSTEM_PIP":"pip.enter", "RETRY_PLAYBACK":"arrow.clockwise", "REFRESH":"arrow.clockwise", "BACK":"chevron.backward"
 ]
 
 private struct MovieSlot: UIViewRepresentable {
@@ -609,6 +609,13 @@ private struct ShortsPanel: SwiftUI.View {
     @Environment(\.colorSchemeContrast) private var contrast
     @ObservedObject var driver: PanelDriver
     @State private var pendingSearch: String?
+    @State private var pressedGlass: String?
+    private func glassButton(_ id:String) -> RCButton {
+        RCButton(.shared) { down in
+            if down { pressedGlass = id }
+            else if pressedGlass == id { pressedGlass = nil }
+        }
+    }
     @Namespace private var glass
     private var metrics: PanelMetrics { PanelMetrics(availableWidth:width) }
     private var scale: CGFloat { metrics.scale }
@@ -651,7 +658,11 @@ private struct ShortsPanel: SwiftUI.View {
         // Controls sit above this surface. During a split or an unavailable
         // command the glass still owns its footprint, including button gaps.
         let shape = PanelGlassShape(contact:contact)
+        let down = pressedGlass == id
         material(id,w,h,shape:shape)
+            .scaleEffect(down && !reduceMotion ? 0.96 : 1)
+            .brightness(down ? -0.05 : 0)
+            .animation(reduceMotion ? nil : RCMotion.control(down ? 0.10 : 0.16),value:down)
             .opacity(Double(opacity))
             .contentShape(shape)
             .onTapGesture { }
@@ -689,9 +700,12 @@ private struct ShortsPanel: SwiftUI.View {
         let outer = (g.right+g.radius)*scale
         let leftWidth = max(height,(diameter+g.reach)*scale)
         return ZStack {
-            if !systemTabs {
-                surface("left",leftWidth*stretch,height,opacity:g.lowerGlassOpacity)
-                    .offset(x:-outer+leftWidth/2)
+            // Keep the material in the same container while UIKit takes over.
+            // A hit-test change must not recreate either surface.
+            surface("left",leftWidth*stretch,height,opacity:driver.motion.tabsReady ? 0 : g.lowerGlassOpacity)
+                .offset(x:-outer+leftWidth/2)
+                .allowsHitTesting(!driver.motion.tabsReady)
+            if !driver.motion.tabsReady {
 #if compiler(>=6.2)
                 if #available(iOS 26.0,*), paired, g.bump > 0, !opaque, contrast != .increased {
                     // Union the raised lip with the same lower glass during lift.
@@ -719,7 +733,7 @@ private struct ShortsPanel: SwiftUI.View {
     @ViewBuilder private func glassGroup(_ g: PanelLayout) -> some SwiftUI.View {
 #if compiler(>=6.2)
         if #available(iOS 26.0,*) {
-            GlassEffectContainer(spacing:8*scale) { materials(g) }
+            GlassEffectContainer(spacing:min(4*scale,metrics.gap/2)) { materials(g) }
         } else { materials(g) }
 #else
         materials(g)
@@ -749,7 +763,7 @@ private struct ShortsPanel: SwiftUI.View {
             .frame(width:max(44,(72.8-24.8*g.shift)*scale),height:max(44,48*scale))
             .foregroundColor(active ? .blue : .primary).contentShape(Capsule())
         }
-        .buttonStyle(RCButton(.shared))
+        .buttonStyle(glassButton(left ? "left" : "right"))
         .accessibilityLabel(Text(compact && left ? "Shorts, раскрыть навигацию" : title))
         .accessibilityAddTraits(active ? .isSelected : [])
         .accessibilityIdentifier(compact && left ? "shorts.sections" : compact && right ? "shorts.search" : "tab."+key)
@@ -769,7 +783,7 @@ private struct ShortsPanel: SwiftUI.View {
                 .frame(width:metrics.tabWidth,height:metrics.tabHeight)
                 .scaleEffect(x:1-0.034*min(0,g.bump),y:1)
                 .offset(y:metrics.tabOffset)
-                .opacity(systemTabs ? 1 : Double(g.stripOpacity))
+                .opacity(driver.motion.tabsReady ? 1 : Double(g.stripOpacity))
                 .allowsHitTesting(interactive)
                 .accessibilityHidden(!interactive)
             if !systemTabs {
@@ -786,7 +800,7 @@ private struct ShortsPanel: SwiftUI.View {
         Button { if !scrub.busy { model.perform(command) } } label: {
             Image(systemName:symbols[command.action] ?? "play.circle")
                 .frame(width:44,height:44).contentShape(Rectangle())
-        }.buttonStyle(RCButton(.shared)).accessibilityLabel(Text(labels[command.action] ?? command.action))
+        }.buttonStyle(glassButton("player")).accessibilityLabel(Text(labels[command.action] ?? command.action))
     }
 
     private func accessory(_ g: PanelLayout) -> some SwiftUI.View {
@@ -800,7 +814,7 @@ private struct ShortsPanel: SwiftUI.View {
                 Artwork(source:card?.imageURL ?? "",fallback:name)
                     .frame(width:32,height:32).clipShape(RoundedRectangle(cornerRadius:9))
                     .frame(width:44,height:44).contentShape(Rectangle())
-            }.buttonStyle(RCButton(.shared)).disabled(channel == nil)
+            }.buttonStyle(glassButton("player")).disabled(channel == nil)
                 .accessibilityLabel(Text("Канал "+name))
                 .accessibilityHidden(true)
             VStack(alignment:.leading,spacing:0) {
@@ -809,7 +823,7 @@ private struct ShortsPanel: SwiftUI.View {
                         Text(card?.title ?? "").font(.caption.bold())
                         Text(name).font(.caption2).foregroundColor(.secondary)
                     }.lineLimit(1).frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
-                }.buttonStyle(RCButton(.shared)).disabled(channel == nil)
+                }.buttonStyle(glassButton("player")).disabled(channel == nil)
                     .accessibilityIdentifier("shorts.author")
                 Timeline(clock:model.clock,duration:confirmed ? page.duration : 0,compact:true,trackHeight:12,
                          seek:seek.map { _ in { value in
@@ -850,9 +864,7 @@ private struct ShortsPanel: SwiftUI.View {
         let hand = metrics.handOpacity(g)
         let ready = g.content > 0.95 && page.shortRoot && !absorbing && !typing
         ZStack {
-            if !systemTabs || g.width > 0 {
-                glassGroup(g).transition(.identity)
-            }
+            glassGroup(g).transition(.identity)
             tabs(g).allowsHitTesting(!typing && !absorbing)
             if page.shortRoot && g.content > 0 {
                 player(g)
@@ -890,6 +902,8 @@ private struct ShortsPanel: SwiftUI.View {
         .onChange(of:target) { next in update(next) }
         .onChange(of:page.scopeKey) { _ in pendingSearch = nil }
         .onChange(of:absorbing) { value in if value { pendingSearch = nil } }
+        .onChange(of:form) { _ in pressedGlass = nil }
+        .onReceive(ControlHold.shared.$active.removeDuplicates()) { if !$0 { pressedGlass = nil } }
         .onChange(of:driver.motion.tabsReady) { ready in
             if ready, pendingSearch == page.scopeKey, expanded, page.shortRoot {
                 pendingSearch = nil
@@ -1012,13 +1026,28 @@ private struct Preferences: SwiftUI.View {
         List {
             Color.clear.frame(height:top+42).listRowBackground(Color.clear).accessibilityHidden(true)
             SwiftUI.Section(header:Text("Воспроизведение"),footer:Text("Мини-плеер оставляет видео на экране при переходе в другой раздел.")) {
-                ForEach(page.items.filter { $0.group == "SETTINGS" },id:\.action) { item in
+                ForEach(page.items.filter { $0.group == "SETTINGS" && $0.action != "MEDIA.BACKGROUND_MODE" },id:\.action) { item in
                     Toggle(isOn:SwiftUI.Binding(get:{ item.checked },set:{ newValue in
                         if newValue != item.checked { model.perform(item) }
                     })) {
                         Label(labels[item.action] ?? item.action,
                               systemImage:item.action == "AUTOPLAY" ? "play.circle" : "pip")
                     }
+                }
+            }
+            if let mode = page.action("MEDIA.BACKGROUND_MODE") {
+                SwiftUI.Section(header:Text("При сворачивании"),footer:Text(
+                    mode.choice == "AUDIO" ? "Фоновый звук доступен только у поддерживающих его источников. Встроенный YouTube ставится на паузу." :
+                    mode.choice == "PIP" ? "Видео со звуком продолжится в системном окне, если iOS и плеер разрешат PiP. Окно можно открыть заранее кнопкой на видео." :
+                    "При уходе из приложения воспроизведение приостановится."
+                )) {
+                    Picker("Воспроизведение",selection:SwiftUI.Binding(get:{ mode.choice },set:{ value in
+                        if value != mode.choice { model.perform(mode,text:value) }
+                    })) {
+                        Text("Картинка в картинке").tag("PIP")
+                        Text("Только аудио").tag("AUDIO")
+                        Text("Пауза").tag("PAUSE")
+                    }.pickerStyle(.inline).labelsHidden()
                 }
             }
             if !model.metrics.counts.isEmpty {
@@ -1204,6 +1233,7 @@ private struct SnakeView: SwiftUI.View {
     @State private var edgeScope: String?
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @State private var controlsHidden = false
+    @State private var youtubeControls = false
     @GestureState private var touching = false
     @State private var pocket = CGPoint(x:1,y:1)
     @State private var flightTime:CGFloat = 0
@@ -1217,7 +1247,7 @@ private struct SnakeView: SwiftUI.View {
     @State private var leavingKey = ""
     @State private var landing = false
     @State private var landingImage: String?
-    private var gestureBlocked: Bool { scrub.busy || InteractionWindow.holdingControl }
+    private var gestureBlocked: Bool { youtubeControls || scrub.busy || InteractionWindow.holdingControl }
     private var pageTurn: Animation? {
         reduceMotion ? nil : .timingCurve(0.2,0.75,0.25,1,duration:0.32)
     }
@@ -1239,6 +1269,8 @@ private struct SnakeView: SwiftUI.View {
                     .offset(x:wide ? -proxy.safeAreaInsets.leading : 0,y:-top)
                     .offset(y:page.modal && !(page.watch && page.canMinimize) ? translation : 0)
                     .simultaneousGesture(backDrag(page,extent,top), including: page.action("BACK") == nil ? .subviews : .all)
+                    .onChange(of:page.sessionKey) { _ in youtubeControls = false }
+                    .onChange(of:page.scopeKey) { _ in youtubeControls = false }
                     .onChange(of:page.context) { context in
                         if context != "SEARCH" { searchReveal = 0 }
                     }
@@ -1369,10 +1401,11 @@ private struct SnakeView: SwiftUI.View {
         let shown = model.hasSurface
         let short = page.shorts
         let clip = short && (!page.viewedKey.isEmpty || page.playingShort)
-        let full = (fullscreen || wide) && page.watch
+        let full = (fullscreen || wide || embedded) && page.watch
         let mini = !page.watch && !short && page.action("EXPAND") != nil
         let canHide = shown && !mini && page.action("PAUSE") != nil && !page.buffering && !voiceOver
-        let visible = !canHide || !controlsHidden
+        let embedded = youtubeControls && shown && (page.watch || clip)
+        let visible = !embedded && (!canHide || !controlsHidden)
         let panelMetrics = PanelMetrics(availableWidth:size.width)
         let panelTop = panelMetrics.baseline + (expanded
             ? panelMetrics.rise + panelMetrics.rowHeight/2 : panelMetrics.compactHeight/2)
@@ -1444,7 +1477,9 @@ private struct SnakeView: SwiftUI.View {
                 }
             }
             // Move the same movie view in every mode. Only its bounds change.
-            viewport(page,width,height,clip)
+            viewport(page,width,height,clip,embedded:embedded,
+                     insetTop:embedded ? (clip || full ? top : 0)+46 : 0,
+                     insetBottom:embedded && (clip || full) ? bottom+(clip ? dock : 0) : 0)
                 .overlay {
                     if mini && (!shown || page.buffering) {
                         ProgressView().tint(.white).allowsHitTesting(false)
@@ -1462,12 +1497,23 @@ private struct SnakeView: SwiftUI.View {
                     else if canHide { withAnimation(motion) { controlsHidden.toggle() } }
                 }
                 .overlay(alignment:.bottomTrailing) {
-                    if clip && (!page.shareURL.isEmpty || !page.viewedKey.isEmpty) && slide == 0 && departing == 0 {
+                    if !embedded && clip && (!page.shareURL.isEmpty || !page.viewedKey.isEmpty) && slide == 0 && departing == 0 {
                         shortActions(page).allowsHitTesting(!scrub.busy).padding(.bottom,bottom+dock+16).padding(.trailing,12)
                     }
                 }
                 .overlay {
-                    if (mini || clip || page.watch) && visible && progress == 0 && slide == 0 && departing == 0 {
+                    if embedded {
+                        HStack {
+                            Label("Управление YouTube",systemImage:"gearshape").font(.subheadline)
+                            Spacer()
+                            Button("Готово") { youtubeControls = false; controlsHidden = false }
+                                .frame(minWidth:64,minHeight:44).font(.headline)
+                        }
+                        .foregroundColor(.white).padding(.horizontal,16)
+                        .frame(height:46).background(Color.black)
+                        .padding(.top,clip || full ? top : 0)
+                        .frame(maxHeight:.infinity,alignment:.top)
+                    } else if (mini || clip || page.watch) && visible && progress == 0 && slide == 0 && departing == 0 {
                         movieControls(page,short:clip,mini:mini,wide:wide,miniRect:miniRect)
                             .padding(.horizontal,edge)
                             .padding(.top,clip ? top+46 : full ? top : 0)
@@ -1485,7 +1531,7 @@ private struct SnakeView: SwiftUI.View {
                 .accessibilityHidden(!mini && !clip && !page.watch)
                 .zIndex(short ? 0 : 2)
 
-            if short {
+            if short && !embedded {
                 if page.shortRoot && expanded && !clip {
                     Color.clear.contentShape(Rectangle())
                         .onTapGesture { if !gestureBlocked { expanded = false } }
@@ -1675,13 +1721,13 @@ private struct SnakeView: SwiftUI.View {
             }
     }
 
-    private func viewport(_ page: ApplePage, _ width: CGFloat, _ height: CGFloat, _ short: Bool) -> some SwiftUI.View {
+    private func viewport(_ page: ApplePage, _ width: CGFloat, _ height: CGFloat, _ short: Bool, embedded:Bool, insetTop:CGFloat, insetBottom:CGFloat) -> some SwiftUI.View {
         let offset = short && !reduceMotion && !landing ? slide : 0
         return ZStack {
             MovieSlot(movie:movie)
-                .allowsHitTesting(false).accessibilityHidden(true)
-                .frame(width:width,height:height)
-                .offset(y:offset)
+                .allowsHitTesting(embedded).accessibilityHidden(!embedded)
+                .frame(width:width,height:max(0,height-insetTop-insetBottom))
+                .offset(y:offset+(insetTop-insetBottom)/2)
             if short {
                 // Keep a waiting clip draggable, even before its surface has a first frame.
                 let confirmed = page.playingShort && page.activeKey == page.viewedKey && page.pendingKey.isEmpty
@@ -1712,7 +1758,7 @@ private struct SnakeView: SwiftUI.View {
         }
         .frame(width:width,height:height)
         .background(Color.black).clipped().contentShape(Rectangle())
-        .gesture(shortDrag(page,height:height),including:short ? .gesture : .subviews)
+        .gesture(shortDrag(page,height:height),including:short && !embedded ? .gesture : .subviews)
     }
 
     private func neighbour(_ page:ApplePage,forward:Bool) -> AppleCard? {
@@ -1856,7 +1902,7 @@ private struct SnakeView: SwiftUI.View {
     // All actions use the current CONTROL snapshot. The presentation never talks to WebKit.
     private func movieControls(_ page: ApplePage, short: Bool, mini: Bool, wide: Bool, miniRect:CGRect) -> some SwiftUI.View {
         let center = ["RESUME","PAUSE","RETRY_PLAYBACK"].compactMap { page.action($0) }
-        let corner = page.playerItems.filter { !["STOP","PREVIOUS","NEXT","RESUME","PAUSE","RETRY_PLAYBACK"].contains($0.action) }
+        let corner = page.playerItems.filter { !(mini && $0.action == "MEDIA.SYSTEM_PIP") && !["STOP","PREVIOUS","NEXT","RESUME","PAUSE","RETRY_PLAYBACK"].contains($0.action) }
         return ZStack {
             VStack(spacing:0) {
                 HStack(spacing:6) {
@@ -1869,6 +1915,12 @@ private struct SnakeView: SwiftUI.View {
                         mediaButton(close,compact:true)
                     }
                     Spacer(minLength:0)
+                    if !mini && !page.sessionKey.isEmpty && page.pendingKey.isEmpty {
+                        Glyph(name:"gearshape",title:"Качество и субтитры YouTube") {
+                            expanded = false
+                            youtubeControls = true
+                        }.accessibilityIdentifier("player.youtube.controls")
+                    }
                     ForEach(corner,id:\.action) { item in
                         if item.action == "EXPAND" {
                             Glyph(name:"arrow.up.left.and.arrow.down.right",title:"Развернуть") {

@@ -1,7 +1,7 @@
 ﻿<!doctype html>
 <html><head><meta name="viewport" content="width=device-width,initial-scale=1">
-<style>html,body,#movie{margin:0;width:100%;height:100%;background:black;border:0;display:block}iframe{pointer-events:none!important}</style>
-</head><body inert><div id="movie"></div><script>
+<style>html,body,#movie{margin:0;width:100%;height:100%;background:black;border:0;display:block}</style>
+</head><body><div id="movie"></div><script>
 "use strict";
 const config = __CONFIG__;
 let player, timer, retry, failed = false, started = false;
@@ -71,13 +71,13 @@ function onYouTubeIframeAPIReady() {
     player = new YT.Player("movie", {
         width:"100%", height:"100%",
         videoId:config.list ? undefined : config.video,
-        playerVars:{playsinline:1, controls:0, fs:0, disablekb:1, rel:0,
+        playerVars:{playsinline:1, controls:1, fs:1, disablekb:0, rel:0,
             iv_load_policy:3, start:Math.floor(config.seconds), origin:config.origin},
         events:{
             onReady() {
                 if (failed) return;
                 const iframe = player.getIframe();
-                iframe.tabIndex = -1;
+                iframe.tabIndex = 0;
                 iframe.referrerPolicy = "origin";
                 const method = config.paused ? "cue" : "load";
                 if (warming) {

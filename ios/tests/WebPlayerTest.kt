@@ -7,6 +7,10 @@ import kotlin.test.*
 
 class WebPlayerTest {
     private class Surface : WebSurface {
+        var pip = false
+        override fun pipSupported() = true
+        override fun pipVisible() = pip
+        override fun openPip(): Boolean { last = "pip"; return true }
         var audio = true
         var system = false
         override fun remoteControls() = system
@@ -18,6 +22,23 @@ class WebPlayerTest {
         }
         override fun send(operation: String, seconds: Double) { last = operation }
         override fun clear() { last = "clear" }
+    }
+
+    @Test fun pipRequiresConfirmedPlaybackAndAnActualWindow() = runTest {
+        val s = Surface()
+        val p = WebPlayer(s)
+        val load = async(start = CoroutineStart.UNDISPATCHED) { p.load(PlayerRequest(1,"a",0,false,null)) }
+        assertFalse(p.requestSystemPip())
+        p.update(s.token,"a",1,0.0,9.0,0,0)
+        load.await()
+        assertTrue(p.requestSystemPip())
+        assertEquals("pip", s.last)
+        assertFalse(p.systemPipActive)
+        s.pip = true
+        assertTrue(p.systemPipActive)
+        p.pause()
+        assertFalse(p.requestSystemPip())
+        p.release()
     }
 
     @Test fun rejectsOldFramesAndWrongIdentity() = runTest {

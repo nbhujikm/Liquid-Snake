@@ -5,6 +5,10 @@ import kotlinx.coroutines.*
 import kotlin.time.TimeSource
 
 interface WebSurface {
+    fun pipSupported(): Boolean = false
+    fun pipVisible(): Boolean = false
+    fun openPip(): Boolean = false
+    fun stageShorts(video: String, image: String, following: String) = prepare(video, image)
     fun backgroundReady(): Boolean = false
     fun remoteControls(): Boolean = false
     fun prepare(video: String, image: String) {}
@@ -14,6 +18,11 @@ interface WebSurface {
 }
 
 internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter {
+    override val supportsSystemPip get() = surface.pipSupported()
+    override val systemPipActive get() = surface.pipVisible() && surface.backgroundReady()
+    override fun requestSystemPip() = foreground && !released && confirmedPlayback && !pauseRequested &&
+        frame?.state == PlaybackState.PLAYING && loading == null && moving == null &&
+        supportsSystemPip && (systemPipActive || surface.openPip())
     override val canStartInBackground = false
     override val capabilities get() = PlayerCapabilities(video = true, playlist = true,
         background = surface.backgroundReady() && (foreground || continuing != null || remoteResumeAvailable()))

@@ -22,6 +22,7 @@ class AppleItem internal constructor(internal val command: Command, settings: Se
     val group = command.offer.group.name
     val target = command.offer.contentId.orEmpty()
     val checked = (settings[command] as? Input.Toggle)?.enabled == true
+    val choice = (settings[command] as? Input.Text)?.value.orEmpty()
 }
 
 class AppleCard internal constructor(row: ContentRow) {
@@ -95,6 +96,10 @@ class ApplePage internal constructor(nav: ControlSnapshot, feed: FeedView, media
         !shorts && activeKey.isEmpty() && pendingKey.isEmpty() -> feed.shortPreview?.let(::AppleCard)
         else -> null
     }
+    internal val following = if (shorts && upNext != null)
+        feed.shortsIndex?.let { rows.getOrNull(it + 2) }?.takeIf {
+            it.kind == "SHORT" && it.key != viewedKey && it.key != upNext.key
+        }?.key.orEmpty() else ""
     val buffering = media.active?.state == PlaybackState.BUFFERING || media.pendingId != null
 }
 
@@ -121,9 +126,10 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
     private var visibility: ((Boolean) -> Unit)? = null
     private var visible = true
     private var nextClip: AppleCard? = null
+    private var following = ""
     private fun stage() {
         val next = nextClip.takeIf { visible }
-        surface.prepare(next?.key.orEmpty(), next?.imageURL.orEmpty())
+        surface.stageShorts(next?.key.orEmpty(), next?.imageURL.orEmpty(), if (next != null) following else "")
     }
     private var counter = 0
     private val requests = mutableMapOf<Int, CompletableDeferred<HttpsReply>>()
@@ -156,7 +162,12 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
     fun reply(ticket: Int, status: Int, text: String) {
         requests[ticket]?.complete(HttpsReply(status, text))
     }
-    fun leavingForeground() = player.leavingForeground()
+    fun leavingForeground() {
+        if (app?.ui?.playback?.value?.config?.backgroundMode == BackgroundMode.PIP && !player.systemPipActive)
+            player.requestSystemPip()
+        player.leavingForeground()
+    }
+    fun pipClosed() { if (!visible) visibility?.invoke(false) }
     fun cancelHandoff() = player.cancelHandoff()
     fun foreground(active: Boolean) {
         player.foreground = active
@@ -181,8 +192,9 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
                         // once present() has taken ownership, even if PLAYING has not arrived.
                         if (!page.shorts || player.presenting(page.viewedKey) || page.message.isNotEmpty()) {
                             val next = page.upNext
-                            if (next?.key != nextClip?.key) {
+                            if (next?.key != nextClip?.key || following != page.following) {
                                 nextClip = next
+                                following = page.following
                                 stage()
                             }
                         }
@@ -195,7 +207,7 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
     private fun activate(item: AppleItem, text: String, seconds: Double) {
         val ui = app?.ui ?: return
         val input = when (item.command.offer.action) {
-            Action.QUERY -> Input.Text(text)
+            Action.QUERY, backgroundModeAction -> Input.Text(text)
             Action.SEEK -> Input.Position((seconds * 1000).toLong())
             Action.AUTOPLAY -> Input.Toggle(!ui.playback.value.config.autoplay)
             Action.PIP_ENABLED -> Input.Toggle(!ui.playback.value.config.pip)

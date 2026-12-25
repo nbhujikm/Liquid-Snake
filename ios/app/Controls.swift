@@ -139,12 +139,18 @@ struct RCButton: ButtonStyle {
     enum Surface { case capsule, circle, card, shared }
     let surface:Surface
     @Environment(\.accessibilityReduceMotion) private var reduced
-    init(_ surface:Surface = .capsule) { self.surface = surface }
+    private let onPress: ((Bool) -> Void)?
+    init(_ surface:Surface = .capsule, onPress: ((Bool) -> Void)? = nil) {
+        self.surface = surface
+        self.onPress = onPress
+    }
     func makeBody(configuration:Configuration) -> some View {
         styled(configuration.label)
             .onChange(of:configuration.isPressed) { down in
                 if down { InteractionWindow.current?.claimControl() }
+                onPress?(down)
             }
+            .scaleEffect(onPress != nil && configuration.isPressed && !reduced ? 0.96 : 1)
             .brightness(configuration.isPressed ? -0.08 : 0)
             .animation(reduced ? nil : RCMotion.control(configuration.isPressed ? 0.10 : 0.16),value:configuration.isPressed)
     }
@@ -474,6 +480,7 @@ struct PanelMotion {
         case .split:
             // Edge split is also the reverse path back to the full bar.
             if tabsReady { return PanelLayout() }
+            g.nativeBlend = panelEase((0.20-p)/0.17)
             let e = panelEase(p/0.48), b = panelEase((p-0.49)/0.51)
             g.compactness = b
             let radius = 30/(1+0.25*e)

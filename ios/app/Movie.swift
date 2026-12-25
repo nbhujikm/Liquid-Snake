@@ -1,90 +1,56 @@
 import UIKit
 import AVFoundation
 import WebKit
+import AVKit
 import LiquidSnakeCore
 
 final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNavigationDelegate {
-    // Scope presentation rules to the embedded player. Keep video, captions, errors and ad UI intact.
-    private static let inlineVideo = """
-    (() => {
-        if (location.origin !== "https://www.youtube.com" || !location.pathname.startsWith("/embed/")) return;
-        const style = document.createElement("style");
-        style.textContent = [
-            "video::-webkit-media-controls,video::-webkit-media-controls-start-playback-button{display:none!important}",
-            "body:not(:has(#movie_player:is(.ad-showing,.ad-interrupting))) > #player-controls.ytPlayerControlsContainerHost,",
-            "#movie_player:not(.ad-showing):not(.ad-interrupting) > :is(",
-            "#player-controls, .ytp-chrome-top, .ytp-chrome-bottom, .ytp-gradient-top, .ytp-gradient-bottom,",
-            ".ytp-large-play-button, .ytp-pause-overlay, .ytp-endscreen-content, .ytp-ce-element",
-            "){display:none!important}"
-        ].join(" ");
-        const mount = () => {
-            if (!document.head) return false;
-            document.head.appendChild(style);
-            return true;
-        };
-        if (!mount()) {
-            const pending = new MutationObserver(() => { if (mount()) pending.disconnect(); });
-            pending.observe(document, {childList:true,subtree:true});
-        }
-        const prepare = video => {
-            if (!video.hasAttribute("playsinline")) video.setAttribute("playsinline", "");
-            if (!video.hasAttribute("webkit-playsinline")) video.setAttribute("webkit-playsinline", "");
-            if (video.controls) video.controls = false;
-        };
-        const scan = node => {
-            if (node.nodeType !== 1) return;
-            if (node.localName === "video") prepare(node);
-            else node.querySelectorAll("video").forEach(prepare);
-        };
-        if (document.documentElement) scan(document.documentElement);
-        new MutationObserver(records => {
-            for (const record of records) {
-                if (record.type === "attributes") {
-                    if (record.target.localName === "video") prepare(record.target);
-                }
-                else record.addedNodes.forEach(scan);
-            }
-        }).observe(document, {
-            childList:true, subtree:true, attributeFilter:["playsinline","webkit-playsinline","controls"]
-        });
-    })();
-    """
-
-    // Only the playing embed sees a stable visibility state. No synthetic play or resume.
+    // Only observe video layout and actual system presentation in the embed.
     private static let mediaPage = """
     (() => {
         if (location.origin !== "https://www.youtube.com" || !location.pathname.startsWith("/embed/")) return;
-        let current = null;
-        const live = () => current && !current.paused && !current.ended && current.isConnected;
-        for (const name of ["hidden", "visibilityState", "webkitHidden", "webkitVisibilityState"]) {
-            const getter = Object.getOwnPropertyDescriptor(Document.prototype, name)?.get;
-            if (!getter) continue;
-            Object.defineProperty(document, name, { configurable:true, get() {
-                if (!live()) return getter.call(document);
-                return name.toLowerCase().endsWith("hidden") ? false : "visible";
-            }});
-        }
-        for (const name of ["visibilitychange", "webkitvisibilitychange"]) {
-            document.addEventListener(name, event => {
-                if (live()) event.stopImmediatePropagation();
-            }, true);
-        }
+        let current;
         const measure = event => {
             const video = event.target;
             if (!(video instanceof HTMLVideoElement)) return;
-            if (event.type === "playing") {
-                current = video;
-                try {
-                    if (navigator.audioSession) navigator.audioSession.type = "playback";
-                } catch (_) {}
-            }
-            if (video !== current || !video.videoWidth || !video.videoHeight) return;
-            window.webkit.messageHandlers.playback.postMessage({width:video.videoWidth, height:video.videoHeight});
+            if (event.type === "playing") current = video;
+            if (video !== current) return;
+            const pip = video.webkitPresentationMode === "picture-in-picture" ||
+                document.pictureInPictureElement === video;
+            window.webkit.messageHandlers.playback.postMessage({
+                width:video.videoWidth, height:video.videoHeight, pip
+            });
         };
-        document.addEventListener("playing",measure,true);
-        document.addEventListener("resize",measure,true);
+        for (const type of ["playing","resize","webkitpresentationmodechanged","enterpictureinpicture","leavepictureinpicture"])
+            document.addEventListener(type,measure,true);
     })();
     """
+
+    private var playbackFrame: WKFrameInfo?
+    private var inPip = false
+    func pipSupported() -> Bool { AVPictureInPictureController.isPictureInPictureSupported() }
+    func pipVisible() -> Bool { inPip }
+    func openPip() -> Bool {
+        guard pipSupported(), let web = browser, let frame = playbackFrame else { return false }
+        let ticket = token
+        let request = """
+        const video = Array.from(document.querySelectorAll('video')).find(v => !v.paused && !v.ended);
+        if (!video || video.disablePictureInPicture) return false;
+        if (video.webkitSupportsPresentationMode?.('picture-in-picture')) {
+            video.webkitSetPresentationMode('picture-in-picture');
+            return true;
+        }
+        if (!document.pictureInPictureEnabled || !video.requestPictureInPicture) return false;
+        await video.requestPictureInPicture();
+        return true;
+        """
+        web.callAsyncJavaScript(request,arguments:[:],in:frame,in:.page) { [weak self, weak web] result in
+            guard let self, self.token == ticket, self.browser === web else { return }
+            if case .success(let value) = result, value as? Bool == true { return }
+            self.diagnostic?("Системный PiP недоступен для этого видео.")
+        }
+        return true
+    }
 
     var aspectChanged: ((CGFloat) -> Void)?
     var diagnostic: ((String) -> Void)?
@@ -117,7 +83,7 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
     private var browser: WKWebView?
     private var token: Int32 = 0
     private var audioActive = false
-    func backgroundReady() -> Bool { audioActive && browser != nil }
+    func backgroundReady() -> Bool { inPip && audioActive && browser != nil }
 
     private func activateAudio() {
         guard !audioActive, !interruptedBySystem else { return }
@@ -140,9 +106,9 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
         parent = view
         view.isHidden = browser == nil
         if let web = browser {
-            // A reattach must never hand touch or accessibility focus back to WebKit.
-            web.isUserInteractionEnabled = false
-            web.accessibilityElementsHidden = true
+            // The active slot limits interaction to the embedded controls mode.
+            web.isUserInteractionEnabled = true
+            web.accessibilityElementsHidden = false
             web.frame = view.bounds
             view.addSubview(web)
         }
@@ -162,10 +128,12 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
         reportedPause = false
         interruptedBySystem = false
         if !paused { activateAudio() }
-        if listId.isEmpty && !paused && seconds == 0 && video == preparedID, let ready = prepared {
-            let canActivate = preparedReady
-            prepared = nil
-            discardPrepared()
+        if listId.isEmpty && !paused && seconds == 0, let ready = staged.removeValue(forKey:video) {
+            let canActivate = cued.remove(video) != nil
+            if video == preparedID {
+                preparedID = ""
+                previewChanged?("")
+            }
             browser = ready
             if let view = parent { attach(container:view) }
             if canActivate { send(operation:"activate",seconds:0) }
@@ -182,9 +150,9 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
     weak var preview: UIView?
     var previewChanged: ((String) -> Void)?
     private var promoting = ""
-    private var prepared: WKWebView?
+    private var staged: [String:WKWebView] = [:]
+    private var cued = Set<String>()
     private var preparedID = ""
-    private var preparedReady = false
     private var cover: URLSessionDataTask?
     private lazy var covers: URLSession = {
         let c = URLSessionConfiguration.default
@@ -196,46 +164,68 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
     }()
 
     func prepare(video: String, image: String) {
-        guard video != preparedID else { return }
-        discardPrepared()
-        guard !video.isEmpty, !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
-        if let url = URL(string:image), url.scheme == "https", let host = url.host?.lowercased(),
-           host.hasSuffix(".ytimg.com") && url.user == nil && url.password == nil {
-            cover = covers.dataTask(with:url) { _,_,_ in }
-            cover?.resume()
+        stageShorts(video:video,image:image,following:"")
+    }
+    func stageShorts(video: String, image: String, following: String) {
+        guard !video.isEmpty, !ProcessInfo.processInfo.isLowPowerModeEnabled else {
+            discardPrepared()
+            return
         }
-        preparedID = video
-        prepared = makeWeb(video:video,listId:"",index:0,seconds:0,paused:false,preparing:true)
-        if let web = prepared, let slot = preview {
-            // The initial Shorts slot has not yet been laid out on a cold HOME.
-            if slot.bounds.isEmpty, let size = parent?.window?.bounds.size {
-                slot.bounds = CGRect(origin:.zero,size:size)
+        let second = following != video && ProcessInfo.processInfo.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
+            ? following : ""
+        for id in Array(staged.keys) where id != video && id != second { removeStaged(id) }
+        if preparedID != video {
+            cover?.cancel()
+            if let url = URL(string:image), url.scheme == "https", let host = url.host?.lowercased(),
+               host.hasSuffix(".ytimg.com") && url.user == nil && url.password == nil {
+                cover = covers.dataTask(with:url) { _,_,_ in }
+                cover?.resume()
             }
-            web.frame = slot.bounds
+            preparedID = video
+            previewChanged?(cued.contains(video) ? video : "")
+        }
+        for id in [video,second] where !id.isEmpty && staged[id] == nil {
+            guard let web = makeWeb(video:id,listId:"",index:0,seconds:0,paused:false,preparing:true) else { continue }
+            staged[id] = web
             web.accessibilityElementsHidden = true
-            slot.addSubview(web)
+            if let slot = preview {
+                if slot.bounds.isEmpty, let size = parent?.window?.bounds.size {
+                    slot.bounds = CGRect(origin:.zero,size:size)
+                }
+                web.frame = slot.bounds
+                slot.insertSubview(web,at:0)
+            }
+        }
+        if let web = staged[video] { preview?.bringSubviewToFront(web) }
+    }
+    private func removeStaged(_ id: String) {
+        guard let web = staged.removeValue(forKey:id) else { return }
+        cued.remove(id)
+        web.configuration.userContentController.removeScriptMessageHandler(forName:"playback")
+        web.navigationDelegate = nil
+        web.stopLoading()
+        web.removeFromSuperview()
+        if id == preparedID {
+            preparedID = ""
+            previewChanged?("")
         }
     }
-
     func discardPrepared() {
         cover?.cancel()
         cover = nil
-        prepared?.configuration.userContentController.removeScriptMessageHandler(forName:"playback")
-        prepared?.navigationDelegate = nil
-        prepared?.stopLoading()
-        prepared?.removeFromSuperview()
-        if preparedReady { previewChanged?("") }
-        prepared = nil
+        for id in Array(staged.keys) { removeStaged(id) }
         preparedID = ""
-        preparedReady = false
+    }
+
+    private static let template = Bundle.main.url(forResource:"Player",withExtension:"html").flatMap {
+        try? String(contentsOf:$0,encoding:.utf8)
     }
 
     private func makeWeb(video:String, listId:String, index:Int32, seconds:Double,
                          paused:Bool, preparing:Bool) -> WKWebView? {
         guard let id = Bundle.main.bundleIdentifier?.lowercased(),
               let base = URL(string: "https://" + id),
-              let file = Bundle.main.url(forResource: "Player", withExtension: "html"),
-              let source = try? String(contentsOf: file, encoding: .utf8) else { return nil }
+              let source = Self.template else { return nil }
         let args: [String: Any] = ["video":video, "index":index, "list":listId,
             "seconds":seconds, "paused":paused, "prepare":preparing, "origin":base.absoluteString]
         guard let data = try? JSONSerialization.data(withJSONObject: args),
@@ -245,9 +235,6 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
         options.allowsInlineMediaPlayback = true
         options.mediaTypesRequiringUserActionForPlayback = []
         options.allowsPictureInPictureMediaPlayback = true
-        options.userContentController.addUserScript(WKUserScript(
-            source: Self.inlineVideo, injectionTime: .atDocumentStart,
-            forMainFrameOnly: false, in: .defaultClient))
         options.userContentController.addUserScript(WKUserScript(
             source:Self.mediaPage,injectionTime:.atDocumentStart,forMainFrameOnly:false,in:.page))
         options.userContentController.add(self, name: "playback")
@@ -269,6 +256,8 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
     }
 
     func clear() {
+        inPip = false
+        playbackFrame = nil
         promoting = ""
         browser?.configuration.userContentController.removeScriptMessageHandler(forName: "playback")
         browser?.navigationDelegate = nil
@@ -298,7 +287,7 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
         host?.receive(token: token, video: "", code: -1001, time: 0, duration: 0, index: -1, length: 0)
     }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        if webView === prepared { discardPrepared() }
+        if let id = staged.first(where:{ $0.value === webView })?.key { removeStaged(id) }
         else if webView === browser { fail() }
     }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
@@ -312,13 +301,12 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
         } else { decisionHandler(.allow) }
     }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        if let next = prepared, message.webView === next {
+        if let id = staged.first(where:{ $0.value === message.webView })?.key {
             guard message.frameInfo.isMainFrame, let payload = message.body as? [String:Any] else { return }
-            if payload["prepared"] as? String == preparedID {
-                preparedReady = true
-                previewChanged?(preparedID)
-            }
-            else if payload["code"] != nil { discardPrepared() }
+            if payload["prepared"] as? String == id {
+                cued.insert(id)
+                if id == preparedID { previewChanged?(id) }
+            } else if payload["code"] != nil { removeStaged(id) }
             return
         }
         if !promoting.isEmpty, let web = browser, message.webView === web, message.frameInfo.isMainFrame,
@@ -331,9 +319,17 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
            message.frameInfo.securityOrigin.host == "www.youtube.com",
            message.frameInfo.securityOrigin.protocol == "https",
            let frame = message.body as? [String:NSNumber],
-           let w = frame["width"]?.doubleValue, let h = frame["height"]?.doubleValue,
-           w.isFinite, h.isFinite, w > 0, h > 0, (0.25...4).contains(w / h) {
-            aspectChanged?(CGFloat(w/h))
+           let pip = frame["pip"]?.boolValue {
+            playbackFrame = message.frameInfo
+            if inPip != pip {
+                inPip = pip
+                diagnostic?(pip ? "Системный PiP включён" : "Системный PiP закрыт")
+                if !pip { host?.pipClosed() }
+            }
+            if let w = frame["width"]?.doubleValue, let h = frame["height"]?.doubleValue,
+               w.isFinite, h.isFinite, w > 0, h > 0, (0.25...4).contains(w / h) {
+                aspectChanged?(CGFloat(w/h))
+            }
             return
         }
         guard let web = browser, message.webView === web, message.frameInfo.isMainFrame,

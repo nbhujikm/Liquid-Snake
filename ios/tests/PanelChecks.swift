@@ -81,6 +81,8 @@ struct PanelChecks {
             precondition(entry.allSatisfy { $0.hand == 0 })
             precondition(entry.allSatisfy { $0.y == 138 })
             precondition(entry.contains { $0.width > 380 })
+            precondition(entry.contains { $0.nativeBlend > 0 && $0.nativeBlend < 1 })
+            precondition(entry.allSatisfy { max($0.stripOpacity,$0.lowerGlassOpacity) == 1 })
             compact()
             let back = advance(to:.channel)
             precondition(back.allSatisfy { $0.hand == 0 && $0.y == 138 })

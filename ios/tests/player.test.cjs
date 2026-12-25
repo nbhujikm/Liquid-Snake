@@ -29,13 +29,13 @@ function simulate(config) {
     });
     vm.runInContext(template.replace("__CONFIG__",JSON.stringify(config)), context);
     context.onYouTubeIframeAPIReady();
-    assert.equal(opts.playerVars.controls,0);
-    assert.equal(opts.playerVars.fs,0);
+    assert.equal(opts.playerVars.controls,1);
+    assert.equal(opts.playerVars.fs,1);
     assert.equal(opts.videoId,config.list ? undefined : config.video);
     assert.equal(opts.playerVars.playsinline,1);
-    assert.equal(opts.playerVars.disablekb,1);
+    assert.equal(opts.playerVars.disablekb,0);
     opts.events.onReady();
-    assert.equal(iframe.tabIndex,-1);
+    assert.equal(iframe.tabIndex,0);
     assert.equal(iframe.referrerPolicy,"origin");
     if (!config.prepare) poll();
     return { calls, frames, document:context.document, control:context.control, events:opts.events, delay, listeners,
@@ -145,73 +145,30 @@ test("paused playlist preserves index and uses provider navigation", () => {
     assert.deepEqual(calls.slice(1),[["previousVideo"],["nextVideo"]]);
 });
 
-test("inline script prepares only videos in an embed, including replacements", () => {
-    const file = readFileSync(__dirname + "/../app/Movie.swift","utf8");
-    const script = file.split('let inlineVideo = """')[1].split('"""')[0];
-    const element = () => ({
-        nodeType:1, localName:"video", controls:true, attrs:new Set(),
-        hasAttribute(k) { return this.attrs.has(k); },
-        setAttribute(k) { this.attrs.add(k); }
-    });
-    const first = element(), second = element();
-    let notify, style;
-    const env = {location:new URL("https://www.youtube.com/watch?v=x"),
-        document:{head:{appendChild(node) { style=node.textContent; }},createElement:()=>({}),documentElement:{nodeType:1,querySelectorAll:() => [first]}},
-        MutationObserver:class { constructor(f) { notify = f; } observe() {} }};
-    vm.runInNewContext(script,env);
-    assert.equal(first.controls,true);
-    assert.equal(style,undefined);
-    env.location = new URL("https://www.youtube.com/embed/x");
-    vm.runInNewContext(script,env);
-    assert.match(style,/#player-controls/);
-    assert.match(style,/ad-showing/);
-    notify([{type:"childList",addedNodes:[second]}]);
-    for (const v of [first,second]) {
-        assert.ok(v.attrs.has("playsinline") && v.attrs.has("webkit-playsinline"));
-        assert.equal(v.controls,false);
-    }
-    second.controls = true;
-    notify([{type:"attributes",target:second}]);
-    assert.equal(second.controls,false);
-});
-
-test("only the playing embed holds visibility, reports dimensions and releases on pause or end", () => {
+test("provider controls remain accessible and PiP reflects the embed's actual state", () => {
     const swift = readFileSync(__dirname + "/../app/Movie.swift","utf8");
+    const html = readFileSync(__dirname + "/../app/Player.html","utf8");
+    assert.doesNotMatch(html,/pointer-events:\s*none|<body inert/);
     const code = swift.split('let mediaPage = """')[1].split('"""')[0];
     const handlers = {}, frames = [];
-    class Document {
-        get hidden() { return true; }
-        get visibilityState() { return "hidden"; }
-        addEventListener(name, f) { handlers[name] = f; }
-    }
     class HTMLVideoElement {}
-    const document = new Document();
-    const env = { Document, document, HTMLVideoElement, location:new URL("https://www.youtube.com/"),
-        window:{webkit:{messageHandlers:{playback:{postMessage:m=>frames.push(m)}}}} };
-    vm.runInNewContext(code, env);
+    const document = { hidden:true, visibilityState:"hidden", addEventListener(name,f){handlers[name]=f;} };
+    const env = {document, HTMLVideoElement, location:new URL("https://www.youtube.com/"),
+        window:{webkit:{messageHandlers:{playback:{postMessage:m=>frames.push(m)}}}}};
+    vm.runInNewContext(code,env);
     assert.equal(Object.keys(handlers).length,0);
     env.location = new URL("https://www.youtube.com/embed/test");
-    vm.runInNewContext(code, env);
-    assert.equal(document.hidden,true);
-    const video = Object.assign(new HTMLVideoElement(),{videoWidth:1920,videoHeight:1080,isConnected:true});
+    vm.runInNewContext(code,env);
+    const video = Object.assign(new HTMLVideoElement(),{videoWidth:1280,videoHeight:720});
     handlers.playing({type:"playing",target:video});
-    assert.equal(document.visibilityState,"visible");
-    assert.equal(document.hidden,false);
-    let stopped = 0;
-    const event = {stopImmediatePropagation(){ stopped++; }};
-    handlers.visibilitychange(event);
-    assert.equal(stopped,1);
-    Object.assign(video,{videoWidth:720,videoHeight:1280});
-    handlers.resize({type:"resize",target:video});
-    assert.deepEqual(frames.map(m=>m.width/m.height),[16/9,9/16]);
-    video.paused = true;
-    handlers.visibilitychange(event);
-    assert.equal(stopped,1);
     assert.equal(document.hidden,true);
-    video.paused = false;
-    video.ended = true;
     assert.equal(document.visibilityState,"hidden");
-    video.ended = false;
-    video.isConnected = false;
-    assert.equal(document.hidden,true);
+    assert.equal(handlers.visibilitychange,undefined);
+    video.webkitPresentationMode = "picture-in-picture";
+    handlers.webkitpresentationmodechanged({target:video});
+    handlers.resize({target:new HTMLVideoElement()});
+    video.webkitPresentationMode = "inline";
+    handlers.webkitpresentationmodechanged({target:video});
+    assert.deepEqual(frames.map(f=>f.pip),[false,true,false]);
+    assert.equal(frames[0].width,1280);
 });

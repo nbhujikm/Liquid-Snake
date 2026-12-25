@@ -15,6 +15,11 @@ class AppleBrowseTest {
         val prepared = Channel<String>(Channel.UNLIMITED)
         val stagedAtStart = mutableListOf<String>()
         private var staged = ""
+        var following = ""
+        override fun stageShorts(video: String, image: String, following: String) {
+            this.following = following
+            prepare(video,image)
+        }
         override fun prepare(video: String, image: String) {
             staged = video
             if (video.isNotEmpty()) prepared.trySend(video)
@@ -47,7 +52,7 @@ class AppleBrowseTest {
                 "/navigation/resolve_url?" in url -> """{"endpoint":{"reelWatchEndpoint":{"params":"seed"}}}"""
                 "/reel/reel_item_watch?" in url -> """{"replacementEndpoint":{"reelWatchEndpoint":{"videoId":"SSSSSSSSSSS"}},
                     "sequenceContinuation":"nextReel","playerResponse":{"videoDetails":{"videoId":"SSSSSSSSSSS"}}}"""
-                "/reel/reel_watch_sequence?" in url -> """{"entries":[{"command":{"reelWatchEndpoint":{"videoId":"TTTTTTTTTTT"}}}]}"""
+                "/reel/reel_watch_sequence?" in url -> """{"entries":[{"command":{"reelWatchEndpoint":{"videoId":"TTTTTTTTTTT"}}},{"command":{"reelWatchEndpoint":{"videoId":"UUUUUUUUUUU"}}}]}"""
                 "/v1/browse?" in url && creator in body && "clips" in body ->
                     """{"contents":{"richGridRenderer":{"contents":[{"reelItemRenderer":{"videoId":"VVVVVVVVVVV"}}]}}}"""
                 "/v1/browse?" in url && creator in body -> """{"metadata":{"channelMetadataRenderer":{
@@ -129,6 +134,7 @@ class AppleBrowseTest {
                 assertEquals("SSSSSSSSSSS", video)
                 assertEquals(listOf(video), d.stagedAtStart.toList())
                 assertEquals("TTTTTTTTTTT", d.prepared.receive())
+                assertEquals("UUUUUUUUUUU", d.following)
                 assertEquals(1, d.loads)
                 d.host.receive(token, video, 1, 0.5, 20.0, -1, 0)
                 d.until { it.playingShort && it.activeKey == video && it.playing }
