@@ -225,22 +225,34 @@ struct StreamFormat {
     }
 }
 
-struct SabrSession {
-    let videoID: String
-    let endpoint: URL
-    let config: Data
-    let client: Data
-    let video, audio: StreamFormat
+// Pick a single transport before the first media request. Never switch
+// transports in response to a server refusal.
+enum PlaybackSource {
+    case mp4(url: URL, height: Int, duration: Double)
+    case sabr(SabrSession)
+
+    private typealias Object = [String:Any]
     static func transport(_ text: String) throws -> URL {
         guard let url = URL(string:text), url.scheme == "https", url.port == nil || url.port == 443,
               url.user == nil, url.password == nil, url.fragment == nil,
               url.host?.lowercased().hasSuffix(".googlevideo.com") == true,
-              url.path == "/videoplayback" else { throw StreamError("SABR: unexpected endpoint") }
+              url.path == "/videoplayback" else { throw StreamError("YouTube: unexpected endpoint") }
         return url
     }
+    private static func direct(_ format: Object) -> (url: URL, height: Int)? {
+        guard format["signatureCipher"] == nil, format["cipher"] == nil,
+              format["drmFamilies"] == nil, format["licenseInfos"] == nil,
+              format["isDrc"] as? Bool != true, format["isVb"] as? Bool != true,
+              (format["audioTrack"] as? Object)?["audioIsDefault"] as? Bool != false,
+              let mime = format["mimeType"] as? String,
+              mime.range(of:#"^video/mp4\s*;\s*codecs\s*=\s*"avc1\.[0-9A-Fa-f]{6}\s*,\s*mp4a\.40\.2"$"#,
+                         options:.regularExpression) != nil,
+              let height = format["height"] as? Int, (1...720).contains(height),
+              let text = format["url"] as? String, let url = try? transport(text),
+              url.absoluteString == text else { return nil }
+        return (url,height)
+    }
     init(videoID: String, html: String) throws {
-        typealias Object = [String:Any]
-        self.videoID = videoID
         guard let marker = html.range(of:#"ytInitialPlayerResponse\s*=\s*\{"#,options:.regularExpression)
         else { throw StreamError("YouTube: no player response (guest session)") }
         let start = html.index(before:marker.upperBound)
@@ -266,9 +278,30 @@ struct SabrSession {
         }
         guard let details = obj["videoDetails"] as? Object, details["videoId"] as? String == videoID,
               details["isLive"] as? Bool != true else { throw StreamError("YouTube: different video or live stream") }
-        let data = obj["streamingData"] as? Object
-        guard let url = data?["serverAbrStreamingUrl"] as? String else { throw StreamError("YouTube: SABR URL unavailable") }
-        endpoint = try Self.transport(url)
+        let data = obj["streamingData"] as? Object ?? [:]
+        guard data["licenseInfos"] == nil, data["drmFamilies"] == nil else {
+            throw StreamError("YouTube: protected stream")
+        }
+        if let best = (data["formats"] as? [Object] ?? []).compactMap(Self.direct).max(by:{ $0.height < $1.height }) {
+            let length = (details["lengthSeconds"] as? String).flatMap(Double.init) ?? 0
+            self = .mp4(url:best.url,height:best.height,duration:length.isFinite && length > 0 && length <= 604800 ? length : 0)
+            return
+        }
+        self = .sabr(try SabrSession(videoID:videoID,html:html,obj:obj,data:data))
+    }
+}
+
+struct SabrSession {
+    let videoID: String
+    let endpoint: URL
+    let config: Data
+    let client: Data
+    let video, audio: StreamFormat
+    fileprivate init(videoID: String, html: String, obj: [String:Any], data: [String:Any]) throws {
+        typealias Object = [String:Any]
+        self.videoID = videoID
+        guard let url = data["serverAbrStreamingUrl"] as? String else { throw StreamError("YouTube: no direct MP4 or SABR URL") }
+        endpoint = try PlaybackSource.transport(url)
         let player = obj["playerConfig"] as? Object
         let common = player?["mediaCommonConfig"] as? Object
         let request = common?["mediaUstreamerRequestConfig"] as? Object
@@ -283,7 +316,7 @@ struct SabrSession {
               let version = html[match].split(separator:"\"").last else { throw StreamError("YouTube: missing client version") }
         let mobile = html.range(of:#""INNERTUBE_CONTEXT_CLIENT_NAME"\s*:\s*"?2"?(?=\s*[,}])"#,options:.regularExpression) != nil
         client = Proto.field(16,mobile ? 2 : 1)+Proto.field(17,String(version))
-        let formats = (data?["adaptiveFormats"] as? [Object] ?? []).compactMap(StreamFormat.init)
+        let formats = (data["adaptiveFormats"] as? [Object] ?? []).compactMap(StreamFormat.init)
         guard let v = formats.filter({ $0.video && $0.height <= 720 }).max(by: { $0.height < $1.height }),
               let a = formats.first(where: { !$0.video }), abs(v.duration-a.duration)<2
         else { throw StreamError("SABR: no compatible clear AVC/AAC fMP4 pair") }
@@ -580,7 +613,7 @@ final class Delivery {
         case 43:
             redirects += 1
             guard redirects <= 3, let raw = try Proto(data).text(1) else { throw StreamError("SABR: invalid redirect") }
-            endpoint = try SabrSession.transport(raw)
+            endpoint = try PlaybackSource.transport(raw)
         case 44: throw StreamError("SABR: server error \(try Proto(data).int(2) ?? 0)")
         case 45: throw StreamError("SABR: server requires repositioning")
         case 46: throw StreamError("SABR: player session expired")

@@ -8,7 +8,7 @@ private final class Picture: UIView {
 }
 
 // Lifecycle and MEDIA callbacks are serialized on the host's main dispatcher.
-// Each load owns a fresh player, video layer, HTTP origin and transport task.
+// Only SABR loads need a loopback HTTP origin.
 final class NativeMovie: NSObject, NativeSurface, Mount {
     weak var host: AppleHost?
     var diagnostic: ((String) -> Void)?
@@ -59,13 +59,13 @@ final class NativeMovie: NSObject, NativeSurface, Mount {
         content = video
         initialTime = max(0,seconds)
         self.paused = paused
-        attempt = "SABR #\(token)"
+        attempt = "YouTube #\(token)"
         guard listId.isEmpty else { fail(token,"Playlist unsupported"); return }
         host?.requestSession(token:token,video:video)
     }
     func sessionReady(token: Int32, generation: Int64, shortClip: Bool, status: Int32, body: String) {
         guard token == self.token else { return }
-        attempt = "\(shortClip ? "Short" : "Watch") #\(generation) SABR"
+        attempt = "\(shortClip ? "Short" : "Watch") #\(generation)"
         note(token,"session HTTP \(status)")
         guard status == 200 else {
             let refusal = (300..<400).contains(status) ? WatchPage.Refusal(rawValue:body) : nil
@@ -73,37 +73,55 @@ final class NativeMovie: NSObject, NativeSurface, Mount {
             return
         }
         let id = content
-        do {
-            let origin = try LocalHLS(ready:{ [weak self] url in
-                DispatchQueue.main.async { self?.start(token,url) }
-            },error:{ [weak self] failure in
-                DispatchQueue.main.async { self?.fail(token,failure.description) }
-            })
-            self.origin = origin
-            let report: @Sendable (String) -> Void = { [weak self] message in
-                DispatchQueue.main.async { self?.note(token,message) }
-            }
-            delivery = Task.detached(priority:.userInitiated) { [weak self] in
-                do {
+        let report: @Sendable (String) -> Void = { [weak self] message in
+            DispatchQueue.main.async { self?.note(token,message) }
+        }
+        delivery = Task.detached(priority:.userInitiated) { [weak self] in
+            do {
+                try Task.checkCancellation()
+                let source = try PlaybackSource(videoID:id,html:body)
+                try Task.checkCancellation()
+                switch source {
+                case let .mp4(url,height,length):
+                    await self?.startMP4(token,url,height,length)
+                case let .sabr(session):
+                    guard let origin = try await self?.prepareHLS(token,session) else { return }
                     try Task.checkCancellation()
-                    let session = try SabrSession(videoID:id,html:body)
-                    try Task.checkCancellation()
-                    await self?.selected(token,session)
-                    let delivery = Delivery(session)
-                    try await delivery.stream(to:origin,note:report)
-                } catch is CancellationError { return }
-                catch {
-                    guard !Task.isCancelled else { return }
-                    let message = (error as? StreamError)?.description ?? "SABR: invalid session data"
-                    await MainActor.run { [weak self] in self?.fail(token,message) }
+                    try await Delivery(session).stream(to:origin,note:report)
                 }
+            } catch is CancellationError { return }
+            catch {
+                guard !Task.isCancelled else { return }
+                let message = (error as? StreamError)?.description ?? "YouTube: invalid session data"
+                await MainActor.run { [weak self] in self?.fail(token,message) }
             }
-        } catch { fail(token,"HLS: listener initialization failed") }
+        }
     }
-    @MainActor private func selected(_ ticket: Int32, _ session: SabrSession) {
-        guard ticket == token else { return }
+    @MainActor private func startMP4(_ ticket: Int32, _ url: URL, _ height: Int, _ length: Double) {
+        guard ticket == token, !Task.isCancelled else { return }
+        duration = length
+        attempt += " MP4"
+        let asset = AVURLAsset(url:url,options:[AVURLAssetHTTPCookiesKey:[HTTPCookie]()])
+        start(ticket,AVPlayerItem(asset:asset),"MP4 · \(height)p · AVC/AAC")
+    }
+    @MainActor private func prepareHLS(_ ticket: Int32, _ session: SabrSession) throws -> LocalHLS? {
+        guard ticket == token, !Task.isCancelled else { return nil }
+        attempt += " SABR"
+        let server: LocalHLS
+        do {
+            server = try LocalHLS(ready:{ [weak self] url in
+                DispatchQueue.main.async {
+                    guard let self, ticket == self.token else { return }
+                    self.start(ticket,AVPlayerItem(url:url),"HLS fMP4")
+                }
+            },error:{ [weak self] failure in
+                DispatchQueue.main.async { self?.fail(ticket,failure.description) }
+            })
+        } catch { throw StreamError("HLS: listener initialization failed") }
+        origin = server
         duration = session.video.duration
         note(ticket,"\(session.video.codec) + \(session.audio.codec)")
+        return server
     }
     private func note(_ ticket: Int32, _ message: String) {
         guard token == ticket else { return }
@@ -116,9 +134,8 @@ final class NativeMovie: NSObject, NativeSurface, Mount {
         clear()
         host?.playbackFailure(token:ticket,reason:message)
     }
-    private func start(_ ticket: Int32, _ url: URL) {
+    private func start(_ ticket: Int32, _ item: AVPlayerItem, _ format: String) {
         guard token == ticket, player == nil else { return }
-        let item = AVPlayerItem(url:url)
         let av = AVPlayer(playerItem:item)
         let view = Picture(frame:parent?.bounds ?? .zero)
         view.autoresizingMask = [.flexibleWidth,.flexibleHeight]
@@ -129,7 +146,7 @@ final class NativeMovie: NSObject, NativeSurface, Mount {
         picture = view
         player = av
         if let parent { attach(container:parent) }
-        note(ticket,"AVPlayer · HLS fMP4")
+        note(ticket,"AVPlayer · \(format)")
         let refresh: @Sendable () -> Void = { [weak self] in
             DispatchQueue.main.async { self?.refresh(ticket) }
         }
@@ -146,19 +163,31 @@ final class NativeMovie: NSObject, NativeSurface, Mount {
         })
         notifications.append(center.addObserver(forName:.AVPlayerItemFailedToPlayToEndTime,object:item,queue:.main) { [weak self] notification in
             let code = (notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? NSError)?.code ?? 0
-            self?.fail(ticket,"AVPlayer: end error \(code)")
+            self?.itemFailure(ticket,code)
         })
         periodic = av.addPeriodicTimeObserver(forInterval:CMTime(value:1,timescale:4),queue:.main) { _ in refresh() }
         if !paused && initialTime == 0 { av.play() }
+    }
+    private func itemFailure(_ ticket: Int32, _ code: Int) {
+        guard token == ticket else { return }
+        if let status = player?.currentItem?.errorLog()?.events.last(where:{ (400...599).contains($0.errorStatusCode) })?.errorStatusCode {
+            fail(ticket,"AVPlayer · HTTP \(status)")
+        } else {
+            fail(ticket,"AVPlayer: item error \(code)")
+        }
     }
     private func refresh(_ ticket: Int32) {
         guard ticket == token, let av = player, let item = av.currentItem else { return }
         if item.status == .failed || av.status == .failed {
             let code = ((item.error ?? av.error) as NSError?)?.code ?? 0
-            fail(ticket,"AVPlayer: item error \(code)")
+            itemFailure(ticket,code)
             return
         }
         guard item.status == .readyToPlay, !waitingForSeek, lastState != 0 else { return }
+        if origin == nil {
+            let length = item.duration.seconds
+            if length.isFinite && length > 0 { duration = length }
+        }
         if initialTime > 0 {
             let requested = initialTime
             initialTime = 0
@@ -192,7 +221,7 @@ final class NativeMovie: NSObject, NativeSurface, Mount {
         guard let av = player, let item = av.currentItem else { return }
         let time = CMTime(seconds:seconds,preferredTimescale:600)
         guard item.seekableTimeRanges.contains(where:{ CMTimeRangeContainsTime($0.timeRangeValue,time:time) }) else {
-            note(ticket,"HLS: seek outside current window")
+            note(ticket,"AVPlayer: seek outside current window")
             if !paused { av.play() }
             return
         }

@@ -75,6 +75,46 @@ struct SabrChecks {
         precondition(result(200,"61") == nil)
         print("SABR HTTP response checks passed")
     }
+    static func checkMP4(_ base: [String:Any]) throws {
+        typealias Object = [String:Any]
+        let url = "https://fixture.googlevideo.com/videoplayback?a=%2B%2F&b=2"
+        let muxed: Object = ["mimeType":"video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"",
+                             "height":360,"url":url]
+        func choose(_ entries: [Object], sabr: Bool = true, status: String = "OK", id: String = "fixture") throws -> PlaybackSource {
+            var obj = base
+            var streams = sabr ? (base["streamingData"] as! Object) : [:]
+            streams["formats"] = entries
+            obj["streamingData"] = streams
+            obj["videoDetails"] = ["videoId":id,"lengthSeconds":"15"]
+            obj["playabilityStatus"] = ["status":status]
+            if !sabr { obj.removeValue(forKey:"playerConfig") }
+            let json = try JSONSerialization.data(withJSONObject:obj)
+            let html = "var ytInitialPlayerResponse = "+String(decoding:json,as:UTF8.self)+"; \"INNERTUBE_CLIENT_VERSION\":\"test\""
+            return try PlaybackSource(videoID:"fixture",html:html)
+        }
+        guard case let .mp4(selected,height,length) = try choose([muxed],sabr:false) else { preconditionFailure() }
+        precondition(selected.absoluteString == url && height == 360 && length == 15)
+        var high = muxed
+        high["height"] = 720
+        guard case .mp4(_,720,_) = try choose([muxed,high]) else { preconditionFailure("missed direct MP4") }
+        let excluded: [Object] = [
+            ["url":"http://fixture.googlevideo.com/videoplayback"],
+            ["url":"https://fixture.googlevideo.com.evil.invalid/videoplayback"],
+            ["url":"https://fixture.googlevideo.com/other"],
+            ["mimeType":"video/mp4; codecs=\"avc1.42001E\""],
+            ["mimeType":"audio/mp4; codecs=\"mp4a.40.2\""],
+            ["mimeType":"video/webm; codecs=\"vp9, opus\""],
+            ["height":1080],["drmFamilies":["fixture"]],["licenseInfos":["fixture"]],
+            ["signatureCipher":"fixture"],["cipher":"fixture"],["url":""]
+        ]
+        for fields in excluded {
+            let entry = muxed.merging(fields) { _,replacement in replacement }
+            guard case .sabr = try choose([entry]) else { preconditionFailure("invalid MP4 selected") }
+        }
+        do { _ = try choose([muxed],status:"LOGIN_REQUIRED"); preconditionFailure() } catch is StreamError {}
+        do { _ = try choose([muxed],id:"other"); preconditionFailure() } catch is StreamError {}
+        print("Direct MP4 and SABR selection checks passed")
+    }
     static func main() async throws {
         checkMediaResponse()
         try await checkRedirects()
@@ -110,7 +150,8 @@ struct SabrChecks {
         ]
         let json = try JSONSerialization.data(withJSONObject:object)
         let html = "var ytInitialPlayerResponse = "+String(decoding:json,as:UTF8.self)+"; \"INNERTUBE_CLIENT_VERSION\":\"test\""
-        let session = try SabrSession(videoID:"fixture",html:html)
+        try checkMP4(object)
+        guard case let .sabr(session) = try PlaybackSource(videoID:"fixture",html:html) else { preconditionFailure() }
         let delivery = Delivery(session)
         let cookie = Data([1,2,3])
         try delivery.consume(35,Proto.field(7,cookie))
