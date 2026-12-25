@@ -900,6 +900,40 @@ class CoreContractsTest {
         } finally { second.app.close() }
     }
 
+    @Test fun systemPipAndBackgroundModesAreSessionBoundAndPersisted() = runTest {
+        val storage = TestStorage()
+        storage.values["liquid-snake.MEDIA"] = "false,true"
+        for ((mode, inPip, playing) in listOf(
+            Triple("PIP",true,true), Triple("PIP",false,false),
+            Triple("PAUSE",true,false), Triple("AUDIO",false,true)
+        )) {
+            val host = host(storage = storage, systemPip = true)
+            try {
+                val ui = host.app.ui
+                open(ui, "SETTINGS")
+                val setting = command(ui, backgroundModeAction)
+                assertEquals(Input.Toggle(false), ui.settings.value[command(ui, Action.PIP_ENABLED)])
+                assertIs<Rejected>(ui.activate(setting, Input.Text("unknown")))
+                assertIs<Accepted>(ui.activate(setting, Input.Text(mode)))
+                assertEquals(Input.Text(mode), ui.settings.value[setting])
+                open(ui, "SEARCH")
+                assertIs<Accepted>(ui.activate(command(ui, Action.QUERY), Input.Text("nature")))
+                host.player.capabilities = PlayerCapabilities(true, false, background = true)
+                assertIs<Accepted>(ui.activate(command(ui, Action.PLAY, video)))
+                runCurrent()
+                val pip = command(ui, systemPipAction)
+                if (inPip) assertIs<Accepted>(ui.activate(pip))
+                host.lifecycle(false)
+                runCurrent()
+                assertIs<Rejected>(ui.activate(pip))
+                assertEquals(playing, host.player.snapshot()?.state == PlaybackState.PLAYING)
+            } finally { host.app.close() }
+            val reopened = host(storage = storage, systemPip = true)
+            try { assertEquals(mode, reopened.app.ui.playback.value.config.backgroundMode.name) }
+            finally { reopened.app.close() }
+        }
+    }
+
     @Test fun backgroundCanContinueOneSessionWithoutLaunchingAnotherSource() = runTest {
         val host = host()
         try {
@@ -933,8 +967,8 @@ class CoreContractsTest {
         } finally { host.app.close() }
     }
 
-    private suspend fun TestScope.host(network: TestNetwork = TestNetwork(), storage: TestStorage = TestStorage(), remember: Boolean = false, preload: Boolean = false): Host {
-        val player = TestPlayer()
+    private suspend fun TestScope.host(network: TestNetwork = TestNetwork(), storage: TestStorage = TestStorage(), remember: Boolean = false, preload: Boolean = false, systemPip: Boolean = false): Host {
+        val player = TestPlayer(systemPip)
         lateinit var visibility: (Boolean) -> Unit
         val dispatcher = StandardTestDispatcher(testScheduler)
         val app = Application.create(dispatcher, storage, network, player,
@@ -1038,7 +1072,12 @@ class CoreContractsTest {
         }
     }
 
-    private class TestPlayer : PlayerAdapter {
+    private class TestPlayer(override val supportsSystemPip: Boolean = false) : PlayerAdapter {
+        override var systemPipActive = false
+        override fun requestSystemPip(): Boolean {
+            systemPipActive = true
+            return true
+        }
         val loads = mutableListOf<PlayerRequest>()
         var nextLoad: CompletableDeferred<Unit>? = null
         private var listener: ((PlayerFrame) -> Unit)? = null
