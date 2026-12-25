@@ -83,7 +83,10 @@ final class NativeMovie: NSObject, NativeSurface, Mount {
                 try Task.checkCancellation()
                 switch source {
                 case let .mp4(url,height,length):
-                    await self?.startMP4(token,url,height,length)
+                    guard await self?.selectMP4(token,height) == true else { return }
+                    let status = try await Self.checkMP4(url)
+                    try Task.checkCancellation()
+                    await self?.startMP4(token,url,length,status)
                 case let .sabr(session):
                     guard let origin = try await self?.prepareHLS(token,session) else { return }
                     try Task.checkCancellation()
@@ -97,12 +100,48 @@ final class NativeMovie: NSObject, NativeSurface, Mount {
             }
         }
     }
-    @MainActor private func startMP4(_ ticket: Int32, _ url: URL, _ height: Int, _ length: Double) {
+    @MainActor private func selectMP4(_ ticket: Int32, _ height: Int) -> Bool {
+        guard ticket == token, !Task.isCancelled else { return false }
+        attempt += " MP4"
+        note(ticket,"\(height)p · AVC/AAC")
+        return true
+    }
+    private static func checkMP4(_ url: URL) async throws -> Int {
+        try Task.checkCancellation()
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        config.timeoutIntervalForResource = 8
+        let session = URLSession(configuration:config,delegate:RedirectGuard(),delegateQueue:nil)
+        defer { session.invalidateAndCancel() }
+        do {
+            let (stream,response) = try await session.bytes(for:MP4Header.request(url))
+            defer { stream.task.cancel() }
+            let status = try MP4Header.status(response)
+            var prefix = [UInt8]()
+            for try await byte in stream {
+                try Task.checkCancellation()
+                prefix.append(byte)
+                if prefix.count == MP4Header.size { break }
+            }
+            try Task.checkCancellation()
+            try MP4Header.validate(prefix,status:status)
+            return status
+        } catch let error as StreamError { throw error }
+        catch {
+            try Task.checkCancellation()
+            throw StreamError("GET · ошибка сети \((error as NSError).code)")
+        }
+    }
+    @MainActor private func startMP4(_ ticket: Int32, _ url: URL, _ length: Double, _ status: Int) {
         guard ticket == token, !Task.isCancelled else { return }
         duration = length
-        attempt += " MP4"
-        let asset = AVURLAsset(url:url,options:[AVURLAssetHTTPCookiesKey:[HTTPCookie]()])
-        start(ticket,AVPlayerItem(asset:asset),"MP4 · \(height)p · AVC/AAC")
+        note(ticket,"GET · HTTP \(status) · ftyp")
+        var options: [String:Any] = [AVURLAssetHTTPCookiesKey:[HTTPCookie]()]
+        if #available(iOS 17.0, *) { options[AVURLAssetOverrideMIMETypeKey] = "video/mp4" }
+        let asset = AVURLAsset(url:url,options:options)
+        start(ticket,AVPlayerItem(asset:asset),"MP4")
     }
     @MainActor private func prepareHLS(_ ticket: Int32, _ session: SabrSession) throws -> LocalHLS? {
         guard ticket == token, !Task.isCancelled else { return nil }
@@ -162,25 +201,30 @@ final class NativeMovie: NSObject, NativeSurface, Mount {
             self.emit(ticket,0,self.duration)
         })
         notifications.append(center.addObserver(forName:.AVPlayerItemFailedToPlayToEndTime,object:item,queue:.main) { [weak self] notification in
-            let code = (notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? NSError)?.code ?? 0
-            self?.itemFailure(ticket,code)
+            self?.itemFailure(ticket,notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? NSError)
         })
         periodic = av.addPeriodicTimeObserver(forInterval:CMTime(value:1,timescale:4),queue:.main) { _ in refresh() }
         if !paused && initialTime == 0 { av.play() }
     }
-    private func itemFailure(_ ticket: Int32, _ code: Int) {
+    private func itemFailure(_ ticket: Int32, _ error: NSError?) {
         guard token == ticket else { return }
         if let status = player?.currentItem?.errorLog()?.events.last(where:{ (400...599).contains($0.errorStatusCode) })?.errorStatusCode {
             fail(ticket,"AVPlayer · HTTP \(status)")
         } else {
-            fail(ticket,"AVPlayer: item error \(code)")
+            var reason = "AVPlayer · \(error?.code ?? 0)"
+            if error?.domain == AVFoundationErrorDomain && error?.code == AVError.Code.fileFormatNotRecognized.rawValue {
+                reason += " · формат не распознан"
+            }
+            if let cause = error?.userInfo[NSUnderlyingErrorKey] as? NSError {
+                reason += " · вложенная ошибка \(cause.code)"
+            }
+            fail(ticket,reason)
         }
     }
     private func refresh(_ ticket: Int32) {
         guard ticket == token, let av = player, let item = av.currentItem else { return }
         if item.status == .failed || av.status == .failed {
-            let code = ((item.error ?? av.error) as NSError?)?.code ?? 0
-            itemFailure(ticket,code)
+            itemFailure(ticket,(item.error ?? av.error) as NSError?)
             return
         }
         guard item.status == .readyToPlay, !waitingForSeek, lastState != 0 else { return }

@@ -225,6 +225,49 @@ struct StreamFormat {
     }
 }
 
+// A format listed on the watch page does not guarantee that the signed URL
+// returns media. Check a bounded prefix before identifying it to AVFoundation.
+enum MP4Header {
+    static let size = 16
+    static func request(_ url: URL) -> URLRequest {
+        var req = URLRequest(url:url,cachePolicy:.reloadIgnoringLocalCacheData,timeoutInterval:8)
+        req.httpShouldHandleCookies = false
+        req.setValue("bytes=0-\(size-1)",forHTTPHeaderField:"Range")
+        req.setValue("identity",forHTTPHeaderField:"Accept-Encoding")
+        return req
+    }
+    static func status(_ response: URLResponse) throws -> Int {
+        guard let http = response as? HTTPURLResponse else { throw StreamError("GET · нет HTTP-ответа") }
+        let code = http.statusCode
+        guard code == 200 || code == 206 else {
+            throw StreamError("GET · HTTP \(code)" + (code == 403 ? " · доступ запрещён" : ""))
+        }
+        if code == 206 {
+            let range = http.value(forHTTPHeaderField:"Content-Range") ?? ""
+            let pieces = range.lowercased().split(separator:"/",omittingEmptySubsequences:false)
+            guard pieces.count == 2, pieces[0] == "bytes 0-\(size-1)",
+                  pieces[1] == "*" || (Int(pieces[1]) ?? 0) >= size else {
+                throw StreamError("GET · HTTP 206 · неверный диапазон")
+            }
+        }
+        let mime = http.mimeType?.lowercased() ?? ""
+        if mime.hasPrefix("text/") || mime == "application/json" || mime == "application/xml" {
+            throw StreamError("GET · HTTP \(code) · текст вместо MP4")
+        }
+        return code
+    }
+    static func validate(_ bytes: [UInt8], status: Int) throws {
+        guard bytes.count == size else {
+            throw StreamError("GET · HTTP \(status) · неполный заголовок (\(bytes.count) байт)")
+        }
+        let length = bytes.prefix(4).reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+        guard length >= UInt32(size), (length-16) % 4 == 0,
+              bytes[4..<8].elementsEqual("ftyp".utf8) else {
+            throw StreamError("GET · HTTP \(status) · нет заголовка MP4 (ftyp)")
+        }
+    }
+}
+
 // Pick a single transport before the first media request. Never switch
 // transports in response to a server refusal.
 enum PlaybackSource {
@@ -401,7 +444,8 @@ struct FragmentTrack {
             let children = try traf.children(bytes)
             guard children.contains(where:{ $0.name == "trun" }) else { throw StreamError("fMP4: missing trun") }
             if let dt = children.first(where:{ $0.name == "tfdt" }) {
-                guard dt.payload+8 <= dt.end else { throw StreamError("fMP4: bad tfdt") }
+                guard dt.payload+8 <= dt.end, bytes[dt.payload] <= 1,
+                      bytes[dt.payload] == 0 || dt.payload+12 <= dt.end else { throw StreamError("fMP4: bad tfdt") }
                 let ticks = try bytes.number(dt.payload+4,bytes[dt.payload] == 1 ? 8 : 4)
                 if moof.begin == fragments.first?.begin && abs(Double(ticks)/Double(scale)-start) > 0.25 {
                     throw StreamError("fMP4: decode time mismatch")
@@ -576,6 +620,7 @@ final class Delivery {
     }
     func consume(_ type: Int, _ data: Data) throws {
         switch type {
+        case 12: throw StreamError("UMP: encrypted media unavailable")
         case 20:
             let h = try Proto(data)
             try checkID(h.text(2))

@@ -115,7 +115,110 @@ struct SabrChecks {
         do { _ = try choose([muxed],id:"other"); preconditionFailure() } catch is StreamError {}
         print("Direct MP4 and SABR selection checks passed")
     }
+    static func checkMP4Header() throws {
+        let url = URL(string:"https://example.googlevideo.com/videoplayback?private=secret")!
+        let req = MP4Header.request(url)
+        precondition(req.url == url && req.httpMethod == "GET" && !req.httpShouldHandleCookies)
+        precondition(req.value(forHTTPHeaderField:"Range") == "bytes=0-15")
+        func response(_ code: Int, _ mime: String, _ range: String) -> HTTPURLResponse {
+            HTTPURLResponse(url:url,statusCode:code,httpVersion:"HTTP/1.1",headerFields:[
+                "Content-Type":mime, "Content-Range":range
+            ])!
+        }
+        let good = response(206,"application/octet-stream","bytes 0-15/8000")
+        let status = try MP4Header.status(good)
+        let ok = try MP4Header.status(response(200,"video/mp4",""))
+        precondition(status == 206 && ok == 200)
+        let prefix: [UInt8] = [0,0,0,24] + Array("ftypisom".utf8) + [0,0,0,0]
+        try MP4Header.validate(prefix,status:status)
+        for bad in [response(403,"video/mp4",""),response(302,"video/mp4",""),
+                    response(200,"text/html",""),response(206,"video/mp4","bytes 1-16/500"),
+                    response(206,"video/mp4","bytes 0-15/10")] {
+            do { _ = try MP4Header.status(bad); preconditionFailure("invalid response") }
+            catch let error as StreamError { precondition(!error.description.contains("secret")) }
+        }
+        for bad in [Array(prefix.prefix(8)),[UInt8](repeating:0,count:16),[0,0,0,7]+Array(prefix.dropFirst(4))] {
+            do { try MP4Header.validate(bad,status:200); preconditionFailure("invalid MP4 prefix") }
+            catch is StreamError {}
+        }
+        print("Direct MP4 range and ftyp checks passed")
+    }
+
+    // Structural boxes only. No encoded audio or video is required to test
+    // interleaved UMP assembly, fragment timing and HLS publication.
+    static func checkDelivery(_ session: SabrSession) throws {
+        let delivery = Delivery(session)
+        func word(_ value: Int) -> Data {
+            var n = UInt32(value).bigEndian
+            return withUnsafeBytes(of:&n) { Data($0) }
+        }
+        func box(_ kind: String, _ bytes: Data = Data()) -> Data {
+            word(bytes.count+8) + Data(kind.utf8) + bytes
+        }
+        func initialization(_ codec: String) -> Data {
+            let tk = box("tkhd",Data(count:12)+word(1)+Data(count:8))
+            let md = box("mdhd",Data(count:12)+word(1000)+Data(count:8))
+            let stsd = box("stsd",word(0)+word(1)+box(codec))
+            let media = box("mdia",md+box("minf",box("stbl",stsd)))
+            return box("ftyp",Data("isom".utf8)+word(0))+box("moov",box("mvex")+box("trak",tk+media))
+        }
+        func fragment(_ time: Int) -> Data {
+            let tfhd = box("tfhd",word(0)+word(1))
+            let tfdt = box("tfdt",word(0)+word(time))
+            let trun = box("trun",word(0)+word(1))
+            return box("moof",box("traf",tfhd+tfdt+trun))+box("mdat",word(0))
+        }
+        func part(_ type: UInt8, _ data: Data) -> Data {
+            precondition(data.count < 128)
+            return Data([type,UInt8(data.count)])+data
+        }
+        func pair(_ number: Int) throws {
+            var wire = Data()
+            for id in [1,2] {
+                let video = id == 1
+                let payload = number == 0 ? initialization(video ? "avc1" : "mp4a") : fragment((number-1)*2500)
+                var h = Proto.field(1,id)+Proto.field(2,session.videoID)+Proto.field(3,video ? 134 : 140)
+                h += Proto.field(8,number == 0 ? 1 : 0)+Proto.field(9,number)+Proto.field(14,payload.count)
+                if number > 0 { h += Proto.field(11,(number-1)*2500)+Proto.field(12,2500) }
+                wire += part(20,h)
+                for start in stride(from:0,to:payload.count,by:56) {
+                    let piece = payload.subdata(in:start..<min(start+56,payload.count))
+                    wire += part(21,Data([UInt8(id)])+piece)
+                }
+            }
+            wire += part(22,Data([2]))+part(22,Data([1]))
+            var reader = UMPReader()
+            for start in stride(from:0,to:wire.count,by:7) {
+                try reader.feed(wire.subdata(in:start..<min(start+7,wire.count)),part:delivery.consume)
+            }
+            try reader.finish()
+        }
+        _ = try delivery.request(position:0)
+        try pair(0)
+        precondition(!delivery.ready && delivery.files().isEmpty)
+        try pair(1)
+        try delivery.finishResponse()
+        precondition(delivery.ready && !delivery.finished)
+        let (_,body) = try delivery.request(position:1)
+        let request = try Proto(body)
+        precondition(request.blobs[2] != nil && request.blobs[3] != nil)
+        try pair(2)
+        try delivery.finishResponse()
+        precondition(delivery.finished && delivery.frontier == 5)
+        let files = delivery.files()
+        precondition(files["master.m3u8"] != nil)
+        for track in ["a","v"] {
+            let playlist = String(decoding:files[track+".m3u8"]!,as:UTF8.self)
+            precondition(playlist.contains("#EXT-X-ENDLIST") && files[track+".mp4"] != nil)
+            for n in 1...2 {
+                let path = "\(track)-\(n).m4s"
+                precondition(playlist.contains(path) && files[path] == fragment((n-1)*2500))
+            }
+        }
+        print("Two SABR responses, UMP track assembly and HLS playlists passed")
+    }
     static func main() async throws {
+        try checkMP4Header()
         checkMediaResponse()
         try await checkRedirects()
         let payload = Data(repeating:42,count:18000)
@@ -152,6 +255,7 @@ struct SabrChecks {
         let html = "var ytInitialPlayerResponse = "+String(decoding:json,as:UTF8.self)+"; \"INNERTUBE_CLIENT_VERSION\":\"test\""
         try checkMP4(object)
         guard case let .sabr(session) = try PlaybackSource(videoID:"fixture",html:html) else { preconditionFailure() }
+        try checkDelivery(session)
         let delivery = Delivery(session)
         let cookie = Data([1,2,3])
         try delivery.consume(35,Proto.field(7,cookie))
@@ -163,7 +267,7 @@ struct SabrChecks {
         let (next,_) = try delivery.request(position:0)
         precondition(delivery.requestNumber == 2 && next.query?.hasSuffix("rn=1") == true)
         precondition(request.blobs[16] == session.audio.id && request.blobs[17] == session.video.id)
-        for type in [58,44,46] {
+        for type in [12,58,44,46] {
             do { try delivery.consume(type,Proto.field(1,3)); preconditionFailure("ignored denial") } catch is StreamError {}
         }
         let header = Proto.field(1,1)+Proto.field(2,"fixture")+Proto.field(3,134)
