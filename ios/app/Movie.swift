@@ -4,7 +4,49 @@ import WebKit
 import AVKit
 import LiquidSnakeCore
 
+final class MovieContainer: UIView {
+    var showControls = false {
+        didSet { if oldValue != showControls { changed?() } }
+    }
+    var changed: (() -> Void)?
+}
+
 final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNavigationDelegate {
+    private static let presentation = """
+    (() => {
+        if (location.origin !== "https://www.youtube.com" || !location.pathname.startsWith("/embed/")) return;
+        const mount = () => {
+            if (!document.head) return false;
+            const style = document.createElement("style");
+            style.textContent = [
+                "html:not([data-ls-controls]) body:not(:has(.ad-showing,.ad-interrupting)) video::-webkit-media-controls,",
+                "html:not([data-ls-controls]) body:not(:has(.ad-showing,.ad-interrupting)) > #player-controls,",
+                "html:not([data-ls-controls]) #movie_player:not(.ad-showing):not(.ad-interrupting) :is(",
+                "#player-controls,.ytp-chrome-top,.ytp-chrome-bottom,.ytp-gradient-top,.ytp-gradient-bottom,",
+                ".ytp-large-play-button,.ytp-pause-overlay,.ytp-endscreen-content,.ytp-ce-element,",
+                ".ytp-settings-menu,.ytp-tooltip,.ytp-bezel,.ytp-mobile-controls,.ytp-touch-response",
+                "){display:none!important}"
+            ].join(" ");
+            document.head.appendChild(style);
+            return true;
+        };
+        if (!mount()) {
+            const pending = new MutationObserver(() => { if (mount()) pending.disconnect(); });
+            pending.observe(document,{childList:true,subtree:true});
+        }
+    })();
+    """
+
+    private func updateControls() {
+        guard let browser else { return }
+        let shown = (parent as? MovieContainer)?.showControls == true
+        browser.isUserInteractionEnabled = shown
+        browser.accessibilityElementsHidden = !shown
+        guard let frame = playbackFrame else { return }
+        browser.callAsyncJavaScript("document.documentElement.toggleAttribute('data-ls-controls',shown)",
+            arguments:["shown":shown],in:frame,in:.defaultClient,completionHandler:nil)
+    }
+
     // Only observe video layout and actual system presentation in the embed.
     private static let mediaPage = """
     (() => {
@@ -104,17 +146,18 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
         guard let view = container as? UIView else { return }
         if view !== parent { parent?.isHidden = true }
         parent = view
+        (view as? MovieContainer)?.changed = { [weak self] in self?.updateControls() }
         view.isHidden = browser == nil
         if let web = browser {
             // The active slot limits interaction to the embedded controls mode.
-            web.isUserInteractionEnabled = true
-            web.accessibilityElementsHidden = false
+            updateControls()
             web.frame = view.bounds
             view.addSubview(web)
         }
     }
     func detach(container: Any) {
         guard let view = container as? UIView, view === parent else { return }
+        (view as? MovieContainer)?.changed = nil
         browser?.isUserInteractionEnabled = false
         browser?.removeFromSuperview()
         view.isHidden = true
@@ -236,6 +279,8 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
         options.mediaTypesRequiringUserActionForPlayback = []
         options.allowsPictureInPictureMediaPlayback = true
         options.userContentController.addUserScript(WKUserScript(
+            source:Self.presentation,injectionTime:.atDocumentStart,forMainFrameOnly:false,in:.defaultClient))
+        options.userContentController.addUserScript(WKUserScript(
             source:Self.mediaPage,injectionTime:.atDocumentStart,forMainFrameOnly:false,in:.page))
         options.userContentController.add(self, name: "playback")
         let web = WKWebView(frame: parent?.bounds ?? .zero, configuration: options)
@@ -321,6 +366,7 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
            let frame = message.body as? [String:NSNumber],
            let pip = frame["pip"]?.boolValue {
             playbackFrame = message.frameInfo
+            updateControls()
             if inPip != pip {
                 inPip = pip
                 diagnostic?(pip ? "Системный PiP включён" : "Системный PiP закрыт")

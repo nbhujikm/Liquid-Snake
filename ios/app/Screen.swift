@@ -169,7 +169,7 @@ final class Screen: UIViewController, AppleDisplay {
         self?.model.perform(item,seconds:seconds)
     }
     var ui: AppleScreen!
-    private let movie = UIView()
+    private let movie = MovieContainer()
     let preview = UIView()
     func prepared(_ key:String) { model.previewKey = key }
     private var visibility: NSKeyValueObservation?
@@ -362,8 +362,11 @@ private let symbols = [
 
 private struct MovieSlot: UIViewRepresentable {
     let movie: UIView
+    var showControls = false
     func makeUIView(context: Context) -> UIView { movie }
-    func updateUIView(_ view: UIView, context: Context) {}
+    func updateUIView(_ view: UIView, context: Context) {
+        (view as? MovieContainer)?.showControls = showControls
+    }
 }
 
 private struct Glyph: SwiftUI.View {
@@ -1724,7 +1727,7 @@ private struct SnakeView: SwiftUI.View {
     private func viewport(_ page: ApplePage, _ width: CGFloat, _ height: CGFloat, _ short: Bool, embedded:Bool, insetTop:CGFloat, insetBottom:CGFloat) -> some SwiftUI.View {
         let offset = short && !reduceMotion && !landing ? slide : 0
         return ZStack {
-            MovieSlot(movie:movie)
+            MovieSlot(movie:movie,showControls:embedded)
                 .allowsHitTesting(embedded).accessibilityHidden(!embedded)
                 .frame(width:width,height:max(0,height-insetTop-insetBottom))
                 .offset(y:offset+(insetTop-insetBottom)/2)

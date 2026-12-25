@@ -172,3 +172,15 @@ test("provider controls remain accessible and PiP reflects the embed's actual st
     assert.deepEqual(frames.map(f=>f.pip),[false,true,false]);
     assert.equal(frames[0].width,1280);
 });
+
+test("embed chrome is hidden by default and released for the settings mode", () => {
+    const swift = readFileSync(__dirname + "/../app/Movie.swift","utf8");
+    const code = swift.split('let presentation = """')[1].split('"""')[0];
+    let css;
+    const document = {createElement:()=>({}), head:{appendChild(node){css=node.textContent;}}};
+    vm.runInNewContext(code,{document, location:new URL("https://www.youtube.com/embed/test")});
+    assert.match(css,/html:not\(\[data-ls-controls\]\)/);
+    assert.match(css,/ytp-chrome-bottom/);
+    assert.match(css,/ad-showing/);
+    assert.doesNotMatch(css,/caption/);
+});
