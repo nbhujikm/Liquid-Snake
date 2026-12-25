@@ -59,7 +59,24 @@ struct SabrChecks {
         precondition(count == 1)
         print("Watch session redirect checks passed")
     }
+    static func checkMediaResponse() {
+        func result(_ status: Int, _ expiry: String, post: Int = 1, mime: String = "application/vnd.yt-ump") -> String? {
+            let url = URL(string:"https://example.googlevideo.com/videoplayback?private=secret&expire=" + expiry)!
+            let reply = HTTPURLResponse(url:url,statusCode:status,httpVersion:"HTTP/1.1",headerFields:[
+                "Date":"Thu, 01 Jan 1970 00:01:00 GMT", "Content-Type":mime, "Content-Length":"0"
+            ])!
+            return MediaResponse.failure(reply,post:post)?.description
+        }
+        precondition(result(403,"61") == "POST 1 · HTTP 403 · доступ запрещён · срок не истёк · 0 байт")
+        precondition(result(403,"60",post:3) == "POST 3 · HTTP 403 · доступ запрещён · срок истёк · 0 байт")
+        precondition(result(403,"unknown") == "POST 1 · HTTP 403 · доступ запрещён · 0 байт")
+        precondition(result(503,"61") == "POST 1 · HTTP 503")
+        precondition(result(200,"61",mime:"text/html") != nil)
+        precondition(result(200,"61") == nil)
+        print("SABR HTTP response checks passed")
+    }
     static func main() async throws {
+        checkMediaResponse()
         try await checkRedirects()
         let payload = Data(repeating:42,count:18000)
         // UMP integers have prefix lengths; protobuf integers do not.
@@ -101,6 +118,9 @@ struct SabrChecks {
         let request = try Proto(body)
         let context = try Proto(request.blobs[19]!)
         precondition(context.blobs[3] == cookie && url.query?.hasSuffix("rn=0") == true)
+        precondition(delivery.requestNumber == 1)
+        let (next,_) = try delivery.request(position:0)
+        precondition(delivery.requestNumber == 2 && next.query?.hasSuffix("rn=1") == true)
         precondition(request.blobs[16] == session.audio.id && request.blobs[17] == session.video.id)
         for type in [58,44,46] {
             do { try delivery.consume(type,Proto.field(1,3)); preconditionFailure("ignored denial") } catch is StreamError {}

@@ -116,13 +116,45 @@ final class LocalHLS: @unchecked Sendable {
     }
 }
 
+// Only local labels and counters reach the overlay. A 403 may advertise
+// application/vnd.yt-ump even when there is no UMP body.
+enum MediaResponse {
+    static func failure(_ response: URLResponse, post: Int) -> StreamError? {
+        guard let http = response as? HTTPURLResponse else { return StreamError("POST \(post) · нет HTTP-ответа") }
+        if http.statusCode == 200 {
+            guard http.mimeType?.lowercased() == "application/vnd.yt-ump" else {
+                return StreamError("POST \(post) · HTTP 200 · ожидался UMP")
+            }
+            return nil
+        }
+        var message = "POST \(post) · HTTP \(http.statusCode)"
+        if http.statusCode == 403 {
+            message += " · доступ запрещён"
+            if let url = http.url, let fields = URLComponents(url:url,resolvingAgainstBaseURL:false)?.queryItems,
+               let value = fields.first(where:{ $0.name == "expire" })?.value,
+               let expiry = Int64(value), expiry > 0, let date = http.value(forHTTPHeaderField:"Date") {
+                let clock = DateFormatter()
+                clock.locale = Locale(identifier:"en_US_POSIX")
+                clock.timeZone = TimeZone(secondsFromGMT:0)
+                clock.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+                if let issued = clock.date(from:date) {
+                    message += issued.timeIntervalSince1970 >= Double(expiry) ? " · срок истёк" : " · срок не истёк"
+                }
+            }
+            if http.value(forHTTPHeaderField:"Content-Length") == "0" { message += " · 0 байт" }
+        }
+        return StreamError(message)
+    }
+}
+
 // One streaming HTTP transaction at a time. A bounded queue terminates on
 // overload rather than dropping part of an UMP message.
 private final class StreamHTTP: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     typealias Stream = AsyncThrowingStream<Data,Error>
     private let sink: Stream.Continuation
-    init(_ sink: Stream.Continuation) { self.sink = sink }
-    static func chunks(_ request: URLRequest) -> (Stream, URLSession) {
+    private let post: Int
+    init(_ sink: Stream.Continuation, post: Int) { self.sink = sink; self.post = post }
+    static func chunks(_ request: URLRequest, post: Int) -> (Stream, URLSession) {
         var connection: URLSession!
         let stream = Stream(bufferingPolicy:.bufferingOldest(128)) { sink in
             let config = URLSessionConfiguration.ephemeral
@@ -130,7 +162,7 @@ private final class StreamHTTP: NSObject, URLSessionDataDelegate, @unchecked Sen
             config.httpCookieStorage = nil
             config.httpShouldSetCookies = false
             config.timeoutIntervalForResource = 40
-            let session = URLSession(configuration:config,delegate:StreamHTTP(sink),delegateQueue:nil)
+            let session = URLSession(configuration:config,delegate:StreamHTTP(sink,post:post),delegateQueue:nil)
             connection = session
             let task = session.dataTask(with:request)
             sink.onTermination = { _ in task.cancel(); session.invalidateAndCancel() }
@@ -144,10 +176,8 @@ private final class StreamHTTP: NSObject, URLSessionDataDelegate, @unchecked Sen
     }
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard status == 200, response.mimeType?.lowercased() == "application/vnd.yt-ump" else {
-            let reason = status == 200 ? "SABR: expected application/vnd.yt-ump" : "SABR: HTTP \(status)"
-            sink.finish(throwing:StreamError(reason))
+        if let failure = MediaResponse.failure(response,post:post) {
+            sink.finish(throwing:failure)
             completionHandler(.cancel)
             return
         }
@@ -185,7 +215,7 @@ extension Delivery {
             req.setValue("identity",forHTTPHeaderField:"Accept-Encoding")
             var ump = UMPReader()
             var length = 0
-            let (chunks, connection) = StreamHTTP.chunks(req)
+            let (chunks, connection) = StreamHTTP.chunks(req,post:requestNumber)
             defer { connection.invalidateAndCancel() }
             for try await bytes in chunks {
                 try Task.checkCancellation()

@@ -488,7 +488,7 @@ final class Delivery {
     private var contexts = [Int:Data]()
     private var enabled = Set<Int>()
     private var endpoint: URL
-    private var requestNumber = 0
+    private(set) var requestNumber = 0
     private var redirects = 0
     private var stalls = 0
     private var previousCount = 0
