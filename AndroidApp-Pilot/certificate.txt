@@ -1,0 +1,4 @@
+Signer #1 certificate DN: CN=L9SHZ YT
+Signer #1 certificate SHA-256 digest: d6d3e08500d1614b7d922d705a71be520349f0874b98ae19e7c969a6ecada059
+Signer #1 certificate SHA-1 digest: 1673cb65cc9c1a38fb0036b5d10921258dfb5a01
+Signer #1 certificate MD5 digest: 62de3c7fadfb0c0c2b279da03dde2009

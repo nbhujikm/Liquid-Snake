@@ -1,0 +1,32 @@
+plugins { id 'com.android.application' }
+android {
+ namespace 'dev.l9shz.yt'
+ compileSdk 35
+ buildToolsVersion '35.0.0'
+ defaultConfig {
+  applicationId 'dev.l9shz.yt'
+  minSdk 26
+  targetSdk 34
+  versionCode 5
+  versionName '0.4.0'
+ }
+ compileOptions {
+  coreLibraryDesugaringEnabled true
+  sourceCompatibility JavaVersion.VERSION_17
+  targetCompatibility JavaVersion.VERSION_17
+ }
+}
+dependencies {
+ coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
+ implementation fileTree(dir: 'libs', include: ['*.jar','*.aar'])
+ implementation 'com.google.android.gms:play-services-auth:21.3.0'
+ implementation 'androidx.media3:media3-exoplayer:1.5.1'
+ implementation 'androidx.media3:media3-session:1.5.1'
+ implementation 'androidx.media3:media3-ui:1.5.1'
+}
+configurations.configureEach {
+ exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib'
+ exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk7'
+ exclude group: 'org.jetbrains.kotlin', module: 'kotlin-stdlib-jdk8'
+ exclude group: 'com.google.code.findbugs', module: 'jsr305'
+}
