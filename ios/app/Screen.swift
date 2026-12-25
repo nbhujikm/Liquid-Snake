@@ -9,7 +9,7 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, WKHTTPC
     private var started = false
     private var background = false
     private let guest = WKWebsiteDataStore.nonPersistent()
-    private lazy var movie = Movie(dataStore: guest)
+    private lazy var movie = Movie()
     private let screen = Screen()
     private lazy var host = AppleHost(services:self, surface:movie, mount:movie, display:screen)
     fileprivate func connect(_ window: InteractionWindow) {
@@ -21,8 +21,6 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, WKHTTPC
         }
         started = true
         movie.host = host
-        movie.preview = screen.preview
-        movie.previewChanged = { [weak self] key in self?.screen.prepared(key) }
         movie.aspectChanged = { [weak self] in self?.screen.videoAspect($0) }
         movie.diagnostic = { [weak self] in self?.screen.diagnostic($0) }
         screen.ui = host.screen
@@ -65,7 +63,6 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, WKHTTPC
         screen.setBackground(false)
         host.foreground(active:true)
     }
-    func applicationDidReceiveMemoryWarning(_ application: UIApplication) { movie.discardPrepared() }
     func applicationWillTerminate(_ application: UIApplication) {
         guest.httpCookieStore.remove(self)
         host.close()

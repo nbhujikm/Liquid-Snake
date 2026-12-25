@@ -16,6 +16,8 @@ echo "Device SDK $sdk"
 plutil -lint ios/LiquidSnake.xcodeproj/project.pbxproj
 xcrun swiftc -parse-as-library ios/app/Controls.swift ios/tests/PanelChecks.swift -o "$stage/PanelChecks"
 "$stage/PanelChecks"
+xcrun swiftc -parse-as-library ios/app/Sabr.swift ios/app/LocalHLS.swift ios/tests/SabrChecks.swift -o "$stage/SabrChecks"
+"$stage/SabrChecks"
 xcrun swiftc -parse-as-library ios/app/GuestPolicy.swift ios/tests/GuestChecks.swift -o "$stage/GuestChecks"
 "$stage/GuestChecks"
 xcrun swift ios/MakeAppIcon.swift "$PWD/ios/build/Assets.xcassets"

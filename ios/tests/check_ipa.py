@@ -35,10 +35,12 @@ def check(ipa, version):
         assert info["CFBundleIcons"]["CFBundlePrimaryIcon"]["CFBundleIconFiles"]
         assert archive.getinfo(base + "Assets.car").file_size > 0
         assert any(f.startswith(base + "AppIcon") and f.endswith(".png") for f in files)
-        assert b"YT.Player" in archive.read(base + "Player.html")
+        assert not any(f.endswith(".html") for f in files)
+        assert b"MIT License" in archive.read(base + "GoogleVideo-LICENSE.txt")
         executable = archive.getinfo(base + "LiquidSnake")
         assert executable.external_attr >> 16 & 0o111
         data = archive.read(executable)
+        assert b"AVPlayerLayer" in data and b"YT.Player" not in data
         magic, arch, _, kind, count, size = struct.unpack_from("<6I", data)
         assert (magic, arch, kind) == (0xfeedfacf, 0x100000c, 2)
         offset = 32

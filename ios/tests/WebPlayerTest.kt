@@ -6,7 +6,7 @@ import liquidsnake.*
 import kotlin.test.*
 
 class WebPlayerTest {
-    private class Surface : WebSurface {
+    private open class Surface : WebSurface {
         var audio = true
         var system = false
         override fun remoteControls() = system
@@ -18,6 +18,31 @@ class WebPlayerTest {
         }
         override fun send(operation: String, seconds: Double) { last = operation }
         override fun clear() { last = "clear" }
+    }
+
+    @Test fun nativeCancellationAndProviderFailureAreScopedToTheRequest() = runTest {
+        val s = object : Surface(), NativeSurface {
+            override fun sessionReady(token: Int, generation: Long, shortClip: Boolean, status: Int, body: String) = Unit
+        }
+        s.audio = false
+        val p = WebPlayer(s)
+        assertFalse(p.capabilities.playlist)
+        val first = async(start = CoroutineStart.UNDISPATCHED) { p.load(PlayerRequest(1,"a",0,false,null)) }
+        val old = s.token
+        p.cancelLoad(1)
+        val current = async(start = CoroutineStart.UNDISPATCHED) {
+            assertFailsWith<PlayerFailure> { p.load(PlayerRequest(2,"b",0,false,null)) }
+        }
+        p.nativeFailure(old,"stale")
+        p.update(old,"a",1,0.5,10.0,0,0)
+        assertNull(p.snapshot())
+        assertEquals(2L,p.generation(s.token))
+        p.nativeFailure(s.token,"SABR: HTTP 403")
+        assertEquals("SABR: HTTP 403",current.await().message)
+        first.join()
+        assertTrue(first.isCancelled)
+        assertNull(p.generation(old))
+        p.release()
     }
 
     @Test fun rejectsOldFramesAndWrongIdentity() = runTest {

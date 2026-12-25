@@ -32,6 +32,8 @@
                 200000000000000000000006,
                 200000000000000000000007,
                 200000000000000000000008,
+                200000000000000000000009,
+                200000000000000000000010,
                 100000000000000000000004,
             );
             sourceTree = "<group>";
@@ -100,7 +102,11 @@
         };
         200000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/Movie.swift; sourceTree = "<group>"; };
         200000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/Screen.swift; sourceTree = "<group>"; };
-        200000000000000000000003 = {isa = PBXFileReference; lastKnownFileType = text.html; path = app/Player.html; sourceTree = "<group>"; };
+        200000000000000000000003 = {isa = PBXFileReference; lastKnownFileType = text; path = app/GoogleVideo-LICENSE.txt; sourceTree = "<group>"; };
+        200000000000000000000009 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/Sabr.swift; sourceTree = "<group>"; };
+        200000000000000000000010 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/LocalHLS.swift; sourceTree = "<group>"; };
+        300000000000000000000009 = {isa = PBXBuildFile; fileRef = 200000000000000000000009; };
+        300000000000000000000010 = {isa = PBXBuildFile; fileRef = 200000000000000000000010; };
         200000000000000000000004 = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = build/Assets.xcassets; sourceTree = "<group>"; };
         200000000000000000000005 = {isa = PBXFileReference; explicitFileType = wrapper.application; path = LiquidSnake.app; sourceTree = BUILT_PRODUCTS_DIR; };
         200000000000000000000006 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/GuestPolicy.swift; sourceTree = "<group>"; };
@@ -116,7 +122,7 @@
         400000000000000000000001 = {
             isa = PBXSourcesBuildPhase;
             buildActionMask = 2147483647;
-            files = (300000000000000000000001, 300000000000000000000002, 300000000000000000000006, 300000000000000000000007, 300000000000000000000008);
+            files = (300000000000000000000001, 300000000000000000000002, 300000000000000000000006, 300000000000000000000007, 300000000000000000000008, 300000000000000000000009, 300000000000000000000010);
             runOnlyForDeploymentPostprocessing = 0;
         };
         400000000000000000000002 = {

@@ -116,6 +116,33 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
                 mount: Mount, private val display: AppleDisplay) {
     val screen = AppleScreen(PlayerSurface(mount::attach, mount::detach), ::activate)
     private val player = WebPlayer(surface)
+    private var sessionRequest: Job? = null
+    fun cancelSession() {
+        sessionRequest?.cancel()
+        sessionRequest = null
+    }
+    fun requestSession(token: Int, video: String) {
+        val native = surface as? NativeSurface ?: return
+        val generation = player.generation(token) ?: return
+        if (!player.presenting(video)) return
+        cancelSession()
+        val short = app?.ui?.navigation?.value?.navigation?.context in listOf("SHORTS", "SHORT_VIEW")
+        if (!Regex("[A-Za-z0-9_-]{11}").matches(video)) {
+            player.nativeFailure(token, "SABR: invalid contentId")
+            return
+        }
+        sessionRequest = scope.launch {
+            val reply = try {
+                network.request("https://www.youtube.com/watch?v=$video", mapOf("Accept" to "text/html"))
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { HttpsReply(503, "") }
+            if (isActive && player.generation(token) == generation)
+                native.sessionReady(token, generation, short, reply.status, reply.body)
+        }
+    }
+    fun playbackFailure(token: Int, reason: String) {
+        player.nativeFailure(token, reason)
+    }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var app: Application? = null
     private var visibility: ((Boolean) -> Unit)? = null
@@ -171,7 +198,8 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
     fun start() {
         scope.launch {
             try {
-                val instance = Application.create(Dispatchers.Main.immediate, storage, network, player, lifecycle, rememberLastVideo = true, preloadShorts = true)
+                val instance = Application.create(Dispatchers.Main.immediate, storage, network, player, lifecycle,
+                    rememberLastVideo = true, preloadShorts = surface !is NativeSurface)
                 app = instance
                 val ui = instance.ui
                 launch { ui.positions.collect { display.progress(it.milliseconds / 1000.0) } }
@@ -179,7 +207,7 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
                     .collect { page ->
                         // Keep a primed seed through navigation. Move on to its neighbour only
                         // once present() has taken ownership, even if PLAYING has not arrived.
-                        if (!page.shorts || player.presenting(page.viewedKey) || page.message.isNotEmpty()) {
+                        if (surface !is NativeSurface && (!page.shorts || player.presenting(page.viewedKey) || page.message.isNotEmpty())) {
                             val next = page.upNext
                             if (next?.key != nextClip?.key) {
                                 nextClip = next
@@ -212,6 +240,7 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
     internal suspend fun awaitClosed() = scope.coroutineContext.job.join()
 
     fun close() {
+        cancelSession()
         nextClip = null
         stage()
         scope.launch {

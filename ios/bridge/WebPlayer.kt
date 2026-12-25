@@ -13,9 +13,14 @@ interface WebSurface {
     fun clear()
 }
 
+/** The native experiment reuses the same attempt and MEDIA frame bridge. */
+interface NativeSurface : WebSurface {
+    fun sessionReady(token: Int, generation: Long, shortClip: Boolean, status: Int, body: String)
+}
+
 internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter {
     override val canStartInBackground = false
-    override val capabilities get() = PlayerCapabilities(video = true, playlist = true,
+    override val capabilities get() = PlayerCapabilities(video = true, playlist = surface !is NativeSurface,
         background = surface.backgroundReady() && (foreground || continuing != null || remoteResumeAvailable()))
     private fun remoteResumeAvailable() = frame?.state == PlaybackState.PAUSED && surface.remoteControls()
     private val observers = mutableSetOf<(PlayerFrame) -> Unit>()
@@ -77,6 +82,12 @@ internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter {
         return { observers.remove(listener) }
     }
     internal fun presenting(key: String) = request?.contentId == key
+    internal fun generation(token: Int): Long? = request?.generation?.takeIf { token == serial && !released }
+    internal fun nativeFailure(token: Int, reason: String) {
+        if (surface !is NativeSurface || generation(token) == null) return
+        loading?.completeExceptionally(PlayerFailure(reason))
+        if (token == serial) frame?.let { publish(it.copy(state = PlaybackState.ERROR)) }
+    }
     override fun snapshot() = frame
 
     override suspend fun load(request: PlayerRequest): PlayerFrame {

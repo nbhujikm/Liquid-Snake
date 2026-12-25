@@ -1,6 +1,6 @@
 workflows:
   ios-unsigned:
-    name: Liquid Snake iOS SDK 27
+    name: Liquid Snake SABR SDK 27
     instance_type: mac_mini_m2
     max_build_duration: 40
     environment:
@@ -12,7 +12,7 @@ workflows:
       - name: Check coreios against core
         script: |
           set -eu
-          test "$CM_BRANCH" = coreios
+          test "$CM_BRANCH" = experiment/ios-sabr
           if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
             git fetch --unshallow origin coreios
           fi
