@@ -100,7 +100,7 @@
             };
             name = Release;
         };
-        200000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/Movie.swift; sourceTree = "<group>"; };
+        200000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/NativeMovie.swift; sourceTree = "<group>"; };
         200000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/Screen.swift; sourceTree = "<group>"; };
         200000000000000000000003 = {isa = PBXFileReference; lastKnownFileType = text; path = app/GoogleVideo-LICENSE.txt; sourceTree = "<group>"; };
         200000000000000000000009 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/Sabr.swift; sourceTree = "<group>"; };

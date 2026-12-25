@@ -9,7 +9,7 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, WKHTTPC
     private var started = false
     private var background = false
     private let guest = WKWebsiteDataStore.nonPersistent()
-    private lazy var movie = Movie()
+    private lazy var movie = NativeMovie()
     private let screen = Screen()
     private lazy var host = AppleHost(services:self, surface:movie, mount:movie, display:screen)
     fileprivate func connect(_ window: InteractionWindow) {
