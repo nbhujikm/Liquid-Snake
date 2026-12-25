@@ -67,7 +67,11 @@ final class NativeMovie: NSObject, NativeSurface, Mount {
         guard token == self.token else { return }
         attempt = "\(shortClip ? "Short" : "Watch") #\(generation) SABR"
         note(token,"session HTTP \(status)")
-        guard status == 200 else { fail(token,"YouTube HTTP \(status)"); return }
+        guard status == 200 else {
+            let refusal = (300..<400).contains(status) ? WatchPage.Refusal(rawValue:body) : nil
+            fail(token,"YouTube HTTP \(status)" + (refusal.map { " · " + $0.rawValue } ?? ""))
+            return
+        }
         let id = content
         do {
             let origin = try LocalHLS(ready:{ [weak self] url in

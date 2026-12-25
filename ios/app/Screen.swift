@@ -105,7 +105,9 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, WKHTTPC
                 let selected = GuestPolicy.select(all, for:endpoint)
                 let fields = HTTPCookie.requestHeaderFields(with:selected)
                 request.setValue(fields["Cookie"],forHTTPHeaderField:"Cookie")
-                let (data,response) = try await self.session.data(for:request)
+                let (data,response) = try await WatchPage.load(request) { next in
+                    try await self.session.data(for:next)
+                }
                 try Task.checkCancellation()
                 guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
                 let updates = GuestPolicy.responseCookies(http)

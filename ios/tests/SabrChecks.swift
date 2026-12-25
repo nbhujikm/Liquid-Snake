@@ -2,7 +2,65 @@ import Foundation
 
 @main
 struct SabrChecks {
-    static func main() throws {
+    static func checkRedirects() async throws {
+        let source = URL(string:"https://www.youtube.com/watch?v=abcdefghijk")!
+        var request = URLRequest(url:source)
+        request.setValue("fixture",forHTTPHeaderField:"Cookie")
+        request.setValue("fixture",forHTTPHeaderField:"Authorization")
+        func reply(_ url: URL, _ code: Int, _ location: String) -> (Data,URLResponse) {
+            (Data("fixture body".utf8),HTTPURLResponse(url:url,statusCode:code,httpVersion:nil,
+                headerFields:["Location":location])!)
+        }
+        var count = 0
+        let result = try await WatchPage.load(request) { next in
+            count += 1
+            let url = next.url!
+            if count == 1 { return reply(url,302,"/watch?v=abcdefghijk&app=desktop") }
+            if count == 2 {
+                precondition(next.value(forHTTPHeaderField:"Cookie") == "fixture")
+                return reply(url,302,"https://m.youtube.com/shorts/abcdefghijk")
+            }
+            precondition(next.httpMethod == "GET" && url.host == "m.youtube.com")
+            precondition(next.value(forHTTPHeaderField:"Cookie") == nil)
+            precondition(next.value(forHTTPHeaderField:"Authorization") == nil)
+            return reply(url,200,"")
+        }
+        precondition(count == 3 && (result.1 as? HTTPURLResponse)?.statusCode == 200)
+        let blocked: [(String,WatchPage.Refusal)] = [
+            (source.absoluteString,.loop),("/watch?v=wrongId0000",.different),
+            ("/watch?v=abcdefghijk&v=wrongId0000",.different),
+            ("https://www.youtube.com.evil.invalid/watch?v=abcdefghijk",.target),
+            ("http://www.youtube.com/watch?v=abcdefghijk",.target),
+            ("https://m.youtube.com:8443/watch?v=abcdefghijk",.target),
+            ("https://consent.youtube.com/m",.consent),
+            ("https://accounts.google.com/login",.login),
+            ("https://www.google.com/sorry/index",.challenge)
+        ]
+        for (location,reason) in blocked {
+            count = 0
+            let (body,_) = try await WatchPage.load(request) { next in
+                count += 1
+                return reply(next.url!,302,location)
+            }
+            precondition(count == 1 && String(decoding:body,as:UTF8.self) == reason.rawValue)
+        }
+        count = 0
+        let (limit,_) = try await WatchPage.load(request) { next in
+            count += 1
+            return reply(next.url!,302,"/watch?v=abcdefghijk&step=\(count)")
+        }
+        precondition(count == 4 && limit == Data(WatchPage.Refusal.limit.rawValue.utf8))
+        request.httpMethod = "POST"
+        count = 0
+        _ = try await WatchPage.load(request) { next in
+            count += 1
+            return reply(next.url!,302,"/watch?v=abcdefghijk&new=1")
+        }
+        precondition(count == 1)
+        print("Watch session redirect checks passed")
+    }
+    static func main() async throws {
+        try await checkRedirects()
         let payload = Data(repeating:42,count:18000)
         // UMP integers have prefix lengths; protobuf integers do not.
         let wire = Data([20,1,3,21,0xd0,50,2])+payload+Data([22,1,3])
