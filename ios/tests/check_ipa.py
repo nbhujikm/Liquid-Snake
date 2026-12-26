@@ -15,6 +15,10 @@ def check(ipa, version):
         assert not any(f.endswith((".mobileprovision", ".pem", ".p12")) or "_CodeSignature" in f for f in files)
         info = plistlib.loads(archive.read(base + "Info.plist"))
         assert info["CFBundleIdentifier"] == "com.nbhujikm.liquidsnake"
+        assert info["OAuthBundleID"] == info["CFBundleIdentifier"]
+        assert info["GIDClientID"].endswith(".apps.googleusercontent.com")
+        assert info["CFBundleURLTypes"][0]["CFBundleURLSchemes"] == [".".join(reversed(info["GIDClientID"].split(".")))]
+        assert len(info["SourceRevision"]) == 40
         assert info["CFBundleVersion"] == version
         assert info["CFBundleExecutable"] == "LiquidSnake"
         assert info["CFBundlePackageType"] == "APPL"

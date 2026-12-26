@@ -9,7 +9,14 @@ import liquidsnake.*
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppleBrowseTest {
-    private class Device(val anonymous: Boolean = false) : AppleServices, AppleDisplay, WebSurface, Mount, AppleLogServices, AppleLogDisplay {
+    private class Device(val anonymous: Boolean = false) : AppleServices, AppleDisplay, WebSurface, Mount, AppleLogServices, AppleLogDisplay, AppleAccountServices {
+        override var configured = false
+        var signInResult = AccountResult.CHANNEL
+        override fun accountRequest(ticket: Int, operation: String) {
+            val result = if (operation == "SIGN_IN") signInResult else AccountResult.GUEST
+            host.accountReply(ticket,result.name,if (result == AccountResult.CHANNEL) 200 else 0,false)
+        }
+        override fun cancelAccount(ticket: Int) {}
         override val diagnosticDisk = MemoryDisk()
         override val traceEnvironment = TraceEnvironment("","1","Windows","Local")
         val logs = Channel<TraceState>(Channel.UNLIMITED)
@@ -130,6 +137,31 @@ class AppleBrowseTest {
             val item = page.items.single { it.action == action && it.target == target }
             host.screen.activate(item, text, 0.0)
         }
+    }
+
+    @Test fun accountActionsRevokeOldCommandsAndLeavePublicPlayerIdle() = runBlocking {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val d = Device()
+        d.configured = true
+        try {
+            withTimeout(10000) {
+                d.host.start()
+                val home = d.until { it.context == "HOME" && it.upNext != null }
+                assertFalse(home.items.any { it.action == "NET.SIGN_IN" })
+                d.click(home,"SELECT_ROOT","SETTINGS")
+                val guest = d.until { it.items.any { i -> i.action == "NET.SIGN_IN" } }
+                d.click(guest,"NET.SIGN_IN")
+                val user = d.until { it.signedIn && it.items.any { i -> i.action == "NET.SIGN_OUT" } }
+                val login = user.items.single { it.action == "NET.SIGN_IN" }
+                assertFalse(login.sameCommand(guest.items.single { it.action == "NET.SIGN_IN" }))
+                d.signInResult = AccountResult.CANCELLED
+                d.click(user,"NET.SIGN_IN")
+                val retained = d.until { it.signedIn && it.items.any { i -> i.action == "NET.SIGN_IN" && !i.sameCommand(login) } }
+                d.click(retained,"NET.SIGN_OUT")
+                d.until { !it.signedIn && it.accountState == "GUEST" && it.items.none { i -> i.action == "NET.SIGN_OUT" } }
+                assertEquals(0,d.loads)
+            }
+        } finally { d.shutdown() }
     }
 
     @Test fun transportAndPolicyErrorsCannotBecomeHttpResponses() = runBlocking {

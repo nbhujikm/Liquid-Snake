@@ -49,7 +49,16 @@ private final class LogFiles: DiagnosticDisk {
 }
 
 @main
-final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLogServices, WKHTTPCookieStoreObserver {
+final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLogServices, AppleAccountServices, WKHTTPCookieStoreObserver {
+    private let google = GoogleAccount()
+    var configured: Bool { google.configured }
+    func accountRequest(ticket:Int32, operation:String) {
+        google.run(ticket,operation) { [weak self] result,status,token in
+            self?.host.accountReply(ticket:ticket,outcome:result,status:status,tokenEndpoint:token)
+        }
+    }
+    func cancelAccount(ticket:Int32) { google.cancel(ticket) }
+
     let diagnosticDisk: DiagnosticDisk = LogFiles()
     var traceEnvironment: TraceEnvironment {
         let info = Bundle.main.infoDictionary

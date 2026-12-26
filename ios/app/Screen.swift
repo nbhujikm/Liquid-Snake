@@ -843,6 +843,19 @@ private struct Preferences: SwiftUI.View {
     let page: ApplePage
     let model: Presentation
     let top, bottom: CGFloat
+    private var accountMessage: String {
+        switch page.accountState {
+        case "CHANNEL": return "Доступ к каналу подтверждён"
+        case "NO_CHANNEL": return "Вход выполнен. Канал не найден."
+        case "EXPIRED": return "Требуется повторный вход."
+        case "QUOTA": return "Лимит запросов YouTube исчерпан."
+        case "NETWORK": return "Не удалось связаться с Google."
+        case "DENIED": return "Google не предоставил доступ к каналу."
+        case "STORAGE": return "Не удалось обновить связку ключей."
+        case "FAILED": return "Операция с аккаунтом не завершена."
+        default: return "Гостевой режим"
+        }
+    }
     var body: some SwiftUI.View {
         List {
             Color.clear.frame(height:top+42).listRowBackground(Color.clear).accessibilityHidden(true)
@@ -854,6 +867,19 @@ private struct Preferences: SwiftUI.View {
                         Label(labels[item.action] ?? item.action,
                               systemImage:item.action == "AUTOPLAY" ? "play.circle" : "pip")
                     }
+                }
+            }
+            SwiftUI.Section(header:Text("Аккаунт Google"),footer:Text("Вход проверяет доступ к вашему каналу. Публичные видео открываются отдельно.")) {
+                if page.accountState == "BUSY" {
+                    ProgressView("Проверка аккаунта")
+                } else if let login = page.action("NET.SIGN_IN") {
+                    Text(accountMessage).foregroundColor(.secondary)
+                    Button(page.signedIn ? "Сменить аккаунт" : "Войти через Google") { model.perform(login) }
+                    if let logout = page.action("NET.SIGN_OUT") {
+                        Button("Выйти на этом устройстве",role:.destructive) { model.perform(logout) }
+                    }
+                } else {
+                    Text("Вход недоступен для этой подписи приложения.").foregroundColor(.secondary)
                 }
             }
             if page.action("SUPERVISOR.EXPORT") != nil {

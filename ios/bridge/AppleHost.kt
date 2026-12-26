@@ -11,6 +11,12 @@ interface AppleServices {
     fun cancel(ticket: Int)
 }
 
+interface AppleAccountServices {
+    val configured: Boolean
+    fun accountRequest(ticket: Int, operation: String)
+    fun cancelAccount(ticket: Int)
+}
+
 interface AppleLogServices {
     val diagnosticDisk: DiagnosticDisk
     val traceEnvironment: TraceEnvironment
@@ -58,7 +64,9 @@ class AppleSection internal constructor(section: Section, selectedId: String?) {
 
 /** Presentation snapshot. Each action keeps the exact command issued by CONTROL. */
 class ApplePage internal constructor(nav: ControlSnapshot, feed: FeedView, media: MediaView,
-                                     search: SearchView, settings: SettingsSnapshot) {
+                                     search: SearchView, settings: SettingsSnapshot, account: AccountView) {
+    val accountState = if (account.busy) "BUSY" else account.result.name
+    val signedIn = account.connected
     val items = nav.commands.map { AppleItem(it, settings) }
     val root = nav.navigation.root
     val context = nav.navigation.context
@@ -207,6 +215,29 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
                 }
             }
     }
+    private val pendingAccounts = mutableMapOf<Int,CompletableDeferred<AccountReply>>()
+    private fun accountAdapter(): AccountAdapter? {
+        val backend = services as? AppleAccountServices ?: return null
+        if (!backend.configured) return null
+        return object : AccountAdapter {
+            override suspend fun perform(action: AccountAction): AccountReply {
+                val ticket = ++counter
+                val result = CompletableDeferred<AccountReply>()
+                pendingAccounts[ticket] = result
+                try {
+                    backend.accountRequest(ticket,action.name)
+                    return withTimeoutOrNull(180000) { result.await() } ?: AccountReply(AccountResult.NETWORK)
+                } finally {
+                    pendingAccounts.remove(ticket)
+                    backend.cancelAccount(ticket)
+                }
+            }
+        }
+    }
+    fun accountReply(ticket: Int, outcome: String, status: Int, tokenEndpoint: Boolean) {
+        val result = AccountResult.entries.firstOrNull { it.name == outcome } ?: AccountResult.FAILED
+        pendingAccounts[ticket]?.complete(AccountReply(result,status.takeIf { it in 100..599 },tokenEndpoint))
+    }
     private val storage = object : Storage {
         override suspend fun read(key: String) = services.read(key)
         override suspend fun write(key: String, value: String) = services.save(key, value)
@@ -275,12 +306,15 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
                 val instance = Application.create(Dispatchers.Main.immediate, storage, network, player, lifecycle,
                     rememberLastVideo = true, preloadShorts = surface !is NativeSurface,
                     diagnosticDisk = (services as? AppleLogServices)?.diagnosticDisk,
-                    traceEnvironment = (services as? AppleLogServices)?.traceEnvironment)
+                    traceEnvironment = (services as? AppleLogServices)?.traceEnvironment,
+                    accountAdapter = accountAdapter())
                 app = instance
                 val ui = instance.ui
                 if (display is AppleLogDisplay) launch { ui.traces?.collect(display::diagnostics) }
                 launch { ui.positions.collect { display.progress(it.milliseconds / 1000.0) } }
-                combine(ui.navigation, ui.collections, ui.playback, ui.query, ui.settings, ::ApplePage)
+                combine(ui.navigation,ui.collections,ui.playback,ui.query,combine(ui.settings,ui.account,::Pair)) {
+                    nav,feed,media,query,values -> ApplePage(nav,feed,media,query,values.first,values.second)
+                }
                     .collect { page ->
                         // Keep a primed seed through navigation. Move on to its neighbour only
                         // once present() has taken ownership, even if PLAYING has not arrived.
