@@ -31,3 +31,37 @@ workflows:
           GITHUB_RUN_NUMBER="$BUILD_NUMBER" bash ios/package.sh
     artifacts:
       - build/ios/*.ipa
+
+  ios-sabr-candidate:
+    name: Liquid Snake SABR diagnostics and Google
+    instance_type: mac_mini_m2
+    max_build_duration: 40
+    environment:
+      xcode: 27.2
+      java: 21
+      vars:
+        IOS_SDK_MAJOR: "27"
+    scripts:
+      - name: Verify pinned SABR candidate and upstream delta
+        script: |
+          set -eu
+          test "$CM_BRANCH" = experiment/ios-sabr
+          if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+            git fetch --unshallow origin experiment/ios-sabr
+          fi
+          git fetch origin refs/heads/core:refs/remotes/origin/core
+          sh tools/check-sabr.sh
+      - name: Check command, playback, account and export contracts
+        script: |
+          set -eu
+          node --test ios/tests/player.test.cjs
+          ./gradlew :shared:desktopTest
+          for suite in ios.WebPlayerTest ios.AppleBrowseTest DiagnosticsTest; do
+            test -f "shared/build/test-results/desktopTest/TEST-liquidsnake.$suite.xml"
+          done
+      - name: Package and inspect candidate IPA
+        script: |
+          set -eu
+          GITHUB_RUN_NUMBER="$BUILD_NUMBER" bash ios/package.sh
+    artifacts:
+      - build/ios/*.ipa
