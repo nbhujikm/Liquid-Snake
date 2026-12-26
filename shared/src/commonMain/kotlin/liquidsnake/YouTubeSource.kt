@@ -17,6 +17,12 @@ internal const val YOUTUBE = "https://www.youtube.com"
 internal val videoId = Regex("[A-Za-z0-9_-]{11}")
 internal class ProviderFailure(message: String, val homeNudge: Boolean = false) : IllegalStateException(message)
 
+/** The provider owns URL construction even when a native adapter reads the page. */
+internal suspend fun NetworkTransport.watchPage(id: String): HttpsReply {
+    require(videoId.matches(id))
+    return request("$YOUTUBE/watch?v=$id",mapOf("Accept" to "text/html"))
+}
+
 internal val Endpoint.path get() = when (this) {
     Endpoint.SEARCH -> "search"
     Endpoint.BROWSE -> "browse"

@@ -108,15 +108,15 @@ class Net(
 
     suspend fun page(message: Message<PageRequest>): Page {
         val (context, cursor) = message.body
-        return fetch(context, cursor)
+        return fetch(context, cursor, message.dispatch.link)
     }
 
     suspend fun query(query: String): Page = fetch(RequestContext(ContextKind.SEARCH, query = query))
     suspend fun collection(context: RequestContext, cursor: Cursor? = null): Page = fetch(context, cursor)
 
-    private suspend fun fetch(context: RequestContext, cursor: Cursor? = null): Page {
+    private suspend fun fetch(context: RequestContext, cursor: Cursor? = null, trace: TraceLink? = null): Page {
         val operationSession = session
-        val job = scope.async { source.page(context, cursor, operationSession) }
+        val job = scope.async(trace ?: kotlin.coroutines.EmptyCoroutineContext) { source.page(context, cursor, operationSession) }
         operations += job
         try {
             val result = job.await()

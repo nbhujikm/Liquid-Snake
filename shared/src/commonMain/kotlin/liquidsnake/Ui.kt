@@ -11,6 +11,7 @@ class Ui internal constructor(
     val query: StateFlow<SearchView>,
     val settings: StateFlow<SettingsSnapshot>,
     val diagnostics: StateFlow<List<Diagnostic>>,
+    val traces: StateFlow<TraceState>?,
     private val submit: suspend (Activation) -> Outcome,
 ) {
     suspend fun activate(command: Command, input: Input? = null): Outcome =
@@ -36,6 +37,7 @@ internal class UiBlock : Block {
             query = links.require<Search>(Address.SEARCH).snapshots,
             settings = links.require<Settings>(Settings.ID).snapshots,
             diagnostics = links.require<Supervisor>(Address.SUPERVISOR).diagnostics,
+            traces = links.require<Supervisor>(Address.SUPERVISOR).trace?.state,
         ) { request -> activation?.invoke(request) ?: Rejected("Приложение закрыто") }
     }
 

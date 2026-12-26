@@ -5,7 +5,9 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
 /** One logical activation. Object identity is local to this application instance. */
-class Dispatch internal constructor()
+class Dispatch internal constructor() {
+    internal var link: TraceLink? = null
+}
 
 /** Addresses are fixed when connecting. Only the payload and correlation vary per call. */
 class Message<out T> internal constructor(
@@ -20,13 +22,45 @@ class Port<in Q, out R> internal constructor(
     private val from: Address,
     private val to: Address,
     private val connected: () -> Boolean,
+    private val journal: DiagnosticJournal?,
     private val handle: suspend (Message<Q>) -> R,
 ) {
     suspend operator fun invoke(body: Q, dispatch: Dispatch = Dispatch()): R {
         checkActive()
-        val result = handle(Message(from, to, dispatch, body))
-        checkActive()
-        return result
+        val message = Message(from, to, dispatch, body)
+        if (journal == null) return handle(message).also { checkActive() }
+        val root = journal.link(dispatch).context
+        val ctx = if (body is Activation) root else journal.child(root)
+        val stage = when (body) {
+            is Activation -> Stage.ACTIVATE
+            is Execution -> Stage.EXECUTE
+            else -> Stage.PORT
+        }
+        val action = when (body) {
+            is Activation -> body.command.offer.action
+            is Execution -> body.action
+            else -> null
+        }
+        fun record(result: ResultKind) = journal.emit(to, stage, result, ctx, action,
+            scope = (body as? Activation)?.command?.offer?.binding?.scope,
+            notify = body is Activation && action !in setOf(exportTrace,clearTrace,Action.CHANNEL_INFO))
+        record(ResultKind.STARTED)
+        try {
+            val result = handle(message)
+            checkActive()
+            record(when {
+                result !is Rejected -> ResultKind.OK
+                result.cancelled -> ResultKind.CANCELLED
+                else -> ResultKind.REJECTED
+            })
+            return result
+        } catch (e: CancellationException) {
+            record(ResultKind.CANCELLED)
+            throw e
+        } catch (e: Exception) {
+            record(ResultKind.FAILED)
+            throw e
+        }
     }
 
     private suspend fun checkActive() {
@@ -73,6 +107,7 @@ class Links internal constructor(
     val address: Address,
     private val registry: ModuleRegistry,
     private val report: (Address) -> Unit,
+    private val journal: DiagnosticJournal? = null,
 ) {
     private val removals = mutableListOf<() -> Unit>()
     private var open = true
@@ -91,7 +126,7 @@ class Links internal constructor(
     fun <B : Block, Q, R> port(target: B, handler: suspend B.(Message<Q>) -> R): Port<Q, R> {
         check(open)
         val to = registry.addressOf(target)
-        return Port(address, to, { open }) { message -> target.handler(message) }
+        return Port(address, to, { open }, journal) { message -> target.handler(message) }
     }
 
     fun <T> observe(source: Updates<T>, observer: (T) -> Unit) {

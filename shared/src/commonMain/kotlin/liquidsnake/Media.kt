@@ -22,7 +22,9 @@ data class PlayerFrame(
     val allowsOverlays: Boolean = false,
 )
 data class PlayerRequest(val generation: Long, val contentId: String, val position: Long,
-                         val paused: Boolean, val playlist: PlaylistLaunch?)
+                         val paused: Boolean, val playlist: PlaylistLaunch?) {
+    internal var trace: TraceLink? = null
+}
 data class PlayerCapabilities(val video: Boolean, val playlist: Boolean, val background: Boolean = false)
 enum class BackgroundMode { PIP, AUDIO, PAUSE }
 val backgroundModeAction = Address.MEDIA.action("BACKGROUND_MODE")
@@ -547,6 +549,13 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
         publish()
         try {
             val request = PlayerRequest(generation, launch.contentId, 0, false, launch.playlist)
+            val journal = supervisor.trace
+            if (journal != null) {
+                val ctx = journal.child(journal.link(op.dispatch).context)
+                request.trace = TraceLink(journal,ctx,generation)
+                journal.emit(address,Stage.LOAD,ResultKind.STARTED,ctx,generation=generation,scope=op.scope,
+                    short=launch.kind == PlayKind.SHORT)
+            }
             val frame = player.load(request)
             if (pending !== op) return Rejected("Выбор уже заменён", cancelled = true)
             if (!frame.confirms(request)) {
@@ -569,6 +578,10 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
                 autoplayAttempt = null
                 pending = null
                 confirm(launch, prior, op.dispatch)
+                request.trace?.let { link ->
+                    link.journal.emit(address,Stage.CONFIRM,ResultKind.OK,link.context,generation=generation,
+                        session=active?.sessionId,scope=op.scope,short=launch.kind == PlayKind.SHORT)
+                }
                 retainCollections()
                 publish()
             }
@@ -624,6 +637,11 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
             try {
                 val playlist = session.playlist?.item(session.contentId)
                 val request = PlayerRequest(generation, session.contentId, session.position, paused, playlist)
+                supervisor.trace?.let { journal ->
+                    val ctx = journal.root()
+                    request.trace = TraceLink(journal,ctx,generation)
+                    journal.emit(address,Stage.RECOVER,ResultKind.STARTED,ctx,generation=generation,session=session.sessionId)
+                }
                 val frame = player.load(request)
                 if (restoreJob !== task) return@async Rejected("Восстановление отменено", cancelled = true)
                 check(frame.confirms(request))

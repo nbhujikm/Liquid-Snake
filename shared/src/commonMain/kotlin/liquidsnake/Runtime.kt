@@ -71,7 +71,38 @@ class Supervisor(
     private val registry: ModuleRegistry,
     private val scope: CoroutineScope,
     private val lifecycleSource: LifecycleSource,
-) : Block {
+    diagnosticDisk: DiagnosticDisk? = null,
+) : Block, Executor, CommandProvider, SettingsOwner {
+    internal val trace = diagnosticDisk?.let { DiagnosticJournal(scope,it) }
+    private lateinit var control: Control
+    private val offers = Publication<OfferSelector>({ emptyList() })
+    override val commandOffers = offers.updates
+    private class Detail(val enabled: Boolean) : SettingValues {
+        override fun get(action: Action) = if (action == detailedTrace) Input.Toggle(enabled) else null
+    }
+    private val details = Publication<SettingValues>(Detail(true))
+    override val settingValues = details.updates
+    override val settingActions = if (trace == null) emptySet() else setOf(detailedTrace)
+
+    override suspend fun updateSetting(message: Message<SettingChange>): Outcome {
+        val toggle = message.body.value as? Input.Toggle
+        if (trace == null || message.from != Settings.ID || message.body.action != detailedTrace || toggle == null)
+            return Rejected("Настройка недоступна")
+        trace.detailed = toggle.enabled
+        details.publish(Detail(toggle.enabled))
+        return Accepted()
+    }
+
+    override suspend fun execute(message: Message<Execution>): Outcome {
+        if (trace == null || !control.accepts(message,address)) return Rejected("Журнал недоступен")
+        return when (message.body.action) {
+            exportTrace -> trace.export((message.body.input as? Input.Text)?.value)
+            clearTrace -> if (control.navigationSnapshot().context == "SETTINGS") trace.clear()
+                else Rejected("Очистка недоступна")
+            else -> Rejected("Команда недоступна")
+        }
+    }
+
     override val address = Address.SUPERVISOR
     private val connected = mutableListOf<Pair<Block, Links>>()
     private val started = mutableListOf<Block>()
@@ -87,20 +118,31 @@ class Supervisor(
         check(!closed)
         val task = startup ?: scope.async {
             registry.seal()
+            if (trace != null) {
+                control = registry.get(Address.CONTROL) as Control
+                trace.emit(address,Stage.START,ResultKind.STARTED)
+                offers.publish { nav -> buildList {
+                    add(Offer.to(address,diagnosticGroup,exportTrace))
+                    if (nav.context == "SETTINGS")
+                        add(Offer.to(address,diagnosticGroup,clearTrace,Binding(scope = nav.scope)))
+                } }
+            }
             var owner = Address.SUPERVISOR
             try {
                 val blocks = registry.entries().filter { it.second !== this@Supervisor }
                     .sortedBy { it.first == Address.UI }
                 for ((address, block) in blocks) {
                     owner = address
-                    val links = Links(address, registry, ::report)
+                    val links = Links(address, registry, ::report, trace)
                     connected += block to links
                     block.connect(links)
+                    trace?.emit(address,Stage.CONNECT,ResultKind.OK)
                 }
                 for ((address, block) in blocks) {
                     owner = address
                     started += block
                     block.init()
+                    trace?.emit(address,Stage.INIT,ResultKind.OK)
                 }
                 removeLifecycle = lifecycleSource.subscribe(::lifecycle)
             } catch (error: Exception) {
@@ -114,6 +156,7 @@ class Supervisor(
 
     override fun lifecycle(visible: Boolean) {
         if (closed) return
+        trace?.visible = visible
         for ((address, block) in registry.entries()) {
             if (block === this) continue
             try {
@@ -125,10 +168,12 @@ class Supervisor(
     }
 
     fun record(owner: Address, message: String, contentId: String? = null) {
+        trace?.emit(owner,Stage.RECORD,ResultKind.OK)
         journal.value = (journal.value + Diagnostic(owner, message, contentId)).takeLast(100).snapshotList()
     }
 
     fun report(owner: Address) {
+        trace?.emit(owner,Stage.FAULT,ResultKind.FAILED)
         val fault = Diagnostic(owner, "Сбой блока $owner")
         faults[owner] = fault
         journal.value = (journal.value + fault).takeLast(100).snapshotList()
@@ -141,9 +186,11 @@ class Supervisor(
         val task = scope.async {
             if (faults[owner] !== fault) return@async Rejected("Ошибка уже заменена")
             try {
+                trace?.emit(owner,Stage.RECOVER,ResultKind.STARTED)
                 val module = registry.get(owner)
                 if (module is Recoverable) module.recover() else restart()
                 if (faults[owner] === fault) faults.remove(owner)
+                trace?.emit(owner,Stage.RECOVER,ResultKind.OK)
                 Accepted()
             } catch (error: CancellationException) {
                 throw error
@@ -177,12 +224,13 @@ class Supervisor(
         removeLifecycle = null
         connected.forEach { (_, links) -> links.close() }
         for ((block, _) in connected.asReversed()) {
-            try { block.disconnect() } catch (_: Exception) { report(block.address) }
+            try { block.disconnect(); trace?.emit(block.address,Stage.DISCONNECT,ResultKind.OK) } catch (_: Exception) { report(block.address) }
         }
         connected.clear()
         for (block in started.toList().asReversed()) {
-            try { block.dispose() } catch (_: Exception) { report(block.address) }
+            try { block.dispose(); trace?.emit(block.address,Stage.RELEASE,ResultKind.OK) } catch (_: Exception) { report(block.address) }
         }
         started.clear()
+        trace?.close()
     }
 }
