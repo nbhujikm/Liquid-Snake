@@ -96,3 +96,4 @@ workflows:
     artifacts:
       - build/simulator/Panel.xcresult
       - build/simulator/Panel.mp4
+      - build/simulator/Attachments/*

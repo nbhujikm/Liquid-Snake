@@ -46,22 +46,34 @@ scheme.test_action.build_configuration = 'Release'
 scheme.save_as(project.path, 'Panel', true)
 RUBY
 (cd "$repo" && ./gradlew ":shared:linkDebugFramework$task")
-device="$(xcrun simctl list devices available -j | python3 -c '
-import json,sys
-devices=json.load(sys.stdin)["devices"]
-for runtime in sorted(devices,reverse=True):
-    if ".iOS-" not in runtime: continue
-    phones=[d for d in devices[runtime] if d["name"].startswith("iPhone")]
-    if phones:
-        print(next((d for d in phones if d["name"]=="iPhone 17 Pro Max"),phones[0])["udid"])
-        break
-else: raise SystemExit("No iPhone simulator")
+# Use a clean single-display device. The first preinstalled phone can have two displays.
+runtime="$(xcrun simctl list runtimes available -j | python3 -c '
+import json,os,sys
+prefix="com.apple.CoreSimulator.SimRuntime.iOS-" + os.environ["IOS_SDK_MAJOR"] + "-"
+candidates=[r for r in json.load(sys.stdin)["runtimes"] if r["identifier"].startswith(prefix)]
+if not candidates: raise SystemExit("No matching iOS simulator runtime")
+print(max(candidates,key=lambda r: tuple(map(int,r["version"].split("."))))["identifier"])
 ')"
+device="$(xcrun simctl create "SABR iPhone 17 Pro Max" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro-Max "$runtime")"
+echo "Testing iPhone 17 Pro Max on $runtime ($device)"
+cleanup() {
+    if [[ -n "$recorder" ]]; then
+        kill -INT "$recorder" 2>/dev/null || true
+        wait "$recorder" || echo "Simulator recording failed" >&2
+    fi
+    if [[ -d "$RUNNER_TEMP/Panel.xcresult" ]]; then
+        xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Panel.xcresult" \
+            --output-path "$RUNNER_TEMP/Attachments" || echo "Could not export XCTest attachments" >&2
+    fi
+    xcrun simctl shutdown "$device" || true
+    xcrun simctl delete "$device" || true
+}
+recorder=""
+trap cleanup EXIT
 # Capture the moving junction as well as the settled XCTest attachments.
 xcrun simctl bootstatus "$device" -b
 xcrun simctl io "$device" recordVideo --codec=h264 "$RUNNER_TEMP/Panel.mp4" &
 recorder=$!
-trap 'kill -INT "$recorder" 2>/dev/null || true; wait "$recorder" || true' EXIT
 xcodebuild test -project LiquidSnake.xcodeproj -scheme Panel -configuration Release \
     -sdk iphonesimulator -destination "platform=iOS Simulator,id=$device" \
     -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/Panel.xcresult" \
