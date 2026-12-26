@@ -46,12 +46,16 @@ class ProbeTest {
                     mode.equals("Live",true) -> {
                         val call = Dispatch()
                         call.link = TraceLink(log,ctx)
-                        val net = Net(this,ProbeTransport(call.link!!))
+                        val transport = ProbeTransport(call.link!!)
+                        val net = Net(this,transport)
                         try {
                             val context = RequestContext(if (short) ContextKind.SHORT_LIBRARY else ContextKind.WATCH,
                                 contentId=id)
                             val page = net.page(Message(Address.FEED,Address.NET,call,PageRequest(context)))
-                            val matched = if (short) page.rows.any { it.id == id } else page.current?.id == id
+                            // FEED seeds the selected Short separately. The sequence contains its neighbours.
+                            val matched = transport.selected == id && if (short)
+                                page.rows.any { it.kind == ContentKind.SHORT && it.id != id }
+                            else page.current?.id == id
                             log.emit(Address.NET,Stage.PARSE,if (matched) ResultKind.OK else ResultKind.FAILED,ctx)
                         } catch (e: CancellationException) { throw e }
                         catch (_: Exception) {
@@ -84,6 +88,7 @@ class ProbeTest {
     }
 
     private class ProbeTransport(val trace:TraceLink) : NetworkTransport {
+        var selected: String? = null
         private var serial = 0
         override suspend fun request(url:String,headers:Map<String,String>,body:String?): HttpsReply {
             val stage = if (body == null) Stage.GET else Stage.POST
@@ -118,7 +123,13 @@ class ProbeTest {
                 val text = bytes?.decodeToString(throwOnInvalidSequence=true)
                 trace.emit(Address.NET,stage,if (http in 200..299) ResultKind.OK else ResultKind.FAILED,
                     Measurement(ticket,http,declared,read,if (bytes == null) BodyRead.UNREAD else BodyRead.COMPLETE))
-                if (http in 200..299) requireNotNull(text)
+                if (http in 200..299) {
+                    requireNotNull(text)
+                    if ("/v1/navigation/resolve_url?" in url)
+                        selected = Json.parseToJsonElement(text).at("endpoint","reelWatchEndpoint","videoId").string()
+                    if ("/v1/next?" in url)
+                        selected = Json.parseToJsonElement(text).at("currentVideoEndpoint","watchEndpoint","videoId").string()
+                }
                 return HttpsReply(http,text.orEmpty())
             } catch (e: CancellationException) {
                 trace.emit(Address.NET,stage,ResultKind.CANCELLED,Measurement(ticket,status,declared,read))

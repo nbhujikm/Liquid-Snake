@@ -35,7 +35,8 @@ class AppleBrowseTest {
         val host = AppleHost(this, this, this, this)
         override fun display(page: ApplePage) { updates.trySend(page) }
         override fun progress(seconds: Double) { positions.trySend(seconds) }
-        private val reports = mutableListOf<String>()
+        val reports = mutableListOf<String>()
+        var failSearch: Stage? = null
         override fun report(message: String) { reports.add(message) }
         override fun attach(container: Any) {}
         override fun detach(container: Any) {}
@@ -50,6 +51,13 @@ class AppleBrowseTest {
         override fun cancel(ticket: Int) {}
         override fun send(operation: String, seconds: Double) {}
         override fun fetch(ticket: Int, url: String, headers: Map<String, String>, body: String?) {
+            if ("/v1/search?" in url) when (failSearch) {
+                Stage.POLICY -> return host.blocked(ticket)
+                Stage.UTF8 -> return host.response(ticket,200,null,3,3)
+                Stage.TRANSPORT -> return host.failed(ticket,"NSURLErrorDomain",-1009,-1)
+                Stage.POST -> return host.response(ticket,503,"",0,0)
+                else -> Unit
+            }
             val creator = "UC1234567890123456789012"
             val reply = when {
                 body == null -> """{"INNERTUBE_API_KEY":"fixture","INNERTUBE_CLIENT_VERSION":"1"}"""
@@ -122,6 +130,52 @@ class AppleBrowseTest {
             val item = page.items.single { it.action == action && it.target == target }
             host.screen.activate(item, text, 0.0)
         }
+    }
+
+    @Test fun transportAndPolicyErrorsCannotBecomeHttpResponses() = runBlocking {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val d = Device()
+        try {
+            withTimeout(15000) {
+                d.host.start()
+                val home = d.until { it.context == "HOME" && it.upNext != null }
+                d.click(home,"SELECT_ROOT","SEARCH")
+                val search = d.until { it.items.any { i -> i.action == "QUERY" } }
+                var previous = 0L
+                for (stage in listOf(Stage.POLICY,Stage.UTF8,Stage.TRANSPORT,Stage.POST)) {
+                    d.failSearch = stage
+                    d.click(search,"QUERY",text="PRIVATE-QUERY-MARKER")
+                    val state = d.traceUntil { (it.alert?.number ?: 0) > previous }
+                    val event = assertNotNull(state.alert)
+                    previous = event.number
+                    assertEquals(stage,event.stage)
+                    when (stage) {
+                        Stage.POST -> {
+                            assertEquals(503,event.data.status)
+                            assertEquals(0L,event.data.received)
+                            assertEquals(BodyRead.COMPLETE,event.data.read)
+                        }
+                        Stage.UTF8 -> {
+                            assertEquals(200,event.data.status)
+                            assertEquals(3L,event.data.received)
+                        }
+                        Stage.TRANSPORT -> {
+                            assertNull(event.data.status)
+                            assertEquals(-1009,event.data.code)
+                            assertEquals(-1,event.data.cause)
+                        }
+                        else -> assertNull(event.data.status)
+                    }
+                    assertTrue(state.current.events.any { it.trace == event.trace && it.action == "QUERY" })
+                    d.click(search,"SUPERVISOR.EXPORT",text=event.errorId!!)
+                    val files = d.traceUntil { it.archive != null && it.archive !== state.archive }.archive!!.unpack()
+                    assertTrue(event.errorId in files.getValue("error.json"))
+                    assertTrue(files.values.none { "PRIVATE-QUERY-MARKER" in it })
+                }
+                assertEquals(4,d.reports.size)
+                d.reports.clear()
+            }
+        } finally { d.shutdown() }
     }
 
     @Test fun diagnosticsUsePublishedCommandsAndKeepPlaybackIdle() = runBlocking {
