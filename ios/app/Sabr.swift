@@ -2,9 +2,36 @@ import Foundation
 
 // Public wire fields from googlevideo 5.2.0. No script execution, credential
 // generation, URL deciphering or fallback to another player.
+struct PlaybackMetric: Sendable {
+    let stage: String
+    var result = "OK"
+    var request = 0
+    var http = 0
+    var declared: Int64 = -1
+    var received: Int64 = -1
+    var body = ""
+    var chunks = -1
+    var position: Int64 = -1
+    var processed: Int64 = -1
+    var domain: String?
+    var code: Int?
+    var cause: Int?
+
+    mutating func capture(_ error:NSError?) {
+        guard let error else { return }
+        domain = error.domain
+        code = error.code
+        cause = (error.userInfo[NSUnderlyingErrorKey] as? NSError)?.code
+    }
+}
+
 struct StreamError: Error, CustomStringConvertible {
     let description: String
-    init(_ message: String) { description = message }
+    let metric: PlaybackMetric?
+    init(_ message: String, metric:PlaybackMetric? = nil) {
+        description = message
+        self.metric = metric
+    }
 }
 
 // URLSession still refuses automatic redirects. Only the native player's

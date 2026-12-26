@@ -65,12 +65,17 @@ struct SabrChecks {
             let reply = HTTPURLResponse(url:url,statusCode:status,httpVersion:"HTTP/1.1",headerFields:[
                 "Date":"Thu, 01 Jan 1970 00:01:00 GMT", "Content-Type":mime, "Content-Length":"0"
             ])!
-            return MediaResponse.failure(reply,post:post)?.description
+            let failure = MediaResponse.failure(reply,post:post)
+            if status == 403 {
+                precondition(failure?.metric?.declared == 0 && failure?.metric?.received == -1)
+                precondition(failure?.metric?.body == "UNREAD" && failure?.metric?.http == status)
+            }
+            return failure?.description
         }
-        precondition(result(403,"61") == "POST 1 · HTTP 403 · доступ запрещён · срок не истёк · 0 байт")
-        precondition(result(403,"60",post:3) == "POST 3 · HTTP 403 · доступ запрещён · срок истёк · 0 байт")
-        precondition(result(403,"unknown") == "POST 1 · HTTP 403 · доступ запрещён · 0 байт")
-        precondition(result(503,"61") == "POST 1 · HTTP 503")
+        precondition(result(403,"61") == "POST 1 · HTTP 403 · доступ запрещён · срок не истёк · заявлено 0 Б · тело не читалось")
+        precondition(result(403,"60",post:3) == "POST 3 · HTTP 403 · доступ запрещён · срок истёк · заявлено 0 Б · тело не читалось")
+        precondition(result(403,"unknown") == "POST 1 · HTTP 403 · доступ запрещён · заявлено 0 Б · тело не читалось")
+        precondition(result(503,"61") == "POST 1 · HTTP 503 · заявлено 0 Б · тело не читалось")
         precondition(result(200,"61",mime:"text/html") != nil)
         precondition(result(200,"61") == nil)
         print("SABR HTTP response checks passed")

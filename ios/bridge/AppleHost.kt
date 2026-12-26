@@ -11,6 +11,16 @@ interface AppleServices {
     fun cancel(ticket: Int)
 }
 
+interface AppleLogServices { val diagnosticDisk: DiagnosticDisk }
+interface AppleLogDisplay { fun diagnostics(state: TraceState) }
+
+internal class AppleTransportFailure(val stage: Stage, val details: Measurement) :
+    Exception(when (stage) {
+        Stage.POLICY -> "Запрос отклонён локальной политикой"
+        Stage.UTF8 -> "Ответ не удалось прочитать как UTF-8"
+        else -> "Ошибка соединения"
+    })
+
 interface AppleDisplay {
     fun display(page: ApplePage)
     fun progress(seconds: Double)
@@ -127,15 +137,19 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
         if (!player.presenting(video)) return
         cancelSession()
         val short = app?.ui?.navigation?.value?.navigation?.context in listOf("SHORTS", "SHORT_VIEW")
-        if (!Regex("[A-Za-z0-9_-]{11}").matches(video)) {
+        if (!videoId.matches(video)) {
             player.nativeFailure(token, "SABR: invalid contentId")
             return
         }
-        sessionRequest = scope.launch {
+        sessionRequest = scope.launch(player.trace(token) ?: kotlin.coroutines.EmptyCoroutineContext) {
             val reply = try {
-                network.request("https://www.youtube.com/watch?v=$video", mapOf("Accept" to "text/html"))
+                network.watchPage(video)
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { HttpsReply(503, "") }
+            catch (failure: Exception) {
+                if (isActive && player.generation(token) == generation)
+                    player.nativeFailure(token,(failure as? AppleTransportFailure)?.message ?: "Ошибка загрузки страницы")
+                return@launch
+            }
             if (isActive && player.generation(token) == generation)
                 native.sessionReady(token, generation, short, reply.status, reply.body)
         }
@@ -153,16 +167,36 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
         surface.prepare(next?.key.orEmpty(), next?.imageURL.orEmpty())
     }
     private var counter = 0
-    private val requests = mutableMapOf<Int, CompletableDeferred<HttpsReply>>()
+    private class Response(val reply: HttpsReply, val metrics: Measurement)
+    private val requests = mutableMapOf<Int, CompletableDeferred<Response>>()
     private val network = object : NetworkTransport {
         override suspend fun request(url: String, headers: Map<String, String>, body: String?): HttpsReply =
             withContext(Dispatchers.Main.immediate) {
                 val id = ++counter
-                val wait = CompletableDeferred<HttpsReply>()
+                val wait = CompletableDeferred<Response>()
+                val trace = currentCoroutineContext()[TraceLink]
+                val step = when {
+                    trace?.generation != null -> Stage.WATCH_PAGE
+                    body == null -> Stage.GET
+                    else -> Stage.POST
+                }
                 requests[id] = wait
+                trace?.emit(Address.NET,step,ResultKind.STARTED,Measurement(request=id))
                 try {
                     services.fetch(id, url, headers, body)
-                    wait.await()
+                    val response = wait.await()
+                    trace?.emit(Address.NET,step,if (response.reply.status in 200..299) ResultKind.OK else ResultKind.FAILED,
+                        response.metrics)
+                    response.reply
+                } catch (e: CancellationException) {
+                    trace?.emit(Address.NET,step,ResultKind.CANCELLED,Measurement(request=id))
+                    throw e
+                } catch (e: AppleTransportFailure) {
+                    trace?.emit(Address.NET,e.stage,ResultKind.FAILED,e.details)
+                    throw e
+                } catch (e: Exception) {
+                    trace?.emit(Address.NET,Stage.TRANSPORT,ResultKind.FAILED,Measurement(request=id,domain=FailureDomain.KOTLIN))
+                    throw e
                 } finally {
                     requests.remove(id)
                     services.cancel(id)
@@ -180,8 +214,44 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
             return { visibility = null }
         }
     }
-    fun reply(ticket: Int, status: Int, text: String) {
-        requests[ticket]?.complete(HttpsReply(status, text))
+    internal fun reply(ticket: Int, status: Int, text: String) =
+        response(ticket,status,text,-1,text.encodeToByteArray().size.toLong())
+
+    fun response(ticket: Int, status: Int, text: String?, declared: Long, received: Long) {
+        val metrics = Measurement(request=ticket,status=status,declared=declared.takeIf { it >= 0 },
+            received=received,read=BodyRead.COMPLETE)
+        if (text == null) requests[ticket]?.completeExceptionally(
+            AppleTransportFailure(Stage.UTF8,metrics.copy(domain=FailureDomain.UTF8)))
+        else requests[ticket]?.complete(Response(HttpsReply(status,text),metrics))
+    }
+
+    fun blocked(ticket: Int) {
+        requests[ticket]?.completeExceptionally(AppleTransportFailure(Stage.POLICY,
+            Measurement(request=ticket,domain=FailureDomain.POLICY)))
+    }
+
+    fun failed(ticket: Int, domain: String, code: Int, cause: Int?) {
+        requests[ticket]?.completeExceptionally(AppleTransportFailure(Stage.TRANSPORT,
+            Measurement(request=ticket,domain=safeDomain(domain),code=code,cause=cause)))
+    }
+
+    private fun safeDomain(domain: String) = when (domain) {
+        "NSURLErrorDomain" -> FailureDomain.URL
+        "AVFoundationErrorDomain" -> FailureDomain.AVFOUNDATION
+        "NSPOSIXErrorDomain" -> FailureDomain.POSIX
+        else -> FailureDomain.OTHER
+    }
+
+    fun playbackEvent(token: Int, stage: String, result: String, request: Int, http: Int, declared: Long,
+                      received: Long, body: String, chunks: Int, position: Long, processed: Long,
+                      domain: String?, code: Int?, cause: Int?) {
+        val link = player.trace(token) ?: return
+        val point = Stage.entries.find { it.name == stage } ?: return
+        val outcome = ResultKind.entries.find { it.name == result } ?: return
+        link.emit(Address.MEDIA,point,outcome,Measurement(
+            request.takeIf { it > 0 },http.takeIf { it in 100..599 },declared.takeIf { it >= 0 },
+            received.takeIf { it >= 0 },BodyRead.entries.find { it.name == body },chunks.takeIf { it >= 0 },
+            domain?.let(::safeDomain),code,cause,position.takeIf { it >= 0 },processed.takeIf { it >= 0 }))
     }
     fun leavingForeground() = player.leavingForeground()
     fun cancelHandoff() = player.cancelHandoff()
@@ -199,9 +269,11 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
         scope.launch {
             try {
                 val instance = Application.create(Dispatchers.Main.immediate, storage, network, player, lifecycle,
-                    rememberLastVideo = true, preloadShorts = surface !is NativeSurface)
+                    rememberLastVideo = true, preloadShorts = surface !is NativeSurface,
+                    diagnosticDisk = (services as? AppleLogServices)?.diagnosticDisk)
                 app = instance
                 val ui = instance.ui
+                if (display is AppleLogDisplay) launch { ui.traces?.collect(display::diagnostics) }
                 launch { ui.positions.collect { display.progress(it.milliseconds / 1000.0) } }
                 combine(ui.navigation, ui.collections, ui.playback, ui.query, ui.settings, ::ApplePage)
                     .collect { page ->
@@ -223,6 +295,8 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
     private fun activate(item: AppleItem, text: String, seconds: Double) {
         val ui = app?.ui ?: return
         val input = when (item.command.offer.action) {
+            exportTrace -> text.takeIf { it.isNotEmpty() }?.let(Input::Text)
+            detailedTrace -> Input.Toggle(!item.checked)
             Action.QUERY -> Input.Text(text)
             Action.SEEK -> Input.Position((seconds * 1000).toLong())
             Action.AUTOPLAY -> Input.Toggle(!ui.playback.value.config.autoplay)

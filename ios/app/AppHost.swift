@@ -1,0 +1,212 @@
+import UIKit
+import WebKit
+import LiquidSnakeCore
+
+// Called serially on the diagnostic worker. Files contain only allowlisted events.
+private final class LogFiles: DiagnosticDisk {
+    private let directory = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)
+        .first?.appendingPathComponent("Diagnostics",isDirectory:true)
+
+    func segments() -> [String] {
+        guard let directory else { return [] }
+        return (try? FileManager.default.contentsOfDirectory(atPath:directory.path)) ?? []
+    }
+    private func file(_ key:String) -> URL? {
+        guard key.range(of:"^[0-9]{13}-[0-9]{6}-[0-9]+$",options:.regularExpression) != nil else { return nil }
+        return directory?.appendingPathComponent(key)
+    }
+    func readSegment(key:String) -> String? {
+        guard let url = file(key), let size = try? url.resourceValues(forKeys:[.fileSizeKey]).fileSize,
+              size <= 256*1024 else { return nil }
+        return try? String(contentsOf:url,encoding:.utf8)
+    }
+    func appendSegment(key:String, lines:String) -> Bool {
+        guard let url = file(key), var folder = directory else { return false }
+        do {
+            let fm = FileManager.default
+            if !fm.fileExists(atPath:folder.path) {
+                try fm.createDirectory(at:folder,withIntermediateDirectories:true)
+                var flags = URLResourceValues()
+                flags.isExcludedFromBackup = true
+                try folder.setResourceValues(flags)
+            }
+            let data = Data(lines.utf8)
+            if !fm.fileExists(atPath:url.path) {
+                try data.write(to:url,options:[.atomic,.completeFileProtectionUntilFirstUserAuthentication])
+            } else {
+                let handle = try FileHandle(forWritingTo:url)
+                defer { try? handle.close() }
+                guard try handle.seekToEnd() + UInt64(data.count) <= 256*1024 else { return false }
+                try handle.write(contentsOf:data)
+            }
+            return true
+        } catch { return false }
+    }
+    func removeSegment(key:String) -> Bool {
+        guard let url = file(key) else { return false }
+        do { try FileManager.default.removeItem(at:url); return true } catch { return false }
+    }
+}
+
+@main
+final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLogServices, WKHTTPCookieStoreObserver {
+    let diagnosticDisk: DiagnosticDisk = LogFiles()
+    private var started = false
+    private var background = false
+    private let guest = WKWebsiteDataStore.nonPersistent()
+    private lazy var movie = NativeMovie()
+    private let screen = Screen()
+    private lazy var host = AppleHost(services:self, surface:movie, mount:movie, display:screen)
+    fileprivate func connect(_ window: InteractionWindow) {
+        InteractionWindow.current = window
+        if started {
+            window.rootViewController = screen
+            window.makeKeyAndVisible()
+            return
+        }
+        started = true
+        movie.host = host
+        movie.aspectChanged = { [weak self] in self?.screen.videoAspect($0) }
+        screen.ui = host.screen
+        window.rootViewController = screen
+        window.makeKeyAndVisible()
+        let jar = guest.httpCookieStore
+        Task { @MainActor in
+            for cookie in GuestVault.load() {
+                await withCheckedContinuation { (done: CheckedContinuation<Void,Never>) in
+                    jar.setCookie(cookie) { done.resume() }
+                }
+            }
+            jar.add(self)
+            host.start()
+        }
+    }
+    private var cookieGeneration = 0
+    func cookiesDidChange(in cookieStore: WKHTTPCookieStore) {
+        cookieGeneration += 1
+        let revision = cookieGeneration
+        cookieStore.getAllCookies { [weak self] entries in
+            guard self?.cookieGeneration == revision else { return }
+            GuestVault.save(entries)
+        }
+    }
+    fileprivate func resignActive() {
+        InteractionWindow.current?.releaseTouch()
+        host.leavingForeground()
+    }
+    fileprivate func becomeActive() { host.cancelHandoff() }
+    fileprivate func enterBackground() {
+        guard !background else { return }
+        background = true
+        screen.setBackground(true)
+        host.foreground(active:false)
+    }
+    fileprivate func enterForeground() {
+        guard background else { return }
+        background = false
+        screen.setBackground(false)
+        host.foreground(active:true)
+    }
+    func applicationWillTerminate(_ application: UIApplication) {
+        guest.httpCookieStore.remove(self)
+        host.close()
+    }
+    private var tasks = [Int32:Task<Void,Never>]()
+    private let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        config.urlCache = nil
+        return URLSession(configuration:config,delegate:RedirectGuard(),delegateQueue:nil)
+    }()
+    func read(key: String) -> String? {
+        key == "liquid-snake.FEED" ? GuestVault.lastVideo() : UserDefaults.standard.string(forKey:key)
+    }
+    func save(key: String, value: String) {
+        if key == "liquid-snake.FEED" { GuestVault.saveVideo(value) }
+        else { UserDefaults.standard.set(value,forKey:key) }
+    }
+    func cancel(ticket: Int32) { tasks.removeValue(forKey:ticket)?.cancel() }
+    func fetch(ticket: Int32, url: String, headers: [String:String], body: String?) {
+        guard let endpoint = URL(string:url), GuestPolicy.accepts(endpoint) else {
+            host.blocked(ticket:ticket)
+            return
+        }
+        var request = URLRequest(url:endpoint, timeoutInterval:20)
+        request.allHTTPHeaderFields = headers
+        if let payload = body {
+            request.httpMethod = "POST"
+            request.httpBody = Data(payload.utf8)
+        }
+        let jar = guest.httpCookieStore
+        tasks[ticket] = Task { @MainActor [weak self] in
+            guard let self = self else { return }
+            do {
+                let all: [HTTPCookie] = await withCheckedContinuation { continuation in
+                    jar.getAllCookies { continuation.resume(returning:$0) }
+                }
+                try Task.checkCancellation()
+                let selected = GuestPolicy.select(all, for:endpoint)
+                let fields = HTTPCookie.requestHeaderFields(with:selected)
+                request.setValue(fields["Cookie"],forHTTPHeaderField:"Cookie")
+                let (data,response) = try await WatchPage.load(request) { next in
+                    try await self.session.data(for:next)
+                }
+                try Task.checkCancellation()
+                guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+                let updates = GuestPolicy.responseCookies(http)
+                if !updates.isEmpty {
+                    for cookie in updates {
+                        try Task.checkCancellation()
+                        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                            if cookie.value.isEmpty || (cookie.expiresDate.map { $0 <= Date() } ?? false) {
+                                jar.delete(cookie) { continuation.resume() }
+                            } else {
+                                jar.setCookie(cookie) { continuation.resume() }
+                            }
+                        }
+                    }
+                    self.cookiesDidChange(in:jar)
+                }
+                guard !Task.isCancelled, self.tasks.removeValue(forKey:ticket) != nil else { return }
+                let declared = http.value(forHTTPHeaderField:"Content-Length").flatMap { Int64($0) }
+                self.host.response(ticket:ticket,status:Int32(http.statusCode),text:String(data:data,encoding:.utf8),
+                                   declared:declared ?? -1,received:Int64(data.count))
+            } catch {
+                guard !Task.isCancelled, self.tasks.removeValue(forKey:ticket) != nil else { return }
+                let failure = error as NSError
+                let cause = failure.userInfo[NSUnderlyingErrorKey] as? NSError
+                self.host.failed(ticket:ticket,domain:failure.domain,code:Int32(clamping:failure.code),
+                                 cause:cause.map { KotlinInt(value:Int32(clamping:$0.code)) })
+            }
+        }
+    }
+}
+
+// A scene may reconnect during the same application lifetime. Keep the
+// existing host and guest session, and only replace the scene's window.
+final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
+    private weak var owner: Delegate?
+
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
+               options connectionOptions: UIScene.ConnectionOptions) {
+        guard let scene = scene as? UIWindowScene,
+              let app = UIApplication.shared.delegate as? Delegate else { return }
+        owner = app
+        let window = InteractionWindow(windowScene:scene)
+        self.window = window
+        app.connect(window)
+    }
+
+    func sceneWillResignActive(_ scene: UIScene) { owner?.resignActive() }
+    func sceneDidBecomeActive(_ scene: UIScene) { owner?.becomeActive() }
+    func sceneDidEnterBackground(_ scene: UIScene) { owner?.enterBackground() }
+    func sceneWillEnterForeground(_ scene: UIScene) { owner?.enterForeground() }
+
+    func sceneDidDisconnect(_ scene: UIScene) {
+        window?.rootViewController = nil
+        window = nil
+        owner = nil
+    }
+}

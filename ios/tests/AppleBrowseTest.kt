@@ -5,10 +5,18 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlin.test.*
+import liquidsnake.*
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppleBrowseTest {
-    private class Device(val anonymous: Boolean = false) : AppleServices, AppleDisplay, WebSurface, Mount {
+    private class Device(val anonymous: Boolean = false) : AppleServices, AppleDisplay, WebSurface, Mount, AppleLogServices, AppleLogDisplay {
+        override val diagnosticDisk = MemoryDisk()
+        val logs = Channel<TraceState>(Channel.UNLIMITED)
+        override fun diagnostics(state: TraceState) { logs.trySend(state) }
+        suspend fun traceUntil(predicate: (TraceState) -> Boolean): TraceState {
+            for (state in logs) if (predicate(state)) return state
+            error("No diagnostic state")
+        }
         val updates = Channel<ApplePage>(Channel.UNLIMITED)
         val presented = Channel<Pair<Int,String>>(Channel.UNLIMITED)
         val positions = Channel<Double>(Channel.UNLIMITED)
@@ -113,6 +121,31 @@ class AppleBrowseTest {
             val item = page.items.single { it.action == action && it.target == target }
             host.screen.activate(item, text, 0.0)
         }
+    }
+
+    @Test fun diagnosticsUsePublishedCommandsAndKeepPlaybackIdle() = runBlocking {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val d = Device()
+        try {
+            withTimeout(10000) {
+                d.host.start()
+                val home = d.until { it.context == "HOME" && it.upNext != null }
+                assertFalse(home.items.any { it.action == "SUPERVISOR.CLEAR" })
+                d.click(home,"SELECT_ROOT","SETTINGS")
+                val settings = d.until { it.context == "SETTINGS" }
+                d.click(settings,"SUPERVISOR.DETAIL")
+                val compact = d.until { it.items.any { item -> item.action == "SUPERVISOR.DETAIL" && !item.checked } }
+                d.click(compact,"SUPERVISOR.EXPORT")
+                val state = d.traceUntil { it.archive != null }
+                val zip = state.archive!!.unpack()
+                assertTrue("SELECT_ROOT" in zip.getValue("trace.jsonl"))
+                assertFalse("fixture" in zip.getValue("trace.jsonl"))
+                assertTrue(state.current.events.any { it.data.status == 200 && it.data.read == BodyRead.COMPLETE })
+                d.click(compact,"SUPERVISOR.CLEAR")
+                d.traceUntil { it.current.events.isEmpty() && it.archive == null }
+                assertEquals(0,d.loads)
+            }
+        } finally { d.shutdown() }
     }
 
     @Test fun shortsSeedSurvivesTabChangeAndNeighbourStagesBeforeFirstFrame() = runBlocking {

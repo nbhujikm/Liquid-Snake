@@ -141,9 +141,12 @@ enum MediaResponse {
                     message += issued.timeIntervalSince1970 >= Double(expiry) ? " · срок истёк" : " · срок не истёк"
                 }
             }
-            if http.value(forHTTPHeaderField:"Content-Length") == "0" { message += " · 0 байт" }
         }
-        return StreamError(message)
+        let declared = http.value(forHTTPHeaderField:"Content-Length").flatMap { Int64($0) }
+        if let declared, declared >= 0 { message += " · заявлено \(declared) Б" }
+        return StreamError(message + " · тело не читалось",
+                           metric:PlaybackMetric(stage:"SABR_POST",result:"FAILED",request:post,
+                               http:http.statusCode,declared:declared ?? -1,body:"UNREAD"))
     }
 }
 
@@ -153,8 +156,15 @@ private final class StreamHTTP: NSObject, URLSessionDataDelegate, @unchecked Sen
     typealias Stream = AsyncThrowingStream<Data,Error>
     private let sink: Stream.Continuation
     private let post: Int
-    init(_ sink: Stream.Continuation, post: Int) { self.sink = sink; self.post = post }
-    static func chunks(_ request: URLRequest, post: Int) -> (Stream, URLSession) {
+    private var metric: PlaybackMetric
+    private let report: @Sendable (PlaybackMetric) -> Void
+    init(_ sink: Stream.Continuation, post: Int, report:@escaping @Sendable (PlaybackMetric) -> Void) {
+        self.sink = sink
+        self.post = post
+        self.report = report
+        metric = PlaybackMetric(stage:"SABR_POST",request:post)
+    }
+    static func chunks(_ request: URLRequest, post: Int, report:@escaping @Sendable (PlaybackMetric) -> Void) -> (Stream, URLSession) {
         var connection: URLSession!
         let stream = Stream(bufferingPolicy:.bufferingOldest(128)) { sink in
             let config = URLSessionConfiguration.ephemeral
@@ -162,7 +172,7 @@ private final class StreamHTTP: NSObject, URLSessionDataDelegate, @unchecked Sen
             config.httpCookieStorage = nil
             config.httpShouldSetCookies = false
             config.timeoutIntervalForResource = 40
-            let session = URLSession(configuration:config,delegate:StreamHTTP(sink,post:post),delegateQueue:nil)
+            let session = URLSession(configuration:config,delegate:StreamHTTP(sink,post:post,report:report),delegateQueue:nil)
             connection = session
             let task = session.dataTask(with:request)
             sink.onTermination = { _ in task.cancel(); session.invalidateAndCancel() }
@@ -176,27 +186,47 @@ private final class StreamHTTP: NSObject, URLSessionDataDelegate, @unchecked Sen
     }
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        if let http = response as? HTTPURLResponse {
+            metric.http = http.statusCode
+            metric.declared = http.value(forHTTPHeaderField:"Content-Length").flatMap { Int64($0) } ?? -1
+        }
         if let failure = MediaResponse.failure(response,post:post) {
-            sink.finish(throwing:failure)
+            metric.body = "UNREAD"
+            metric.result = "FAILED"
+            sink.finish(throwing:StreamError(failure.description,metric:metric))
             completionHandler(.cancel)
             return
         }
+        metric.received = 0
+        metric.chunks = 0
         completionHandler(.allow)
     }
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        metric.received += Int64(data.count)
+        metric.chunks += 1
         if case .dropped = sink.yield(data) {
             sink.finish(throwing:StreamError("UMP: consumer overrun"))
         }
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        if let error { sink.finish(throwing:StreamError("SABR: network \((error as NSError).code)")) }
-        else { sink.finish() }
+        if metric.body == "UNREAD" {
+            // The response delegate already closed the stream with the primary failure.
+        } else if let error {
+            metric.capture(error as NSError)
+            metric.body = metric.received >= 0 ? "PARTIAL" : ""
+            metric.result = "FAILED"
+            sink.finish(throwing:StreamError("SABR: network \((error as NSError).code)",metric:metric))
+        } else {
+            metric.body = "COMPLETE"
+            report(metric)
+            sink.finish()
+        }
         session.finishTasksAndInvalidate()
     }
 }
 
 extension Delivery {
-    func stream(to origin: LocalHLS, note: @escaping (String) -> Void) async throws {
+    func stream(to origin: LocalHLS, note: @escaping @Sendable (PlaybackMetric) -> Void) async throws {
         var first = true
         while !finished {
             try Task.checkCancellation()
@@ -215,7 +245,8 @@ extension Delivery {
             req.setValue("identity",forHTTPHeaderField:"Accept-Encoding")
             var ump = UMPReader()
             var length = 0
-            let (chunks, connection) = StreamHTTP.chunks(req,post:requestNumber)
+            note(PlaybackMetric(stage:"SABR_POST",result:"STARTED",request:requestNumber))
+            let (chunks, connection) = StreamHTTP.chunks(req,post:requestNumber,report:note)
             defer { connection.invalidateAndCancel() }
             for try await bytes in chunks {
                 try Task.checkCancellation()
@@ -225,15 +256,15 @@ extension Delivery {
                     try self.consume(type,payload)
                     if type == 22 && self.ready {
                         origin.update(self.files())
-                        if first { first = false; note("UMP → fMP4 \(self.counts)") }
+                        if first { first = false; note(PlaybackMetric(stage:"LOCAL_HLS",request:requestNumber)) }
                     }
                 }
             }
             try Task.checkCancellation()
             try ump.finish()
             try finishResponse()
-            note("UMP \(counts)")
+            note(PlaybackMetric(stage:"UMP",request:requestNumber,processed:Int64(length)))
         }
-        note("UMP complete \(counts)")
+
     }
 }

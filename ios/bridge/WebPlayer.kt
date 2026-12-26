@@ -82,9 +82,14 @@ internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter {
         return { observers.remove(listener) }
     }
     internal fun presenting(key: String) = request?.contentId == key
+    internal fun trace(token: Int) = request?.trace?.takeIf { generation(token) != null }
     internal fun generation(token: Int): Long? = request?.generation?.takeIf { token == serial && !released }
     internal fun nativeFailure(token: Int, reason: String) {
         if (surface !is NativeSurface || generation(token) == null) return
+        trace(token)?.let { link ->
+            link.journal.emit(Address.MEDIA,Stage.LOAD,ResultKind.FAILED,link.context,
+                generation=link.generation,notify=loading == null)
+        }
         loading?.completeExceptionally(PlayerFailure(reason))
         if (token == serial) frame?.let { publish(it.copy(state = PlaybackState.ERROR)) }
     }
@@ -209,6 +214,7 @@ internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter {
     override fun seek(position: Long) = surface.send("seek", position / 1000.0)
     override fun cancelLoad(generation: Long) { if (request?.generation == generation) stop() }
     override fun stop() {
+        request?.trace?.emit(Address.MEDIA,Stage.RELEASE,ResultKind.OK)
         cancelHandoff()
         serial++
         continuing = null
