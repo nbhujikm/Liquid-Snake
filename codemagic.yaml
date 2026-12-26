@@ -56,6 +56,7 @@ workflows:
           set -eu
           node --test ios/tests/player.test.cjs
           ./gradlew :shared:desktopTest
+          python3 ios/tests/check_boundaries.py
           for suite in ios.WebPlayerTest ios.AppleBrowseTest DiagnosticsTest; do
             test -f "shared/build/test-results/desktopTest/TEST-liquidsnake.$suite.xml"
           done

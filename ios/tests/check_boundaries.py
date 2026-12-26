@@ -1,0 +1,28 @@
+"""Source guard for the native SABR target. Run from the repository root."""
+import pathlib
+import re
+
+app = pathlib.Path("ios/app")
+project = pathlib.Path("ios/LiquidSnake.xcodeproj/project.pbxproj").read_text(encoding="utf-8")
+screen = (app / "Screen.swift").read_text(encoding="utf-8")
+host = (app / "AppHost.swift").read_text(encoding="utf-8")
+log = (app / "Diagnostics.swift").read_text(encoding="utf-8")
+bridge = pathlib.Path("ios/bridge/AppleHost.kt").read_text(encoding="utf-8")
+movie = (app / "NativeMovie.swift").read_text(encoding="utf-8")
+
+for name, source in (("Screen", screen), ("Diagnostics", log)):
+    for forbidden in ("AVPlayer(", "URLSession(", "AppleHost(", "NativeMovie(",
+                      "PlayerAdapter", "GuestVault.", "GoogleAccount(", "import AVFoundation"):
+        assert forbidden not in source, (name, forbidden)
+assert screen.count("ShortsPanel(") == screen.count("PanelDriver()") == 1
+assert screen.count("ui.attach(") == screen.count("ui.detach(") == 1
+assert "model.record(" not in screen
+assert host.count("NativeMovie()") == movie.count("AVPlayer(playerItem:") == 1
+assert "app/Movie.swift;" not in project and "app/Player.html;" not in project
+for name in ("AppHost", "NativeMovie", "Screen", "GoogleAccount", "Diagnostics"):
+    assert f"app/{name}.swift;" in project, name
+assert not re.search(r"HttpsReply\((400|503),\s*\"\"", bridge)
+assert not re.search(r"host\.reply\(.*status:\s*(400|503)", host)
+for name in ("AppHost", "GuestPolicy", "NativeMovie", "LocalHLS", "Sabr", "Screen", "Diagnostics"):
+    assert "Bearer " not in (app / (name + ".swift")).read_text(encoding="utf-8"), name
+print("SABR source boundaries passed")
