@@ -3,13 +3,14 @@ import SwiftUI
 import Combine
 import LiquidSnakeCore
 
-final class Screen: UIViewController, AppleDisplay {
+final class Screen: UIViewController, AppleDisplay, AppleLogDisplay {
     private let model = Presentation()
     private lazy var playback = SystemPlayback { [weak self] item,seconds in
         self?.model.perform(item,seconds:seconds)
     }
     var ui: AppleScreen!
     private let movie = UIView()
+    private let panelDriver = PanelDriver()
     let preview = UIView()
     func prepared(_ key:String) { model.previewKey = key }
     private var visibility: NSKeyValueObservation?
@@ -43,7 +44,7 @@ final class Screen: UIViewController, AppleDisplay {
     private func requestPortrait() {
         if #available(iOS 16.0, *) {
             view.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations:.portrait)) { [weak self] _ in
-                self?.diagnostic("Для выхода из полного экрана поверните iPhone вертикально.")
+                self?.model.problem = "Для выхода из полного экрана поверните iPhone вертикально."
             }
         }
     }
@@ -61,7 +62,7 @@ final class Screen: UIViewController, AppleDisplay {
         model.activate = { [weak self] item, text, seconds in
             self?.ui.activate(item: item, text: text, seconds: seconds)
         }
-        let child = UIHostingController(rootView: SnakeView(model: model, movie: movie, preview:preview))
+        let child = UIHostingController(rootView: MainUI(model:model,movie:movie,preview:preview,panelDriver:panelDriver))
         addChild(child)
         child.view.frame = view.bounds
         child.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -78,11 +79,10 @@ final class Screen: UIViewController, AppleDisplay {
     }
     func videoAspect(_ ratio:CGFloat) { if model.videoAspect != ratio { model.videoAspect = ratio } }
     func setBackground(_ value:Bool) { playback.setBackground(value) }
-    func diagnostic(_ text:String) { model.record(text) }
+    func diagnostics(state: TraceState) { model.logs.receive(state,page:model.page) }
     func display(page: ApplePage) {
         model.hasSurface = !movie.isHidden
         model.problem = ""
-        model.record(page.message)
         model.metrics.received(page)
         model.rememberParents(for:page)
         model.page = page
@@ -90,7 +90,7 @@ final class Screen: UIViewController, AppleDisplay {
         updateOrientation(page.watch)
     }
     func progress(seconds: Double) { model.clock.seconds = seconds; playback.position(seconds) }
-    func report(message: String) { model.record(message); model.problem = message }
+    func report(message: String) { model.problem = message }
 }
 
 private final class PlaybackClock: ObservableObject {
@@ -143,12 +143,7 @@ private final class Presentation: ObservableObject {
     @Published var videoAspect: CGFloat = 16/9
     let clock = PlaybackClock()
     let metrics = FeedMetrics()
-    private(set) var notices = [String]()
-    func record(_ note: String) {
-        guard !note.isEmpty, !notices.contains(note) else { return }
-        notices.insert(note,at:0)
-        if notices.count > 20 { notices.removeLast() }
-    }
+    let logs = LogModel()
     var activate: ((AppleItem, String, Double) -> Void)?
     func perform(_ item: AppleItem?, text: String = "", seconds: Double = 0) {
         guard let item = item, page?.items.contains(where: { $0 === item }) == true else { return }
@@ -852,12 +847,19 @@ private struct Preferences: SwiftUI.View {
         List {
             Color.clear.frame(height:top+42).listRowBackground(Color.clear).accessibilityHidden(true)
             SwiftUI.Section(header:Text("Воспроизведение"),footer:Text("Мини-плеер оставляет видео на экране при переходе в другой раздел.")) {
-                ForEach(page.items.filter { $0.group == "SETTINGS" },id:\.action) { item in
+                ForEach(page.items.filter { ["AUTOPLAY","PIP_ENABLED"].contains($0.action) && $0.group == "SETTINGS" },id:\.action) { item in
                     Toggle(isOn:SwiftUI.Binding(get:{ item.checked },set:{ newValue in
                         if newValue != item.checked { model.perform(item) }
                     })) {
                         Label(labels[item.action] ?? item.action,
                               systemImage:item.action == "AUTOPLAY" ? "play.circle" : "pip")
+                    }
+                }
+            }
+            if page.action("SUPERVISOR.EXPORT") != nil {
+                SwiftUI.Section {
+                    Button { model.logs.history() } label: {
+                        Label("Диагностика",systemImage:"waveform.path.ecg")
                     }
                 }
             }
@@ -891,7 +893,6 @@ private enum DetailPanel: String, Identifiable {
     case details = "Описание"
     case comments = "Комментарии"
     case shortDetails = "Описание Shorts"
-    case notices = "Уведомления"
     case share = "Поделиться"
     var id: String { rawValue }
 }
@@ -970,17 +971,6 @@ private struct ReaderSheet: SwiftUI.View {
                             } else {
                                 Text("Комментарии к этому видео недоступны").foregroundColor(.secondary)
                             }
-                        case .notices:
-                            if model.notices.isEmpty {
-                                Label("Пока нет уведомлений",systemImage:"bell").foregroundColor(.secondary)
-                            } else {
-                                ForEach(model.notices,id:\.self) { note in
-                                    Label(note,systemImage:"info.circle")
-                                    Divider()
-                                }
-                            }
-                            Text("В гостевом режиме здесь отображаются сообщения приложения за текущий сеанс.")
-                                .font(.footnote).foregroundColor(.secondary)
                         case .share: EmptyView()
                         }
                     }
@@ -1019,14 +1009,85 @@ private struct ReaderSheet: SwiftUI.View {
     }
 }
 
-private struct SnakeView: SwiftUI.View {
+// A stable surface slot with only the current presentation and local gestures.
+private struct PlayerUI<ShortDrag: Gesture, Move: Gesture, Extras: SwiftUI.View, Controls: SwiftUI.View>: SwiftUI.View {
+    let page: ApplePage
+    let movie, preview: UIView
+    let previewKey: String
+    let width, height: CGFloat
+    let short, mini, shown, full: Bool
+    let offset: CGFloat
+    let landing: Bool
+    let landingImage: String?
+    let next, previous: AppleCard?
+    let poster: String?
+    let shortDrag: ShortDrag
+    let move: Move
+    let tap: () -> Void
+    @ViewBuilder var extras: () -> Extras
+    @ViewBuilder var controls: () -> Controls
+
+    var body: some SwiftUI.View {
+        ZStack {
+            MovieSlot(movie:movie)
+                .allowsHitTesting(false).accessibilityHidden(true)
+                .frame(width:width,height:height)
+                .offset(y:offset)
+            if short {
+                // Keep a waiting clip draggable, even before its surface has a first frame.
+                let confirmed = page.playingShort && page.activeKey == page.viewedKey && page.pendingKey.isEmpty
+                if !landing && !confirmed, let card = page.current {
+                    Artwork(source:card.imageURL)
+                        .frame(width:width,height:height).offset(y:offset)
+                        .allowsHitTesting(false)
+                }
+                // Mount both neighbours before the gesture. All slots move by the same offset.
+                if let next {
+                    ZStack {
+                        Artwork(source:next.imageURL)
+                        MovieSlot(movie:preview)
+                            .opacity(previewKey == next.key ? 1 : 0)
+                    }.frame(width:width,height:height).offset(y:offset+height)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
+                if let previous {
+                    Artwork(source:previous.imageURL)
+                        .frame(width:width,height:height).offset(y:offset-height)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
+                if let image = landingImage {
+                    Artwork(source:image).frame(width:width,height:height)
+                        .allowsHitTesting(false).accessibilityHidden(true).transition(.opacity)
+                }
+            }
+        }
+        .frame(width:width,height:height)
+        .background(Color.black).clipped().contentShape(Rectangle())
+        .gesture(shortDrag,including:short ? .gesture : .subviews)
+        .overlay {
+            if mini && (!shown || page.buffering) {
+                ProgressView().tint(.white).allowsHitTesting(false)
+            } else if page.watch && !full && (!shown || page.buffering) {
+                Artwork(source:page.current?.imageURL ?? poster ?? "")
+                    .frame(width:width,height:height)
+                    .transition(.opacity).allowsHitTesting(false)
+            }
+        }
+        .gesture(move,including:mini ? .gesture : .subviews)
+        .onTapGesture(perform:tap)
+        .overlay(alignment:.bottomTrailing,content:extras)
+        .overlay(content:controls)
+    }
+}
+
+private struct MainUI: SwiftUI.View {
     @ObservedObject var model: Presentation
     let movie: UIView
     let preview: UIView
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var direction
     @StateObject private var scrub = ScrubLock()
-    @State private var panelDriver = PanelDriver()
+    let panelDriver: PanelDriver
     @State private var navigationBounds: CGRect = .zero
     @State private var searchReveal: CGFloat = 0
     @State private var expanded = false
@@ -1036,6 +1097,7 @@ private struct SnakeView: SwiftUI.View {
     @Namespace private var detailsZoom
     @Namespace private var toolbarFrames
     @State private var panel: DetailPanel?
+    @State private var logSheet: LogRequest?
     @State private var readingVideo = ""
     @State private var draft = ""
     @FocusState private var typing: Bool
@@ -1161,7 +1223,18 @@ private struct SnakeView: SwiftUI.View {
             }
             if !Task.isCancelled && absorbing && panel == nil { panel = .shortDetails }
         }
-        .sheet(item:$panel,onDismiss:closeReader) { item in
+        .onReceive(model.logs.$next) { next in
+            if let next, panel == nil && logSheet == nil { logSheet = next }
+        }
+        .sheet(item:$logSheet,onDismiss:{ model.logs.consume() }) { request in
+            LogSheet(logs:model.logs,request:request,page:model.page) { item,text in
+                model.perform(item,text:text)
+            }
+        }
+        .sheet(item:$panel,onDismiss:{
+            closeReader()
+            if logSheet == nil { logSheet = model.logs.next }
+        }) { item in
             let reader = ReaderSheet(panel:item,model:model).id(item)
             if #available(iOS 18.0,*), item == .shortDetails && model.page?.shortRoot == true && !reduceMotion {
                 reader.navigationTransition(.zoom(sourceID:"shortDetails",in:detailsZoom))
@@ -1284,36 +1357,28 @@ private struct SnakeView: SwiftUI.View {
                 }
             }
             // Move the same movie view in every mode. Only its bounds change.
-            viewport(page,width,height,clip)
-                .overlay {
-                    if mini && (!shown || page.buffering) {
-                        ProgressView().tint(.white).allowsHitTesting(false)
-                    } else if page.watch && !full && (!shown || page.buffering) {
-                        Artwork(source:page.current?.imageURL ?? source?.image ?? "")
-                            .frame(width:width,height:height)
-                            .transition(.opacity).allowsHitTesting(false)
-                    }
-                }
-                .gesture(moveMini(travel),including:mini ? .gesture : .subviews)
-                .onTapGesture {
+            PlayerUI(page:page,movie:movie,preview:preview,previewKey:model.previewKey,
+                     width:width,height:height,short:clip,mini:mini,shown:shown,full:full,
+                     offset:clip && !reduceMotion && !landing ? slide : 0,landing:landing,landingImage:landingImage,
+                     next:clip ? neighbour(page,forward:true) : nil,previous:clip ? neighbour(page,forward:false) : nil,
+                     poster:source?.image,shortDrag:shortDrag(page,height:height),move:moveMini(travel),
+                tap:{
                     guard !gestureBlocked else { return }
                     if mini { expandMini(page,from:miniRect) }
                     else if short && expanded { expanded = false }
                     else if canHide { withAnimation(motion) { controlsHidden.toggle() } }
-                }
-                .overlay(alignment:.bottomTrailing) {
+                }, extras:{
                     if clip && (!page.shareURL.isEmpty || !page.viewedKey.isEmpty) && slide == 0 && departing == 0 {
                         shortActions(page).allowsHitTesting(!scrub.busy).padding(.bottom,bottom+dock+16).padding(.trailing,12)
                     }
-                }
-                .overlay {
+                }, controls:{
                     if (mini || clip || page.watch) && visible && progress == 0 && slide == 0 && departing == 0 {
                         movieControls(page,short:clip,mini:mini,wide:wide,miniRect:miniRect)
                             .padding(.horizontal,edge)
                             .padding(.top,clip ? top+46 : full ? top : 0)
                             .padding(.bottom,clip ? dock+bottom : full ? bottom : 0)
                     }
-                }
+                })
                 .clipShape(RoundedRectangle(cornerRadius:radius,style:.continuous))
                 .contentShape(RoundedRectangle(cornerRadius:radius,style:.continuous))
                 .shadow(color:.black.opacity(0.16*Double(fraction)),radius:8,y:4)
@@ -1396,7 +1461,7 @@ private struct SnakeView: SwiftUI.View {
             let message = model.problem.isEmpty ? page.message : model.problem
             Text(message)
                 .font(.footnote).foregroundColor(page.shorts ? .white : .red)
-                .lineLimit(2).padding(.horizontal,12)
+                .fixedSize(horizontal:false,vertical:true).padding(.horizontal,12)
                 .accessibilityLabel(Text("Ошибка. " + message))
         }
     }
@@ -1513,46 +1578,6 @@ private struct SnakeView: SwiftUI.View {
                 let corner = CGPoint(x:pocket.x < 0.5 ? 0 : 1,y:pocket.y < 0.5 ? 0 : 1)
                 withAnimation(reduceMotion ? nil : RCMotion.control(0.20)) { pocket = corner }
             }
-    }
-
-    private func viewport(_ page: ApplePage, _ width: CGFloat, _ height: CGFloat, _ short: Bool) -> some SwiftUI.View {
-        let offset = short && !reduceMotion && !landing ? slide : 0
-        return ZStack {
-            MovieSlot(movie:movie)
-                .allowsHitTesting(false).accessibilityHidden(true)
-                .frame(width:width,height:height)
-                .offset(y:offset)
-            if short {
-                // Keep a waiting clip draggable, even before its surface has a first frame.
-                let confirmed = page.playingShort && page.activeKey == page.viewedKey && page.pendingKey.isEmpty
-                if !landing && !confirmed, let card = page.current {
-                    Artwork(source:card.imageURL)
-                        .frame(width:width,height:height).offset(y:offset)
-                        .allowsHitTesting(false)
-                }
-                // Mount both neighbours before the gesture. All slots move by the same offset.
-                if let next = neighbour(page,forward:true) {
-                    ZStack {
-                        Artwork(source:next.imageURL)
-                        MovieSlot(movie:preview)
-                            .opacity(model.previewKey == next.key ? 1 : 0)
-                    }.frame(width:width,height:height).offset(y:offset+height)
-                        .allowsHitTesting(false).accessibilityHidden(true)
-                }
-                if let previous = neighbour(page,forward:false) {
-                    Artwork(source:previous.imageURL)
-                        .frame(width:width,height:height).offset(y:offset-height)
-                        .allowsHitTesting(false).accessibilityHidden(true)
-                }
-                if let image = landingImage {
-                    Artwork(source:image).frame(width:width,height:height)
-                        .allowsHitTesting(false).accessibilityHidden(true).transition(.opacity)
-                }
-            }
-        }
-        .frame(width:width,height:height)
-        .background(Color.black).clipped().contentShape(Rectangle())
-        .gesture(shortDrag(page,height:height),including:short ? .gesture : .subviews)
     }
 
     private func neighbour(_ page:ApplePage,forward:Bool) -> AppleCard? {
@@ -1988,9 +2013,9 @@ private struct SnakeView: SwiftUI.View {
                 .controlGlass(Capsule())
             }
             Spacer(minLength:0)
-            Glyph(name:topicsOpen ? "xmark" : "bell",title:topicsOpen ? "Свернуть разделы" : "Уведомления") {
+            Glyph(name:topicsOpen ? "xmark" : "bell",title:topicsOpen ? "Свернуть разделы" : "Диагностика") {
                 if topicsOpen { withAnimation(motion) { topicsOpen = false } }
-                else { panel = .notices }
+                else { model.logs.history() }
             }.matchedGeometryEffect(id:"bell-to-keyboard",in:toolbarFrames).id(topicsOpen)
                 .transition(.scale(scale:0.7).combined(with:.opacity))
                 .padding(1)

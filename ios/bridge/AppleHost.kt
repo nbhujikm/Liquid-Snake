@@ -28,6 +28,7 @@ interface AppleDisplay {
 }
 
 class AppleItem internal constructor(internal val command: Command, settings: SettingsSnapshot) {
+    fun sameCommand(other: AppleItem) = command === other.command
     val action = command.offer.action.name
     val group = command.offer.group.name
     val target = command.offer.contentId.orEmpty()
