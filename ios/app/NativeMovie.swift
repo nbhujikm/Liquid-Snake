@@ -8,13 +8,14 @@ private final class Picture: UIView {
 }
 
 // Lifecycle and MEDIA callbacks are serialized on the host's main dispatcher.
-// Only SABR loads need a loopback HTTP origin.
 final class NativeMovie: NSObject, NativeSurface, Mount {
     weak var host: AppleHost?
     var aspectChanged: ((CGFloat) -> Void)?
     private weak var parent: UIView?
     private var picture: Picture?
-    private var origin: LocalHLS?
+    private var fallback: PilotPlayback.Tracks?
+    private var route = ""
+    private var switching = false
     private var delivery: Task<Void,Never>?
     private var token: Int32?
     private var content = ""
@@ -63,118 +64,44 @@ final class NativeMovie: NSObject, NativeSurface, Mount {
         guard listId.isEmpty else { fail(token,"Playlist unsupported"); return }
         host?.requestSession(token:token,video:video)
     }
-    func sessionReady(token: Int32, generation: Int64, shortClip: Bool, status: Int32, body: String) {
-        guard token == self.token else { return }
+    func sessionReady(token:Int32, generation:Int64, shortClip:Bool, streams:AppleStreams) {
+        guard token == self.token, streams.contentId == content else { return }
         attempt = "\(shortClip ? "Short" : "Watch") #\(generation)"
+        duration = streams.duration
+        let tracks = PilotPlayback.Tracks(video:streams.video,audio:streams.audio,quality:streams.height)
+        if let url = PilotPlayback.validated(streams.manifest,manifest:true) {
+            fallback = tracks
+            route = "REMOTE_HLS"
+            note(token,PlaybackMetric(stage:route,result:"STARTED"))
+            let asset = PilotPlayback.asset(url,mime:"application/vnd.apple.mpegurl")
+            start(token,AVPlayerItem(asset:asset))
+        } else if let tracks {
+            prepare(token,tracks)
+        } else {
+            note(token,PlaybackMetric(stage:"FORMATS",result:"REJECTED"))
+            fail(token,"Нет совместимых потоков")
+        }
+    }
 
-        guard status == 200 else {
-            let refusal = (300..<400).contains(status) ? WatchPage.Refusal(rawValue:body) : nil
-            fail(token,"YouTube HTTP \(status)" + (refusal.map { " · " + $0.rawValue } ?? ""))
-            return
-        }
-        let id = content
-        let report: @Sendable (PlaybackMetric) -> Void = { [weak self] message in
-            DispatchQueue.main.async { self?.note(token,message) }
-        }
-        delivery = Task.detached(priority:.userInitiated) { [weak self] in
+    private func prepare(_ ticket:Int32, _ tracks:PilotPlayback.Tracks) {
+        guard token == ticket else { return }
+        route = tracks.stage
+        attempt += " \(tracks.quality)p"
+        note(ticket,PlaybackMetric(stage:route,result:"STARTED"))
+        delivery = Task { @MainActor [weak self] in
             do {
-                try Task.checkCancellation()
-                let source = try PlaybackSource(videoID:id,html:body)
-                try Task.checkCancellation()
-                switch source {
-                case let .mp4(url,height,length):
-                    guard await self?.selectMP4(token,height) == true else { return }
-                    let check = try await Self.checkMP4(url)
-                    try Task.checkCancellation()
-                    await self?.startMP4(token,url,length,check)
-                case let .sabr(session):
-                    guard let origin = try await self?.prepareHLS(token,session) else { return }
-                    try Task.checkCancellation()
-                    try await Delivery(session).stream(to:origin,note:report)
-                }
-            } catch is CancellationError { return }
-            catch {
-                guard !Task.isCancelled else { return }
-                let message = (error as? StreamError)?.description ?? "YouTube: invalid session data"
-                let failure = (error as? StreamError)?.metric ?? PlaybackMetric(stage:"PARSE",result:"FAILED")
-                await MainActor.run { [weak self] in
-                    self?.note(token,failure)
-                    self?.fail(token,message)
-                }
+                let asset = try await PilotPlayback.prepare(tracks)
+                guard !Task.isCancelled, let self, self.token == ticket else { return }
+                self.start(ticket,AVPlayerItem(asset:asset))
+            } catch {
+                guard !Task.isCancelled, let self, self.token == ticket else { return }
+                let failure = error as NSError
+                var metric = PlaybackMetric(stage:self.route,result:"FAILED")
+                metric.capture(failure)
+                self.note(ticket,metric)
+                self.fail(ticket,"Не удалось подготовить дорожки · \(failure.code)")
             }
         }
-    }
-    @MainActor private func selectMP4(_ ticket: Int32, _ height: Int) -> Bool {
-        guard ticket == token, !Task.isCancelled else { return false }
-        attempt += " MP4"
-        note(ticket,PlaybackMetric(stage:"MP4_CHECK",result:"STARTED"))
-        return true
-    }
-    private static func checkMP4(_ url: URL) async throws -> PlaybackMetric {
-        var metric = PlaybackMetric(stage:"MP4_CHECK")
-        try Task.checkCancellation()
-        let config = URLSessionConfiguration.ephemeral
-        config.urlCache = nil
-        config.httpCookieStorage = nil
-        config.urlCredentialStorage = nil
-        config.timeoutIntervalForResource = 8
-        let session = URLSession(configuration:config,delegate:RedirectGuard(),delegateQueue:nil)
-        defer { session.invalidateAndCancel() }
-        do {
-            let (stream,response) = try await session.bytes(for:MP4Header.request(url))
-            defer { stream.task.cancel() }
-            metric.http = (response as? HTTPURLResponse)?.statusCode ?? 0
-            metric.declared = (response as? HTTPURLResponse)?.value(forHTTPHeaderField:"Content-Length").flatMap { Int64($0) } ?? -1
-            metric.body = "UNREAD"
-            let status = try MP4Header.status(response)
-            metric.body = "PARTIAL"
-            metric.received = 0
-            var prefix = [UInt8]()
-            for try await byte in stream {
-                try Task.checkCancellation()
-                metric.received += 1
-                prefix.append(byte)
-                if prefix.count == MP4Header.size { break }
-            }
-            try Task.checkCancellation()
-            try MP4Header.validate(prefix,status:status)
-            metric.processed = Int64(prefix.count)
-            return metric
-        } catch {
-            try Task.checkCancellation()
-            metric.result = "FAILED"
-            if let failure = error as? StreamError { throw StreamError(failure.description,metric:metric) }
-            metric.capture(error as NSError)
-            throw StreamError("GET · ошибка сети \((error as NSError).code)",metric:metric)
-        }
-    }
-    @MainActor private func startMP4(_ ticket: Int32, _ url: URL, _ length: Double, _ check: PlaybackMetric) {
-        guard ticket == token, !Task.isCancelled else { return }
-        duration = length
-        note(ticket,check)
-        var options: [String:Any] = [AVURLAssetHTTPCookiesKey:[HTTPCookie]()]
-        if #available(iOS 17.0, *) { options[AVURLAssetOverrideMIMETypeKey] = "video/mp4" }
-        let asset = AVURLAsset(url:url,options:options)
-        start(ticket,AVPlayerItem(asset:asset),"MP4")
-    }
-    @MainActor private func prepareHLS(_ ticket: Int32, _ session: SabrSession) throws -> LocalHLS? {
-        guard ticket == token, !Task.isCancelled else { return nil }
-        attempt += " SABR"
-        let server: LocalHLS
-        do {
-            server = try LocalHLS(ready:{ [weak self] url in
-                DispatchQueue.main.async {
-                    guard let self, ticket == self.token else { return }
-                    self.start(ticket,AVPlayerItem(url:url),"HLS fMP4")
-                }
-            },error:{ [weak self] failure in
-                DispatchQueue.main.async { self?.fail(ticket,failure.description) }
-            })
-        } catch { throw StreamError("HLS: listener initialization failed") }
-        origin = server
-        duration = session.video.duration
-        note(ticket,PlaybackMetric(stage:"LOCAL_HLS",result:"STARTED"))
-        return server
     }
     private func note(_ ticket: Int32, _ metric: PlaybackMetric) {
         guard token == ticket else { return }
@@ -191,9 +118,15 @@ final class NativeMovie: NSObject, NativeSurface, Mount {
         clear()
         host?.playbackFailure(token:ticket,reason:message)
     }
-    private func start(_ ticket: Int32, _ item: AVPlayerItem, _ format: String) {
-        guard token == ticket, player == nil else { return }
-        let av = AVPlayer(playerItem:item)
+    private func start(_ ticket: Int32, _ item: AVPlayerItem) {
+        guard token == ticket, player?.currentItem == nil else { return }
+        let av: AVPlayer
+        if let player {
+            av = player
+            av.replaceCurrentItem(with:item)
+        } else {
+            av = AVPlayer(playerItem:item)
+        }
         let view = Picture(frame:parent?.bounds ?? .zero)
         view.autoresizingMask = [.flexibleWidth,.flexibleHeight]
         view.isUserInteractionEnabled = false
@@ -204,8 +137,11 @@ final class NativeMovie: NSObject, NativeSurface, Mount {
         player = av
         if let parent { attach(container:parent) }
         note(ticket,PlaybackMetric(stage:"AVPLAYER",result:"STARTED"))
-        let refresh: @Sendable () -> Void = { [weak self] in
-            DispatchQueue.main.async { self?.refresh(ticket) }
+        let refresh: @Sendable () -> Void = { [weak self, weak item] in
+            DispatchQueue.main.async {
+                guard let self, let item, self.player?.currentItem === item else { return }
+                self.refresh(ticket)
+            }
         }
         observations = [
             item.observe(\.status,options:[.initial,.new]) { _,_ in refresh() },
@@ -214,11 +150,12 @@ final class NativeMovie: NSObject, NativeSurface, Mount {
         ]
         let center = NotificationCenter.default
         notifications.append(center.addObserver(forName:.AVPlayerItemDidPlayToEndTime,object:item,queue:.main) { [weak self] _ in
-            guard let self, self.token == ticket, self.firstFrame else { return }
+            guard let self, self.token == ticket, self.player?.currentItem === item, self.firstFrame else { return }
             self.note(ticket,PlaybackMetric(stage:"END"))
             self.emit(ticket,0,self.duration)
         })
         notifications.append(center.addObserver(forName:.AVPlayerItemFailedToPlayToEndTime,object:item,queue:.main) { [weak self] notification in
+            guard self?.player?.currentItem === item else { return }
             self?.itemFailure(ticket,notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? NSError)
         })
         periodic = av.addPeriodicTimeObserver(forInterval:CMTime(value:1,timescale:4),queue:.main) { _ in refresh() }
@@ -226,23 +163,29 @@ final class NativeMovie: NSObject, NativeSurface, Mount {
     }
     private func itemFailure(_ ticket: Int32, _ error: NSError?) {
         guard token == ticket else { return }
-        var metric = PlaybackMetric(stage:"AVPLAYER",result:"FAILED")
+        var metric = PlaybackMetric(stage:route,result:"FAILED")
         metric.capture(error)
-        if let status = player?.currentItem?.errorLog()?.events.last(where:{ (400...599).contains($0.errorStatusCode) })?.errorStatusCode {
-            metric.http = status
-            note(ticket,metric)
-            fail(ticket,"AVPlayer · HTTP \(status)")
-        } else {
-            note(ticket,metric)
-            var reason = error.map { "AVPlayer · \($0.code)" } ?? "AVPlayer · код неизвестен"
-            if error?.domain == AVFoundationErrorDomain && error?.code == AVError.Code.fileFormatNotRecognized.rawValue {
-                reason += " · формат не распознан"
-            }
-            if let cause = error?.userInfo[NSUnderlyingErrorKey] as? NSError {
-                reason += " · вложенная ошибка \(cause.code)"
-            }
-            fail(ticket,reason)
+        let status = player?.currentItem?.errorLog()?.events.last(where:{
+            (400...599).contains($0.errorStatusCode)
+        })?.errorStatusCode ?? 0
+        metric.http = status
+        note(ticket,metric)
+        if let tracks = fallback, route == "REMOTE_HLS", player?.status != .failed,
+           PilotPlayback.maySwitch(status:status,error:error) {
+            fallback = nil
+            if let now = player?.currentTime().seconds, now.isFinite, now > 0 { initialTime = now }
+            note(ticket,PlaybackMetric(stage:"FALLBACK",result:"STARTED",position:Int64(initialTime*1000)))
+            releaseItem()
+            switching = true
+            prepare(ticket,tracks)
+            return
         }
+        var reason = status > 0 ? "AVPlayer · HTTP \(status)" :
+            (error.map { "AVPlayer · \($0.code)" } ?? "AVPlayer · код неизвестен")
+        if let cause = error?.userInfo[NSUnderlyingErrorKey] as? NSError {
+            reason += " · вложенная ошибка \(cause.code)"
+        }
+        fail(ticket,reason)
     }
     private func refresh(_ ticket: Int32) {
         guard ticket == token, let av = player, let item = av.currentItem else { return }
@@ -251,10 +194,8 @@ final class NativeMovie: NSObject, NativeSurface, Mount {
             return
         }
         guard item.status == .readyToPlay, !waitingForSeek, lastState != 0 else { return }
-        if origin == nil {
-            let length = item.duration.seconds
-            if length.isFinite && length > 0 { duration = length }
-        }
+        let length = item.duration.seconds
+        if length.isFinite && length > 0 { duration = length }
         if initialTime > 0 {
             let requested = initialTime
             initialTime = 0
@@ -263,10 +204,14 @@ final class NativeMovie: NSObject, NativeSurface, Mount {
         }
         let t = av.currentTime().seconds
         guard t.isFinite, t >= 0 else { return }
-        origin?.setPosition(t)
         guard picture?.video.isReadyForDisplay == true else { return }
         if !firstFrame {
             firstFrame = true
+            note(ticket,PlaybackMetric(stage:route))
+            if switching {
+                switching = false
+                note(ticket,PlaybackMetric(stage:"FALLBACK"))
+            }
             let size = item.presentationSize
             if size.height > 0 && size.width > 0 { aspectChanged?(size.width/size.height) }
             note(ticket,PlaybackMetric(stage:"FIRST_FRAME"))
@@ -299,7 +244,7 @@ final class NativeMovie: NSObject, NativeSurface, Mount {
         waitingForSeek = true
         av.seek(to:time) { [weak self] done in
             DispatchQueue.main.async {
-                guard let self, self.token == ticket else { return }
+                guard let self, self.token == ticket, self.player?.currentItem === item else { return }
                 self.waitingForSeek = false
                 if done { self.lastState = nil }
                 if !self.paused { self.player?.play() }
@@ -312,7 +257,9 @@ final class NativeMovie: NSObject, NativeSurface, Mount {
         switch operation {
         case "pause": paused = true; player?.pause(); refresh(token)
         case "play": paused = false; player?.play()
-        case "seek": seek(seconds,token)
+        case "seek":
+            if player?.currentItem == nil { initialTime = max(0,seconds) }
+            else { seek(seconds,token) }
         default: break
         }
     }
@@ -321,6 +268,16 @@ final class NativeMovie: NSObject, NativeSurface, Mount {
         host?.cancelSession()
         delivery?.cancel()
         delivery = nil
+        fallback = nil
+        switching = false
+        releaseItem()
+        player = nil
+        route = ""
+        content = ""
+        duration = 0
+        initialTime = 0
+    }
+    private func releaseItem() {
         observations.removeAll()
         for handle in notifications { NotificationCenter.default.removeObserver(handle) }
         notifications.removeAll()
@@ -329,19 +286,14 @@ final class NativeMovie: NSObject, NativeSurface, Mount {
         player?.pause()
         player?.currentItem?.cancelPendingSeeks()
         player?.replaceCurrentItem(with:nil)
-        player = nil
         picture?.video.player = nil
         picture?.removeFromSuperview()
         picture = nil
         parent?.isHidden = true
-        origin?.stop()
-        origin = nil
         firstFrame = false
         advanced = false
         milestone = 0
         waitingForSeek = false
         lastState = nil
-        content = ""
-        duration = 0
     }
 }

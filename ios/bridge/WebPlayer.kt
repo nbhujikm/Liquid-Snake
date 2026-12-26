@@ -15,7 +15,7 @@ interface WebSurface {
 
 /** The native experiment reuses the same attempt and MEDIA frame bridge. */
 interface NativeSurface : WebSurface {
-    fun sessionReady(token: Int, generation: Long, shortClip: Boolean, status: Int, body: String)
+    fun sessionReady(token: Int, generation: Long, shortClip: Boolean, streams: AppleStreams)
 }
 
 internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter {

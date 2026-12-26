@@ -19,10 +19,14 @@ assert screen.count("ui.attach(") == screen.count("ui.detach(") == 1
 assert "model.record(" not in screen
 assert host.count("NativeMovie()") == movie.count("AVPlayer(playerItem:") == 1
 assert "app/Movie.swift;" not in project and "app/Player.html;" not in project
-for name in ("AppHost", "NativeMovie", "Screen", "GoogleAccount", "Diagnostics"):
+assert "app/Sabr.swift;" not in project and "app/LocalHLS.swift;" not in project
+assert "PilotStreams.resolve(network,video)" in bridge and "network.watchPage(" not in bridge
+for symbol in ("Delivery(", "LocalHLS(", "PlaybackSource(", "SabrSession("):
+    assert symbol not in movie, symbol
+for name in ("AppHost", "NativeMovie", "PilotPlayback", "PlaybackWire", "Screen", "GoogleAccount", "Diagnostics"):
     assert f"app/{name}.swift;" in project, name
 assert not re.search(r"HttpsReply\((400|503),\s*\"\"", bridge)
 assert not re.search(r"host\.reply\(.*status:\s*(400|503)", host)
-for name in ("AppHost", "GuestPolicy", "NativeMovie", "LocalHLS", "Sabr", "Screen", "Diagnostics"):
+for name in ("AppHost", "GuestPolicy", "NativeMovie", "PilotPlayback", "PlaybackWire", "LocalHLS", "Sabr", "Screen", "Diagnostics"):
     assert "Bearer " not in (app / (name + ".swift")).read_text(encoding="utf-8"), name
 print("SABR source boundaries passed")

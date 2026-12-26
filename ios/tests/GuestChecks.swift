@@ -3,6 +3,16 @@ import Foundation
 @main
 struct GuestChecks {
     static func main() {
+        for target in ["https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false",
+                       "https://youtubei.googleapis.com/youtubei/v1/player?id=test"] {
+            precondition(GuestPolicy.publicMediaRequest(URL(string:target)!))
+        }
+        for target in ["https://youtubei.googleapis.com/youtubei/v1/browse",
+                       "https://youtubei.googleapis.com.invalid/youtubei/v1/player",
+                       "https://user@youtubei.googleapis.com/youtubei/v1/player",
+                       "http://youtubei.googleapis.com/youtubei/v1/player"] {
+            precondition(!GuestPolicy.publicMediaRequest(URL(string:target)!))
+        }
         let home = URL(string:"https://www.youtube.com/")!
         let browse = URL(string:"https://www.youtube.com/youtubei/v1/browse")!
         func cookie(_ name:String, _ domain:String = ".youtube.com", _ path:String = "/") -> HTTPCookie {

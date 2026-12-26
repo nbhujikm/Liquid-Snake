@@ -22,7 +22,7 @@ class WebPlayerTest {
 
     @Test fun nativeCancellationAndProviderFailureAreScopedToTheRequest() = runTest {
         val s = object : Surface(), NativeSurface {
-            override fun sessionReady(token: Int, generation: Long, shortClip: Boolean, status: Int, body: String) = Unit
+            override fun sessionReady(token: Int, generation: Long, shortClip: Boolean, streams: AppleStreams) = Unit
         }
         s.audio = false
         val p = WebPlayer(s)

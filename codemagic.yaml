@@ -33,7 +33,7 @@ workflows:
       - build/ios/*.ipa
 
   ios-sabr-candidate:
-    name: Liquid Snake SABR diagnostics and Google
+    name: Liquid Snake iOS Authorized Player
     instance_type: mac_mini_m2
     max_build_duration: 40
     environment:
@@ -57,7 +57,7 @@ workflows:
           node --test ios/tests/player.test.cjs
           ./gradlew :shared:desktopTest
           python3 ios/tests/check_boundaries.py
-          for suite in ios.WebPlayerTest ios.AppleBrowseTest DiagnosticsTest; do
+          for suite in ios.WebPlayerTest ios.AppleBrowseTest ios.PilotStreamsTest DiagnosticsTest; do
             test -f "shared/build/test-results/desktopTest/TEST-liquidsnake.$suite.xml"
           done
       - name: Package and inspect candidate IPA

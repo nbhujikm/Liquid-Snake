@@ -7,6 +7,15 @@ enum GuestPolicy {
         "VISITOR_INFO1_LIVE", "VISITOR_PRIVACY_METADATA", "YSC",
         "__Secure-YNID", "GPS", "__Secure-ROLLOUT_TOKEN"
     ]
+    static func publicMediaRequest(_ url: URL) -> Bool {
+        guard url.scheme == "https", url.user == nil, url.password == nil, url.port == nil,
+              url.fragment == nil else { return false }
+        switch (url.host, url.path) {
+        case ("www.youtube.com", "/youtubei/v1/visitor_id"),
+             ("youtubei.googleapis.com", "/youtubei/v1/player"): return true
+        default: return false
+        }
+    }
     static func accepts(_ url: URL) -> Bool {
         url.scheme == "https" && url.host?.lowercased() == "www.youtube.com" &&
         url.user == nil && url.password == nil && (url.port == nil || url.port == 443)

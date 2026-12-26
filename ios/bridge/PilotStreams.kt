@@ -1,0 +1,117 @@
+package liquidsnake.ios
+
+import kotlinx.coroutines.*
+import kotlinx.serialization.json.*
+import liquidsnake.*
+
+// Public media only. Mirrors the Android pilot's Streams.load selection, with
+// AVFoundation-compatible codecs. No account credentials or URL transformations.
+class AppleStreams internal constructor(
+    val contentId: String, val manifest: String?, val video: String?, val audio: String?,
+    val height: Int, val duration: Double
+)
+
+internal class StreamUnavailable(message: String) : Exception(message)
+
+internal object PilotStreams {
+    const val VISITOR = "https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false"
+    const val PLAYER = "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false"
+    private val headers = mapOf("Content-Type" to "application/json",
+        "User-Agent" to "LiquidSnake/1.1", "X-Goog-Api-Format-Version" to "2")
+    private val cdn = Regex("""https://[a-zA-Z0-9.-]+\.googlevideo\.com/videoplayback\?[^#\s\\]+""")
+    private val hls = Regex("""https://manifest\.googlevideo\.com/api/manifest/hls[^#\s\\]+""")
+    private fun nonce(n: Int) = buildString {
+        repeat(n) { append("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_".random()) }
+    }
+
+    private fun payload(id: String? = null, visitor: String? = null) = buildJsonObject {
+        putJsonObject("context") {
+            putJsonObject("client") {
+                // Client profile used by the pilot's NewPipeExtractor 0.27.2.
+                put("clientName","VISIONOS")
+                put("clientVersion","1.04")
+                put("clientScreen","WATCH")
+                put("platform","MOBILE")
+                put("deviceMake","Apple")
+                put("deviceModel","RealityDevice17,1")
+                put("osName","visionOS")
+                put("osVersion","26.6.0.23O770")
+                put("hl","en-GB")
+                put("gl","GB")
+                put("utcOffsetMinutes",0)
+                if (visitor != null) put("visitorData",visitor)
+            }
+            putJsonObject("request") {
+                put("useSsl",true)
+                putJsonArray("internalExperimentFlags") {}
+            }
+        }
+        if (id != null) { put("videoId",id); put("cpn",nonce(16)) }
+    }.toString()
+
+    private fun JsonObject.text(key: String) = (get(key) as? JsonPrimitive)?.contentOrNull
+    private fun JsonObject.obj(key: String) = get(key) as? JsonObject
+    private fun JsonObject.rows(key: String) = (get(key) as? JsonArray).orEmpty()
+        .filterIsInstance<JsonObject>().filter {
+            it.text("url")?.matches(cdn) == true && !it.protected() &&
+                it.text("isDrc") != "true" && it.text("isVb") != "true"
+        }
+    private fun JsonObject.protected() = listOf("signatureCipher","cipher","drmFamilies",
+        "licenseInfos","drmTrackType").any { containsKey(it) }
+    private fun parse(reply: HttpsReply, step: String): JsonObject {
+        if (reply.status != 200) throw StreamUnavailable("$step · HTTP " + reply.status)
+        return try { Json.parseToJsonElement(reply.body).jsonObject }
+        catch (_: IllegalArgumentException) { throw StreamUnavailable("$step · повреждённый JSON") }
+    }
+
+    suspend fun resolve(net: NetworkTransport, id: String): AppleStreams = withContext(Dispatchers.Default) {
+        require(videoId.matches(id))
+        val session = parse(net.request(VISITOR,headers,payload()),"Visitor")
+        ensureActive()
+        val visitor = session.obj("responseContext")?.text("visitorData")?.takeIf { it.isNotBlank() }
+            ?: throw StreamUnavailable("Visitor · нет идентификатора сеанса")
+        val reply = net.request("$PLAYER&t=" + nonce(12) + "&id=$id",headers,payload(id,visitor))
+        ensureActive()
+        select(id,parse(reply,"Player"))
+    }
+
+    internal fun select(id: String, response: JsonObject): AppleStreams {
+        val status = response.obj("playabilityStatus")?.text("status")
+        if (status != "OK") {
+            val safe = status?.takeIf { it.matches(Regex("[A-Z_]{1,50}")) } ?: "UNKNOWN"
+            throw StreamUnavailable("YouTube · $safe")
+        }
+        val details = response.obj("videoDetails")
+        if (details == null || details.text("videoId") != id) throw StreamUnavailable("Player · другой ролик")
+        val data = response.obj("streamingData") ?: throw StreamUnavailable("Player · нет потоков")
+        if (data.protected()) throw StreamUnavailable("Player · защищённый поток")
+        val manifest = data.text("hlsManifestUrl")?.takeIf { it.matches(hls) }
+        val duration = details.text("lengthSeconds")?.toDoubleOrNull()?.takeIf { it in 0.0..604800.0 } ?: 0.0
+        val options = mutableMapOf<Int,Pair<String,String?>>()
+        if (details.text("isLive") != "true") {
+            val adaptive = data.rows("adaptiveFormats")
+            val audio = adaptive.filter { it.text("mimeType")?.startsWith("audio/mp4; codecs=\"mp4a.40.2\"") == true }
+                .maxByOrNull {
+                    val track = it.obj("audioTrack")
+                    val original = it.text("url")?.substringAfter('?')?.split('&')?.contains("atype=original") == true
+                    val preferred = if (track?.text("audioIsDefault") == "true") 1000 else 0
+                    (if (original) 10000 else preferred) + ((it.text("averageBitrate")?.toIntOrNull() ?: 0) / 1000).coerceIn(0,500)
+                }?.text("url")
+            fun add(row: JsonObject, sound: String?) {
+                val mime = row.text("mimeType").orEmpty()
+                if (!mime.startsWith("video/mp4; codecs=\"avc1.") || (sound == null) != mime.contains("mp4a.40.2")) return
+                val height = row.text("height")?.toIntOrNull() ?: return
+                val width = row.text("width")?.toIntOrNull() ?: height
+                val quality = minOf(width,height)
+                if (quality !in 1..1080 || maxOf(width,height) > 1920) return
+                options[quality] = row.getValue("url").jsonPrimitive.content to sound
+            }
+            if (audio != null) adaptive.forEach { add(it,audio) }
+            data.rows("formats").forEach { add(it,null) }
+        }
+        val best = if (720 in options) 720 else options.keys.maxOrNull() ?: 0
+        val selected = options[best]
+        if (manifest == null && selected == null) throw StreamUnavailable("Player · нет совместимых HLS или MP4")
+        return AppleStreams(id,manifest,selected?.first,selected?.second,best,duration)
+    }
+}

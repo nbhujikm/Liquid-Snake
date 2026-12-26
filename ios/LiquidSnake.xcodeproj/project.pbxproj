@@ -106,8 +106,8 @@
         200000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/NativeMovie.swift; sourceTree = "<group>"; };
         200000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/Screen.swift; sourceTree = "<group>"; };
         200000000000000000000003 = {isa = PBXFileReference; lastKnownFileType = text; path = app/GoogleVideo-LICENSE.txt; sourceTree = "<group>"; };
-        200000000000000000000009 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/Sabr.swift; sourceTree = "<group>"; };
-        200000000000000000000010 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/LocalHLS.swift; sourceTree = "<group>"; };
+        200000000000000000000009 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/PlaybackWire.swift; sourceTree = "<group>"; };
+        200000000000000000000010 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/PilotPlayback.swift; sourceTree = "<group>"; };
         200000000000000000000011 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/AppHost.swift; sourceTree = "<group>"; };
         200000000000000000000012 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/Diagnostics.swift; sourceTree = "<group>"; };
         200000000000000000000013 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/GoogleAccount.swift; sourceTree = "<group>"; };

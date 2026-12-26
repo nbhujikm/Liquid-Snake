@@ -150,20 +150,23 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
         cancelSession()
         val short = app?.ui?.navigation?.value?.navigation?.context in listOf("SHORTS", "SHORT_VIEW")
         if (!videoId.matches(video)) {
-            player.nativeFailure(token, "SABR: invalid contentId")
+            player.nativeFailure(token, "Player: invalid contentId")
             return
         }
         sessionRequest = scope.launch(player.trace(token) ?: kotlin.coroutines.EmptyCoroutineContext) {
-            val reply = try {
-                network.watchPage(video)
+            val streams = try {
+                PilotStreams.resolve(network,video)
             } catch (e: CancellationException) { throw e }
             catch (failure: Exception) {
                 if (isActive && player.generation(token) == generation)
-                    player.nativeFailure(token,(failure as? AppleTransportFailure)?.message ?: "Ошибка загрузки страницы")
+                    player.nativeFailure(token,when (failure) {
+                        is AppleTransportFailure, is StreamUnavailable -> failure.message ?: "Поток недоступен"
+                        else -> "Ошибка получения потоков"
+                    })
                 return@launch
             }
             if (isActive && player.generation(token) == generation)
-                native.sessionReady(token, generation, short, reply.status, reply.body)
+                native.sessionReady(token, generation, short, streams)
         }
     }
     fun playbackFailure(token: Int, reason: String) {
@@ -188,7 +191,7 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
                 val wait = CompletableDeferred<Response>()
                 val trace = currentCoroutineContext()[TraceLink]
                 val step = when {
-                    trace?.generation != null -> Stage.WATCH_PAGE
+                    url.startsWith(PilotStreams.PLAYER) -> Stage.FORMATS
                     body == null -> Stage.GET
                     else -> Stage.POST
                 }

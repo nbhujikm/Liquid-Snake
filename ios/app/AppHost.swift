@@ -131,6 +131,7 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLo
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false
+        config.urlCredentialStorage = nil
         config.urlCache = nil
         return URLSession(configuration:config,delegate:RedirectGuard(),delegateQueue:nil)
     }()
@@ -146,12 +147,20 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLo
 #if SABR_UI_TEST && targetEnvironment(simulator)
         simulatorResponse(host,ticket:ticket,url:url,body:body)
 #else
-        guard let endpoint = URL(string:url), GuestPolicy.accepts(endpoint) else {
+        guard let endpoint = URL(string:url) else { host.blocked(ticket:ticket); return }
+        let media = body != nil && GuestPolicy.publicMediaRequest(endpoint)
+        guard media || GuestPolicy.accepts(endpoint) else {
             host.blocked(ticket:ticket)
             return
         }
         var request = URLRequest(url:endpoint, timeoutInterval:20)
         request.allHTTPHeaderFields = headers
+        if media {
+            request.httpShouldHandleCookies = false
+            request.setValue(nil,forHTTPHeaderField:"Authorization")
+            request.setValue(nil,forHTTPHeaderField:"Cookie")
+            request.timeoutInterval = 10
+        }
         if let payload = body {
             request.httpMethod = "POST"
             request.httpBody = Data(payload.utf8)
@@ -160,19 +169,21 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLo
         tasks[ticket] = Task { @MainActor [weak self] in
             guard let self = self else { return }
             do {
-                let all: [HTTPCookie] = await withCheckedContinuation { continuation in
-                    jar.getAllCookies { continuation.resume(returning:$0) }
+                if !media {
+                    let all: [HTTPCookie] = await withCheckedContinuation { continuation in
+                        jar.getAllCookies { continuation.resume(returning:$0) }
+                    }
+                    try Task.checkCancellation()
+                    let selected = GuestPolicy.select(all, for:endpoint)
+                    let fields = HTTPCookie.requestHeaderFields(with:selected)
+                    request.setValue(fields["Cookie"],forHTTPHeaderField:"Cookie")
                 }
-                try Task.checkCancellation()
-                let selected = GuestPolicy.select(all, for:endpoint)
-                let fields = HTTPCookie.requestHeaderFields(with:selected)
-                request.setValue(fields["Cookie"],forHTTPHeaderField:"Cookie")
                 let (data,response) = try await WatchPage.load(request) { next in
                     try await self.session.data(for:next)
                 }
                 try Task.checkCancellation()
                 guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-                let updates = GuestPolicy.responseCookies(http)
+                let updates = media ? [] : GuestPolicy.responseCookies(http)
                 if !updates.isEmpty {
                     for cookie in updates {
                         try Task.checkCancellation()
