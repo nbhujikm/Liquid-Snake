@@ -16,7 +16,7 @@ interface DiagnosticDisk {
 enum class Stage {
     START, CONNECT, INIT, DISCONNECT, RELEASE, ACTIVATE, EXECUTE, PORT, RECORD, FAULT, RECOVER,
     WATCH_PAGE, GET, POST, POLICY, TRANSPORT, UTF8, PARSE, LOAD, CONFIRM, MP4_CHECK, SABR_POST,
-    UMP, LOCAL_HLS, AVPLAYER, FIRST_FRAME, POSITION, END, CANCEL, CLEANUP, EXPORT, CLEAR, FORMATS, VIDEO_RANGE, AUDIO_RANGE, REDIRECT, OTHER
+    UMP, LOCAL_HLS, AVPLAYER, FIRST_FRAME, POSITION, END, CANCEL, CLEANUP, EXPORT, CLEAR, FORMATS, VIDEO_RANGE, AUDIO_RANGE, REDIRECT, ACCOUNT, OAUTH, OTHER
 }
 enum class ResultKind { STARTED, OK, FAILED, CANCELLED, REJECTED }
 enum class BodyRead { UNREAD, PARTIAL, COMPLETE }
@@ -38,7 +38,7 @@ private val owners = setOf("CONTROL","MEDIA","NET","SEARCH","FEED","SETTINGS","S
 private val actions = setOf("PLAY","PLAY_PLAYLIST","NEXT","PREVIOUS","START_SHORTS","RETRY_PLAYBACK",
     "QUERY","LOAD_MORE","RETRY","REFRESH","SELECT_ROOT","BACK","SEEK","STOP","PAUSE","RESUME","RESTORE",
     "EXPAND","SELECT_SECTION","OPEN_CHANNEL","OPEN_COMMENTS","CLOSE_COMMENTS","MORE_COMMENTS","RETRY_COMMENTS",
-    "AUTOPLAY","PIP_ENABLED",exportTrace.name,clearTrace.name,detailedTrace.name)
+    "AUTOPLAY","PIP_ENABLED",signIn.name,signOut.name,exportTrace.name,clearTrace.name,detailedTrace.name)
 
 internal class TraceContext(val trace: Long, val operation: Long, val parent: Long? = null)
 internal class TraceLink(val journal: DiagnosticJournal, val context: TraceContext, val generation: Long? = null) :

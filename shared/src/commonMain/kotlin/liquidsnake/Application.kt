@@ -35,13 +35,14 @@ class Application private constructor(
             preloadShorts: Boolean = false,
             diagnosticDisk: DiagnosticDisk? = null,
             traceEnvironment: TraceEnvironment? = null,
+            accountAdapter: AccountAdapter? = null,
         ): Application = withContext(dispatcher) {
             val scope = CoroutineScope(dispatcher + SupervisorJob())
             try {
                 val registry = ModuleRegistry()
                 val blocks = listOf(
                     PersistentStorage(storage),
-                    Net(scope, transport, parsingDispatcher),
+                    Net(scope, transport, parsingDispatcher, accountAdapter),
                     Control(scope),
                     Media(scope, player),
                     Feed(scope, rememberLastVideo, preloadShorts),

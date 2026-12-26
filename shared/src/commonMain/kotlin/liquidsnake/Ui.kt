@@ -12,6 +12,7 @@ class Ui internal constructor(
     val settings: StateFlow<SettingsSnapshot>,
     val diagnostics: StateFlow<List<Diagnostic>>,
     val traces: StateFlow<TraceState>?,
+    val account: StateFlow<AccountView>,
     private val submit: suspend (Activation) -> Outcome,
 ) {
     suspend fun activate(command: Command, input: Input? = null): Outcome =
@@ -31,6 +32,7 @@ internal class UiBlock : Block {
         activation = links.port(control, Control::activate)
         facade = Ui(
             navigation = control.snapshots,
+            account = links.require<Net>(Address.NET).accountView,
             collections = links.require<CollectionReader>(Address.FEED).snapshots,
             playback = media.snapshots,
             positions = media.positions,

@@ -6,6 +6,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.MutableStateFlow
 
 enum class ContextKind {
     HOME, HOME_TAB, SUBSCRIPTIONS, SHORTS, CHANNEL, CHANNEL_TAB, WATCH, COMMENTS, SEARCH, SHORT_LIBRARY,
@@ -84,8 +86,51 @@ class Net(
     private val scope: CoroutineScope,
     private val transport: NetworkTransport,
     parsingDispatcher: CoroutineDispatcher = Dispatchers.Default,
-) : Block {
+    accountAdapter: AccountAdapter? = null,
+) : Executor, CommandProvider {
     override val address = Address.NET
+    // Account responses never enter guest collections or the media transport.
+    internal var accountSession = NetworkSession(1)
+        private set
+    private val account = accountAdapter?.let { adapter ->
+        Account(adapter) { signedIn -> accountSession = NetworkSession(accountSession.id + 1, signedIn) }
+    }
+    private var control: Control? = null
+    private var journal: DiagnosticJournal? = null
+    private var restore: kotlinx.coroutines.Job? = null
+    internal val accountView = account?.snapshots ?: MutableStateFlow(AccountView())
+    override val commandOffers = account?.commands ?: Publication<OfferSelector>({ emptyList() }).updates
+
+    override fun connect(links: Links) {
+        if (account != null) {
+            control = links.require(Address.CONTROL)
+            journal = links.require<Supervisor>(Address.SUPERVISOR).trace
+        }
+    }
+
+    override suspend fun init() {
+        val user = account ?: return
+        restore = scope.launch { user.run(AccountAction.RESTORE,journal?.link(Dispatch())) }
+    }
+
+    override suspend fun execute(message: Message<Execution>): Outcome {
+        if (control?.accepts(message,address) != true || account == null)
+            return Rejected("Операция аккаунта недоступна")
+        val action = when (message.body.action) {
+            signIn -> AccountAction.SIGN_IN
+            signOut -> AccountAction.SIGN_OUT
+            else -> return Rejected("Неизвестное действие")
+        }
+        return account.run(action,message.dispatch.link)
+    }
+
+    override fun disconnect() {
+        control = null
+        account?.close()
+        restore?.cancel()
+        journal = null
+    }
+
     var session = NetworkSession(1)
         private set
     private val source = YouTubeSource(transport, parsingDispatcher) { session }
@@ -100,6 +145,7 @@ class Net(
     }
 
     override suspend fun dispose() {
+        restore?.join()
         val pending = operations.toList()
         resetSession()
         pending.forEach { it.join() }
