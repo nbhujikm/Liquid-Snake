@@ -25,7 +25,7 @@ try {
         javac -proc:none -encoding UTF-8 -cp $lib -d "$vendor\classes" "$app\src\main\java\dev\l9shz\yt\Streams.java" tools/PilotProbe.java
         if ($LASTEXITCODE) { throw "Pilot compilation failed" }
         java -ea -cp "$vendor\classes;$lib" dev.l9shz.yt.PilotProbe $ContentId |
-            Where-Object { $_ -cmatch '^(FORMATS|VIDEO_RANGE|AUDIO_RANGE) [012] -?\d+ -?\d+ -?\d+ (OK|FAILED)$' } |
+            Where-Object { $_ -cmatch '^(FORMATS|VIDEO_RANGE|AUDIO_RANGE|REDIRECT) [012] -?\d+ -?\d+ -?\d+ (OK|FAILED)$' } |
             Set-Content -LiteralPath "$run\pilot.txt" -Encoding Ascii
         if ($LASTEXITCODE) { throw "Pilot run failed" }
     }

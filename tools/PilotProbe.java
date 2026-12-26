@@ -6,7 +6,7 @@ import java.util.Locale;
 
 /** Runs beside an unmodified pilot. Never print an exception, a header, a URL or a media payload. */
 public final class PilotProbe {
-    private static boolean range(String track, String source, int part) {
+    private static boolean range(String track, String source, int part, boolean redirected) {
         int start = (part - 1) * 16384;
         int status = -1, count = -1;
         long declared = -1;
@@ -25,6 +25,15 @@ public final class PilotProbe {
             connection.setRequestProperty("Accept-Encoding","identity");
             status = connection.getResponseCode();
             declared = connection.getHeaderFieldLong("Content-Length",-1);
+            if (!redirected && (status == 301 || status == 302 || status == 307 || status == 308)) {
+                String next = connection.getHeaderField("Location");
+                if (next == null) throw new IllegalArgumentException();
+                // Resolve once. The next call applies the same origin policy before opening a socket.
+                URI target = uri.resolve(next);
+                connection.disconnect();
+                System.out.println("REDIRECT "+part+" "+status+" "+declared+" -1 OK");
+                return range(track,target.toString(),part,true);
+            }
             if (status == 206) {
                 String range = connection.getHeaderField("Content-Range");
                 if (range == null || !range.startsWith("bytes " + start + "-" + (start+16383) + "/"))
@@ -50,7 +59,7 @@ public final class PilotProbe {
     }
 
     private static void read(String track, String url) {
-        if (range(track,url,1)) range(track,url,2);
+        if (range(track,url,1,false)) range(track,url,2,false);
     }
 
     public static void main(String[] args) {
