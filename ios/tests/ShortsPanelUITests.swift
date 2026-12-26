@@ -3,6 +3,41 @@ import UIKit
 
 final class ShortsPanelUITests: XCTestCase {
     @MainActor
+    func testSearchFailureCanBeInspectedCopiedAndClosed() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launch()
+        let search = app.buttons["tab.SEARCH"]
+        XCTAssertTrue(search.waitForExistence(timeout:20))
+        search.tap()
+        let field = app.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout:10))
+        field.tap()
+        field.typeText("test\n")
+        let close = app.buttons["Закрыть"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout:15))
+        let error = app.staticTexts.matching(NSPredicate(format:"label CONTAINS %@", "ID ошибки")).firstMatch
+        XCTAssertTrue(error.waitForExistence(timeout:5))
+        XCTAssertTrue(error.label.contains("-1009"))
+        XCTAssertFalse(error.label.contains("HTTP 503"))
+        let copy = app.buttons["Скопировать"]
+        XCTAssertTrue(copy.waitForExistence(timeout:5))
+        copy.tap()
+        XCTAssertTrue(app.buttons["Скопировано"].waitForExistence(timeout:5))
+        XCTAssertTrue(app.buttons["Выгрузить логи"].exists)
+        let details = app.buttons["Подробнее"]
+        XCTAssertTrue(details.waitForExistence(timeout:5))
+        details.tap()
+        let capture = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        capture.name = "Failure-details"
+        capture.lifetime = .keepAlways
+        add(capture)
+        close.tap()
+        XCTAssertTrue(search.waitForExistence(timeout:8))
+        XCTAssertFalse(app.buttons["Скопировано"].exists)
+    }
+
+    @MainActor
     func testRepeatedShortsEntryAndDisclosure() {
         continueAfterFailure = false
         let app = XCUIApplication()

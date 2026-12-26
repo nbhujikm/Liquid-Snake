@@ -66,3 +66,33 @@ workflows:
           GITHUB_RUN_NUMBER="$BUILD_NUMBER" bash ios/package.sh
     artifacts:
       - build/ios/*.ipa
+
+  ios-sabr-simulator:
+    name: Liquid Snake SABR offline simulator
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      xcode: 27.2
+      java: 21
+      vars:
+        IOS_SDK_MAJOR: "27"
+    scripts:
+      - name: Check the SABR revision
+        script: |
+          set -eu
+          test "$CM_BRANCH" = experiment/ios-sabr
+          if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+            git fetch --unshallow origin experiment/ios-sabr
+          fi
+          git fetch origin refs/heads/core:refs/remotes/origin/core
+          sh tools/check-sabr.sh
+          python3 ios/tests/check_boundaries.py
+      - name: Exercise panel and diagnostic sheet without network or audio
+        script: |
+          set -eu
+          export RUNNER_TEMP="$PWD/build/simulator"
+          mkdir -p "$RUNNER_TEMP"
+          bash ios/tests/panel-simulator.sh
+    artifacts:
+      - build/simulator/Panel.xcresult
+      - build/simulator/Panel.mp4

@@ -7,7 +7,7 @@ sdk="$(xcrun --sdk iphonesimulator --show-sdk-version)"
 echo "Simulator SDK $sdk"
 [[ "${sdk%%.*}" == "$IOS_SDK_MAJOR" ]]
 work="$(mktemp -d)"
-cp -R ios/app ios/LiquidSnake.xcodeproj ios/tests/ShortsPanelUITests.swift "$work/"
+cp -R ios/app ios/LiquidSnake.xcodeproj ios/tests/ShortsPanelUITests.swift ios/tests/SimulatorResponses.swift "$work/"
 xcrun swift ios/MakeAppIcon.swift "$work/build/Assets.xcassets"
 case "$(uname -m)" in
     arm64) target=iosSimulatorArm64 ;;
@@ -23,7 +23,9 @@ fi
 ruby -rxcodeproj <<'RUBY'
 project = Xcodeproj::Project.open('LiquidSnake.xcodeproj')
 app = project.targets.first
+app.add_file_references([project.main_group.new_file('SimulatorResponses.swift')])
 app.build_configurations.each do |c|
+  c.build_settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = '$(inherited) SABR_UI_TEST'
   c.build_settings['SUPPORTED_PLATFORMS'] = 'iphonesimulator'
   c.build_settings['FRAMEWORK_SEARCH_PATHS'] = [ENV.fetch('FRAMEWORK_DIR')]
 end

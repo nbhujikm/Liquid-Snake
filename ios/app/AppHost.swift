@@ -143,6 +143,9 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLo
     }
     func cancel(ticket: Int32) { tasks.removeValue(forKey:ticket)?.cancel() }
     func fetch(ticket: Int32, url: String, headers: [String:String], body: String?) {
+#if SABR_UI_TEST && targetEnvironment(simulator)
+        simulatorResponse(host,ticket:ticket,url:url,body:body)
+#else
         guard let endpoint = URL(string:url), GuestPolicy.accepts(endpoint) else {
             host.blocked(ticket:ticket)
             return
@@ -195,6 +198,7 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLo
                                  cause:cause.map { KotlinInt(value:Int32(clamping:$0.code)) })
             }
         }
+#endif
     }
 }
 
