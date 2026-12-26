@@ -11,7 +11,10 @@ interface AppleServices {
     fun cancel(ticket: Int)
 }
 
-interface AppleLogServices { val diagnosticDisk: DiagnosticDisk }
+interface AppleLogServices {
+    val diagnosticDisk: DiagnosticDisk
+    val traceEnvironment: TraceEnvironment
+}
 interface AppleLogDisplay { fun diagnostics(state: TraceState) }
 
 internal class AppleTransportFailure(val stage: Stage, val details: Measurement) :
@@ -271,7 +274,8 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
             try {
                 val instance = Application.create(Dispatchers.Main.immediate, storage, network, player, lifecycle,
                     rememberLastVideo = true, preloadShorts = surface !is NativeSurface,
-                    diagnosticDisk = (services as? AppleLogServices)?.diagnosticDisk)
+                    diagnosticDisk = (services as? AppleLogServices)?.diagnosticDisk,
+                    traceEnvironment = (services as? AppleLogServices)?.traceEnvironment)
                 app = instance
                 val ui = instance.ui
                 if (display is AppleLogDisplay) launch { ui.traces?.collect(display::diagnostics) }

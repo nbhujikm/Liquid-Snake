@@ -11,6 +11,7 @@ import liquidsnake.*
 class AppleBrowseTest {
     private class Device(val anonymous: Boolean = false) : AppleServices, AppleDisplay, WebSurface, Mount, AppleLogServices, AppleLogDisplay {
         override val diagnosticDisk = MemoryDisk()
+        override val traceEnvironment = TraceEnvironment("","1","Windows","Local")
         val logs = Channel<TraceState>(Channel.UNLIMITED)
         override fun diagnostics(state: TraceState) { logs.trySend(state) }
         suspend fun traceUntil(predicate: (TraceState) -> Boolean): TraceState {

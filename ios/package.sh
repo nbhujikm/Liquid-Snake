@@ -24,7 +24,7 @@ xcrun swift ios/MakeAppIcon.swift "$PWD/ios/build/Assets.xcassets"
 ./gradlew :shared:linkReleaseFrameworkIosArm64
 xcodebuild -quiet -project ios/LiquidSnake.xcodeproj -target LiquidSnake \
     -configuration Release -sdk iphoneos ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
-    CURRENT_PROJECT_VERSION="$number" CONFIGURATION_BUILD_DIR="$stage/products" \
+    SOURCE_REVISION="$(git rev-parse HEAD)" CURRENT_PROJECT_VERSION="$number" CONFIGURATION_BUILD_DIR="$stage/products" \
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
 
 export COPYFILE_DISABLE=1

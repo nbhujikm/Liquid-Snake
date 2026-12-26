@@ -16,7 +16,7 @@ interface DiagnosticDisk {
 enum class Stage {
     START, CONNECT, INIT, DISCONNECT, RELEASE, ACTIVATE, EXECUTE, PORT, RECORD, FAULT, RECOVER,
     WATCH_PAGE, GET, POST, POLICY, TRANSPORT, UTF8, PARSE, LOAD, CONFIRM, MP4_CHECK, SABR_POST,
-    UMP, LOCAL_HLS, AVPLAYER, FIRST_FRAME, POSITION, END, CANCEL, CLEANUP, EXPORT, CLEAR, OTHER
+    UMP, LOCAL_HLS, AVPLAYER, FIRST_FRAME, POSITION, END, CANCEL, CLEANUP, EXPORT, CLEAR, FORMATS, VIDEO_RANGE, AUDIO_RANGE, OTHER
 }
 enum class ResultKind { STARTED, OK, FAILED, CANCELLED, REJECTED }
 enum class BodyRead { UNREAD, PARTIAL, COMPLETE }
@@ -107,7 +107,15 @@ class TraceEvent internal constructor(
     }
 }
 
-class TraceSession internal constructor(val id: String, val events: List<TraceEvent>, val incomplete: Boolean)
+class TraceEnvironment(revision: String, version: String, platform: String, mode: String) {
+    val revision = revision.takeIf { it.matches(Regex("[a-f0-9]{40}")) }
+    val version = version.takeIf { it.matches(Regex("[0-9.]{1,24}")) }
+    val platform = platform.takeIf { it.matches(Regex("Windows|iOS [0-9.]{1,18}")) }
+    val mode = mode.lowercase().takeIf { it in setOf("local","live","pilot","avplayer") }
+}
+
+class TraceSession internal constructor(val id: String, val events: List<TraceEvent>, val incomplete: Boolean,
+                                        val environment: TraceEnvironment? = null)
 class TraceArchive internal constructor(val name: String, internal val bytes: ByteArray) {
     @OptIn(kotlin.io.encoding.ExperimentalEncodingApi::class)
     fun encoded(): String = kotlin.io.encoding.Base64.encode(bytes)

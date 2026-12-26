@@ -34,6 +34,7 @@ class Application private constructor(
             rememberLastVideo: Boolean = false,
             preloadShorts: Boolean = false,
             diagnosticDisk: DiagnosticDisk? = null,
+            traceEnvironment: TraceEnvironment? = null,
         ): Application = withContext(dispatcher) {
             val scope = CoroutineScope(dispatcher + SupervisorJob())
             try {
@@ -48,7 +49,7 @@ class Application private constructor(
                     Settings(),
                 ) + modules
                 blocks.forEach { registry.register(it) }
-                val supervisor = registry.register(Supervisor(registry, scope, lifecycle, diagnosticDisk))
+                val supervisor = registry.register(Supervisor(registry, scope, lifecycle, diagnosticDisk, traceEnvironment))
                 val ui = registry.register(UiBlock())
                 supervisor.init()
                 Application(dispatcher, scope, supervisor, ui.facade)

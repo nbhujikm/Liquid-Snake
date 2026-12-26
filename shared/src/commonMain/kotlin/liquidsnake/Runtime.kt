@@ -72,8 +72,9 @@ class Supervisor(
     private val scope: CoroutineScope,
     private val lifecycleSource: LifecycleSource,
     diagnosticDisk: DiagnosticDisk? = null,
+    environment: TraceEnvironment? = null,
 ) : Block, Executor, CommandProvider, SettingsOwner {
-    internal val trace = diagnosticDisk?.let { DiagnosticJournal(scope,it) }
+    internal val trace = diagnosticDisk?.let { DiagnosticJournal(scope,it,environment) }
     private lateinit var control: Control
     private val offers = Publication<OfferSelector>({ emptyList() })
     override val commandOffers = offers.updates

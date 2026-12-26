@@ -14,7 +14,8 @@ import kotlin.time.TimeSource
 private val segmentKey = Regex("[0-9]{13}-[0-9]{6}-[0-9]+")
 
 /** Owned by SUPERVISOR. Snapshots and sequence allocation stay on the serial dispatcher. */
-internal class DiagnosticJournal(scope: CoroutineScope, private val disk: DiagnosticDisk) {
+internal class DiagnosticJournal(scope: CoroutineScope, private val disk: DiagnosticDisk,
+                                 private val environment: TraceEnvironment? = null) {
     private val start = TimeSource.Monotonic.markNow()
     private val id = Clock.System.now().toEpochMilliseconds().toString() + "-" + Random.nextInt(100000,1000000)
     private var serial = 0L
@@ -28,7 +29,7 @@ internal class DiagnosticJournal(scope: CoroutineScope, private val disk: Diagno
     private var problem: String? = null
     var visible = true
     var detailed = true
-    private fun snapshot() = TraceState(TraceSession(id,events,incomplete),previous,alert,busy,archive,problem)
+    private fun snapshot() = TraceState(TraceSession(id,events,incomplete,environment),previous,alert,busy,archive,problem)
     private val value = MutableStateFlow(snapshot())
     val state = value.asStateFlow()
     private fun publish() { value.value = snapshot() }

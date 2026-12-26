@@ -51,6 +51,12 @@ private final class LogFiles: DiagnosticDisk {
 @main
 final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLogServices, WKHTTPCookieStoreObserver {
     let diagnosticDisk: DiagnosticDisk = LogFiles()
+    var traceEnvironment: TraceEnvironment {
+        let info = Bundle.main.infoDictionary
+        return TraceEnvironment(revision:info?["SourceRevision"] as? String ?? "",
+                                version:info?["CFBundleVersion"] as? String ?? "",
+                                platform:"iOS " + UIDevice.current.systemVersion,mode:"AVPlayer")
+    }
     private var started = false
     private var background = false
     private let guest = WKWebsiteDataStore.nonPersistent()

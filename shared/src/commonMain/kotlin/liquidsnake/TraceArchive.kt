@@ -11,6 +11,8 @@ internal fun traceZip(session: TraceSession, target: String?): ByteArray {
     val info = buildJsonObject {
         put("schema",1); put("session",session.id); put("incomplete",session.incomplete)
         put("first",rows.firstOrNull()?.number); put("through",rows.lastOrNull()?.number)
+        put("revision",session.environment?.revision); put("version",session.environment?.version)
+        put("platform",session.environment?.platform); put("mode",session.environment?.mode)
         put("maxEvents",2048); put("queueCapacity",512)
         putJsonArray("missing") {
             var next = 1L
@@ -29,6 +31,7 @@ internal fun traceZip(session: TraceSession, target: String?): ByteArray {
     }
     val report = buildString {
         appendLine("# Liquid Snake · ${session.id}")
+        if (session.environment?.mode == "local") appendLine("Локальная фикстура. Сетевых запросов не было.")
         appendLine(if (session.incomplete) "Журнал неполный." else "Нет известных пропусков.")
         appendLine("Последний успешный этап — " + (lastGood?.summary ?: "не установлен"))
         if (failure != null) {
