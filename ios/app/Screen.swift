@@ -500,6 +500,21 @@ private struct PanelGlassShape: Shape {
     }
 }
 
+// Attach the material to the same view that receives the touch. Keep its
+// identity across the compact and raised positions, including interrupted drags.
+private struct ShortsGlass: ViewModifier {
+    let enabled:Bool
+    let opaque:Bool
+    var corner:CGFloat = 1000
+
+    @ViewBuilder func body(content:Content) -> some SwiftUI.View {
+        let shape = RoundedRectangle(cornerRadius:corner,style:.continuous)
+        if !enabled { content }
+        else if opaque { content.background(Color(uiColor:.secondarySystemBackground),in:shape) }
+        else { content.controlGlass(shape) }
+    }
+}
+
 private struct CapsuleProgress: SwiftUI.View {
     @ObservedObject var clock: PlaybackClock
     let duration: Double
@@ -569,7 +584,7 @@ private struct ShortsPanel: SwiftUI.View {
         }
     }
     private var systemTabs: Bool {
-        driver.motion.tabsReady && driver.motion.form != .compact
+        driver.motion.tabsReady || driver.motion.layout.nativeStrip
     }
 
     private func select(_ key: String) {
@@ -580,8 +595,7 @@ private struct ShortsPanel: SwiftUI.View {
 
     @ViewBuilder private func surface(_ id: String, _ w: CGFloat, _ h: CGFloat,
                                       contact: CGFloat = 0, opacity: CGFloat = 1) -> some SwiftUI.View {
-        // Controls sit above this surface. During a split or an unavailable
-        // command the glass still owns its footprint, including button gaps.
+        // Only the non-interactive droplet and connecting rim use a separate shape.
         let shape = PanelGlassShape(contact:contact)
         material(id,w,h,shape:shape)
             .opacity(Double(opacity))
@@ -597,7 +611,7 @@ private struct ShortsPanel: SwiftUI.View {
         } else {
 #if compiler(>=6.2)
             if #available(iOS 26.0,*) {
-                if id == "left" || id == "crest" || (id == "player" && driver.motion.layout.bridge > 0) {
+                if id == "crest" || (id == "player" && driver.motion.layout.bridge > 0) {
                     base.glassEffect(.regular,in:shape)
                         .glassEffectUnion(id:"lower",namespace:glass)
                 } else {
@@ -611,30 +625,10 @@ private struct ShortsPanel: SwiftUI.View {
     }
 
     private func materials(_ g: PanelLayout) -> some SwiftUI.View {
-        let scale = metrics.scale(for:g)
-        let diameter = 2*g.radius
-        let expansion = panelEase((diameter-48)/12)
-        let height = metrics.compactHeight+(metrics.glassHeight-metrics.compactHeight)*expansion
-        let stretch = 1-0.034*g.bump
-        let paired = g.reach >= g.right-g.left-0.01
-        let outer = (g.right+g.radius)*scale
-        let leftWidth = max(height,(diameter+g.reach)*scale)
-        return ZStack {
-            if !systemTabs {
-                surface("left",leftWidth*stretch,height,opacity:g.lowerGlassOpacity)
-                    .offset(x:-outer+leftWidth/2)
-#if compiler(>=6.2)
-                if #available(iOS 26.0,*), paired, g.bump > 0, !opaque, contrast != .increased {
-                    // Union the raised lip with the same lower glass during lift.
-                    surface("crest",86*scale,height*0.7)
-                        .offset(y:-height*0.15-10*g.bump*scale)
-                        .allowsHitTesting(false)
-                }
-#endif
-                if !paired {
-                    surface("right",height,height,opacity:g.lowerGlassOpacity)
-                        .offset(x:outer-height/2)
-                }
+        ZStack {
+            if !systemTabs && g.bump > 0 && g.reach >= g.right-g.left-0.01 {
+                surface("crest",86*scale,metrics.glassHeight*0.7)
+                    .offset(y:-metrics.glassHeight*0.15-10*g.bump*scale)
             }
             if g.bridge > 0 {
                 // The rim rises before the droplet separates, including interactive pop.
@@ -643,7 +637,7 @@ private struct ShortsPanel: SwiftUI.View {
                     .offset(y:-metrics.glassHeight/2+2)
                     .allowsHitTesting(false)
             }
-            if g.width > 0 && lift == 0 {
+            if g.width > 0 && lift == 0 && (!page.shortRoot || g.content == 0) && (g.droplet || !systemTabs || g.y < 138) {
                 let frame = metrics.playerFrame(g,overSystemBar:systemTabs)
                 if frame.opacity > 0 {
                     surface("player",frame.width,frame.height,contact:frame.contact)
@@ -674,7 +668,12 @@ private struct ShortsPanel: SwiftUI.View {
         let compact = g.shift > 0.45
         let active = key == page.root
         let opacity = g.visibility(key,index:index)
-        let ready = !systemTabs && (left || right) && g.stripOpacity < 0.55
+        let ready = !systemTabs && (left || right)
+        let outer = (g.right+g.radius)*scale
+        let expansion = panelEase((2*g.radius-48)/12)
+        let height = metrics.compactHeight+(metrics.glassHeight-metrics.compactHeight)*expansion
+        let span = left ? max(height,(2*g.radius+g.reach)*scale)*(1-0.034*g.bump) : height
+        let center = left ? -outer+span/2 : (right ? outer-height/2 : x)
         let title = labels[key] ?? key
         return Button { select(key) } label: {
             VStack(spacing:1+g.alignment) {
@@ -684,21 +683,39 @@ private struct ShortsPanel: SwiftUI.View {
                     .frame(height:14*g.labels).opacity(Double(g.labels)).clipped()
             }
             .frame(width:max(44,(72.8-24.8*g.shift)*scale),height:max(44,48*scale))
-            .foregroundColor(active ? .blue : .primary).contentShape(Capsule())
+            .foregroundColor(active ? .blue : .primary)
+            .offset(x:x-center)
+            .frame(width:span,height:height)
+            .contentShape(Capsule())
         }
         .buttonStyle(RCButton(.shared))
+        .modifier(ShortsGlass(enabled:left || right,opaque:opaque || contrast == .increased))
+        .zIndex(left ? -1 : 0)
         .accessibilityLabel(Text(compact && left ? "Shorts, раскрыть навигацию" : title))
         .accessibilityAddTraits(active ? .isSelected : [])
         .accessibilityIdentifier(compact && left ? "shorts.sections" : compact && right ? "shorts.search" : "tab."+key)
         .blur(radius:index == 2 || index == 3 ? 4*g.blur : 0)
         .scaleEffect(key == "HOME" ? 1-0.36*(1-g.home) : 1)
-        .opacity(Double(opacity*(1-g.stripOpacity))).offset(x:x)
+        .opacity(Double(opacity)).offset(x:center)
         .allowsHitTesting(ready && !scrub.busy && opacity > 0.9)
         .accessibilityHidden(!ready || opacity <= 0.9)
     }
 
+    @ViewBuilder private func compactTabs(_ g:PanelLayout) -> some SwiftUI.View {
+        let buttons = ZStack {
+            ForEach(page.roots.indices,id:\.self) { i in tab(i,g) }
+        }
+#if compiler(>=6.2)
+        if #available(iOS 26.0,*) {
+            GlassEffectContainer(spacing:8*scale) { buttons }
+        } else { buttons }
+#else
+        buttons
+#endif
+    }
+
     private func tabs(_ g: PanelLayout) -> some SwiftUI.View {
-        let interactive = (systemTabs || g.stripOpacity >= 0.55) && !scrub.busy && !typing && !absorbing
+        let interactive = systemTabs && !scrub.busy && !typing && !absorbing
         return ZStack {
             // Keep UIKit and its selection lens mounted through the swipe.
             // Only the visible, settled controls may receive touches.
@@ -706,11 +723,12 @@ private struct ShortsPanel: SwiftUI.View {
                 .frame(width:metrics.tabWidth,height:metrics.tabHeight)
                 .scaleEffect(x:1-0.034*min(0,g.bump),y:1)
                 .offset(y:metrics.tabOffset)
-                .opacity(systemTabs ? 1 : Double(g.stripOpacity))
+                .opacity(systemTabs ? 1 : 0)
+                .animation(nil,value:systemTabs)
                 .allowsHitTesting(interactive)
                 .accessibilityHidden(!interactive)
             if !systemTabs {
-                ForEach(page.roots.indices,id:\.self) { i in tab(i,g) }
+                compactTabs(g).transition(.identity)
             }
         }
         .frame(width:width,height:metrics.glassHeight)
@@ -861,10 +879,8 @@ private struct ShortsPanel: SwiftUI.View {
             }
         }
         .frame(width:w,height:h,alignment:.top)
-        .background {
-            if lift > 0 { RoundedRectangle(cornerRadius:frame.height/2,style:.continuous).fill(.regularMaterial).padding(.bottom,-28*p) }
-        }
         .clipShape(RoundedRectangle(cornerRadius:frame.height/2*(1-p),style:.continuous))
+        .modifier(ShortsGlass(enabled:true,opaque:opaque || contrast == .increased,corner:frame.height/2*(1-p)))
         .offset(y:(extra-lift)/2)
         .onChange(of:draggingPanel) { active in
             if !active && contact != nil {
@@ -903,9 +919,10 @@ private struct ShortsPanel: SwiftUI.View {
         let ready = g.content > 0.95 && page.shortRoot && !typing
         ZStack {
             if !systemTabs || g.width > 0 {
-                glassGroup(g).transition(.identity)
+                glassGroup(g).allowsHitTesting(false).transition(.identity)
             }
-            tabs(g).allowsHitTesting(!typing && !absorbing).accessibilityHidden(typing || absorbing)
+            tabs(g).animation(nil,value:systemTabs)
+                .allowsHitTesting(!typing && !absorbing).accessibilityHidden(typing || absorbing)
             if page.shortRoot && g.content > 0 {
                 player(g)
                     .opacity(Double(g.content)).blur(radius:4*g.blur*(1-g.content))

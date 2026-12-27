@@ -132,7 +132,10 @@ final class ShortsPanelUITests: XCTestCase {
             XCTAssertTrue(author.waitForExistence(timeout:5))
             XCTAssertEqual(author.frame.midY,sections.frame.midY,accuracy:18)
             if pass == 0 { capture("compact") }
-            sections.tap()
+            if pass == 0 {
+                // Capture the native glass response in the simulator recording before release.
+                sections.press(forDuration:0.65)
+            } else { sections.tap() }
             let expanded = button("tab.SHORTS")
             XCTAssertEqual(expanded.frame.midX,originalX,accuracy:6)
             XCTAssertLessThan(author.frame.midY,expanded.frame.midY - 36)

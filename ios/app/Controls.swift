@@ -297,10 +297,11 @@ struct PanelLayout: Equatable {
     var droplet = false
     var nativeBlend: CGFloat = 0
     var compactness: CGFloat = 0
-    // Keep a complete material beneath the incoming system tab strip.
-    // Glyphs still crossfade, but the glass never fades through the video.
-    var lowerGlassOpacity: CGFloat { 1-panelEase((nativeBlend-0.75)/0.25) }
-    var stripOpacity: CGFloat { panelEase(nativeBlend/0.75) }
+    // A translucent UIKit strip over a second glass refracts the same pixels twice.
+    // Exchange the aligned surfaces in a single display update, in either direction.
+    var nativeStrip: Bool { nativeBlend >= 0.78 }
+    var lowerGlassOpacity: CGFloat { nativeStrip ? 0 : 1 }
+    var stripOpacity: CGFloat { nativeStrip ? 1 : 0 }
     var alignment: CGFloat = 0
     var left: CGFloat = -160
     var right: CGFloat = 160

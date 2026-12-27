@@ -122,6 +122,9 @@ struct PanelChecks {
             let closing = advance(to:.compact)
             for frames in [opening,closing] {
                 precondition(frames.allSatisfy { max($0.stripOpacity,$0.lowerGlassOpacity) == 1 })
+                precondition(frames.allSatisfy { $0.stripOpacity + $0.lowerGlassOpacity == 1 })
+                let switches = zip(frames,frames.dropFirst()).filter { $0.0.nativeStrip != $0.1.nativeStrip }
+                precondition(switches.count == 1)
                 let overlap = frames.filter { $0.nativeBlend > 0 && $0.nativeBlend < 1 }
                 precondition(overlap.count >= 2)
                 for g in overlap where g.nativeBlend >= 0.5 {
