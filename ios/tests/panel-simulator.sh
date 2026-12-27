@@ -46,16 +46,36 @@ scheme.test_action.build_configuration = 'Release'
 scheme.save_as(project.path, 'Panel', true)
 RUBY
 (cd "$repo" && ./gradlew ":shared:linkDebugFramework$task")
-# Use a clean single-display device. The first preinstalled phone can have two displays.
-runtime="$(xcrun simctl list runtimes available -j | python3 -c '
-import json,os,sys
-prefix="com.apple.CoreSimulator.SimRuntime.iOS-" + os.environ["IOS_SDK_MAJOR"] + "-"
-candidates=[r for r in json.load(sys.stdin)["runtimes"] if r["identifier"].startswith(prefix)]
-if not candidates: raise SystemExit("No matching iOS simulator runtime")
-print(max(candidates,key=lambda r: tuple(map(int,r["version"].split("."))))["identifier"])
-')"
-device="$(xcrun simctl create "SABR iPhone 17 Pro Max" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro-Max "$runtime")"
-echo "Testing iPhone 17 Pro Max on $runtime ($device)"
+# Resolve device identifiers from the installed runtime. Device names and
+# CoreSimulator identifiers can change independently between Xcode images.
+xcrun simctl list runtimes available -j > runtimes.json
+xcrun simctl list devices available -j > devices.json
+python3 - <<'PY' > phones.tsv
+import json,os
+prefix = "com.apple.CoreSimulator.SimRuntime.iOS-" + os.environ["IOS_SDK_MAJOR"] + "-"
+devices = json.load(open("devices.json"))["devices"]
+pool = set()
+for r in json.load(open("runtimes.json"))["runtimes"]:
+    runtime = r["identifier"]
+    if not runtime.startswith(prefix): continue
+    for phone in r.get("supportedDeviceTypes", []) + devices.get(runtime, []):
+        name = phone.get("name","")
+        kind = phone.get("deviceTypeIdentifier") or phone.get("identifier")
+        if not kind or not name.startswith("iPhone"): continue
+        order = ["iPhone 17 Pro Max","iPhone 17 Pro","iPhone 17","iPhone 16 Pro Max","iPhone 16"]
+        pool.add((order.index(name) if name in order else 10, runtime, name, kind))
+if not pool: raise SystemExit("No supported iPhone on requested runtime")
+for _, runtime, name, kind in sorted(pool):
+    print(runtime,kind,name,sep="\t")
+PY
+device=""
+while IFS=$'\t' read -r runtime kind name; do
+    echo "Checking $name ($kind) on $runtime"
+    if device="$(xcrun simctl create "Liquid Snake $name" "$kind" "$runtime")"; then break; fi
+    device=""
+done < phones.tsv
+[[ -n "$device" ]] || { echo "No compatible simulator" >&2; exit 1; }
+echo "Testing $name on $runtime ($device)"
 cleanup() {
     if [[ -n "$recorder" ]]; then
         kill -INT "$recorder" 2>/dev/null || true

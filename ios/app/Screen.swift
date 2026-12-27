@@ -762,7 +762,11 @@ private struct ShortsPanel: SwiftUI.View {
                     .opacity(Double(max(0,1-progress/0.16))))
             if travel.intermediate && lift > 0 {
                 HStack {
+                    AccountButtons(page:page,model:model,drawer:true)
                     Glyph(name:"bubble.right",title:"Комментарии") { comments() }
+                    if let subscribe = page.action("NET.SUBSCRIBE") {
+                        Glyph(name:"person.badge.plus",title:"Подписаться") { model.perform(subscribe) }
+                    }
                     if !page.shareURL.isEmpty { Glyph(name:"square.and.arrow.up",title:"Поделиться") { share() } }
                     Glyph(name:"chevron.down",title:"Свернуть") { settle(0) }
                 }.frame(height:travel.step).allowsHitTesting(lift >= travel.step)
@@ -959,6 +963,66 @@ private struct OutputPicker: UIViewRepresentable {
     func updateUIView(_ view:AVRoutePickerView,context:Context) {}
 }
 
+private struct AccountButtons: SwiftUI.View {
+    let page: ApplePage
+    let model: Presentation
+    var vertical = false
+    var drawer = false
+    @State private var save = false
+    @State private var playlist = ""
+    private func action(_ name:String, _ icon:String, _ label:String, _ value:String = "") -> some SwiftUI.View {
+        Button {
+            if name == "SAVE_VIDEO" { save = true }
+            else { model.perform(page.action("NET."+name),text:value) }
+        } label: {
+            Image(systemName:icon).frame(width:44,height:44).contentShape(Rectangle())
+        }.accessibilityLabel(label)
+    }
+    @ViewBuilder private var buttons: some SwiftUI.View {
+        if page.action("NET.RATE_VIDEO") != nil {
+            action("RATE_VIDEO",page.rating == "like" ? "hand.thumbsup.fill" : "hand.thumbsup",
+                   page.rating == "like" ? "Убрать отметку «Нравится»" : "Нравится",page.rating == "like" ? "none" : "like")
+            action("RATE_VIDEO",page.rating == "dislike" ? "hand.thumbsdown.fill" : "hand.thumbsdown",
+                   page.rating == "dislike" ? "Убрать отметку «Не нравится»" : "Не нравится",page.rating == "dislike" ? "none" : "dislike")
+        }
+        if !drawer {
+            if page.action("NET.SUBSCRIBE") != nil { action("SUBSCRIBE","person.badge.plus","Подписаться") }
+            else if page.subscribed { Image(systemName:"person.fill.checkmark").accessibilityLabel("Подписка оформлена") }
+            if page.action("NET.SAVE_VIDEO") != nil {
+                action("SAVE_VIDEO",page.savedVideo ? "bookmark.fill" : "bookmark","Сохранить в плейлист")
+            }
+        }
+    }
+    var body: some SwiftUI.View {
+        Group {
+            if vertical { VStack(spacing:2) { buttons } }
+            else { HStack(spacing:2) { buttons } }
+        }
+        .sheet(isPresented:$save) {
+            VStack(alignment:.leading,spacing:16) {
+                Text("Сохранить в плейлист").font(.title2.bold())
+                TextField("ID вашего плейлиста (PL…)",text:$playlist)
+                    .textInputAutocapitalization(.never).disableAutocorrection(true).textFieldStyle(.roundedBorder)
+                Text("Google запросит отдельное разрешение на запись для этого действия.").font(.footnote)
+                HStack {
+                    Button("Отмена") { save = false }
+                    Spacer()
+                    Button("Продолжить") {
+                        let id = page.viewedKey
+                        let value = playlist
+                        save = false
+                        Task { @MainActor in
+                            try? await Task.sleep(nanoseconds:400_000_000)
+                            guard let current = model.page, current.viewedKey == id, current.scopeKey == page.scopeKey else { return }
+                            model.perform(current.action("NET.SAVE_VIDEO"),text:value)
+                        }
+                    }.disabled(!playlist.hasPrefix("PL"))
+                }
+            }.padding(24)
+        }
+    }
+}
+
 private struct PlayerSettings: SwiftUI.View {
     let page: ApplePage
     let model: Presentation
@@ -1146,6 +1210,8 @@ private struct ReaderSheet: SwiftUI.View {
     let panel: DetailPanel
     @ObservedObject var model: Presentation
     @Environment(\.dismiss) private var dismiss
+    @State private var draft = ""
+    @State private var posted = false
 
     @ViewBuilder var body: some SwiftUI.View {
         if panel == .share, let source = model.page?.shareURL, let url = URL(string:source), url.scheme == "https" {
@@ -1216,6 +1282,14 @@ private struct ReaderSheet: SwiftUI.View {
     }
 
     @ViewBuilder private func comments(_ page: ApplePage) -> some SwiftUI.View {
+        if let send = page.action("NET.COMMENT") {
+            HStack {
+                TextField("Ваш комментарий",text:$draft).textFieldStyle(.roundedBorder)
+                Button("Опубликовать") { posted = false; model.perform(send,text:draft) }
+                    .disabled(draft.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+            }.onChange(of:page.posted) { _ in draft = ""; posted = true }
+            if posted { Text("Комментарий опубликован").font(.footnote).foregroundColor(.secondary) }
+        }
         ForEach(page.comments,id:\.key) { comment in
             HStack(alignment:.top,spacing:12) {
                 let author = page.action("OPEN_CHANNEL",comment.channelKey)
@@ -1328,7 +1402,7 @@ private struct MainUI: SwiftUI.View {
     @State private var searchFilter = "ALL"
     @State private var expanded = false
     @State private var fullscreen = false
-    @State private var topicsOpen = false
+    @State private var topicsOpen = true
     @State private var absorbing = false
     @Namespace private var detailsZoom
     @Namespace private var toolbarFrames
@@ -1401,7 +1475,7 @@ private struct MainUI: SwiftUI.View {
                     .onChange(of:page.scopeKey) { key in
                         guard let page = model.page, page.scopeKey == key else { return }
                         if page.root != "SHORTS" { expanded = false }
-                        topicsOpen = false
+                        topicsOpen = page.context == "HOME"
                         absorbing = false
                         panel = nil
                         fullscreen = false
@@ -2146,6 +2220,12 @@ private struct MainUI: SwiftUI.View {
                 }
             })
             .onPreferenceChange(ScrollMarker.self) { values in
+                if page.context == "HOME", model.page?.scopeKey == key, !page.sections.isEmpty,
+                   let first = blocks.first, !values.isEmpty {
+                    let offset = -(values[first.id] ?? -40)
+                    if offset > 38 && topicsOpen { topicsOpen = false }
+                    if offset <= 5 && !topicsOpen { topicsOpen = true }
+                }
                 if page.context == "HOME", homeDirection == 1,
                    blocks.suffix(3).contains(where:{ values[$0.id] != nil }),
                    let current = model.page, current.scopeKey == key, current.context == "HOME",
@@ -2241,6 +2321,9 @@ private struct MainUI: SwiftUI.View {
                 }
             }
             if !page.viewedKey.isEmpty {
+                if page.action("NET.RATE_VIDEO") != nil {
+                    AccountButtons(page:page,model:model).id(page.viewedKey).controlGlass(Capsule())
+                }
                 Divider().padding(.horizontal,12)
                 Button { openComments(page) } label: {
                     HStack {
@@ -2286,10 +2369,21 @@ private struct MainUI: SwiftUI.View {
                 }
                 }
                 .controlGlass(Capsule())
+                .simultaneousGesture(LongPressGesture(minimumDuration:0.33).onEnded { _ in
+                    withAnimation(motion) { topicsOpen = true }
+                })
+                .simultaneousGesture(DragGesture(minimumDistance:16).onEnded { drag in
+                    let dx = drag.translation.width
+                    guard abs(dx) > abs(drag.translation.height), abs(dx) < 100,
+                          let index = page.sections.firstIndex(where:{ $0.selected }) else { return }
+                    let next = index + (dx < 0 ? 1 : -1)
+                    guard page.sections.indices.contains(next) else { return }
+                    model.perform(page.action("SELECT_SECTION",page.sections[next].key))
+                })
             }
             Spacer(minLength:0)
-            Glyph(name:topicsOpen ? "xmark" : "bell",title:topicsOpen ? "Свернуть разделы" : "Диагностика") {
-                if topicsOpen { withAnimation(motion) { topicsOpen = false } }
+            Glyph(name:topicsOpen && !page.sections.isEmpty ? "xmark" : "bell",title:topicsOpen && !page.sections.isEmpty ? "Свернуть разделы" : "Диагностика") {
+                if topicsOpen && !page.sections.isEmpty { withAnimation(motion) { topicsOpen = false } }
                 else { model.logs.history() }
             }.matchedGeometryEffect(id:"bell-to-keyboard",in:toolbarFrames).id(topicsOpen)
                 .transition(.scale(scale:0.7).combined(with:.opacity))
@@ -2299,6 +2393,9 @@ private struct MainUI: SwiftUI.View {
 
     private func shortActions(_ page: ApplePage) -> some SwiftUI.View {
         VStack(spacing:12) {
+            if page.action("NET.RATE_VIDEO") != nil {
+                AccountButtons(page:page,model:model,vertical:true).id(page.viewedKey).controlGlass(Capsule())
+            }
             if page.modal && !page.viewedKey.isEmpty {
                 Glyph(name:"info.circle",title:"Описание ролика") { panel = .shortDetails }
                 if let channel = page.action("OPEN_CHANNEL",page.current?.channelKey ?? "") {
