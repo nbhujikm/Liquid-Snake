@@ -5,6 +5,13 @@ import Foundation
 @main
 struct PanelChecks {
     static func main() {
+        let travel = CapsuleTravel(limit:400,intermediate:true)
+        precondition(travel.target(40,velocity:0) == 52)
+        precondition(travel.target(20,velocity:1200) == 400)
+        precondition(travel.target(400,velocity:-1400) == 0)
+        precondition(travel.description(52) == 0 && travel.description(400) == 1)
+        precondition(ShortsPlacement.resolve(99) == .overlap)
+        precondition(ShortsPlacement.resolve(1) == .above)
         for fps in [60,120] {
             check(fps:fps)
         }
@@ -105,6 +112,9 @@ struct PanelChecks {
             compact()
             _ = advance(to:.expanded)
             let channelExit = advance(to:.channel)
+            panel.previewBack(0.18,expanded:true)
+            precondition(panel.layout.bridge > 0 && panel.layout.content == 0)
+            _ = advance(to:.channel)
             _ = advance(to:.expanded)
             let exit = advance(to:.normal)
             for frames in [exit,channelExit] {

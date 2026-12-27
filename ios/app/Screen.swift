@@ -51,6 +51,7 @@ final class Screen: UIViewController, AppleDisplay, AppleLogDisplay {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        _ = ShortsPlacement.active
         movie.isHidden = true
         model.returnToPortrait = { [weak self] in self?.requestPortrait() }
         visibility = movie.observe(\.isHidden, options: [.new]) { [weak self] _, _ in
@@ -443,7 +444,6 @@ private struct ShortsPanel: SwiftUI.View {
     @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.colorSchemeContrast) private var contrast
     @ObservedObject var driver: PanelDriver
-    @State private var pendingSearch: String?
     @Namespace private var glass
     private var metrics: PanelMetrics { PanelMetrics(availableWidth:width) }
     private var scale: CGFloat { metrics.scale }
@@ -460,7 +460,6 @@ private struct ShortsPanel: SwiftUI.View {
     private func update(_ next: PanelTarget) {
         // The one-argument SwiftUI onChange closure captures the previous
         // view. Use the supplied new value for every part of the target.
-        if next.form != .expanded { pendingSearch = nil }
         if next.progress > 0 && next.form == .channel && !next.reduced {
             driver.previewBack(next.progress,expanded:next.expanded)
         } else {
@@ -468,17 +467,13 @@ private struct ShortsPanel: SwiftUI.View {
         }
     }
     private var systemTabs: Bool {
-        form != .compact && driver.motion.tabsReady
+        driver.motion.tabsReady && driver.motion.form != .compact
     }
 
     private func select(_ key: String) {
         guard !scrub.busy, !absorbing, let current = model.page, current.scopeKey == page.scopeKey else { return }
-        pendingSearch = nil
         if current.shortRoot && key == "SHORTS" { expanded.toggle() }
-        else if current.shortRoot && !expanded && key == "SEARCH" {
-            pendingSearch = current.scopeKey
-            expanded = true
-        } else { model.perform(current.action("SELECT_ROOT",key)) }
+        else { model.perform(current.action("SELECT_ROOT",key)) }
     }
 
     @ViewBuilder private func surface(_ id: String, _ w: CGFloat, _ h: CGFloat,
@@ -501,7 +496,7 @@ private struct ShortsPanel: SwiftUI.View {
         } else {
 #if compiler(>=6.2)
             if #available(iOS 26.0,*) {
-                if id == "left" || id == "crest" {
+                if id == "left" || id == "crest" || (id == "player" && driver.motion.layout.bridge > 0) {
                     base.glassEffect(.regular,in:shape)
                         .glassEffectUnion(id:"lower",namespace:glass)
                 } else {
@@ -540,6 +535,13 @@ private struct ShortsPanel: SwiftUI.View {
                         .offset(x:outer-height/2)
                 }
             }
+            if g.bridge > 0 {
+                // The rim rises before the droplet separates, including interactive pop.
+                let lip = 16*scale*g.bridge
+                surface("crest",max(32,86*scale*g.bridge),2*lip,contact:1,opacity:g.bridge)
+                    .offset(y:-metrics.glassHeight/2+2)
+                    .allowsHitTesting(false)
+            }
             if g.width > 0 {
                 let frame = metrics.playerFrame(g,overSystemBar:systemTabs)
                 if frame.opacity > 0 {
@@ -568,11 +570,10 @@ private struct ShortsPanel: SwiftUI.View {
         let position = g.tabPosition(index,count:page.roots.count,key:key)
         let inset = (metrics.compactHeight-48*scale)*g.shift*(1-g.alignment)/2
         let x = position*scale + (left ? inset : right ? -inset : 0)
-        let compact = form == .compact
+        let compact = g.shift > 0.45
         let active = key == page.root
-        let reveal = g.opening.map { panelEase(($0-0.065*CGFloat(index))/0.63) } ?? g.labels
-        let opacity = left || right ? 1 : key == "HOME" && g.blur > 0 ? g.home : reveal
-        let ready = compact && driver.motion.compactReady && (left || right)
+        let opacity = g.visibility(key,index:index)
+        let ready = !systemTabs && (left || right) && g.stripOpacity < 0.55
         let title = labels[key] ?? key
         return Button { select(key) } label: {
             VStack(spacing:1+g.alignment) {
@@ -596,7 +597,7 @@ private struct ShortsPanel: SwiftUI.View {
     }
 
     private func tabs(_ g: PanelLayout) -> some SwiftUI.View {
-        let interactive = systemTabs && !scrub.busy && !typing && !absorbing
+        let interactive = (systemTabs || g.stripOpacity >= 0.55) && !scrub.busy && !typing && !absorbing
         return ZStack {
             // Keep UIKit and its selection lens mounted through the swipe.
             // Only the visible, settled controls may receive touches.
@@ -714,23 +715,14 @@ private struct ShortsPanel: SwiftUI.View {
             driver.resume(UIApplication.shared.applicationState != .background)
             update(target)
         }
-        .onDisappear { pendingSearch = nil; driver.resume(false) }
+        .onDisappear { driver.resume(false) }
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.didEnterBackgroundNotification)) { _ in
-            pendingSearch = nil
             driver.resume(false)
         }
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.didBecomeActiveNotification)) { _ in
             driver.resume(true)
         }
         .onChange(of:target) { next in update(next) }
-        .onChange(of:page.scopeKey) { _ in pendingSearch = nil }
-        .onChange(of:absorbing) { value in if value { pendingSearch = nil } }
-        .onChange(of:driver.motion.tabsReady) { ready in
-            if ready, pendingSearch == page.scopeKey, expanded, page.shortRoot {
-                pendingSearch = nil
-                select("SEARCH")
-            }
-        }
     }
 }
 
@@ -843,6 +835,8 @@ private struct Preferences: SwiftUI.View {
     let page: ApplePage
     let model: Presentation
     let top, bottom: CGFloat
+    @State private var selected = ShortsPlacement.resolve(UserDefaults.standard.integer(forKey:ShortsPlacement.key))
+    @AppStorage("shorts.transition") private var transition = "C"
     private var accountMessage: String {
         switch page.accountState {
         case "CHANNEL": return "Доступ к каналу подтверждён"
@@ -867,6 +861,26 @@ private struct Preferences: SwiftUI.View {
                         Label(labels[item.action] ?? item.action,
                               systemImage:item.action == "AUTOPLAY" ? "play.circle" : "pip")
                     }
+                }
+            }
+            SwiftUI.Section(header:Text("Интерфейс")) {
+                Picker("Кнопки Shorts",selection:SwiftUI.Binding(get:{ selected },set:{ value in
+                    let defaults = UserDefaults.standard
+                    defaults.set(value.rawValue,forKey:ShortsPlacement.key)
+                    guard defaults.integer(forKey:ShortsPlacement.key) == value.rawValue else {
+                        model.problem = "Не удалось сохранить расположение кнопок"; return
+                    }
+                    selected = value
+                })) {
+                    ForEach(ShortsPlacement.allCases,id:\.rawValue) { option in Text(option.title).tag(option) }
+                }
+                if selected != ShortsPlacement.active {
+                    Text("Сейчас используется „"+ShortsPlacement.active.title+"“. Изменение применится при следующем запуске приложения.")
+                        .font(.footnote).foregroundColor(.secondary)
+                }
+                Picker("Переход",selection:SwiftUI.Binding(get:{ transition == "B" ? "B" : "C" },set:{ transition = $0 })) {
+                    Text("Б · Сначала капля").tag("B")
+                    Text("В · От краёв").tag("C")
                 }
             }
             SwiftUI.Section(header:Text("Аккаунт Google"),footer:Text("Вход проверяет доступ к вашему каналу. Публичные видео открываются отдельно.")) {
@@ -1116,7 +1130,7 @@ private struct MainUI: SwiftUI.View {
     @StateObject private var scrub = ScrubLock()
     let panelDriver: PanelDriver
     @State private var navigationBounds: CGRect = .zero
-    @State private var searchReveal: CGFloat = 0
+    @State private var searchFilter = "ALL"
     @State private var expanded = false
     @State private var fullscreen = false
     @State private var topicsOpen = false
@@ -1169,7 +1183,7 @@ private struct MainUI: SwiftUI.View {
                     .offset(y:page.modal && !(page.watch && page.canMinimize) ? translation : 0)
                     .simultaneousGesture(backDrag(page,extent,top), including: page.action("BACK") == nil ? .subviews : .all)
                     .onChange(of:page.context) { context in
-                        if context != "SEARCH" { searchReveal = 0 }
+                        if context != "SEARCH" { typing = false }
                     }
                     .onChange(of:page.watch) { watch in
                         if watch {
@@ -1198,14 +1212,14 @@ private struct MainUI: SwiftUI.View {
                         edgeScope = nil
                         resetSwipe()
                         controlsHidden = false
-                        typing = page.context == "SEARCH" && page.rows.isEmpty
+                        typing = false
                     }
                     .onChange(of:model.problem) { message in
                         if !message.isEmpty { withAnimation(motion) { translation = 0 } }
                     }
                     .onChange(of:page.viewedKey) { id in
                         absorbing = false
-                        if landing && id != leavingKey { resetSwipe() }
+                        if id != leavingKey || swipeBegan != nil { resetSwipe() }
                         if panel == .details || panel == .share || panel == .shortDetails || (panel == .comments && id != readingVideo) {
                             panel = nil
                         }
@@ -1217,14 +1231,14 @@ private struct MainUI: SwiftUI.View {
                         controlsHidden = false
                     }
                     .onChange(of:swiping) { active in
-                        if !active && departing == 0 && slide != 0 { cancelSwipe() }
+                        if !active && departing == 0 && swipeBegan != nil { cancelSwipe() }
                     }
                     .onChange(of:page.message) { error in
                         if !error.isEmpty && landing { resetSwipe() }
                     }
                     .task(id:departing) { await finishSwipe() }
                     .task(id:finishing) { await finishMinimize() }
-                    .onAppear { draft = page.query }
+
             } else {
                 VStack(spacing:15) {
                     if model.problem.isEmpty { ProgressView() } else { Text(model.problem) }
@@ -1392,7 +1406,9 @@ private struct MainUI: SwiftUI.View {
                 tap:{
                     guard !gestureBlocked else { return }
                     if mini { expandMini(page,from:miniRect) }
-                    else if short && expanded { expanded = false }
+                    else if short, page.playingShort, page.pendingKey.isEmpty, page.activeKey == page.viewedKey {
+                        model.perform(page.action(page.playing ? "PAUSE" : "RESUME"))
+                    }
                     else if canHide { withAnimation(motion) { controlsHidden.toggle() } }
                 }, extras:{
                     if clip && (!page.shareURL.isEmpty || !page.viewedKey.isEmpty) && slide == 0 && departing == 0 {
@@ -1420,7 +1436,7 @@ private struct MainUI: SwiftUI.View {
             if short {
                 if page.shortRoot && expanded && !clip {
                     Color.clear.contentShape(Rectangle())
-                        .onTapGesture { if !gestureBlocked { expanded = false } }
+                        .gesture(shortDrag(page,height:size.height))
                         .accessibilityHidden(true)
                 }
                 edgeBlur(top:top+82,bottom:bottom+dock+20)
@@ -1454,15 +1470,6 @@ private struct MainUI: SwiftUI.View {
         }
         .frame(width:size.width,height:size.height,alignment:.topLeading)
         .background((short || full) ? Color.black : Color(uiColor:page.watch ? .systemGroupedBackground : .systemBackground))
-        // A vertical gesture in the viewing area folds the panel even when
-        // the viewport has no item or its previous page turn is in flight.
-        // Only shortDrag below can commit a change of video.
-        .simultaneousGesture(DragGesture(minimumDistance:8).onChanged { drag in
-            guard page.shortRoot, expanded, !gestureBlocked, !absorbing,
-                  drag.startLocation.y < size.height-bottom-dock,
-                  abs(drag.translation.height) > abs(drag.translation.width) else { return }
-            expanded = false
-        }, including:page.shortRoot ? .all : .subviews)
         .environment(\.colorScheme,(short || full) ? .dark : colorScheme)
         .onPreferenceChange(NavigationBounds.self) { rect in
             if !page.watch && !short && !typing && !rect.isEmpty && rect != navigationBounds {
@@ -1523,7 +1530,7 @@ private struct MainUI: SwiftUI.View {
                 else if page.context == "SETTINGS" {
                     Text("Настройки").font(.largeTitle.bold()).frame(maxWidth:.infinity,alignment:.leading)
                         .padding(.horizontal,20).padding(.top,12)
-                } else if let submit = page.action("QUERY") { searchField(submit) }
+                } else if page.context == "SEARCH" { searchField(page) }
                 status(page)
                 Spacer(minLength:0)
             }.padding(.top,top).padding(.bottom,bottom)
@@ -1682,8 +1689,10 @@ private struct MainUI: SwiftUI.View {
             .updating($swiping) { _,value,_ in value = true }
             .onChanged { g in
                 let dy = g.translation.height
-                guard !gestureBlocked, departing == 0, !page.viewedKey.isEmpty,
+                guard !gestureBlocked, !absorbing, panel == nil, logSheet == nil, edgeScope == nil,
                       swipeBegan != nil || abs(dy) > abs(g.translation.width) else { return }
+                if page.shortRoot && expanded { expanded = false }
+                guard departing == 0, !page.viewedKey.isEmpty else { return }
                 if swipeBegan == nil { swipeBegan = g.time }
                 let available = page.action(dy < 0 ? "NEXT" : "PREVIOUS") != nil
                 slide = max(-height,min(height,dy)) * (available ? 1 : 0.23)
@@ -1815,40 +1824,54 @@ private struct MainUI: SwiftUI.View {
         }
     }
 
-    private func searchField(_ item: AppleItem) -> some SwiftUI.View {
+    private func searchField(_ page: ApplePage) -> some SwiftUI.View {
         HStack(spacing:10) {
             HStack(spacing:9) {
                 Image(systemName:"magnifyingglass").foregroundColor(.secondary)
                 TextField("Поиск",text:$draft).focused($typing).submitLabel(.search)
                     .onSubmit {
                         typing = false
-                        model.perform(item,text:draft)
+                        guard let current = model.page, current.context == "SEARCH", current.scopeKey == page.scopeKey else { return }
+                        model.perform(current.action("QUERY"),text:draft)
                     }
-                if !draft.isEmpty {
-                    Glyph(name:"xmark.circle.fill",title:"Очистить") { draft = "" }.foregroundColor(.secondary)
-                }
+                    .accessibilityIdentifier("search.input")
+                    .accessibilityAction(named:Text("Очистить")) { draft = "" }
+                    .frame(minWidth:0,maxWidth:.infinity)
+                    .clipped()
             }.frame(minHeight:46).padding(.horizontal,15)
                 .controlGlass(Capsule())
-                .modifier(SearchReveal(progress:reduceMotion ? 1 : searchReveal))
-            if typing {
-                Glyph(name:"keyboard.chevron.compact.down",title:"Закрыть клавиатуру") { typing = false }
-                    .matchedGeometryEffect(id:"bell-to-keyboard",in:toolbarFrames)
-                    .transition(.opacity)
-            }
+                .frame(minWidth:0,maxWidth:.infinity)
+            Group {
+                if typing {
+                    Glyph(name:"xmark",title:"Скрыть клавиатуру") { typing = false }
+                        .accessibilityIdentifier("search.dismiss")
+                } else {
+                    Menu {
+                        Picker("Тип в загруженной выдаче",selection:$searchFilter) {
+                            Text("Все").tag("ALL")
+                            Text("Видео").tag("VIDEO")
+                            Text("Shorts").tag("SHORT")
+                            Text("Каналы").tag("CHANNEL")
+                        }
+                        if !draft.isEmpty { Button("Очистить текст") { draft = "" } }
+                    } label: {
+                        Image(systemName:searchFilter == "ALL" ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+                            .frame(width:44,height:44).contentShape(Circle())
+                    }.controlGlass(Circle()).accessibilityLabel("Фильтры поиска")
+                        .accessibilityIdentifier("search.filter")
+                }
+            }.frame(width:44,height:44).fixedSize().transaction { $0.animation = nil }
         }
         .padding(.horizontal,16).padding(.vertical,6)
-        .onAppear {
-            withAnimation(reduceMotion ? nil : .spring(response:0.36,dampingFraction:0.78)) {
-                searchReveal = 1
-            }
-        }
+        .transaction { $0.animation = nil }
     }
 
     private func feed(_ page: ApplePage, _ width: CGFloat, top: CGFloat, bottom: CGFloat) -> some SwiftUI.View {
-        let blocks: [FeedBlock] = page.channelClips ? [] : FeedBlock.make(page.rows)
+        let rows = page.rows.filter { page.context != "SEARCH" || searchFilter == "ALL" || $0.kind == searchFilter }
+        let blocks: [FeedBlock] = page.channelClips ? [] : FeedBlock.make(rows)
         let key = page.scopeKey
         let queryKey = page.context == "SEARCH" ? page.query : ""
-        let scrollKey = key + ":" + queryKey
+        let scrollKey = key + ":" + queryKey + (page.context == "SEARCH" ? ":" + searchFilter : "")
         return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment:.leading,spacing:0) {

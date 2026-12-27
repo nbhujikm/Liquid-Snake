@@ -12,6 +12,12 @@ final class ShortsPanelUITests: XCTestCase {
         search.tap()
         let field = app.textFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout:10))
+        XCTAssertTrue(app.buttons["search.filter"].exists)
+        field.tap()
+        field.typeText("draft")
+        app.buttons["search.dismiss"].tap()
+        XCTAssertTrue(app.buttons["search.filter"].waitForExistence(timeout:5))
+        XCTAssertEqual(field.value as? String,"draft")
         field.tap()
         field.typeText("test\n")
         let close = app.buttons["Закрыть"].firstMatch

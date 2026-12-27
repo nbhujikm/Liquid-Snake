@@ -184,6 +184,27 @@ func panelEase(_ value: CGFloat) -> CGFloat {
 
 // UITabBar's frame includes transparent margins. Keep the visible glass
 // centred at y = 0 and convert the motion model to points around that axis.
+enum ShortsPlacement: Int, CaseIterable {
+    case above = 1, overlap, drawer
+    static let key = "shorts.placement"
+    static func resolve(_ raw:Int) -> ShortsPlacement { ShortsPlacement(rawValue:raw) ?? .overlap }
+    static let active = resolve(UserDefaults.standard.integer(forKey:key))
+    var title: String {
+        switch self { case .above: return "Над панелью"; case .overlap: return "С перекрытием"; case .drawer: return "Внизу · тест" }
+    }
+}
+
+struct CapsuleTravel {
+    let limit: CGFloat
+    let intermediate: Bool
+    var step: CGFloat { intermediate ? min(52,0.55*limit) : 0 }
+    func description(_ y:CGFloat) -> CGFloat { min(1,max(0,(y-step)/max(1,limit-step))) }
+    func target(_ y:CGFloat, velocity:CGFloat) -> CGFloat {
+        let predicted = y+velocity*0.36
+        return [0,step,limit].min { abs($0-predicted) < abs($1-predicted) } ?? 0
+    }
+}
+
 struct PanelMetrics {
     let tabWidth: CGFloat
     let glassWidth: CGFloat
@@ -276,6 +297,14 @@ struct PanelLayout: Equatable {
     var hand: CGFloat = 0
     var angle: CGFloat = 0
     var bump: CGFloat = 0
+    var bridge: CGFloat = 0
+    func visibility(_ key:String, index:Int) -> CGFloat {
+        if key == "SHORTS" || key == "SEARCH" { return 1 }
+        let base = key == "HOME" ? home : labels
+        let separation = key == "HOME" ? panelEase((1-shift-0.52)/0.33) : 1
+        let coverage = opening == nil && reach == 0 ? 1 : panelEase((reach-70*CGFloat(index))/60)
+        return min(base,labels+blur)*separation*coverage
+    }
     var blur: CGFloat = 0
     var home: CGFloat = 1
     var opening: CGFloat?
@@ -304,7 +333,7 @@ struct PanelMotion {
     private var deformation = PanelSpring()
     private var preparation = PanelSpring()
     private var elapsed: CGFloat = 0
-    private var collapsing = false
+    private var staged = false
     private var reduced = false
     private var previewing = false
     private var cancellingBack = false
@@ -319,6 +348,9 @@ struct PanelMotion {
         cancellingBack = previewing && next == .channel
         previewing = false
         let old = form
+        if !running && !cancellingBack && (old == .normal || old == .channel) {
+            staged = UserDefaults.standard.string(forKey:"shorts.transition") == "B"
+        }
         form = next
         reduced = reduce
         elapsed = 0
@@ -343,16 +375,13 @@ struct PanelMotion {
         case .compact:
             if old == .expanded {
                 path = .rows
-                collapsing = true
             } else if path == .drop && lift.x > 0.52 {
                 path = .rows
-                collapsing = true
                 split = PanelSpring(x:1-panelEase((lift.x-0.52)/0.48))
             } else { path = .split }
         case .expanded:
             if old == .compact {
                 path = .rows
-                collapsing = false
                 lift = PanelSpring(x:1)
             } else { path = .drop }
         case .normal, .channel:
@@ -433,12 +462,14 @@ struct PanelMotion {
             g.hand = panelEase(elapsed/0.1)*panelEase((0.25-elapsed)/0.15)
             return g
         }
-        let p = min(1,max(0,split.x))
+        var p = min(1,max(0,split.x))
         let u = lift.x
         g.angle = 0.47*sin(2*CGFloat.pi*4.4*elapsed-0.7)
         switch path {
         case .drop, .shrink:
             g.droplet = u > 0 && u <= 0.52
+            g.bridge = panelEase(u/0.16)*(1-panelEase((u-0.22)/0.24))
+            g.nativeBlend = 1
             let l = panelEase((u+0.08*roundness.x)/0.60)
             let o = panelEase((u-0.52)/0.48)
             let r = 5.1*l*(1-o)
@@ -454,10 +485,10 @@ struct PanelMotion {
             // handoff from the same spring in both directions.
             g.alignment = panelEase((0.48-p)/0.26)
             g.nativeBlend = panelEase((0.30-p)/0.27)
-            let z = collapsing ? panelEase(p/0.76) : p
-            let w = collapsing ? panelEase(p/0.70) : p
-            let d = collapsing ? panelEase((p-0.42)/0.58) : panelEase((p-0.36)/0.64)
-            let j = collapsing ? 1-z : 1-panelEase((p-0.035)/0.81)
+            let z = p
+            let w = p
+            let d = panelEase((p-0.36)/0.64)
+            let j = 1-panelEase((p-0.035)/0.81)
             let over = max(0,split.x-1), under = max(0,-split.x)
             g.radius = 30-6*z+34*under
             g.right = 190-g.radius
@@ -466,14 +497,26 @@ struct PanelMotion {
             g.width = 380-132*w-28*over+105*under
             g.height = 46+2*d
             g.y = 78+60*d+30*over-60*under
-            g.labels = 1-panelEase(p/(collapsing ? 0.34 : 0.54))
+            g.labels = 1-panelEase(p/0.54)
             g.shift = z
             g.compactness = z
             g.content = 1
-            if !collapsing { g.opening = 1-p }
+            g.opening = 1-p
         case .split:
             // Edge split is also the reverse path back to the full bar.
             if tabsReady { return PanelLayout() }
+            if staged && p < 0.44 {
+                let phase = p/0.44
+                g.nativeBlend = 1
+                g.droplet = true
+                g.bridge = panelEase(phase/0.3)*(1-panelEase((phase-0.43)/0.48))
+                g.width = 44.2*panelEase(phase/0.38)
+                g.height = g.width
+                g.y = 138-65.1*panelEase(phase)
+                return g
+            }
+            if staged { p = (p-0.44)/0.56 }
+            g.nativeBlend = panelEase((0.20-p)/0.17)
             let e = panelEase(p/0.48), b = panelEase((p-0.49)/0.51)
             g.compactness = b
             let radius = 30/(1+0.25*e)
@@ -490,6 +533,12 @@ struct PanelMotion {
             g.labels = 1-panelEase(p/0.43)
             g.home = 1-panelEase((p-0.11)/0.24)
             g.blur = panelEase(p/0.43)
+            if staged {
+                g.y = 72.9+65.1*panelEase((p-0.27)/0.73)
+                g.width = 44.2+203.8*panelEase(p)
+                g.height = 44.2+3.8*p
+                g.reach = (g.right-g.left)*(1-panelEase(p/0.65))
+            }
             g.content = panelEase((p-0.71)/0.29)
         }
         if g.edgeTravel == 0 && g.blur == 0 { g.edgeTravel = 20.4*g.shift }
@@ -632,26 +681,6 @@ struct NavigationBounds: PreferenceKey {
     static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
         let next = nextValue()
         if !next.isEmpty { value = next }
-    }
-}
-
-// The field grows towards the leading edge from the notification button.
-struct SearchReveal: AnimatableModifier {
-    var progress: CGFloat
-    var animatableData: CGFloat {
-        get { progress }
-        set { progress = newValue }
-    }
-    func body(content: Content) -> some View {
-        let t = min(1,max(0,progress))
-        content.mask(alignment:.trailing) {
-            GeometryReader { proxy in
-                let width = min(proxy.size.width,44+(proxy.size.width-44)*t)
-                Capsule().frame(width:width).frame(maxWidth:.infinity,alignment:.trailing)
-            }
-        }
-        .offset(x:56*(1-progress))
-        .opacity(Double(RCMotion.ease(t/0.20)))
     }
 }
 
