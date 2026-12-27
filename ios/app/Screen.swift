@@ -1392,7 +1392,7 @@ private struct TopicMarker: PreferenceKey {
 private struct Topics: SwiftUI.View {
     let page:ApplePage
     let model:Presentation
-    @Binding var open:Bool
+    @SwiftUI.Binding var open:Bool
     let width:CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduced
     @GestureState private var holding = false
