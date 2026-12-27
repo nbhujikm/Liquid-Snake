@@ -44,6 +44,8 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         var snapshotRows = emptyList<ContentRow>()
         var cursor: Cursor? = null
         val cursors = mutableSetOf<Cursor>()
+        val recommendationSeeds = mutableSetOf<String>()
+        var relatedCursor: Cursor? = null
         var state = LoadState.IDLE
         var error: String? = null
         var load: Deferred<Outcome>? = null
@@ -205,6 +207,13 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         suggestions = source
     }
 
+    private fun Collection.nextSeed() = rows.lastOrNull {
+        it.kind == ContentKind.VIDEO && videoId.matches(it.id) &&
+            it.id != request.contentId && it.id !in recommendationSeeds
+    }?.id
+
+    private fun homeSource(c: Collection) = c === suggestions || c.request.kind == ContextKind.HOME
+
     private fun useSuggestions(c: Collection) = c.request.kind == ContextKind.HOME &&
         c.rows.isEmpty() && suggestions != null && (homeNudge || c.state == LoadState.READY)
 
@@ -297,7 +306,8 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
             } else if (source?.state != LoadState.LOADING && c.state == LoadState.ERROR) data(Action.RETRY)
             else if (source?.state != LoadState.LOADING && c.request.kind != ContextKind.SEARCH && !(c.shorts && c.id in pinned)) data(Action.REFRESH)
             val more = source ?: c
-            if (more.state == LoadState.READY && more.cursor != null && !(c.shorts && c.id in pinned))
+            val canExtend = more.cursor != null || homeSource(more) && (more.relatedCursor != null || more.nextSeed() != null)
+            if (more.state == LoadState.READY && canExtend && !(c.shorts && c.id in pinned))
                 add(Offer.to(address, Group.FEED, Action.LOAD_MORE, binding.copy(collection = more.id)))
         }
         if (c.commentInfo != null && (nav.context == Modal.WATCH.name || c.shorts && c.focused != null) && c.id in pinned) {
@@ -334,9 +344,13 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         c.error = null
         val task = scope.async(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
-                val page = pageRequest(PageRequest(request, cursor), dispatch)
-                if (collections[c.id] !== c || c.revision != revision) return@async Rejected("Загрузка заменена", cancelled = true)
-                applyPage(c, page, append, cursor)
+                if (append && homeSource(c)) {
+                    appendHome(c, revision, dispatch)
+                } else {
+                    val page = pageRequest(PageRequest(request, cursor), dispatch)
+                    if (collections[c.id] !== c || c.revision != revision) return@async Rejected("Загрузка заменена", cancelled = true)
+                    applyPage(c, page, append, cursor)
+                }
                 Accepted()
             } catch (_: CancellationException) {
                 Rejected("Загрузка отменена", cancelled = true)
@@ -348,7 +362,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
                     return@async Rejected(message, retryable = true)
                 }
                 c.state = LoadState.ERROR
-                if (request.kind == ContextKind.HOME) homeNudge = (error as? ProviderFailure)?.homeNudge == true
+                if (!append && request.kind == ContextKind.HOME) homeNudge = (error as? ProviderFailure)?.homeNudge == true
                 c.error = message
                 lastLoadFailure = c.id
                 supervisor.record(Address.FEED, message, request.contentId)
@@ -370,12 +384,39 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         return task
     }
 
+    // Once a provider chain ends, ask for a new recommendation page for a
+    // distinct video. Never activate PLAY, update history or fabricate a cursor.
+    private suspend fun appendHome(c: Collection, revision: Long, dispatch: Dispatch) {
+        val before = c.rows.size
+        // Limit work per scroll even if several consecutive responses contain only duplicates.
+        repeat(3) {
+            val cursor = c.cursor ?: c.relatedCursor
+            val seed = if (cursor == null) c.nextSeed() ?: return else null
+            val context = cursor?.context ?: RequestContext(ContextKind.WATCH, contentId = seed)
+            val page = pageRequest(PageRequest(context, cursor), dispatch)
+            if (collections[c.id] !== c || c.revision != revision) throw CancellationException("Загрузка заменена")
+            require(page.continuation == null || page.continuation.context == context)
+            if (seed != null) c.recommendationSeeds.add(seed)
+            if (context == c.request) {
+                applyPage(c, Page(page.rows, page.continuation), true, cursor)
+            } else {
+                // Only the rows enter the displayed feed. Keep NEXT separate from BROWSE.
+                applyPage(c, Page(page.rows), true, cursor)
+                c.relatedCursor = page.continuation?.takeIf { it.endpoint == Endpoint.NEXT && it !in c.cursors }
+            }
+            if (c.rows.size > before) return
+            c.state = LoadState.LOADING
+        }
+    }
+
     private fun applyPage(c: Collection, page: Page, append: Boolean, cursor: Cursor?) {
         require(page.continuation == null || page.continuation.context == c.request)
         metadataRevision++
         if (!append) {
             if (c.rows.isNotEmpty() || c.current != null) pruneNeeded = true
             c.cursors.clear()
+            c.recommendationSeeds.clear()
+            c.relatedCursor = null
         }
         if (cursor != null) c.cursors.add(cursor)
         val creator = if (c.request.kind == ContextKind.CHANNEL_TAB && c.request.section == "shorts")

@@ -1936,7 +1936,10 @@ private struct MainUI: SwiftUI.View {
             .simultaneousGesture(DragGesture(minimumDistance:12).onChanged { drag in
                 guard page.context == "HOME", abs(drag.translation.height) > abs(drag.translation.width) else { return }
                 let direction = drag.translation.height < 0 ? 1 : -1
-                if homeDirection != direction { homeDirection = direction }
+                if homeDirection != direction {
+                    homeDirection = direction
+                    if direction == -1 { lastHomeEnd = "" }
+                }
             })
             .onPreferenceChange(ScrollMarker.self) { values in
                 if page.context == "HOME", homeDirection == 1,

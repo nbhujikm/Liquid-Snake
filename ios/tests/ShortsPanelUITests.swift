@@ -3,7 +3,7 @@ import UIKit
 
 final class ShortsPanelUITests: XCTestCase {
     @MainActor
-    func testHomeScrollLoadsCardTwentyOne() {
+    func testHomeScrollLoadsTwoBatches() {
         let app = XCUIApplication()
         app.launchArguments.append("-home-pages")
         app.launch()
@@ -12,11 +12,13 @@ final class ShortsPanelUITests: XCTestCase {
             cards.matching(NSPredicate(format:"label CONTAINS %@", "Home card " + String(number))).firstMatch
         }
         XCTAssertTrue(card(1).waitForExistence(timeout:20))
-        for _ in 0..<18 {
-            if card(21).exists { break }
-            app.swipeUp()
+        for number in [21,41] {
+            for _ in 0..<20 {
+                if card(number).exists { break }
+                app.swipeUp()
+            }
+            XCTAssertTrue(card(number).waitForExistence(timeout:5))
         }
-        XCTAssertTrue(card(21).waitForExistence(timeout:5))
     }
 
     @MainActor

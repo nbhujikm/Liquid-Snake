@@ -195,13 +195,45 @@ class CoreContractsTest {
                 assertEquals(21, home().rows.size)
                 assertEquals(other, home().rows.last().id)
                 assertNotNull(find(ui, Action.PLAY, other))
-                assertNull(find(ui, Action.LOAD_MORE))
+                assertNull(home().continuation)
                 assertIs<Rejected>(ui.activate(more))
+                assertNotNull(find(ui, Action.LOAD_MORE))
                 assertTrue(net.pageEndpoints.isNotEmpty())
                 assertTrue(net.pageEndpoints.all { it == if (fallback) "next" else "browse" })
                 assertTrue(app.player.loads.isEmpty())
             } finally { app.app.close() }
         }
+    }
+
+    @Test
+    fun homeWithoutCursorUsesFreshBatchesAndSkipsDuplicateOnlyPages() = runTest {
+        val net = TestNetwork()
+        fun rows(start: Int) = (start until start + 20).joinToString {
+            """{"compactVideoRenderer":{"videoId":"clip${it.toString().padStart(7, '0')}"}}"""
+        }
+        net.home = CompletableDeferred(HttpsReply(200, """{"contents":{"richGridRenderer":{"contents":[${rows(1)}]}}}"""))
+        val host = host(net)
+        try {
+            runCurrent()
+            val ui = host.app.ui
+            val seeds = mutableSetOf<String>()
+            net.recommend = { id ->
+                check(seeds.add(id))
+                val first = if (seeds.size == 1) 1 else (seeds.size - 1) * 20 + 1
+                HttpsReply(200, """{"contents":{"twoColumnWatchNextResults":{
+                    "secondaryResults":{"secondaryResults":{"results":[${rows(first)}]}}}}}""")
+            }
+            for (expected in listOf(40,60,80,100)) {
+                assertIs<Accepted>(ui.activate(command(ui, Action.LOAD_MORE)))
+                val home = assertNotNull(ui.collections.value.collection)
+                assertEquals(expected, home.rows.size)
+                assertEquals(expected, home.rows.distinctBy { it.id }.size)
+                assertNull(home.continuation)
+                assertEquals("HOME", ui.navigation.value.navigation.context)
+            }
+            assertEquals(5, seeds.size)
+            assertTrue(host.player.loads.isEmpty())
+        } finally { host.app.close() }
     }
 
     @Test
@@ -1041,6 +1073,7 @@ class CoreContractsTest {
     }
 
     private class TestNetwork : NetworkTransport {
+        var recommend: ((String) -> HttpsReply)? = null
         var page21: HttpsReply? = null
         val pageEndpoints = mutableListOf<String>()
         var sequence = false
@@ -1061,7 +1094,10 @@ class CoreContractsTest {
                 pageEndpoints += url.substringAfter("/v1/").substringBefore('?')
                 return requireNotNull(page21)
             }
-            if ("/v1/next?" in url) watchRequests++
+            if ("/v1/next?" in url) {
+                watchRequests++
+                recommend?.let { return it(requireNotNull(Regex("clip[0-9]{7}").find(body.orEmpty())).value) }
+            }
             if ("/v1/browse?" in url && body?.contains("FEwhat_to_watch") == true) {
                 homeRequests++
                 home?.let { return it.await() }
