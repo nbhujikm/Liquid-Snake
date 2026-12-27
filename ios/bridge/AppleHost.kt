@@ -11,6 +11,10 @@ interface AppleServices {
     fun cancel(ticket: Int)
 }
 
+interface AppleWriteServices {
+    fun accountWrite(ticket: Int, operation: String, video: String, channel: String, value: String)
+}
+
 interface AppleAccountServices {
     val configured: Boolean
     fun accountRequest(ticket: Int, operation: String)
@@ -89,6 +93,10 @@ class ApplePage internal constructor(nav: ControlSnapshot, feed: FeedView, media
     val shorts = context == "SHORT_VIEW" || context == "SHORTS"
     val current = feed.current?.let(::AppleCard) ?: feed.shortsIndex?.let { rows.getOrNull(it) }
     val viewedKey = if (context == "WATCH" || shorts) current?.key.orEmpty() else ""
+    val rating = account.ratings[viewedKey].orEmpty()
+    val subscribed = current?.channelKey in account.subscriptions
+    val savedVideo = viewedKey in account.saved
+    val posted = account.posted
     val detailsLoading = if (shorts) feed.shortDetailsLoading else feed.collection?.state == LoadState.LOADING
     val commentsOpen = commentOwner.isNotEmpty() && commentOwner == viewedKey
     val comments = if (commentsOpen) feed.comments?.rows.orEmpty().map(::AppleCard) else emptyList()
@@ -225,11 +233,29 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
                 }
             }
     }
+    private val writeChecks = mutableMapOf<Int,() -> Boolean>()
+    fun currentWrite(ticket: Int) = writeChecks[ticket]?.invoke() == true
     private val pendingAccounts = mutableMapOf<Int,CompletableDeferred<AccountReply>>()
     private fun accountAdapter(): AccountAdapter? {
         val backend = services as? AppleAccountServices ?: return null
         if (!backend.configured) return null
-        return object : AccountAdapter {
+        return object : AccountAdapter, AccountWriter {
+            override val supportsWrites = backend is AppleWriteServices
+            override suspend fun write(request: AccountWrite, valid: () -> Boolean): AccountReply {
+                val writer = backend as? AppleWriteServices ?: return AccountReply(AccountResult.DENIED)
+                val ticket = ++counter
+                val result = CompletableDeferred<AccountReply>()
+                pendingAccounts[ticket] = result
+                writeChecks[ticket] = valid
+                try {
+                    writer.accountWrite(ticket,request.action.name,request.video,request.channel,request.value)
+                    return withTimeoutOrNull(180000) { result.await() } ?: AccountReply(AccountResult.NETWORK)
+                } finally {
+                    pendingAccounts.remove(ticket)
+                    writeChecks.remove(ticket)
+                    backend.cancelAccount(ticket)
+                }
+            }
             override suspend fun perform(action: AccountAction): AccountReply {
                 val ticket = ++counter
                 val result = CompletableDeferred<AccountReply>()
@@ -352,7 +378,7 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
         val input = when (item.command.offer.action) {
             exportTrace -> text.takeIf { it.isNotEmpty() }?.let(Input::Text)
             detailedTrace -> Input.Toggle(!item.checked)
-            Action.QUERY, backgroundModeAction, sleepAction, in playbackActions -> Input.Text(text)
+            Action.QUERY, in writes, backgroundModeAction, sleepAction, in playbackActions -> Input.Text(text)
             autoShortAction -> Input.Toggle(!ui.playback.value.config.autoShort)
             Action.SEEK -> Input.Position((seconds * 1000).toLong())
             Action.AUTOPLAY -> Input.Toggle(!ui.playback.value.config.autoplay)

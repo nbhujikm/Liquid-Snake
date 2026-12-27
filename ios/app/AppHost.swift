@@ -49,11 +49,19 @@ private final class LogFiles: DiagnosticDisk {
 }
 
 @main
-final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLogServices, AppleAccountServices, WKHTTPCookieStoreObserver {
+final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLogServices, AppleAccountServices, AppleWriteServices, WKHTTPCookieStoreObserver {
     private let google = GoogleAccount()
     var configured: Bool { google.configured }
     func accountRequest(ticket:Int32, operation:String) {
         google.run(ticket,operation) { [weak self] result,status,token in
+            self?.host.accountReply(ticket:ticket,outcome:result,status:status,tokenEndpoint:token)
+        }
+    }
+    func accountWrite(ticket:Int32, operation:String, video:String, channel:String, value:String) {
+        let request = GoogleAccount.Write(operation:operation,video:video,channel:channel,value:value) { [weak self] in
+            self?.host.currentWrite(ticket:ticket) == true
+        }
+        google.run(ticket,"WRITE",write:request) { [weak self] result,status,token in
             self?.host.accountReply(ticket:ticket,outcome:result,status:status,tokenEndpoint:token)
         }
     }

@@ -91,6 +91,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
     private var lastLoadFailure: Long? = null
     private lateinit var pageRequest: Port<PageRequest, Page>
     private lateinit var control: Control
+    private lateinit var net: Net
     private lateinit var supervisor: Supervisor
     private val view = MutableStateFlow(FeedView())
     override val snapshots = view.asStateFlow()
@@ -100,13 +101,15 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
     override val commandOffers = offerPublisher.updates
 
     override fun connect(links: Links) {
-        pageRequest = links.port(links.require<Net>(Address.NET), Net::page)
+        net = links.require(Address.NET)
+        pageRequest = links.port(net, Net::page)
         val storage = links.require<PersistentStorage>(Address.PERSISTENT_STORAGE)
         readLast = links.port(storage, PersistentStorage::read)
         writeLast = links.port(storage, PersistentStorage::write)
         control = links.require(Address.CONTROL)
         supervisor = links.require(Address.SUPERVISOR)
         links.observe(control.navigationChanges) { onNavigation(it.next) }
+        links.observe(net.commandOffers) { if (roots.isNotEmpty()) publish() }
     }
 
     override suspend fun init() {
@@ -320,6 +323,17 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         }
         val rows = items(c.id)
         val visibleRows = if (c.shorts) listOfNotNull(rows.find { it.id == c.focused } ?: rows.firstOrNull()) else rows
+        val video = if (c.shorts) visibleRows.firstOrNull() else c.current?.let(::decorate)
+        val user = net.writeSession
+        if (user != null && video != null && c.id in pinned && videoId.matches(video.id) &&
+            nav.context in setOf("SHORTS","SHORT_VIEW","WATCH")) {
+            val target = binding.copy(content = video.id, session = user)
+            fun write(action: Action) = add(Offer.to(Address.NET, Group.FEED, action, target, video.channelId))
+            write(rateVideo)
+            write(saveVideo)
+            if (video.channelId != null && video.channelId !in net.accountView.value.subscriptions) write(subscribe)
+            if (browse.comments == c.id && c.commentInfo != null) write(postComment)
+        }
         val authorIds = visibleRows.mapNotNullTo(linkedSetOf()) { it.channelId }
         c.current?.let(::decorate)?.channelId?.let(authorIds::add)
         if (browse.comments == c.id) {

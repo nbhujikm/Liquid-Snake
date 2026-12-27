@@ -9,7 +9,13 @@ import liquidsnake.*
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppleBrowseTest {
-    private class Device(val anonymous: Boolean = false) : AppleServices, AppleDisplay, WebSurface, Mount, AppleLogServices, AppleLogDisplay, AppleAccountServices {
+    private class Device(val anonymous: Boolean = false) : AppleServices, AppleDisplay, WebSurface, Mount, AppleLogServices, AppleLogDisplay, AppleAccountServices, AppleWriteServices {
+        val writes = mutableListOf<String>()
+        override fun accountWrite(ticket: Int, operation: String, video: String, channel: String, value: String) {
+            check(host.currentWrite(ticket))
+            writes += operation
+            host.accountReply(ticket,"CHANNEL",200,false)
+        }
         override var configured = false
         var signInResult = AccountResult.CHANNEL
         override fun accountRequest(ticket: Int, operation: String) {
@@ -137,6 +143,39 @@ class AppleBrowseTest {
             val item = page.items.single { it.action == action && it.target == target }
             host.screen.activate(item, text, 0.0)
         }
+    }
+
+    @Test fun accountWritesRequirePublishedTargetsAndConfirmedReplies() = runBlocking {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val d = Device()
+        d.configured = true
+        try {
+            withTimeout(10000) {
+                d.host.start()
+                val home = d.until { it.context == "HOME" && it.upNext != null }
+                d.click(home,"SELECT_ROOT","SETTINGS")
+                d.click(d.until { it.items.any { i -> i.action == "NET.SIGN_IN" } },"NET.SIGN_IN")
+                val user = d.until { it.signedIn && it.items.any { i -> i.action == "NET.SIGN_OUT" } }
+                d.click(user,"SELECT_ROOT","SEARCH")
+                d.click(d.until { it.context == "SEARCH" && it.items.any { i -> i.action == "QUERY" } },"QUERY",text="test")
+                val results = d.until { it.context == "SEARCH" && it.rows.size == 2 }
+                d.click(results,"PLAY","AAAAAAAAAAA")
+                val (token,id) = d.presented.receive()
+                d.host.receive(token,id,1,0.5,60.0,-1,0)
+                val page = d.until { it.playing && it.items.any { i -> i.action == "NET.RATE_VIDEO" } }
+                val rating = page.items.single { it.action == "NET.RATE_VIDEO" }
+                d.host.screen.activate(rating,"like",0.0)
+                val rated = d.until { it.rating == "like" }
+                d.host.screen.activate(rated.items.single { it.action == "NET.SAVE_VIDEO" },"PL12345678901234",0.0)
+                val saved = d.until { it.savedVideo }
+                d.click(saved,"BACK")
+                d.until { it.context == "SEARCH" }
+                d.host.screen.activate(rating,"dislike",0.0)
+                while (d.reports.isEmpty()) yield()
+                assertEquals("Команда недоступна",d.reports.removeAt(0))
+                assertEquals(listOf("NET.RATE_VIDEO","NET.SAVE_VIDEO"),d.writes)
+            }
+        } finally { d.shutdown() }
     }
 
     @Test fun accountActionsRevokeOldCommandsAndLeavePublicPlayerIdle() = runBlocking {

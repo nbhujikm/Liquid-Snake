@@ -98,6 +98,7 @@ class Net(
     private var control: Control? = null
     private var journal: DiagnosticJournal? = null
     private var restore: kotlinx.coroutines.Job? = null
+    internal val writeSession get() = accountSession.id.takeIf { account?.writable == true }
     internal val accountView = account?.snapshots ?: MutableStateFlow(AccountView())
     override val commandOffers = account?.commands ?: Publication<OfferSelector>({ emptyList() }).updates
 
@@ -116,6 +117,16 @@ class Net(
     override suspend fun execute(message: Message<Execution>): Outcome {
         if (control?.accepts(message,address) != true || account == null)
             return Rejected("Операция аккаунта недоступна")
+        val body = message.body
+        if (body.action in writes) {
+            val binding = body.command.offer.binding
+            val video = binding?.content ?: return Rejected("Нет ролика")
+            val channel = body.command.offer.contentId.orEmpty()
+            val input = (body.input as? Input.Text)?.value.orEmpty().trim()
+            return account.write(AccountWrite(body.action,video,channel,input)) {
+                binding.session == writeSession && control?.accepts(message,address) == true
+            }
+        }
         val action = when (message.body.action) {
             signIn -> AccountAction.SIGN_IN
             signOut -> AccountAction.SIGN_OUT

@@ -9,6 +9,15 @@ import UIKit
     private var scheme: String { client.split(separator:".").reversed().joined(separator:".") }
     private var callback: String { scheme + ":/oauth2redirect" }
     var configured: Bool { !client.isEmpty }
+    private var channelID: String?
+    private static let writeScope = "https://www.googleapis.com/auth/youtube.force-ssl"
+    struct Write {
+        let operation: String
+        let video: String
+        let channel: String
+        let value: String
+        let valid: () -> Bool
+    }
     private var browser: ASWebAuthenticationSession?
     private var pending: CheckedContinuation<URL,Error>?
     private var active: Task<Void,Never>?
@@ -49,13 +58,13 @@ import UIKit
         finishBrowser(nil,nil)
     }
 
-    func run(_ id:Int32, _ action:String, result:@escaping (String,Int32,Bool) -> Void) {
+    func run(_ id:Int32, _ action:String, write:Write? = nil, result:@escaping (String,Int32,Bool) -> Void) {
         guard configured, ticket == nil else { result("FAILED",0,false); return }
         ticket = id
         active = Task { [weak self] in
             guard let self else { return }
             let output: Failure
-            do { output = try await self.perform(action) }
+            do { output = try await self.perform(action,write) }
             catch let failure as Failure { output = failure }
             catch is CancellationError { output = Failure(outcome:"CANCELLED") }
             catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
@@ -78,12 +87,12 @@ import UIKit
         guard SecRandomCopyBytes(kSecRandomDefault,32,&bytes) == errSecSuccess else { throw Failure(outcome:"FAILED") }
         return base64url(Data(bytes))
     }
-    private func authorize(_ verifier:String) async throws -> String {
+    private func authorize(_ verifier:String, writing:Bool) async throws -> String {
         let state = try random()
         let challenge = base64url(Data(SHA256.hash(data:Data(verifier.utf8))))
         var url = URLComponents(string:"https://accounts.google.com/o/oauth2/v2/auth")!
         let values = ["client_id":client,"redirect_uri":callback,"response_type":"code","state":state,
-                      "scope":"https://www.googleapis.com/auth/youtube.readonly","code_challenge":challenge,
+                      "scope":writing ? Self.writeScope : "https://www.googleapis.com/auth/youtube.readonly","code_challenge":challenge,
                       "code_challenge_method":"S256","prompt":"select_account consent"]
         url.queryItems = values.map { URLQueryItem(name:$0.key,value:$0.value) }
         guard let endpoint = url.url, let parent = InteractionWindow.current else { throw Failure(outcome:"FAILED") }
@@ -113,10 +122,11 @@ import UIKit
         return code
     }
 
-    private func perform(_ action:String) async throws -> Failure {
+    private func perform(_ action:String, _ write:Write?) async throws -> Failure {
         let account = client
         if action == "SIGN_OUT" {
             try await KeychainToken.replace(nil,account:account)
+            channelID = nil
             return Failure(outcome:"GUEST")
         }
         var fields = ["client_id":client]
@@ -127,9 +137,10 @@ import UIKit
             existing = stored
             fields["grant_type"] = "refresh_token"
             fields["refresh_token"] = stored
-        case "SIGN_IN":
+        case "SIGN_IN","WRITE":
+            if let write, !write.valid() || channelID == nil { throw CancellationError() }
             let verifier = try random()
-            fields["code"] = try await authorize(verifier)
+            fields["code"] = try await authorize(verifier,writing:write != nil)
             fields["code_verifier"] = verifier
             fields["redirect_uri"] = callback
             fields["grant_type"] = "authorization_code"
@@ -147,7 +158,7 @@ import UIKit
         guard let http = response as? HTTPURLResponse else { throw Failure(outcome:"NETWORK") }
         let tokens = try? JSONSerialization.jsonObject(with:data) as? [String:Any]
         guard http.statusCode == 200, let bearer = tokens?["access_token"] as? String,
-              !bearer.isEmpty, let refresh = (tokens?["refresh_token"] as? String) ?? existing, !refresh.isEmpty else {
+              !bearer.isEmpty else {
             let expired = tokens?["error"] as? String == "invalid_grant"
             if expired && existing != nil { try await KeychainToken.replace(nil,account:account) }
             throw Failure(outcome:expired ? "EXPIRED" : "DENIED",status:http.statusCode,tokenEndpoint:true)
@@ -165,8 +176,54 @@ import UIKit
             let quota = reply.statusCode == 429 || ["quotaExceeded","dailyLimitExceeded"].contains(reason ?? "")
             throw Failure(outcome:quota ? "QUOTA" : reply.statusCode == 401 ? "EXPIRED" : "DENIED",status:reply.statusCode)
         }
+        let channel = items.first?["id"] as? String
+        if let write {
+            guard let channel, channel == channelID,
+                  (tokens?["scope"] as? String)?.components(separatedBy:" ").contains(Self.writeScope) == true
+                else { throw Failure(outcome:"DENIED") }
+            return try await submit(write,bearer:bearer)
+        }
+        guard let refresh = (tokens?["refresh_token"] as? String) ?? existing, !refresh.isEmpty
+            else { throw Failure(outcome:"DENIED",tokenEndpoint:true) }
         if refresh != existing { try await KeychainToken.replace(refresh,account:account) }
+        channelID = channel
         return Failure(outcome:items.isEmpty ? "NO_CHANNEL" : "CHANNEL",status:reply.statusCode)
+    }
+
+    // A write grant is used once and never replaces the read-only Keychain entry.
+    private func submit(_ action:Write, bearer:String) async throws -> Failure {
+        var endpoint = URLComponents(string:"https://youtube.googleapis.com/youtube/v3/")!
+        var snippet: [String:Any]?
+        switch action.operation {
+        case "NET.RATE_VIDEO":
+            endpoint.path += "videos/rate"
+            endpoint.queryItems = [URLQueryItem(name:"id",value:action.video),URLQueryItem(name:"rating",value:action.value)]
+        case "NET.SUBSCRIBE":
+            endpoint.path += "subscriptions"
+            snippet = ["resourceId":["kind":"youtube#channel","channelId":action.channel]]
+        case "NET.SAVE_VIDEO":
+            endpoint.path += "playlistItems"
+            snippet = ["playlistId":action.value,"resourceId":["kind":"youtube#video","videoId":action.video]]
+        case "NET.COMMENT":
+            endpoint.path += "commentThreads"
+            snippet = ["videoId":action.video,"topLevelComment":["snippet":["textOriginal":action.value]]]
+        default: throw Failure(outcome:"DENIED")
+        }
+        if snippet != nil { endpoint.queryItems = [URLQueryItem(name:"part",value:"snippet")] }
+        guard let url = endpoint.url else { throw Failure(outcome:"FAILED") }
+        var request = URLRequest(url:url)
+        request.httpMethod = "POST"
+        request.setValue("Bearer "+bearer,forHTTPHeaderField:"Authorization")
+        if let snippet {
+            request.setValue("application/json",forHTTPHeaderField:"Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject:["snippet":snippet])
+        }
+        try Task.checkCancellation()
+        guard action.valid() else { throw CancellationError() }
+        let (_,response) = try await api.data(for:request)
+        guard let reply = response as? HTTPURLResponse else { throw Failure(outcome:"NETWORK") }
+        guard (200...299).contains(reply.statusCode) else { throw Failure(outcome:"DENIED",status:reply.statusCode) }
+        return Failure(outcome:"CHANNEL",status:reply.statusCode)
     }
 
     private actor KeychainToken {
