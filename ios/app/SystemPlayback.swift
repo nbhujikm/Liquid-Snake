@@ -35,18 +35,10 @@ final class SystemPlayback {
     func setBackground(_ value:Bool) {
         guard background != value else { return }
         background = value
-        if value {
-            if let page = page {
-                configureCommands(page)
-                publish()
-            }
-        } else {
-            withdraw()
-        }
+        if let page { configureCommands(page); publish() }
     }
 
     private func configureCommands(_ next:ApplePage) {
-        guard background else { return }
         if handlers.isEmpty { installCommands() }
         func has(_ name:String) -> Bool {
             next.pendingKey.isEmpty && next.items.contains { $0.group == "PLAYER" && $0.action == name }
@@ -55,9 +47,19 @@ final class SystemPlayback {
         remote.pauseCommand.isEnabled = next.playing && has("PAUSE")
         remote.togglePlayPauseCommand.isEnabled = remote.playCommand.isEnabled || remote.pauseCommand.isEnabled
         remote.changePlaybackPositionCommand.isEnabled = has("SEEK")
+        remote.skipForwardCommand.isEnabled = has("SEEK")
+        remote.skipBackwardCommand.isEnabled = has("SEEK")
+        remote.nextTrackCommand.isEnabled = has("NEXT")
+        remote.previousTrackCommand.isEnabled = has("PREVIOUS")
     }
 
     private func installCommands() {
+        remote.skipForwardCommand.preferredIntervals = [10]
+        remote.skipBackwardCommand.preferredIntervals = [10]
+        bind(remote.skipForwardCommand,"FORWARD")
+        bind(remote.skipBackwardCommand,"BACKWARD")
+        bind(remote.nextTrackCommand,"NEXT")
+        bind(remote.previousTrackCommand,"PREVIOUS")
         bind(remote.pauseCommand,"PAUSE")
         bind(remote.playCommand,"RESUME")
         bind(remote.togglePlayPauseCommand,"TOGGLE")
@@ -66,15 +68,24 @@ final class SystemPlayback {
 
     private func bind(_ command:MPRemoteCommand,_ action:String) {
         command.isEnabled = false
+        let owner = session
         let handler = command.addTarget { [weak self] event -> MPRemoteCommandHandlerStatus in
             let handle = { () -> MPRemoteCommandHandlerStatus in
-                guard let self = self, self.background, let page = self.page, self.session == page.sessionKey,
+                guard let self = self, self.session == owner, let page = self.page, self.session == page.sessionKey,
                       page.pendingKey.isEmpty else { return .noSuchContent }
-                let key = action == "TOGGLE" ? (page.playing ? "PAUSE" : "RESUME") : action
+                let skip = action == "FORWARD" || action == "BACKWARD"
+                let key = skip ? "SEEK" : action == "TOGGLE" ? (page.playing ? "PAUSE" : "RESUME") : action
                 guard let item = page.items.first(where:{ $0.action == key && $0.group == "PLAYER" }),
                       key != "RESUME" || page.paused else { return .commandFailed }
-                let value = (event as? MPChangePlaybackPositionCommandEvent)?.positionTime ?? 0
-                guard value.isFinite, value >= 0, value <= page.duration else { return .commandFailed }
+                var value = 0.0
+                if key == "SEEK" {
+                    if let change = event as? MPChangePlaybackPositionCommandEvent {
+                        value = change.positionTime
+                    } else if let change = event as? MPSkipIntervalCommandEvent, skip {
+                        value = min(page.duration,max(0,self.seconds + (action == "FORWARD" ? change.interval : -change.interval)))
+                    } else { return .commandFailed }
+                    guard value.isFinite, value >= 0, value <= page.duration else { return .commandFailed }
+                }
                 self.send(item,value)
                 return .success
             }
@@ -84,12 +95,13 @@ final class SystemPlayback {
     }
 
     func update(_ next:ApplePage) {
-        guard !next.sessionKey.isEmpty else {
+        guard !next.sessionKey.isEmpty, next.pendingKey.isEmpty, !next.ended else {
             if !session.isEmpty { reset() }
             return
         }
         let changed = session != next.sessionKey
         if changed {
+            withdraw()
             task?.cancel()
             session = next.sessionKey
             title = ""
@@ -109,7 +121,7 @@ final class SystemPlayback {
             if !card.imageURL.isEmpty && card.imageURL != imageURL { fetchCover(card.imageURL) }
         }
         if changed || title != oldTitle || author != oldAuthor || previous?.playing != next.playing ||
-            previous?.duration != next.duration || previous?.buffering != next.buffering {
+            previous?.playerMenu.rate != next.playerMenu.rate || previous?.duration != next.duration || previous?.buffering != next.buffering {
             publish()
         }
     }
@@ -135,20 +147,19 @@ final class SystemPlayback {
     func position(_ value:Double) {
         guard let page = page, value.isFinite, value >= 0, page.pendingKey.isEmpty else { return }
         seconds = value
-        guard background else { return }
         let delta = ProcessInfo.processInfo.systemUptime - publishedAt
-        let expected = publishedSeconds + (page.playing ? delta : 0)
+        let expected = publishedSeconds + (page.playing ? delta * page.playerMenu.rate : 0)
         if abs(value-expected) > 1.5 || (!page.playing && value != publishedSeconds) { publish() }
     }
 
     private func publish() {
-        guard background, let page = page, page.pendingKey.isEmpty else { return }
+        guard let page = page, page.pendingKey.isEmpty else { return }
         var fields: [String:Any] = [
             MPMediaItemPropertyTitle:title.isEmpty ? "Liquid Snake" : title,
             MPMediaItemPropertyArtist:author,
             MPNowPlayingInfoPropertyMediaType:MPNowPlayingInfoMediaType.video.rawValue,
             MPNowPlayingInfoPropertyElapsedPlaybackTime:seconds,
-            MPNowPlayingInfoPropertyPlaybackRate:page.playing && !page.buffering ? 1.0 : 0.0
+            MPNowPlayingInfoPropertyPlaybackRate:page.playing && !page.buffering ? page.playerMenu.rate : 0.0
         ]
         if page.duration > 0 { fields[MPMediaItemPropertyPlaybackDuration] = page.duration }
         if let art = artwork { fields[MPMediaItemPropertyArtwork] = art }

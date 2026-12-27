@@ -56,10 +56,12 @@ data class Session(
     val allowsOverlays: Boolean = false,
 )
 data class MediaConfig(val pip: Boolean = true, val autoplay: Boolean = true,
-                       val backgroundMode: BackgroundMode = BackgroundMode.AUDIO) : SettingValues {
+                       val backgroundMode: BackgroundMode = BackgroundMode.AUDIO,
+                       val autoShort: Boolean = false) : SettingValues {
     override fun get(action: Action): Input? = when (action) {
         Action.PIP_ENABLED -> Input.Toggle(pip)
         Action.AUTOPLAY -> Input.Toggle(autoplay)
+        autoShortAction -> Input.Toggle(autoShort)
         backgroundModeAction -> Input.Text(backgroundMode.name)
         else -> null
     }
@@ -67,7 +69,9 @@ data class MediaConfig(val pip: Boolean = true, val autoplay: Boolean = true,
 
 data class MediaView(val active: Session? = null, val suspended: Session? = null,
                      val pendingId: String? = null, val error: String? = null, val config: MediaConfig = MediaConfig(),
-                     val backgroundPlayback: Boolean = false, val pendingVideo: Boolean = false)
+                     val backgroundPlayback: Boolean = false, val pendingVideo: Boolean = false,
+                     val menu: PlayerMenu = PlayerMenu(), val repeat: Boolean = false,
+                     val sleep: Int = 0, val supportsPip: Boolean = false, val countdown: Int = 0)
 data class Position(val sessionId: Long? = null, val contentId: String? = null, val milliseconds: Long = 0)
 
 class Media(private val scope: CoroutineScope, private val player: PlayerAdapter) :
@@ -104,6 +108,12 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
     private var visible = true
     private var queue = QueueAvailability()
     private var scheduledFor: Pair<Long, QueueAvailability>? = null
+    private val controls get() = (player as? PlayerControls)?.takeIf { it.available }
+    private val modeSupported get() = controls != null || player.supportsSystemPip
+    private var repeatItem = false
+    private var sleepMinutes = 0
+    private var sleepJob: Job? = null
+    private var remaining = 0
     private var autoplayJob: Job? = null
     private var autoplayAttempt: Long? = null
     private var lastWrite: Deferred<Outcome>? = null
@@ -125,7 +135,8 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
     override val settingActions = buildSet {
         add(Action.PIP_ENABLED)
         add(Action.AUTOPLAY)
-        if (player.supportsSystemPip) add(backgroundModeAction)
+        if (modeSupported) add(backgroundModeAction)
+        if (controls != null) add(autoShortAction)
     }
 
     override fun connect(links: Links) {
@@ -154,13 +165,14 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
     }
 
     private suspend fun restoreSettings() {
-        val defaults = MediaConfig(backgroundMode = if (player.supportsSystemPip) BackgroundMode.PIP else BackgroundMode.AUDIO)
+        val defaults = MediaConfig(backgroundMode = if (player.supportsSystemPip && controls == null) BackgroundMode.PIP else BackgroundMode.AUDIO)
         try {
             val fields = readSettings(Unit)?.split(',')
-            config = if (fields != null && fields.size in 2..3) {
+            config = if (fields != null && fields.size in 2..4) {
                 val mode = BackgroundMode.values().find { it.name == fields.getOrNull(2) }
                 MediaConfig(fields[0].toBooleanStrict(), fields[1].toBooleanStrict(),
-                    mode?.takeIf { player.supportsSystemPip } ?: defaults.backgroundMode)
+                    mode?.takeIf { modeSupported && (it != BackgroundMode.PIP || player.supportsSystemPip) } ?: defaults.backgroundMode,
+                    fields.getOrNull(3)?.toBooleanStrictOrNull() ?: false)
             } else defaults
         } catch (failure: CancellationException) {
             throw failure
@@ -168,10 +180,12 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
             config = defaults
             supervisor.record(Address.MEDIA, "Не удалось прочитать настройки плеера")
         }
+        controls?.setMode(config.backgroundMode)
         publish()
     }
 
     override fun disconnect() {
+        sleepJob?.cancel()
         connected = false
         removePlayer?.invoke()
         removePlayer = null
@@ -195,7 +209,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
         val (action, value) = message.body
         val enabled = (value as? Input.Toggle)?.enabled
         val mode = BackgroundMode.values().find { it.name == (value as? Input.Text)?.value }
-        if (action == backgroundModeAction && (mode == null || !player.supportsSystemPip))
+        if (action == backgroundModeAction && (mode == null || !modeSupported || mode == BackgroundMode.PIP && !player.supportsSystemPip))
             return Rejected("Недопустимый режим")
         val previous = lastWrite
         val write = scope.async<Outcome>(start = CoroutineStart.LAZY) {
@@ -203,13 +217,19 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
             val next = when (action) {
                 Action.PIP_ENABLED -> config.copy(pip = enabled ?: return@async Rejected("Недопустимое значение"))
                 Action.AUTOPLAY -> config.copy(autoplay = enabled ?: return@async Rejected("Недопустимое значение"))
+                autoShortAction -> config.copy(autoShort = enabled ?: return@async Rejected("Недопустимое значение"))
                 backgroundModeAction -> config.copy(backgroundMode = checkNotNull(mode))
                 else -> return@async Rejected("Настройка недоступна")
             }
             try {
-                val extra = if (player.supportsSystemPip) ",${next.backgroundMode.name}" else ""
+                val extra = when {
+                    controls != null -> ",${next.backgroundMode.name},${next.autoShort}"
+                    player.supportsSystemPip -> ",${next.backgroundMode.name}"
+                    else -> ""
+                }
                 writeSettings("${next.pip},${next.autoplay}$extra", message.dispatch)
                 config = next
+                controls?.setMode(config.backgroundMode)
                 if (!canPlay() && currentGeneration != null) player.pause()
                 enforceScope(control.navigationSnapshot())
                 publish()
@@ -254,7 +274,9 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
         val configChanged = view.value.config != config
         view.value = MediaView(shown, saved, pending?.contentId, error, config,
             backgroundPlayback = currentGeneration != null && !busy && mayContinue(),
-            pendingVideo = pending?.kind == PlayKind.VIDEO)
+            pendingVideo = pending?.kind == PlayKind.VIDEO,
+            menu = if (session != null && !busy) controls?.menu ?: PlayerMenu() else PlayerMenu(),
+            repeat = repeatItem, sleep = sleepMinutes, supportsPip = player.supportsSystemPip, countdown = remaining)
         if (configChanged) configPublisher.publish(config)
         val b = Binding(session = session?.sessionId, content = session?.contentId)
         val offers = buildList {
@@ -278,6 +300,17 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
                 playerAction(Action.STOP)
                 if (saved != null) playerAction(Action.RESTORE)
                 if (busy) return@buildList
+                val options = controls?.menu
+                if (options != null && currentGeneration != null && session.state != PlaybackState.ERROR) {
+                    playerAction(rateAction)
+                    playerAction(muteAction)
+                    playerAction(repeatAction)
+                    playerAction(sleepAction)
+                    if (remaining > 0) playerAction(cancelNextAction)
+                    if (options.qualities.isNotEmpty()) playerAction(qualityAction)
+                    if (options.audioTracks.isNotEmpty()) playerAction(trackAction)
+                    if (options.captionTracks.isNotEmpty()) playerAction(captionAction)
+                }
                 if (visible && player.supportsSystemPip && currentGeneration != null &&
                     session.state == PlaybackState.PLAYING) playerAction(systemPipAction)
                 when (session.state) {
@@ -304,8 +337,8 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
     }
 
     private fun mayContinue() = when (config.backgroundMode) {
-        BackgroundMode.PIP -> player.systemPipActive
-        BackgroundMode.AUDIO -> !player.systemPipActive && player.capabilities.background
+        BackgroundMode.PIP -> player.systemPipActive || controls != null && player.capabilities.background
+        BackgroundMode.AUDIO -> (!player.systemPipActive || controls != null) && player.capabilities.background
         BackgroundMode.PAUSE -> false
     }
     private fun canPlay() = visible || mayContinue()
@@ -342,10 +375,12 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
             return
         }
         val updated = fromFrame(if (itemChanged) session.copy(sessionId = ++serial) else session, frame)
+        if (updated.state == PlaybackState.PLAYING && session.state != PlaybackState.PLAYING)
+            autoplayAttempt = null
         if (updated.state == PlaybackState.ERROR) error = "Плеер сообщил об ошибке"
         if (session.state == PlaybackState.ERROR && updated.state == PlaybackState.PLAYING) error = null
         time.value = Position(updated.sessionId, updated.contentId, updated.position)
-        if (itemChanged || updated.state != session.state || updated.duration != session.duration ||
+        if (itemChanged || controls?.menu?.let { it != view.value.menu } == true || updated.state != session.state || updated.duration != session.duration ||
             updated.playlist != session.playlist || updated.allowsOverlays != session.allowsOverlays) {
             control.batch {
                 active = updated
@@ -535,7 +570,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
 
     private suspend fun start(op: Operation, launch: Launch): Outcome {
         val prior = snapshotPosition(active)
-        if (!canStart() || !supportsVideo || launch.playlist != null && !supportsPlaylist) {
+        if (!canStart() || (!visible && controls != null && launch.sessionId == null) || !supportsVideo || launch.playlist != null && !supportsPlaylist) {
             return fail(op, launch, "Воспроизведение сейчас недоступно", prior, retryable = false)
         }
         if (pending !== op) return Rejected("Выбор уже заменён", cancelled = true)
@@ -569,6 +604,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
             if (launch.kind == PlayKind.SHORT && prior?.kind == PlayKind.VIDEO) saved = prior.takeIf { config.pip }
             if (launch.kind == PlayKind.VIDEO) saved = null
             currentGeneration = generation
+            repeatItem = false
             val committed = Session(launch.contentId, sessionId, launch.containerId, launch.kind, launch.scope,
                 if (launch.sessionId != null) prior?.viewScope ?: launch.scope else launch.scope,
                 frame.duration, frame.position, frame.state, frame.playlist, allowsOverlays = frame.allowsOverlays)
@@ -748,11 +784,15 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
     }
 
     private fun stop() {
+        repeatItem = false
+        sleepJob?.cancel()
+        sleepMinutes = 0
         channelShort = null
         cancelPending()
         cancelRestore()
         autoplayJob?.cancel()
         scheduledFor = null
+        remaining = 0
         autoplayAttempt = null
         active = null
         saved = null
@@ -797,16 +837,46 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
 
     private fun scheduleAutoplay() {
         val session = active
-        val eligible = config.autoplay && canStart() && session?.state == PlaybackState.ENDED &&
-            session.kind == PlayKind.VIDEO && session.playlist == null && pending == null && restoreJob == null && retry == null &&
-            queue.sessionId == session.sessionId && queue.autoplay && queue.next && autoplayAttempt != session.sessionId
+        val native = controls != null
+        if (session?.state == PlaybackState.ENDED && native && pending == null && restoreJob == null &&
+            autoplayAttempt != session.sessionId && scheduledFor == null) {
+            if (sleepMinutes == -1) {
+                sleepMinutes = 0
+                autoplayAttempt = session.sessionId
+                publish()
+                return
+            }
+            if (repeatItem || (session.kind == PlayKind.SHORT && !config.autoShort)) {
+                autoplayAttempt = session.sessionId
+                if (canPlay()) {
+                    player.seek(0)
+                    player.resume()
+                }
+                return
+            }
+        }
+        val autoShort = native && session?.kind == PlayKind.SHORT && config.autoShort
+        val eligible = (if (autoShort) true else config.autoplay) && canStart() && session?.state == PlaybackState.ENDED &&
+            (autoShort || session.kind == PlayKind.VIDEO) && session.playlist == null && pending == null && restoreJob == null && retry == null &&
+            queue.sessionId == session.sessionId && (autoShort || queue.autoplay) && queue.next && autoplayAttempt != session.sessionId
         val next = if (eligible) session.sessionId to queue else null
         if (next == scheduledFor) return
         autoplayJob?.cancel()
         scheduledFor = next
-        if (next == null) return
+        if (next == null) {
+            if (remaining != 0) { remaining = 0; publish() }
+            return
+        }
         autoplayJob = scope.launch {
-            delay((next.second.delaySeconds ?: 5).coerceIn(0, 30) * 1_000L)
+            val wait = if (autoShort) 0 else (next.second.delaySeconds ?: 5).coerceIn(0,30)
+            if (native) {
+                for (second in wait downTo 1) {
+                    remaining = second
+                    publish()
+                    delay(1000)
+                }
+                remaining = 0
+            } else delay(wait * 1000L)
             if (scheduledFor != next || active?.state != PlaybackState.ENDED) return@launch
             autoplayAttempt = next.first
             scheduledFor = null
@@ -854,6 +924,41 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
         when (action) {
             Action.EXPAND -> return if (session.kind == PlayKind.VIDEO && control.openModal(Modal.WATCH, "WATCH"))
                 Accepted() else Rejected("Окно недоступно")
+            in playbackActions -> {
+                val options = controls ?: return Rejected("Параметры недоступны")
+                val text = (value as? Input.Text)?.value ?: return Rejected("Не задан параметр")
+                if (currentGeneration == null || !options.menu.accepts(action,text) ||
+                    !options.applyPlayback(action.name.substringAfter('.'),text)) return Rejected("Параметр не применён")
+                publish()
+            }
+            cancelNextAction -> {
+                autoplayAttempt = session.sessionId
+                remaining = 0
+                publish()
+            }
+            repeatAction -> {
+                repeatItem = !repeatItem
+                publish()
+            }
+            sleepAction -> {
+                val minutes = (value as? Input.Text)?.value?.toIntOrNull()
+                if (minutes == null || minutes !in -1..1440) return Rejected("Недопустимый таймер")
+                sleepJob?.cancel()
+                sleepMinutes = minutes
+                if (minutes > 0) sleepJob = scope.launch {
+                    while (sleepMinutes > 0) {
+                        delay(60000)
+                        sleepMinutes--
+                        if (sleepMinutes == 0) {
+                            autoplayAttempt = active?.sessionId
+                            if (pending != null) cancelPending()
+                            if (currentGeneration != null) player.pause()
+                        }
+                        publish()
+                    }
+                }
+                publish()
+            }
             Action.PAUSE -> player.pause()
             systemPipAction -> if (!visible || session.state != PlaybackState.PLAYING ||
                 !player.supportsSystemPip || !player.requestSystemPip()) return Rejected("Системный PiP недоступен")

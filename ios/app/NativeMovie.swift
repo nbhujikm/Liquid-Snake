@@ -1,5 +1,6 @@
 import UIKit
 import AVFoundation
+import AVKit
 import LiquidSnakeCore
 
 private final class Picture: UIView {
@@ -8,7 +9,7 @@ private final class Picture: UIView {
 }
 
 // Lifecycle and MEDIA callbacks are serialized on the host's main dispatcher.
-final class NativeMovie: NSObject, NativeSurface, Mount {
+final class NativeMovie: NSObject, PlaybackSurface, Mount, AVPictureInPictureControllerDelegate {
     weak var host: AppleHost?
     var aspectChanged: ((CGFloat) -> Void)?
     private weak var parent: UIView?
@@ -33,8 +34,135 @@ final class NativeMovie: NSObject, NativeSurface, Mount {
     private var notifications = [NSObjectProtocol]()
     private var periodic: Any?
 
-    func backgroundReady() -> Bool { false }
-    func remoteControls() -> Bool { false }
+    private var mode = "AUDIO"
+    private var audioActive = false
+    private var interrupted = false
+    private var pip: AVPictureInPictureController?
+    private var speed: Float = 1
+    private var quality = "Авто"
+    private var variants: [String:CGSize] = [:]
+    private var groups: [String:AVMediaSelectionGroup] = [:]
+    private var inspection: Task<Void,Never>?
+    private var lastSize = CGSize.zero
+
+    func backgroundReady() -> Bool {
+        mode != "PAUSE" && audioActive && remoteControls()
+    }
+    func remoteControls() -> Bool {
+        firstFrame && token != nil && player?.currentItem?.status == .readyToPlay
+    }
+    func supportsPip() -> Bool { AVPictureInPictureController.isPictureInPictureSupported() }
+    func pipActive() -> Bool { pip?.isPictureInPictureActive == true }
+    func startPip() -> Bool {
+        guard let pip, pip.isPictureInPicturePossible, !pip.isPictureInPictureActive else { return false }
+        pip.startPictureInPicture()
+        return true
+    }
+    func configureMode(mode:String) {
+        self.mode = mode
+        player?.audiovisualBackgroundPlaybackPolicy = mode == "PAUSE" ? .pauses : .continuesIfPossible
+        pip?.canStartPictureInPictureAutomaticallyFromInline = mode == "PIP"
+    }
+    func pictureInPictureController(_ controller:AVPictureInPictureController,
+        restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler:@escaping (Bool) -> Void) {
+        completionHandler(controller === pip && parent?.window != nil)
+    }
+    private func activateAudio() {
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(.playback,mode:.moviePlayback)
+            try session.setActive(true)
+            audioActive = true
+        } catch { audioActive = false }
+    }
+    private func play() {
+        if !audioActive { activateAudio() }
+        player?.rate = speed
+    }
+    private func observeAudio(_ ticket:Int32) {
+        let center = NotificationCenter.default
+        notifications.append(center.addObserver(forName:AVAudioSession.routeChangeNotification,object:nil,queue:.main) { [weak self] event in
+            guard let self, self.token == ticket,
+                  (event.userInfo?[AVAudioSessionRouteChangeReasonKey] as? NSNumber)?.uintValue ==
+                    AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue else { return }
+            self.send(operation:"pause",seconds:0)
+        })
+        notifications.append(center.addObserver(forName:AVAudioSession.interruptionNotification,object:nil,queue:.main) { [weak self] event in
+            guard let self, self.token == ticket, let type = event.userInfo?[AVAudioSessionInterruptionTypeKey] as? NSNumber else { return }
+            if type.uintValue == AVAudioSession.InterruptionType.began.rawValue {
+                self.interrupted = !self.paused && self.lastState == 1
+                self.audioActive = false
+                self.player?.pause()
+                self.refresh(ticket)
+            } else {
+                let resume = self.interrupted
+                self.interrupted = false
+                let flags = (event.userInfo?[AVAudioSessionInterruptionOptionKey] as? NSNumber)?.uintValue ?? 0
+                if resume && !self.paused && AVAudioSession.InterruptionOptions(rawValue:flags).contains(.shouldResume) &&
+                    (UIApplication.shared.applicationState != .background || self.mode != "PAUSE") {
+                    self.play()
+                } else if resume { self.send(operation:"pause",seconds:0) }
+            }
+        })
+    }
+    private func inspect(_ ticket:Int32, item:AVPlayerItem) {
+        inspection = Task { @MainActor [weak self, weak item] in
+            guard let item else { return }
+            let asset = item.asset
+            let audio = try? await asset.loadMediaSelectionGroup(for:.audible)
+            let captions = try? await asset.loadMediaSelectionGroup(for:.legible)
+            var sizes = [String:CGSize]()
+            if let url = asset as? AVURLAsset, let options = try? await url.load(.variants) {
+                for variant in options {
+                    if let size = variant.videoAttributes?.presentationSize, size.height > 0 {
+                        sizes[String(Int(size.height))+"p"] = size
+                    }
+                }
+            }
+            guard let self, !Task.isCancelled, self.token == ticket, self.player?.currentItem === item else { return }
+            self.variants = sizes
+            self.groups["AUDIO_TRACK"] = audio
+            self.groups["CAPTIONS"] = captions
+            self.reportOptions(ticket)
+        }
+    }
+    private func reportOptions(_ ticket:Int32) {
+        guard let av = player, let item = av.currentItem, token == ticket else { return }
+        func selected(_ key:String) -> String {
+            guard let group = groups[key] else { return "" }
+            return item.currentMediaSelection.selectedMediaOption(in:group)?.displayName ?? ""
+        }
+        let sizes = variants.sorted { $0.value.height > $1.value.height }.map { $0.key }
+        lastSize = item.presentationSize
+        let status = lastSize.height > 0 ? String(Int(lastSize.height))+"p" : ""
+        host?.playbackOptions(token:ticket,rate:Double(speed),muted:av.isMuted,quality:quality,
+            audio:selected("AUDIO_TRACK"),captions:selected("CAPTIONS"),format:status,
+            qualities:sizes.isEmpty ? [] : ["Авто"] + sizes,
+            tracks:groups["AUDIO_TRACK"]?.options.map { $0.displayName } ?? [],
+            subtitles:groups["CAPTIONS"]?.options.map { $0.displayName } ?? [])
+    }
+    func tune(option:String, value:String) -> Bool {
+        guard let ticket = token, let av = player, let item = av.currentItem else { return false }
+        switch option {
+        case "RATE":
+            guard let rate = Float(value), (0.25...2).contains(rate) else { return false }
+            speed = rate
+            if !paused && !interrupted && lastState != 0 { av.rate = rate }
+        case "MUTE": av.isMuted = value == "true"
+        case "QUALITY":
+            guard value == "Авто" || variants[value] != nil else { return false }
+            item.preferredMaximumResolution = variants[value] ?? .zero
+            quality = value
+        case "AUDIO_TRACK","CAPTIONS":
+            guard let group = groups[option] else { return false }
+            let selection = group.options.first { $0.displayName == value }
+            guard selection != nil || (value.isEmpty && group.allowsEmptySelection) else { return false }
+            item.select(selection,in:group)
+        default: return false
+        }
+        reportOptions(ticket)
+        return true
+    }
     func prepare(video: String, image: String) {}
 
     func attach(container: Any) {
@@ -135,6 +263,14 @@ final class NativeMovie: NSObject, NativeSurface, Mount {
         view.video.player = av
         picture = view
         player = av
+        if supportsPip() {
+            pip = AVPictureInPictureController(playerLayer:view.video)
+            pip?.delegate = self
+        }
+        configureMode(mode:mode)
+        activateAudio()
+        observeAudio(ticket)
+        inspect(ticket,item:item)
         if let parent { attach(container:parent) }
         note(ticket,PlaybackMetric(stage:"AVPLAYER",result:"STARTED"))
         let refresh: @Sendable () -> Void = { [weak self, weak item] in
@@ -159,7 +295,7 @@ final class NativeMovie: NSObject, NativeSurface, Mount {
             self?.itemFailure(ticket,notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? NSError)
         })
         periodic = av.addPeriodicTimeObserver(forInterval:CMTime(value:1,timescale:4),queue:.main) { _ in refresh() }
-        if !paused && initialTime == 0 { av.play() }
+        if !paused && initialTime == 0 { play() }
     }
     private func itemFailure(_ ticket: Int32, _ error: NSError?) {
         guard token == ticket else { return }
@@ -204,7 +340,9 @@ final class NativeMovie: NSObject, NativeSurface, Mount {
         }
         let t = av.currentTime().seconds
         guard t.isFinite, t >= 0 else { return }
-        guard picture?.video.isReadyForDisplay == true else { return }
+        guard firstFrame || picture?.video.isReadyForDisplay == true ||
+            (UIApplication.shared.applicationState == .background && audioActive && av.timeControlStatus == .playing && t > 0) else { return }
+        if lastSize != item.presentationSize { reportOptions(ticket) }
         if !firstFrame {
             firstFrame = true
             note(ticket,PlaybackMetric(stage:route))
@@ -214,7 +352,9 @@ final class NativeMovie: NSObject, NativeSurface, Mount {
             }
             let size = item.presentationSize
             if size.height > 0 && size.width > 0 { aspectChanged?(size.width/size.height) }
-            note(ticket,PlaybackMetric(stage:"FIRST_FRAME"))
+            if picture?.video.isReadyForDisplay == true {
+                note(ticket,PlaybackMetric(stage:"FIRST_FRAME"))
+            }
         }
         if !advanced && t > 0.4 && av.timeControlStatus == .playing {
             advanced = true
@@ -224,7 +364,7 @@ final class NativeMovie: NSObject, NativeSurface, Mount {
             milestone = Int(t/15)
             note(ticket,PlaybackMetric(stage:"POSITION",position:Int64(t*1000)))
         }
-        if paused { emit(ticket,2,t) }
+        if paused || interrupted { emit(ticket,2,t) }
         else if av.timeControlStatus == .playing { emit(ticket,1,t) }
         else if lastState != nil { emit(ticket,3,t) }
     }
@@ -238,7 +378,7 @@ final class NativeMovie: NSObject, NativeSurface, Mount {
         let time = CMTime(seconds:seconds,preferredTimescale:600)
         guard item.seekableTimeRanges.contains(where:{ CMTimeRangeContainsTime($0.timeRangeValue,time:time) }) else {
             note(ticket,PlaybackMetric(stage:"POSITION",result:"REJECTED"))
-            if !paused { av.play() }
+            if !paused { play() }
             return
         }
         waitingForSeek = true
@@ -247,7 +387,7 @@ final class NativeMovie: NSObject, NativeSurface, Mount {
                 guard let self, self.token == ticket, self.player?.currentItem === item else { return }
                 self.waitingForSeek = false
                 if done { self.lastState = nil }
-                if !self.paused { self.player?.play() }
+                if !self.paused && !self.interrupted { self.play() }
                 self.refresh(ticket)
             }
         }
@@ -256,7 +396,7 @@ final class NativeMovie: NSObject, NativeSurface, Mount {
         guard let token else { return }
         switch operation {
         case "pause": paused = true; player?.pause(); refresh(token)
-        case "play": paused = false; player?.play()
+        case "play": paused = false; interrupted = false; if !waitingForSeek { play() }
         case "seek":
             if player?.currentItem == nil { initialTime = max(0,seconds) }
             else { seek(seconds,token) }
@@ -272,12 +412,25 @@ final class NativeMovie: NSObject, NativeSurface, Mount {
         switching = false
         releaseItem()
         player = nil
+        speed = 1
+        if audioActive { try? AVAudioSession.sharedInstance().setActive(false,options:.notifyOthersOnDeactivation) }
+        audioActive = false
         route = ""
         content = ""
         duration = 0
         initialTime = 0
     }
     private func releaseItem() {
+        inspection?.cancel()
+        inspection = nil
+        pip?.delegate = nil
+        pip?.stopPictureInPicture()
+        pip = nil
+        interrupted = false
+        quality = "Авто"
+        variants.removeAll()
+        groups.removeAll()
+        lastSize = .zero
         observations.removeAll()
         for handle in notifications { NotificationCenter.default.removeObserver(handle) }
         notifications.removeAll()

@@ -972,6 +972,42 @@ class CoreContractsTest {
         } finally { second.app.close() }
     }
 
+    @Test fun nativeControlsRejectStaleRatesAndRespectSleepAndRepeat() = runTest {
+        val host = host(controls = true)
+        try {
+            val ui = host.app.ui
+            open(ui,"SETTINGS")
+            assertIs<Accepted>(ui.activate(command(ui,autoShortAction), Input.Toggle(true)))
+            assertTrue(ui.playback.value.config.autoShort)
+            open(ui,"SEARCH")
+            assertIs<Accepted>(ui.activate(command(ui,Action.QUERY),Input.Text("nature")))
+            assertIs<Accepted>(ui.activate(command(ui,Action.PLAY,video)))
+            runCurrent()
+            val rate = command(ui,rateAction)
+            assertIs<Rejected>(ui.activate(rate,Input.Text("3.0")))
+            assertIs<Accepted>(ui.activate(rate,Input.Text("1.5")))
+            assertEquals(1.5,ui.playback.value.menu.rate)
+            assertIs<Accepted>(ui.activate(command(ui,repeatAction)))
+            repeat(2) {
+                host.player.end()
+                runCurrent()
+                assertEquals(PlaybackState.PLAYING,ui.playback.value.active?.state)
+                assertEquals(1,host.player.loads.size)
+            }
+            assertIs<Accepted>(ui.activate(command(ui,sleepAction),Input.Text("-1")))
+            host.player.end()
+            runCurrent()
+            assertEquals(PlaybackState.ENDED,ui.playback.value.active?.state)
+            assertEquals(0,ui.playback.value.sleep)
+            assertIs<Accepted>(ui.activate(command(ui,Action.RESUME)))
+            assertIs<Accepted>(ui.activate(command(ui,sleepAction),Input.Text("1")))
+            testScheduler.advanceTimeBy(60001)
+            assertEquals(PlaybackState.PAUSED,ui.playback.value.active?.state)
+            assertIs<Accepted>(ui.activate(command(ui,Action.STOP)))
+            assertIs<Rejected>(ui.activate(rate,Input.Text("1.0")))
+        } finally { host.app.close() }
+    }
+
     @Test fun systemPipAndBackgroundModesAreSessionBoundAndPersisted() = runTest {
         val storage = TestStorage()
         storage.values["liquid-snake.MEDIA"] = "false,true"
@@ -1039,8 +1075,8 @@ class CoreContractsTest {
         } finally { host.app.close() }
     }
 
-    private suspend fun TestScope.host(network: TestNetwork = TestNetwork(), storage: TestStorage = TestStorage(), remember: Boolean = false, preload: Boolean = false, systemPip: Boolean = false): Host {
-        val player = TestPlayer(systemPip)
+    private suspend fun TestScope.host(network: TestNetwork = TestNetwork(), storage: TestStorage = TestStorage(), remember: Boolean = false, preload: Boolean = false, systemPip: Boolean = false, controls: Boolean = false): Host {
+        val player = TestPlayer(systemPip, controls)
         lateinit var visibility: (Boolean) -> Unit
         val dispatcher = StandardTestDispatcher(testScheduler)
         val app = Application.create(dispatcher, storage, network, player,
@@ -1154,7 +1190,15 @@ class CoreContractsTest {
         }
     }
 
-    private class TestPlayer(override val supportsSystemPip: Boolean = false) : PlayerAdapter {
+    private class TestPlayer(override val supportsSystemPip: Boolean = false,
+                             override val available: Boolean = false) : PlayerAdapter, PlayerControls {
+        override var menu = PlayerMenu()
+        override fun setMode(mode: BackgroundMode) = Unit
+        override fun applyPlayback(action: String, value: String): Boolean {
+            if (action != "RATE") return false
+            menu = menu.copy(rate = value.toDouble())
+            return true
+        }
         override var systemPipActive = false
         override fun requestSystemPip(): Boolean {
             systemPipActive = true

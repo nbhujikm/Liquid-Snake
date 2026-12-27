@@ -102,6 +102,13 @@ class ApplePage internal constructor(nav: ControlSnapshot, feed: FeedView, media
         (context == "SEARCH" && search.pending != null)
     val message = media.error ?: search.error?.takeIf { context == "SEARCH" } ?: feed.collection?.error.orEmpty()
     val duration = (media.active?.duration ?: 0L) / 1000.0
+    val playerMenu = media.menu
+    val backgroundMode = media.config.backgroundMode.name
+    val canPip = media.supportsPip
+    val repeatItem = media.repeat
+    val sleepMinutes = media.sleep
+    val countdown = media.countdown
+    val ended = media.active?.state == PlaybackState.ENDED
     val playingShort = media.active?.kind == PlayKind.SHORT
     val activeKey = media.active?.contentId.orEmpty()
     val playing = media.active?.state == PlaybackState.PLAYING
@@ -299,6 +306,12 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
         if (!active || nextClip != null) stage()
         visibility?.invoke(active)
     }
+    fun playbackOptions(token: Int, rate: Double, muted: Boolean, quality: String, audio: String, captions: String,
+                        format: String, qualities: List<String>, tracks: List<String>, subtitles: List<String>) {
+        player.options(token, PlayerMenu(rate, muted, quality, audio, captions, format,
+            qualities.snapshotList(), tracks.snapshotList(), subtitles.snapshotList()))
+    }
+
     fun receive(token: Int, video: String, code: Int, time: Double, duration: Double, index: Int, length: Int) {
         player.update(token, video, code, time, duration, index, length)
 
@@ -339,7 +352,8 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
         val input = when (item.command.offer.action) {
             exportTrace -> text.takeIf { it.isNotEmpty() }?.let(Input::Text)
             detailedTrace -> Input.Toggle(!item.checked)
-            Action.QUERY -> Input.Text(text)
+            Action.QUERY, backgroundModeAction, sleepAction, in playbackActions -> Input.Text(text)
+            autoShortAction -> Input.Toggle(!ui.playback.value.config.autoShort)
             Action.SEEK -> Input.Position((seconds * 1000).toLong())
             Action.AUTOPLAY -> Input.Toggle(!ui.playback.value.config.autoplay)
             Action.PIP_ENABLED -> Input.Toggle(!ui.playback.value.config.pip)

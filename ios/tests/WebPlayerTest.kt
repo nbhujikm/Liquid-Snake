@@ -20,6 +20,35 @@ class WebPlayerTest {
         override fun clear() { last = "clear" }
     }
 
+    @Test fun nativeMenuAndBackgroundSuccessorBelongToTheirTicket() = runTest {
+        val s = object : Surface(), PlaybackSurface {
+            override fun sessionReady(token: Int, generation: Long, shortClip: Boolean, streams: AppleStreams) = Unit
+            override fun configureMode(mode: String) { audio = mode != "PAUSE" }
+            override fun supportsPip() = true
+            override fun pipActive() = false
+            override fun startPip() = true
+            override fun tune(option: String, value: String) = option == "RATE"
+        }
+        val p = WebPlayer(s)
+        assertFalse(p.canStartInBackground)
+        val first = async(start = CoroutineStart.UNDISPATCHED) { p.load(PlayerRequest(1,"a",0,false,null)) }
+        val old = s.token
+        p.update(old,"a",1,1.0,10.0,0,0)
+        first.await()
+        p.options(old,PlayerMenu(rate = 1.5))
+        assertEquals(1.5,p.menu.rate)
+        p.foreground = false
+        assertTrue(p.canStartInBackground)
+        val second = async(start = CoroutineStart.UNDISPATCHED) { p.load(PlayerRequest(2,"b",0,false,null)) }
+        p.options(old,PlayerMenu(rate = 2.0))
+        assertEquals(1.0,p.menu.rate)
+        p.update(s.token,"b",1,1.0,10.0,0,0)
+        assertEquals("b", second.await().contentId)
+        p.setMode(BackgroundMode.PAUSE)
+        assertFalse(p.canStartInBackground)
+        p.release()
+    }
+
     @Test fun nativeCancellationAndProviderFailureAreScopedToTheRequest() = runTest {
         val s = object : Surface(), NativeSurface {
             override fun sessionReady(token: Int, generation: Long, shortClip: Boolean, streams: AppleStreams) = Unit

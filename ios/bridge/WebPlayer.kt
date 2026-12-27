@@ -18,10 +18,33 @@ interface NativeSurface : WebSurface {
     fun sessionReady(token: Int, generation: Long, shortClip: Boolean, streams: AppleStreams)
 }
 
-internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter {
-    override val canStartInBackground = false
+interface PlaybackSurface : NativeSurface {
+    fun configureMode(mode: String)
+    fun supportsPip(): Boolean
+    fun pipActive(): Boolean
+    fun startPip(): Boolean
+    fun tune(option: String, value: String): Boolean
+}
+
+internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter, PlayerControls {
+    private val native get() = surface as? PlaybackSurface
+    override val available get() = native != null
+    override var menu = PlayerMenu()
+        private set
+    override fun setMode(mode: BackgroundMode) { native?.configureMode(mode.name) }
+    override fun applyPlayback(action: String, value: String) = native?.tune(action, value) == true
+    override val supportsSystemPip get() = native?.supportsPip() == true
+    override val systemPipActive get() = native?.pipActive() == true
+    override fun requestSystemPip() = native?.startPip() == true
+    internal fun options(token: Int, next: PlayerMenu) {
+        if (generation(token) == null || menu == next) return
+        menu = next
+        frame?.let(::publish)
+    }
+    private var backgroundLoad = false
+    override val canStartInBackground get() = available && frame != null && surface.backgroundReady()
     override val capabilities get() = PlayerCapabilities(video = true, playlist = surface !is NativeSurface,
-        background = surface.backgroundReady() && (foreground || continuing != null || remoteResumeAvailable()))
+        background = surface.backgroundReady() && (foreground || continuing != null || remoteResumeAvailable() || available && frame != null))
     private fun remoteResumeAvailable() = frame?.state == PlaybackState.PAUSED && surface.remoteControls()
     private val observers = mutableSetOf<(PlayerFrame) -> Unit>()
     private var serial = 0
@@ -43,6 +66,7 @@ internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter {
     private var handoff: Handoff? = null
 
     fun leavingForeground() {
+        if (available) return
         handoff = frame?.takeIf {
             foreground && confirmedPlayback && !pauseRequested && surface.backgroundReady() &&
                 loading == null && moving == null && it.state == PlaybackState.PLAYING
@@ -68,6 +92,7 @@ internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter {
         set(value) {
             if (value == field) return
             field = value
+            if (value) backgroundLoad = false
             // A permission to continue belongs to one already playing item, never to its successor.
             continuing = frame?.takeIf {
                 !value && !pauseRequested && confirmedPlayback &&
@@ -97,7 +122,9 @@ internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter {
 
     override suspend fun load(request: PlayerRequest): PlayerFrame {
         check(!released)
+        val successor = !foreground && canStartInBackground
         stop()
+        backgroundLoad = successor
         val ticket = serial
         this.request = request
         val pending = CompletableDeferred<PlayerFrame>()
@@ -122,7 +149,8 @@ internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter {
             val allowed = continuing
             val same = allowed != null && allowed.contentId == video &&
                 (allowed.playlist == null || allowed.playlist.index == index)
-            if (code == 1 && (!same || !surface.backgroundReady())) {
+            val starting = backgroundLoad && video == r.contentId && loading != null
+            if (code == 1 && ((!same && !starting) || !surface.backgroundReady())) {
                 pause()
                 loading?.completeExceptionally(PlayerFailure("Not visible"))
                 moving?.completeExceptionally(PlayerFailure("Not visible"))
@@ -159,6 +187,10 @@ internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter {
         val next = PlayerFrame(r.generation, video, state, (time * 1000).toLong().coerceAtLeast(0),
             (duration * 1000).toLong().coerceAtLeast(0), playlist)
         if (code == 0 || code == 5 || handoff?.matches(next) == false) cancelHandoff()
+        if (backgroundLoad && state == PlaybackState.PLAYING) {
+            continuing = next
+            backgroundLoad = false
+        }
         val start = loading
         val transition = moving
         publish(next)
@@ -205,7 +237,7 @@ internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter {
     override fun resume() {
         cancelHandoff()
         if (!foreground) {
-            if (!surface.backgroundReady() || !remoteResumeAvailable()) return
+            if (!surface.backgroundReady() || !(remoteResumeAvailable() || available && frame?.state == PlaybackState.ENDED)) return
             continuing = frame
         }
         pauseRequested = false
@@ -217,6 +249,8 @@ internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter {
         request?.trace?.emit(Address.MEDIA,Stage.RELEASE,ResultKind.OK)
         cancelHandoff()
         serial++
+        menu = PlayerMenu()
+        backgroundLoad = false
         continuing = null
         pauseRequested = false
         request = null
