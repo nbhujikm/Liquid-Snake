@@ -15,6 +15,9 @@ class Ui internal constructor(
     val account: StateFlow<AccountView>,
     private val submit: suspend (Activation) -> Outcome,
 ) {
+    internal fun sameAccount(feed: FeedView, profile: AccountView) =
+        feed.accountEpoch == profile.epoch && profile.epoch == account.value.epoch
+
     suspend fun activate(command: Command, input: Input? = null): Outcome =
         submit(Activation(command, input))
 }

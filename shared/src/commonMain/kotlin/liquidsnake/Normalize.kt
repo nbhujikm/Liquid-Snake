@@ -267,15 +267,18 @@ internal fun normalize(response: JsonObject, context: RequestContext, endpoint: 
 
 // Only publish actions the HOME response can actually resolve.
 private fun homeSections(contents: JsonElement?): List<Section> {
-    val bar = contents.objects().firstNotNullOfOrNull { it["feedFilterChipBarRenderer"] } ?: return emptyList()
-    val chips = bar.at("contents").array().mapNotNull { it.at("chipCloudChipRenderer") }
+    val bar = contents.objects().firstNotNullOfOrNull { it["feedFilterChipBarRenderer"] ?: it["chipCloudRenderer"] }
+        ?: return emptyList()
+    val chips = (bar.at("contents") ?: bar.at("chips")).array().mapNotNull {
+        it.at("chipCloudChipRenderer") ?: it.at("chipViewModel")
+    }
     val selected = chips.firstOrNull { it.field("isSelected") == "true" }
     val home = RequestContext(ContextKind.HOME)
     val all = Section("all", selected.at("text").label().ifBlank { "Все" }, home)
     val sections = chips.mapNotNull { chip ->
         if (chip == selected) return@mapNotNull null
-        val label = chip.at("text").label().trim().takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-        val action = chip.at("navigationEndpoint")
+        val label = (chip.at("text") ?: chip.at("title")).label().trim().takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+        val action = chip.at("navigationEndpoint") ?: chip.at("tapCommand","innertubeCommand")
         val browse = action.at("browseEndpoint")
         val params = browse.field("params")?.takeIf { browse.field("browseId") == "FEwhat_to_watch" && it.isNotBlank() }
         val token = cursor(action, home, Endpoint.BROWSE)?.takeIf { it.endpoint == Endpoint.BROWSE }?.value
@@ -292,9 +295,18 @@ private fun channelPage(response: JsonObject, context: RequestContext, page: Pag
     val actual = metadata.field("externalId")
     if (actual != null && actual != id) throw ProviderFailure("Получены данные другого канала")
     val header = response.at("header")
-    val channel = Channel(id, (metadata.at("title") ?: header.at("c4TabbedHeaderRenderer", "title")).label(),
+    val legacy = header.at("c4TabbedHeaderRenderer")
+    val modern = header.at("pageHeaderRenderer","content","pageHeaderViewModel")
+    val parts = modern.at("metadata","contentMetadataViewModel","metadataRows").array()
+        .flatMap { it.at("metadataParts").array() }.map { it.at("text").label() }.filter(String::isNotBlank)
+    val channel = Channel(id, (metadata.at("title") ?: legacy.at("title") ?: modern.at("title","dynamicTextViewModel","text")).label(),
         metadata.at("avatar").image() ?: header.at("pageHeaderRenderer", "content", "pageHeaderViewModel", "image",
-            "decoratedAvatarViewModel", "avatar", "avatarViewModel", "image").image(), metadata.field("description"))
+            "decoratedAvatarViewModel", "avatar", "avatarViewModel", "image").image() ?: legacy.at("avatar").image(),
+        metadata.field("description"),
+        banner = modern.at("banner","imageBannerViewModel","image").image() ?: legacy.at("banner").image(),
+        handle = legacy.at("channelHandleText").label().ifBlank { parts.firstOrNull { it.startsWith("@") }.orEmpty() },
+        stats = (listOf(legacy.at("subscriberCountText").label(),legacy.at("videosCountText").label())
+            .filter(String::isNotBlank).ifEmpty { parts.filterNot { it.startsWith("@") } }).joinToString(" · "))
     val sections = tabs.array().mapNotNull { entry ->
         val tab = entry.at("tabRenderer")
         val title = tab.field("title") ?: return@mapNotNull null
@@ -308,8 +320,9 @@ private fun channelPage(response: JsonObject, context: RequestContext, page: Pag
         }
         val request = if (tab == selected) context else RequestContext(ContextKind.CHANNEL_TAB,
             channelId = id, section = key, params = browse.field("params"))
+        if (tab != selected && request.params.isNullOrBlank()) return@mapNotNull null
         Section(key, title, request)
-    }
+    }.distinctBy { it.id }
     return page.copy(channel = channel, sections = sections, defaultSection = sections.firstOrNull { it.request == context }?.id)
 }
 

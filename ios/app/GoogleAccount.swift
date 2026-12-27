@@ -10,6 +10,67 @@ import UIKit
     private var callback: String { scheme + ":/oauth2redirect" }
     var configured: Bool { !client.isEmpty }
     private var channelID: String?
+    private var readBearer: String?
+    private var reading = [Int32:Task<Void,Never>]()
+
+    func cancelLibrary(_ ticket:Int32) { reading.removeValue(forKey:ticket)?.cancel() }
+
+    private func replaceLibrary(_ bearer:String?) {
+        reading.values.forEach { $0.cancel() }
+        reading.removeAll()
+        readBearer = bearer
+    }
+
+    func library(_ ticket:Int32, _ operation:String, _ ids:String, _ token:String,
+                 result:@escaping (Int32,String) -> Void) {
+        guard let credential = readBearer else { result(401,""); return }
+        let method: String
+        var args: [String:String]
+        switch operation {
+        case "subscriptions":
+            method = "subscriptions"
+            args = ["mine":"true","part":"snippet","maxResults":"5",
+                    "fields":"nextPageToken,items(snippet/resourceId/channelId)"]
+        case "channels":
+            method = "channels"
+            args = ["id":ids,"part":"contentDetails","maxResults":"50",
+                    "fields":"items(contentDetails/relatedPlaylists/uploads)"]
+        case "uploads":
+            method = "playlistItems"
+            args = ["playlistId":ids,"part":"contentDetails","maxResults":"5",
+                    "fields":"nextPageToken,items(contentDetails/videoId)"]
+        case "videos":
+            method = "videos"
+            args = ["id":ids,"part":"snippet,statistics",
+                    "fields":"items(id,snippet(title,channelTitle,channelId,categoryId,publishedAt,thumbnails),statistics(viewCount,likeCount))"]
+        case "likes":
+            method = "videos"
+            args = ["myRating":"like","part":"snippet","maxResults":"25",
+                    "fields":"items(id,snippet(title,channelId,categoryId))"]
+        case "ratings":
+            method = "videos/getRating"
+            args = ["id":ids,"fields":"items(videoId,rating)"]
+        default: result(400,""); return
+        }
+        if !token.isEmpty { args["pageToken"] = token }
+        var target = URLComponents(string:"https://www.googleapis.com/youtube/v3/" + method)
+        target?.queryItems = args.map { URLQueryItem(name:$0.key,value:$0.value) }
+        guard let url = target?.url else { result(400,""); return }
+        var request = URLRequest(url:url)
+        request.setValue("Bearer " + credential,forHTTPHeaderField:"Authorization")
+        reading[ticket] = Task { [weak self] in
+            guard let self else { return }
+            defer { self.reading.removeValue(forKey:ticket) }
+            do {
+                let (data,response) = try await self.api.data(for:request)
+                guard !Task.isCancelled, self.readBearer == credential else { return }
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                result(Int32(status),String(decoding:data,as:UTF8.self))
+            } catch {
+                if !Task.isCancelled { result(0,"") }
+            }
+        }
+    }
     private static let writeScope = "https://www.googleapis.com/auth/youtube.force-ssl"
     struct Write {
         let operation: String
@@ -126,6 +187,7 @@ import UIKit
         let account = client
         if action == "SIGN_OUT" {
             try await KeychainToken.replace(nil,account:account)
+            replaceLibrary(nil)
             channelID = nil
             return Failure(outcome:"GUEST")
         }
@@ -186,6 +248,8 @@ import UIKit
         guard let refresh = (tokens?["refresh_token"] as? String) ?? existing, !refresh.isEmpty
             else { throw Failure(outcome:"DENIED",tokenEndpoint:true) }
         if refresh != existing { try await KeychainToken.replace(refresh,account:account) }
+        try Task.checkCancellation()
+        replaceLibrary(bearer)
         channelID = channel
         return Failure(outcome:items.isEmpty ? "NO_CHANNEL" : "CHANNEL",status:reply.statusCode)
     }

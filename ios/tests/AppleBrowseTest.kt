@@ -9,7 +9,41 @@ import liquidsnake.*
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppleBrowseTest {
-    private class Device(val anonymous: Boolean = false) : AppleServices, AppleDisplay, WebSurface, Mount, AppleLogServices, AppleLogDisplay, AppleAccountServices, AppleWriteServices {
+    private class Device(val anonymous: Boolean = false) : AppleServices, AppleDisplay, WebSurface, Mount, AppleLogServices, AppleLogDisplay, AppleAccountServices, AppleWriteServices, AppleLibraryServices {
+        var profile = "A"
+        var pausedReads = false
+        var restored = false
+        val holds = Channel<Int>(Channel.UNLIMITED)
+        val reads = mutableListOf<String>()
+        val cancelled = mutableSetOf<Int>()
+        override fun cancelLibrary(ticket: Int) { cancelled += ticket }
+        override fun libraryRequest(ticket: Int, operation: String, ids: String, token: String) {
+            reads += "$profile/$operation/$token"
+            if (pausedReads && operation == "subscriptions") { holds.trySend(ticket); return }
+            val creator = "UC" + profile.repeat(22)
+            val reply = when (operation) {
+                "subscriptions" -> """{"items":[{"snippet":{"resourceId":{"channelId":"$creator"}}}]}"""
+                "channels" -> {
+                    assertEquals(creator,ids)
+                    """{"items":[{"contentDetails":{"relatedPlaylists":{"uploads":"UU$profile"}}}]}"""
+                }
+                "uploads" -> {
+                    assertEquals("UU$profile",ids)
+                    val page = if (token.isEmpty()) "1" else "2"
+                    val next = if (token.isEmpty()) ""","nextPageToken":"more$profile" """ else ""
+                    """{"items":[{"contentDetails":{"videoId":"$profile${page}000000001"}},
+                        {"contentDetails":{"videoId":"$profile${page}000000002"}}]$next}"""
+                }
+                "videos" -> """{"items":[""" + ids.split(",").mapIndexed { index,id ->
+                    """{"id":"$id","snippet":{"channelId":"$creator","title":"$id","categoryId":"$index",
+                         "publishedAt":"2026-12-0${5-index}T12:00:00Z"}}"""
+                }.joinToString() + "]}"
+                "ratings" -> """{"items":[]}"""
+                "likes" -> """{"items":[{"id":"LLLLLLLLLLL","snippet":{"channelId":"$creator","title":"Like","categoryId":"1"}}]}"""
+                else -> error(operation)
+            }
+            host.libraryReply(ticket,200,reply)
+        }
         val writes = mutableListOf<String>()
         override fun accountWrite(ticket: Int, operation: String, video: String, channel: String, value: String) {
             check(host.currentWrite(ticket))
@@ -19,7 +53,7 @@ class AppleBrowseTest {
         override var configured = false
         var signInResult = AccountResult.CHANNEL
         override fun accountRequest(ticket: Int, operation: String) {
-            val result = if (operation == "SIGN_IN") signInResult else AccountResult.GUEST
+            val result = if (operation == "SIGN_IN" || operation == "RESTORE" && restored) signInResult else AccountResult.GUEST
             host.accountReply(ticket,result.name,if (result == AccountResult.CHANNEL) 200 else 0,false)
         }
         override fun cancelAccount(ticket: Int) {}
@@ -117,7 +151,7 @@ class AppleBrowseTest {
                     ]}}}}}"""
                 }
                 "FEwhat_to_watch" in body && ++homes > 1 && anonymous -> { pendingHome = ticket; return }
-                "FEwhat_to_watch" in body && homes > 1 -> """{"contents":{"richGridRenderer":{"contents":[
+                "FEwhat_to_watch" in body && (homes > 1 || restored) -> """{"contents":{"richGridRenderer":{"contents":[
                     {"videoRenderer":{"videoId":"DDDDDDDDDDD","title":{"simpleText":"Home only"}}}
                 ]}}}"""
                 else -> """{"contents":{"richGridRenderer":{"contents":[]}}}"""
@@ -143,6 +177,58 @@ class AppleBrowseTest {
             val item = page.items.single { it.action == action && it.target == target }
             host.screen.activate(item, text, 0.0)
         }
+    }
+
+    @Test fun personalizedPagesSwitchAccountsAndRejectLateResponses() = runBlocking {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val d = Device().apply { configured = true; restored = true }
+        try {
+            withTimeout(10000) {
+                d.host.start()
+                suspend fun pages(profile: String): ApplePage {
+                    val home = d.until { it.context == "HOME" && it.signedIn &&
+                        it.rows.firstOrNull()?.key == profile + "1000000002" && !it.loading }
+                    d.click(home,"LOAD_MORE")
+                    val next = d.until { it.context == "HOME" && it.rows.count { row -> row.kind == "VIDEO" } == 4 }
+                    assertEquals(listOf("1000000002","1000000001","2000000002","2000000001").map { profile + it },
+                        next.rows.filter { it.kind == "VIDEO" }.map { it.key })
+                    d.click(next,"SELECT_ROOT","SUBSCRIPTIONS")
+                    val sub = d.until { it.context == "SUBSCRIPTIONS" && it.rows.firstOrNull()?.key == profile + "1000000001" }
+                    d.click(sub,"LOAD_MORE")
+                    val more = d.until { it.context == "SUBSCRIPTIONS" && it.rows.size == 4 }
+                    assertTrue(more.rows.all { it.key.startsWith(profile) })
+                    assertEquals(1,d.reads.count { it == "$profile/uploads/more$profile" })
+                    d.click(more,"SELECT_ROOT","SETTINGS")
+                    return d.until { it.context == "SETTINGS" && it.items.any { i -> i.action == "NET.SIGN_IN" } }
+                }
+                val a = pages("A")
+                d.pausedReads = true
+                d.click(a,"NET.SIGN_IN")
+                val pending = d.holds.receive()
+                val again = d.until { it.accountEpoch > a.accountEpoch && it.items.any { i -> i.action == "NET.SIGN_IN" } }
+                d.pausedReads = false
+                d.profile = "B"
+                d.click(again,"NET.SIGN_IN")
+                val b = d.until { it.accountEpoch > again.accountEpoch && it.items.any { i -> i.action == "NET.SIGN_OUT" } }
+                d.click(b,"SELECT_ROOT","HOME")
+                val settings = pages("B")
+                assertTrue(pending in d.cancelled)
+                d.host.libraryReply(pending,200,"""{"items":[]}""")
+                d.signInResult = AccountResult.CANCELLED
+                d.click(settings,"NET.SIGN_IN")
+                val old = settings.items.single { it.action == "NET.SIGN_IN" }
+                val kept = d.until { it.accountState == "CHANNEL" &&
+                    it.items.any { i -> i.action == "NET.SIGN_IN" && !i.sameCommand(old) } }
+                assertEquals(b.accountEpoch,kept.accountEpoch)
+                d.click(kept,"NET.SIGN_OUT")
+                val gone = d.until { !it.signedIn && it.accountEpoch > b.accountEpoch }
+                d.click(gone,"SELECT_ROOT","HOME")
+                val guest = d.until { it.context == "HOME" && it.rows.any { row -> row.title == "Home only" } }
+                assertTrue(guest.rows.none { it.key.startsWith("B1") || it.key.startsWith("B2") })
+                assertTrue(d.writes.isEmpty())
+                assertEquals(0,d.loads)
+            }
+        } finally { d.shutdown() }
     }
 
     @Test fun accountWritesRequirePublishedTargetsAndConfirmedReplies() = runBlocking {
@@ -430,11 +516,14 @@ class AppleBrowseTest {
                     d.host.reply(checkNotNull(d.pendingHome), 200, """{"contents":{"feedNudgeRenderer":{}}}""")
                 }
                 val home = d.until { p -> p.atRoot && p.context == "HOME" && !p.loading &&
-                    p.items.count { it.action == "PLAY" } == (if (anonymous) 2 else 1) && p.rows.isNotEmpty() }
+                    p.items.count { it.action == "PLAY" } == (if (anonymous) 2 else 1) + p.rows.count { it.kind == "SHORT" } &&
+                    p.rows.any { it.kind == "VIDEO" } && p.publicShelf }
                 assertEquals(listOf("CCCCCCCCCCC","EEEEEEEEEEE"),watch.rows.map { it.key })
                 assertEquals(anonymous,home.fromLastVideo)
-                if (anonymous) assertEquals(watch.rows.map { it.key },home.rows.map { it.key })
-                else assertEquals(listOf("Home only"),home.rows.map { it.title })
+                val ordinary = home.rows.filter { it.kind == "VIDEO" }
+                assertEquals(1,home.rows.count { it.kind == "SHORT" && it.key == "SSSSSSSSSSS" })
+                if (anonymous) assertEquals(watch.rows.map { it.key },ordinary.map { it.key })
+                else assertEquals(listOf("Home only"),ordinary.map { it.title })
                 assertEquals(video, home.activeKey)
                 assertEquals(1, d.loads)
                 assertEquals(2, d.homes)

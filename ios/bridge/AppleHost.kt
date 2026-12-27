@@ -11,6 +11,11 @@ interface AppleServices {
     fun cancel(ticket: Int)
 }
 
+interface AppleLibraryServices {
+    fun libraryRequest(ticket: Int, operation: String, ids: String, token: String)
+    fun cancelLibrary(ticket: Int)
+}
+
 interface AppleWriteServices {
     fun accountWrite(ticket: Int, operation: String, video: String, channel: String, value: String)
 }
@@ -74,6 +79,10 @@ class AppleSection internal constructor(section: Section, selectedId: String?) {
 /** Presentation snapshot. Each action keeps the exact command issued by CONTROL. */
 class ApplePage internal constructor(nav: ControlSnapshot, feed: FeedView, media: MediaView,
                                      search: SearchView, settings: SettingsSnapshot, account: AccountView) {
+    val accountEpoch = account.epoch
+    val replayKey = feed.replay?.id.orEmpty()
+    val commentPreview = feed.commentPreview?.text.orEmpty()
+    val publicShelf = feed.publicShelf
     val accountState = if (account.busy) "BUSY" else account.result.name
     val signedIn = account.connected
     val items = nav.commands.map { AppleItem(it, settings) }
@@ -91,6 +100,10 @@ class ApplePage internal constructor(nav: ControlSnapshot, feed: FeedView, media
     val sections = feed.collection?.menus.orEmpty().flatMap { menu ->
         menu.sections.map { AppleSection(it, menu.selected) }
     }
+    val channelKey = feed.collection?.channel?.id.orEmpty()
+    val channelBanner = feed.collection?.channel?.banner.orEmpty()
+    val channelHandle = feed.collection?.channel?.handle.orEmpty()
+    val channelStats = feed.collection?.channel?.stats.orEmpty()
     val channelName = feed.collection?.channel?.name.orEmpty()
     val channelImage = feed.collection?.channel?.avatar.orEmpty()
     val channelText = feed.collection?.channel?.description.orEmpty()
@@ -100,7 +113,7 @@ class ApplePage internal constructor(nav: ControlSnapshot, feed: FeedView, media
     val viewedKey = if (context == "WATCH" || shorts) current?.key.orEmpty() else ""
     val likeCount = current?.likeCount.orEmpty()
     val rating = account.ratings[viewedKey].orEmpty()
-    val subscribed = current?.channelKey in account.subscriptions
+    val subscribed = (current?.channelKey ?: channelKey) in account.subscriptions
     val savedVideo = viewedKey in account.saved
     val posted = account.posted
     val detailsLoading = if (shorts) feed.shortDetailsLoading else feed.collection?.state == LoadState.LOADING
@@ -241,11 +254,29 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
     }
     private val writeChecks = mutableMapOf<Int,() -> Boolean>()
     fun currentWrite(ticket: Int) = writeChecks[ticket]?.invoke() == true
+    private val pendingLibrary = mutableMapOf<Int,CompletableDeferred<HttpsReply>>()
+    fun libraryReply(ticket: Int, status: Int, json: String) {
+        pendingLibrary[ticket]?.complete(HttpsReply(status,json))
+    }
+
     private val pendingAccounts = mutableMapOf<Int,CompletableDeferred<AccountReply>>()
     private fun accountAdapter(): AccountAdapter? {
         val backend = services as? AppleAccountServices ?: return null
         if (!backend.configured) return null
-        return object : AccountAdapter, AccountWriter {
+        return object : AccountAdapter, AccountWriter, AccountReader {
+            override suspend fun library(operation: String, ids: String, token: String): HttpsReply {
+                val api = backend as? AppleLibraryServices ?: return HttpsReply(403,"")
+                val ticket = ++counter
+                val value = CompletableDeferred<HttpsReply>()
+                pendingLibrary[ticket] = value
+                try {
+                    api.libraryRequest(ticket,operation,ids,token)
+                    return withTimeoutOrNull(32000) { value.await() } ?: HttpsReply(0,"")
+                } finally {
+                    pendingLibrary.remove(ticket)
+                    api.cancelLibrary(ticket)
+                }
+            }
             override val supportsWrites = backend is AppleWriteServices
             override suspend fun write(request: AccountWrite, valid: () -> Boolean): AccountReply {
                 val writer = backend as? AppleWriteServices ?: return AccountReply(AccountResult.DENIED)
@@ -359,7 +390,7 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
         scope.launch {
             try {
                 val instance = Application.create(Dispatchers.Main.immediate, storage, network, player, lifecycle,
-                    rememberLastVideo = true, preloadShorts = surface !is NativeSurface,
+                    rememberLastVideo = true, preloadShorts = true,
                     diagnosticDisk = (services as? AppleLogServices)?.diagnosticDisk,
                     traceEnvironment = (services as? AppleLogServices)?.traceEnvironment,
                     accountAdapter = accountAdapter())
@@ -368,8 +399,9 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
                 if (display is AppleLogDisplay) launch { ui.traces?.collect(display::diagnostics) }
                 launch { ui.positions.collect { display.progress(it.milliseconds / 1000.0) } }
                 combine(ui.navigation,ui.collections,ui.playback,ui.query,combine(ui.settings,ui.account,::Pair)) {
-                    nav,feed,media,query,values -> ApplePage(nav,feed,media,query,values.first,values.second)
-                }
+                    nav,feed,media,query,values ->
+                        if (ui.sameAccount(feed,values.second)) ApplePage(nav,feed,media,query,values.first,values.second) else null
+                }.filterNotNull()
                     .collect { page ->
                         // Keep a primed seed through navigation. Move on to its neighbour only
                         // once present() has taken ownership, even if PLAYING has not arrived.

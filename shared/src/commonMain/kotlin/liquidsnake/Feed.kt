@@ -30,6 +30,8 @@ data class FeedView(
     val shortChannel: Channel? = null, val channelInfoState: LoadState = LoadState.IDLE,
     val channelInfoError: String? = null,
     val shortPreview: ContentRow? = null,
+    val accountEpoch: Long = 1, val publicShelf: Boolean = false,
+    val replay: ContentRow? = null, val commentPreview: ContentRow? = null,
 )
 
 internal class Feed(private val scope: CoroutineScope, private val rememberLastVideo: Boolean,
@@ -76,6 +78,8 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
     private var pruneNeeded = false
     private val catalog = mutableMapOf<Pair<ContentKind, String>, ContentRow>()
     private var search: Long? = null
+    private var replay: ContentRow? = null
+    private var epoch = 1L
     private var confirmedWatch: Long? = null
     private var suggestions: Collection? = null
     private var homeNudge = false
@@ -109,16 +113,42 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         control = links.require(Address.CONTROL)
         supervisor = links.require(Address.SUPERVISOR)
         links.observe(control.navigationChanges) { onNavigation(it.next) }
-        links.observe(net.commandOffers) { if (roots.isNotEmpty()) publish() }
+        links.observe(net.commandOffers) {
+            if (roots.isNotEmpty()) {
+                if (epoch != net.accountSession.id) switchAccount() else publish()
+            }
+        }
+    }
+
+    private fun switchAccount() {
+        epoch = net.accountSession.id
+        restoring?.cancel()
+        saving?.cancel()
+        replay = null
+        initialHome = null
+        homeNudge = false
+        confirmedWatch = null
+        replaceSuggestions(null, emptyList(), null)
+        val fresh = listOf(ContextKind.HOME,ContextKind.SUBSCRIPTIONS).map { kind ->
+            roots[kind.name]?.let(::drop)
+            create(RequestContext(kind),Retention.CACHE).also { roots[kind.name] = it.id }
+        }
+        control.batch {
+            publish()
+            fresh.forEach { load(it) }
+        }
     }
 
     override suspend fun init() {
+        epoch = net.accountSession.id
         roots["HOME"] = create(RequestContext(ContextKind.HOME), Retention.CACHE).id
         roots["SUBSCRIPTIONS"] = create(RequestContext(ContextKind.SUBSCRIPTIONS), Retention.CACHE).id
         roots["SHORTS"] = create(RequestContext(ContextKind.SHORTS), Retention.CACHE, shorts = true).id
         publish()
         val home = current() ?: return
-        if (rememberLastVideo) initialHome = home.revision + 1
+        val restoreGuest = rememberLastVideo && !net.accountSession.authenticated
+        if (net.accountSession.authenticated) load(collections.getValue(roots.getValue("SUBSCRIPTIONS")))
+        if (restoreGuest) initialHome = home.revision + 1
         val initial = load(home)
         val initialRevision = home.revision
         if (preloadShorts) warming = scope.launch {
@@ -128,7 +158,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
                 load(clips, speculative = true).join()
             }
         }
-        if (rememberLastVideo) restoring = scope.launch {
+        if (restoreGuest) restoring = scope.launch {
             try {
                 restoreHome(home, initial, initialRevision)
             } finally {
@@ -143,13 +173,17 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         // The real HOME always wins. Do not open WATCH or create a playback session.
         fun eligible() = collections[home.id] === home && home.revision == initialRevision &&
             confirmedWatch == null && home.rows.isEmpty() && (homeNudge || home.state == LoadState.READY)
-        if (!eligible()) return
         try {
             val id = readLast(Unit)?.takeIf(videoId::matches) ?: return
+            if (collections[home.id] !== home || confirmedWatch != null || net.accountSession.authenticated) return
+            replay = ContentRow(id,ContentKind.VIDEO)
+            publish()
             if (!eligible()) return
             val request = RequestContext(ContextKind.WATCH, contentId = id)
             val page = pageRequest(PageRequest(request), Dispatch())
-            if (!eligible() || page.rows.isEmpty()) return
+            if (!eligible()) return
+            page.current?.takeIf { it.id == id }?.let { replay = it }
+            if (page.rows.isEmpty()) return
             replaceSuggestions(request, page.rows, page.continuation)
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { supervisor.record(Address.FEED, "Не удалось восстановить рекомендации") }
@@ -189,8 +223,22 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         else -> roots[context] ?: channels[browse.channel(context)]
     }]
 
+    private fun menu(root: Collection): List<Section> {
+        if (root.request.kind != ContextKind.HOME || root.sections.isNotEmpty()) return root.sections
+        return listOf(Section("all","Все",root.request),Section("videos","Видео",root.request),
+            Section("clips","Shorts",root.request,true))
+    }
+
+    private fun publicClips(root: Collection): List<ContentRow> {
+        if (!preloadShorts || root.request.kind != ContextKind.HOME) return emptyList()
+        val main = if (useSuggestions(root)) suggestions?.rows.orEmpty() else root.rows
+        if (main.none { it.kind == ContentKind.VIDEO } || main.any { it.kind == ContentKind.SHORT }) return emptyList()
+        val ids = main.mapTo(mutableSetOf()) { it.id }
+        return collections[roots["SHORTS"]]?.rows.orEmpty().filter { it.kind == ContentKind.SHORT && it.id !in ids }
+    }
+
     private fun selected(root: Collection): String? =
-        browse.selected(root.id)?.takeIf { key -> root.sections.any { it.id == key } } ?: root.defaultSection
+        browse.selected(root.id)?.takeIf { key -> menu(root).any { it.id == key } } ?: root.defaultSection ?: menu(root).firstOrNull()?.id
 
     private fun current(context: String = control.navigationSnapshot().context): Collection? {
         val root = base(context) ?: return null
@@ -203,7 +251,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
                                    seen: Set<Cursor> = emptySet()) {
         suggestions?.let { drop(it.id) }
         suggestions = null
-        if (request == null || rows.isEmpty()) return
+        if (request == null || rows.isEmpty() || net.accountSession.authenticated) return
         val source = create(request, Retention.CACHE)
         applyPage(source, Page(rows, cursor?.takeIf { it.endpoint == Endpoint.NEXT }), false, null)
         source.cursors.addAll(seen)
@@ -215,14 +263,22 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
             it.id != request.contentId && it.id !in recommendationSeeds
     }?.id
 
-    private fun homeSource(c: Collection) = c === suggestions || c.request.kind == ContextKind.HOME
+    private fun homeSource(c: Collection) = !net.accountSession.authenticated && (c === suggestions || c.request.kind == ContextKind.HOME)
 
     private fun useSuggestions(c: Collection) = c.request.kind == ContextKind.HOME &&
         c.rows.isEmpty() && suggestions != null && (homeNudge || c.state == LoadState.READY)
 
     fun items(id: Long): List<ContentRow> {
         val c = collections[id] ?: return emptyList()
-        if (useSuggestions(c)) return requireNotNull(suggestions).rows
+        if (c.request.kind == ContextKind.HOME) {
+            val rows = if (useSuggestions(c)) requireNotNull(suggestions).rows else c.rows
+            val clips = publicClips(c)
+            return when (selected(c).takeIf { c.sections.isEmpty() }) {
+                "videos" -> rows.filter { it.kind == ContentKind.VIDEO }
+                "clips" -> rows.filter { it.kind == ContentKind.SHORT } + clips
+                else -> if (clips.isEmpty()) rows else rows.take(2) + clips + rows.drop(2)
+            }.snapshotList()
+        }
         // Recommendations belong to the Watch response, even when Browse
         // returns the same video with different or more complete metadata.
         if (c.request.kind == ContextKind.WATCH) return c.rows
@@ -241,8 +297,8 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         c.revision == initialHome && c.rows.isEmpty() && (homeNudge || c.state == LoadState.READY)
 
     private fun toView(c: Collection, base: Collection) = CollectionView(c.id, c.request, c.retention, c.parent,
-        items(c.id), if (base.sections.isEmpty()) emptyList() else
-            listOf(SectionMenu(base.sections.snapshotList(), selected(base))), c.cursor,
+        items(c.id), if (menu(base).isEmpty()) emptyList() else
+            listOf(SectionMenu(menu(base).snapshotList(), selected(base))), c.cursor,
         if (initializing(c)) LoadState.LOADING else if (useSuggestions(c)) requireNotNull(suggestions).state else c.state,
         if (useSuggestions(c)) suggestions?.error else c.error.takeUnless { initializing(c) },
         base.channel, fromLastVideo = useSuggestions(c))
@@ -283,7 +339,9 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         view.value = FeedView(c?.let { toView(it, root ?: it) }, c?.current?.let(::decorate),
             comments?.let { toView(it, it) }, comments?.count ?: c?.commentInfo?.count, shortIndex,
             c?.takeIf { shortIndex != null }?.rows?.size ?: 0, c?.detailsLoading == true, c?.shortDescription.orEmpty(),
-            info?.channel?.takeIf { it.id == author }, info?.state ?: LoadState.IDLE, info?.error, preview)
+            info?.channel?.takeIf { it.id == author }, info?.state ?: LoadState.IDLE, info?.error, preview, epoch, root?.let(::publicClips)?.isNotEmpty() == true,
+            replay?.takeIf { nav.context == "HOME" && root != null && selected(root) == "all" },
+            collections[c?.commentsId]?.rows?.firstOrNull())
         val actions = offers(nav)
         control.batch {
             offerPublisher.publish { actions }
@@ -299,7 +357,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         fun data(action: Action) = add(Offer.to(Address.FEED, Group.FEED, action, binding))
         fun route(action: Action, id: String? = null, b: Binding = binding) =
             add(Offer.to(Address.CONTROL, Group.FEED, action, b, id))
-        for (section in owner.sections) {
+        for (section in menu(owner)) {
             if (section.id != selected(owner)) route(Action.SELECT_SECTION, section.id, binding.copy(collection = owner.id))
         }
         if (c.state != LoadState.LOADING && !initializing(c)) {
@@ -334,6 +392,11 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
             if (video.channelId != null && video.channelId !in net.accountView.value.subscriptions) write(subscribe)
             if (browse.comments == c.id && c.commentInfo != null) write(postComment)
         }
+        if (user != null && nav.context.startsWith("CHANNEL:")) {
+            val id = owner.channel?.id
+            if (id != null && id !in net.accountView.value.subscriptions)
+                add(Offer.to(Address.NET,Group.FEED,subscribe,binding.copy(session=user,content=id),id))
+        }
         val authorIds = visibleRows.mapNotNullTo(linkedSetOf()) { it.channelId }
         c.current?.let(::decorate)?.channelId?.let(authorIds::add)
         if (browse.comments == c.id) {
@@ -347,7 +410,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         }
     }
 
-    private fun load(c: Collection, append: Boolean = false, dispatch: Dispatch = Dispatch(), speculative: Boolean = false): Deferred<Outcome> {
+    private fun load(c: Collection, append: Boolean = false, dispatch: Dispatch = Dispatch(), speculative: Boolean = false, refresh: Boolean = false): Deferred<Outcome> {
         c.load?.let { if (c.state == LoadState.LOADING && c.retryAppend == append) return it }
         val cursor = if (append) c.cursor else null
         c.load?.cancel()
@@ -361,7 +424,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
                 if (append && homeSource(c)) {
                     appendHome(c, revision, dispatch)
                 } else {
-                    val page = pageRequest(PageRequest(request, cursor), dispatch)
+                    val page = pageRequest(PageRequest(request, cursor, refresh), dispatch)
                     if (collections[c.id] !== c || c.revision != revision) return@async Rejected("Загрузка заменена", cancelled = true)
                     applyPage(c, page, append, cursor)
                 }
@@ -446,7 +509,8 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
                 channelId = incoming.channelId ?: owner?.id,
                 channelName = incoming.channelName.ifBlank { owner?.name.orEmpty() },
                 channelAvatar = incoming.channelAvatar ?: owner?.avatar)
-            rememberMetadata(row)
+            if (!net.accountSession.authenticated || c.request.kind !in setOf(ContextKind.HOME,ContextKind.SUBSCRIPTIONS))
+                rememberMetadata(row)
             result[row.id] = merge(row, result[row.id] ?: previous[row.id])
         }
         c.rows = result.values.snapshotList()
@@ -510,11 +574,12 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         if (watchId != null) {
             val watch = collections[watchId]?.takeIf { it.request.kind == ContextKind.WATCH }
             confirmedWatch = watch?.id
+            replay = null
             replaceSuggestions(watch?.request, watch?.rows.orEmpty(), watch?.cursor, watch?.cursors.orEmpty())
             initialHome = null
             restoring?.cancel()
             val id = watch?.request?.contentId
-            if (rememberLastVideo && id != null && videoId.matches(id)) {
+            if (rememberLastVideo && !net.accountSession.authenticated && id != null && videoId.matches(id)) {
                 val previous = saving
                 saving = scope.launch {
                     previous?.join()
@@ -524,6 +589,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
                 }
             }
         }
+        if (net.accountSession.authenticated) return
         val home = collections.getValue(roots.getValue("HOME"))
         val revision = home.revision
         val pending = home.load
@@ -728,7 +794,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
                 val info = collections[id] ?: return Rejected("Канал недоступен")
                 load(info, dispatch = message.dispatch).await()
             }
-            Action.REFRESH -> load(c, dispatch = message.dispatch).await()
+            Action.REFRESH -> load(c, dispatch = message.dispatch, refresh = true).await()
             Action.LOAD_MORE -> load(source, append = true, dispatch = message.dispatch).await()
             Action.RETRY -> load(source, source.retryAppend, message.dispatch).await()
             Action.MORE_COMMENTS, Action.RETRY_COMMENTS -> {

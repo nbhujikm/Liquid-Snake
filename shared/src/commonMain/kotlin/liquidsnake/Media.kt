@@ -418,11 +418,15 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
     private fun cards(): List<Offer> = buildList {
         val nav = control.navigationSnapshot()
         val page = feed.snapshots.value.collection ?: return@buildList
-        if (!supportsVideo || page.rows.isEmpty()) return@buildList
+        if (!supportsVideo) return@buildList
         val shorts = feed.isShorts(page.id)
         val binding = Binding(scope = nav.scope, collection = page.id, content = page.request.contentId)
         fun select(action: Action, id: String? = null) =
             add(Offer.to(Address.MEDIA, Group.FEED, action, binding, id))
+        feed.snapshots.value.replay?.takeIf { restart -> page.rows.none { it.id == restart.id } }?.let {
+            select(Action.PLAY,it.id)
+        }
+        if (page.rows.isEmpty()) return@buildList
         if (shorts && (nav.modal == null || nav.context == Modal.SHORT_VIEW.name)) select(Action.START_SHORTS)
         for (row in if (shorts) page.rows.take(1) else page.rows) {
             when (row.kind) {
@@ -473,7 +477,8 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
         val page = feed.snapshots.value.collection?.takeIf { it.id == offer.binding?.collection && nav.scope == offer.binding.scope }
             ?: return Rejected("Коллекция изменилась")
         val selected = (if (offer.action == Action.START_SHORTS) page.rows.getOrNull(feed.snapshots.value.shortsIndex ?: 0)
-            else page.rows.find { it.id == offer.contentId }) ?: return Rejected("Карточка недоступна")
+            else page.rows.find { it.id == offer.contentId }
+                ?: feed.snapshots.value.replay?.takeIf { offer.action == Action.PLAY && it.id == offer.contentId }) ?: return Rejected("Карточка недоступна")
         val playlist = selected.playlist.takeIf { offer.action == Action.PLAY_PLAYLIST }
         val item = playlist?.watchItem() ?: selected
         val short = item.kind == ContentKind.SHORT

@@ -59,7 +59,8 @@ data class ContentRow(
 )
 
 data class Section(val id: String, val label: String, val request: RequestContext, val shorts: Boolean = false)
-data class Channel(val id: String, val name: String, val avatar: String?, val description: String?)
+data class Channel(val id: String, val name: String, val avatar: String?, val description: String?,
+                   val banner: String? = null, val handle: String = "", val stats: String = "")
 data class Comments(val request: RequestContext, val count: Int?)
 data class PlaybackLinks(val next: ContentRow?, val previous: ContentRow?, val delaySeconds: Int?)
 data class Page(
@@ -81,7 +82,7 @@ interface NetworkTransport {
     fun release() {}
 }
 
-data class PageRequest(val context: RequestContext, val cursor: Cursor? = null)
+data class PageRequest(val context: RequestContext, val cursor: Cursor? = null, val refresh: Boolean = false)
 
 class Net(
     private val scope: CoroutineScope,
@@ -93,8 +94,17 @@ class Net(
     // Account responses never enter guest collections or the media transport.
     internal var accountSession = NetworkSession(1)
         private set
+    private val libraries = mutableMapOf<ContextKind,AccountFeed>()
+    private val newLibrary = { (accountAdapter as? AccountReader)?.let { AccountFeed(it,parsingDispatcher) } }
     private val account = accountAdapter?.let { adapter ->
-        Account(adapter) { signedIn -> accountSession = NetworkSession(accountSession.id + 1, signedIn) }
+        Account(adapter) { signedIn ->
+            accountSession = NetworkSession(accountSession.id + 1, signedIn)
+            libraries.clear()
+            if (signedIn) newLibrary()?.let { source ->
+                libraries[ContextKind.HOME] = source
+                libraries[ContextKind.SUBSCRIPTIONS] = source
+            }
+        }
     }
     private var control: Control? = null
     private var journal: DiagnosticJournal? = null
@@ -166,13 +176,32 @@ class Net(
 
     suspend fun page(message: Message<PageRequest>): Page {
         val (context, cursor) = message.body
-        return fetch(context, cursor, message.dispatch.link)
+        return fetch(context, cursor, message.dispatch.link, message.body.refresh)
     }
 
     suspend fun query(query: String): Page = fetch(RequestContext(ContextKind.SEARCH, query = query))
     suspend fun collection(context: RequestContext, cursor: Cursor? = null): Page = fetch(context, cursor)
 
-    private suspend fun fetch(context: RequestContext, cursor: Cursor? = null, trace: TraceLink? = null): Page {
+    private suspend fun fetch(context: RequestContext, cursor: Cursor? = null, trace: TraceLink? = null, refresh: Boolean = false): Page {
+        if (accountSession.authenticated && context.kind in setOf(ContextKind.HOME,ContextKind.SUBSCRIPTIONS)) {
+            val owner = accountSession
+            if (accountView.value.result == AccountResult.NO_CHANNEL)
+                throw ProviderFailure("У аккаунта нет канала YouTube. Выберите другой аккаунт в настройках.")
+            val personalized = (if (refresh) newLibrary() else libraries[context.kind])
+                ?: throw ProviderFailure("Нет доступа к подборке аккаунта")
+            val stage = if (context.kind == ContextKind.HOME) Stage.PERSONAL_HOME else Stage.SUBSCRIPTIONS
+            trace?.emit(address,stage,ResultKind.STARTED)
+            try {
+                val page = personalized.page(context,cursor,requireNotNull(account)) { owner == accountSession }
+                if (owner != accountSession) throw CancellationException("Account changed")
+                if (refresh) libraries[context.kind] = personalized
+                trace?.emit(address,stage,ResultKind.OK,Measurement(processed=page.rows.size.toLong()))
+                return page
+            } catch (e: Exception) {
+                trace?.emit(address,stage,if (e is CancellationException) ResultKind.CANCELLED else ResultKind.FAILED)
+                throw e
+            }
+        }
         val operationSession = session
         val job = scope.async(trace ?: kotlin.coroutines.EmptyCoroutineContext) { source.page(context, cursor, operationSession) }
         operations += job

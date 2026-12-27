@@ -29,7 +29,7 @@ internal interface AccountWriter {
 data class AccountView(val connected: Boolean = false, val busy: Boolean = false,
                        val result: AccountResult = AccountResult.GUEST,
                        val ratings: Map<String,String> = emptyMap(), val subscriptions: Set<String> = emptySet(),
-                       val posted: Long = 0, val saved: Set<String> = emptySet())
+                       val epoch: Long = 1, val posted: Long = 0, val saved: Set<String> = emptySet())
 internal val signIn = Address.NET.action("SIGN_IN")
 internal val signOut = Address.NET.action("SIGN_OUT")
 
@@ -63,7 +63,7 @@ internal class Account(private val adapter: AccountAdapter, private val changeSe
         val reply = try {
             adapter.perform(action).also { currentCoroutineContext().ensureActive() }
         } catch (e: CancellationException) {
-            if (ticket == generation) publish(prior)
+            if (ticket == generation) publish(view.value.copy(busy=false))
             trace?.emit(Address.NET,Stage.ACCOUNT,ResultKind.CANCELLED)
             throw e
         } catch (_: Exception) { AccountReply(AccountResult.FAILED) }
@@ -77,8 +77,8 @@ internal class Account(private val adapter: AccountAdapter, private val changeSe
             Measurement(status=reply.http?.takeIf { it in 100..599 }))
         if (ok && (connected || prior.connected)) changeSession(connected)
         publish(when {
-            cancelled -> prior
-            ok -> AccountView(connected,result=result)
+            cancelled -> view.value.copy(busy=false)
+            ok -> AccountView(connected,result=result,epoch=prior.epoch + if (connected || prior.connected) 1 else 0)
             else -> prior.copy(result=result)
         })
         return when {
@@ -86,6 +86,11 @@ internal class Account(private val adapter: AccountAdapter, private val changeSe
             ok -> Accepted()
             else -> Rejected("Не удалось подтвердить операцию Google")
         }
+    }
+    fun include(channels: Set<String>, ratings: Map<String,String>) {
+        val prior = view.value
+        val next = prior.copy(subscriptions=prior.subscriptions + channels,ratings=ratings + prior.ratings)
+        if (next != prior) publish(next)
     }
     private var writing = false
     val writable get() = (adapter as? AccountWriter)?.supportsWrites == true &&
@@ -100,7 +105,7 @@ internal class Account(private val adapter: AccountAdapter, private val changeSe
             postComment -> value.isNotBlank() && value.length <= 10000
             else -> false
         }
-        if (!validInput || !videoId.matches(request.video)) return Rejected("Проверьте введённое значение")
+        if (!validInput || (request.action != subscribe && !videoId.matches(request.video))) return Rejected("Проверьте введённое значение")
         val owner = generation
         writing = true
         try {

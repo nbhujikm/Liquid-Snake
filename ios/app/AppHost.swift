@@ -49,7 +49,7 @@ private final class LogFiles: DiagnosticDisk {
 }
 
 @main
-final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLogServices, AppleAccountServices, AppleWriteServices, WKHTTPCookieStoreObserver {
+final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLogServices, AppleAccountServices, AppleLibraryServices, AppleWriteServices, WKHTTPCookieStoreObserver {
     private let google = GoogleAccount()
     var configured: Bool { google.configured }
     func accountRequest(ticket:Int32, operation:String) {
@@ -65,6 +65,12 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLo
             self?.host.accountReply(ticket:ticket,outcome:result,status:status,tokenEndpoint:token)
         }
     }
+    func libraryRequest(ticket:Int32, operation:String, ids:String, token:String) {
+        google.library(ticket,operation,ids,token) { [weak self] status,body in
+            self?.host.libraryReply(ticket:ticket,status:status,json:body)
+        }
+    }
+    func cancelLibrary(ticket:Int32) { google.cancelLibrary(ticket) }
     func cancelAccount(ticket:Int32) { google.cancel(ticket) }
 
     let diagnosticDisk: DiagnosticDisk = LogFiles()
