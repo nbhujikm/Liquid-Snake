@@ -1,4 +1,4 @@
-"""Validate a device build, including the exact bytes AltStore receives."""
+"""Validate a device build, including the exact bytes Sideloadly receives."""
 import pathlib
 import plistlib
 import struct
@@ -18,6 +18,13 @@ def check(ipa, version):
         assert info["OAuthBundleID"] == info["CFBundleIdentifier"]
         assert info["GIDClientID"].endswith(".apps.googleusercontent.com")
         assert info["CFBundleURLTypes"][0]["CFBundleURLSchemes"] == [".".join(reversed(info["GIDClientID"].split(".")))]
+        extra = info["OAuthAdditionalClients"]
+        assert extra and info["CFBundleIdentifier"] not in extra
+        for bundle, client in extra.items():
+            assert bundle.startswith(info["CFBundleIdentifier"] + ".")
+            assert client != info["GIDClientID"] and client.endswith(".apps.googleusercontent.com")
+            assert any(".".join(reversed(client.split("."))) in entry["CFBundleURLSchemes"]
+                       for entry in info["CFBundleURLTypes"])
         assert len(info["SourceRevision"]) == 40
         assert info["CFBundleVersion"] == version
         assert info["CFBundleExecutable"] == "LiquidSnake"

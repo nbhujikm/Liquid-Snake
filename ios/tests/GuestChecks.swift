@@ -2,7 +2,16 @@ import Foundation
 
 @main
 struct GuestChecks {
-    static func main() {
+    static func main() throws {
+        let data = try Data(contentsOf:URL(fileURLWithPath:"ios/app/Playback.plist"))
+        var info = try PropertyListSerialization.propertyList(from:data,format:nil) as! [String:Any]
+        let base = info["OAuthBundleID"] as! String
+        let additional = info["OAuthAdditionalClients"] as! [String:String]
+        precondition(OAuthRegistration.client(base,info:info) == info["GIDClientID"] as? String)
+        precondition(OAuthRegistration.client(base + ".other",info:info) == nil)
+        for (id, client) in additional { precondition(OAuthRegistration.client(id,info:info) == client) }
+        info["CFBundleURLTypes"] = []
+        precondition(OAuthRegistration.client(base,info:info) == nil)
         for target in ["https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false",
                        "https://youtubei.googleapis.com/youtubei/v1/player?id=test"] {
             precondition(GuestPolicy.publicMediaRequest(URL(string:target)!))

@@ -1,6 +1,19 @@
 import Foundation
 import Security
 
+enum OAuthRegistration {
+    static func client(_ id:String?, info:[String:Any]) -> String? {
+        guard let id, !id.isEmpty else { return nil }
+        let extra = info["OAuthAdditionalClients"] as? [String:String]
+        let selected = id == (info["OAuthBundleID"] as? String) ? info["GIDClientID"] as? String : extra?[id]
+        guard let selected, selected.hasSuffix(".apps.googleusercontent.com"),
+              let urls = info["CFBundleURLTypes"] as? [[String:Any]],
+              urls.contains(where:{ ($0["CFBundleURLSchemes"] as? [String])?.contains(
+                selected.split(separator:".").reversed().joined(separator:".")) == true }) else { return nil }
+        return selected
+    }
+}
+
 /// Same guest-only allowlist as the Android host. No login cookies or redirects.
 enum GuestPolicy {
     private static let allowed: Set<String> = [

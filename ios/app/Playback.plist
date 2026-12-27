@@ -6,11 +6,20 @@
     <string>942465460446-67m1gegp59k2j4r5gesl71l15e5vkjqq.apps.googleusercontent.com</string>
     <key>OAuthBundleID</key>
     <string>com.nbhujikm.liquidsnake</string>
+    <key>OAuthAdditionalClients</key>
+    <dict>
+        <key>com.nbhujikm.liquidsnake.Y7W27D8WDT</key>
+        <string>942465460446-2i9mh84pnp9rhb4j6cg95ooo1jcluge6.apps.googleusercontent.com</string>
+    </dict>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>
             <key>CFBundleURLSchemes</key>
             <array><string>com.googleusercontent.apps.942465460446-67m1gegp59k2j4r5gesl71l15e5vkjqq</string></array>
+        </dict>
+        <dict>
+            <key>CFBundleURLSchemes</key>
+            <array><string>com.googleusercontent.apps.942465460446-2i9mh84pnp9rhb4j6cg95ooo1jcluge6</string></array>
         </dict>
     </array>
     <key>SourceRevision</key>

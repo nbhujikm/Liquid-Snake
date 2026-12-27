@@ -5,13 +5,10 @@ import UIKit
 
 // All credentials stay in this NET adapter. The bridge receives only the outcome and HTTP status.
 @MainActor final class GoogleAccount: NSObject, ASWebAuthenticationPresentationContextProviding {
-    private let client = Bundle.main.object(forInfoDictionaryKey:"GIDClientID") as? String ?? ""
+    private let client = OAuthRegistration.client(Bundle.main.bundleIdentifier,info:Bundle.main.infoDictionary ?? [:]) ?? ""
     private var scheme: String { client.split(separator:".").reversed().joined(separator:".") }
     private var callback: String { scheme + ":/oauth2redirect" }
-    var configured: Bool {
-        let registered = Bundle.main.object(forInfoDictionaryKey:"OAuthBundleID") as? String
-        return client.hasSuffix(".apps.googleusercontent.com") && registered != nil && registered == Bundle.main.bundleIdentifier
-    }
+    var configured: Bool { !client.isEmpty }
     private var browser: ASWebAuthenticationSession?
     private var pending: CheckedContinuation<URL,Error>?
     private var active: Task<Void,Never>?

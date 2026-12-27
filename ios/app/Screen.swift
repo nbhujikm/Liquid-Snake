@@ -879,7 +879,8 @@ private struct Preferences: SwiftUI.View {
                         Button("Выйти на этом устройстве",role:.destructive) { model.perform(logout) }
                     }
                 } else {
-                    Text("Вход недоступен для этой подписи приложения.").foregroundColor(.secondary)
+                    Text("Для этой подписи нет зарегистрированного клиента Google или схемы возврата.").foregroundColor(.secondary)
+                    Text(Bundle.main.bundleIdentifier ?? "ID недоступен").font(.footnote.monospaced()).textSelection(.enabled)
                 }
             }
             if page.action("SUPERVISOR.EXPORT") != nil {
