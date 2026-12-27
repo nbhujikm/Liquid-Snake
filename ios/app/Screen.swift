@@ -164,6 +164,11 @@ private final class Presentation: ObservableObject {
         activate?(item,"",0)
     }
     func rememberParents(for next:ApplePage) {
+        if page?.accountEpoch != next.accountEpoch {
+            parents.removeAll()
+            beneathWatch = nil
+            return
+        }
         // WATCH is outside the path. Restoring it from a recommendation must
         // reuse the actual parent feed, not the Short just dismissed.
         let earlier = next.pathKeys.dropLast(next.modal ? 0 : 1)
@@ -209,7 +214,7 @@ private final class Presentation: ObservableObject {
         perform(action,text:value)
     }
     func perform(_ item: AppleItem?, text: String = "", seconds: Double = 0) {
-        guard let item = item, page?.items.contains(where: { $0 === item }) == true else { return }
+        guard let original = item, let item = page?.items.first(where: { $0.sameCommand(other:original) }) else { return }
         if item.action == "OPEN_CHANNEL", let current = page, current.watch || current.shorts {
             guard channelTarget == nil else { return }
             channelScope = current.scopeKey
@@ -991,6 +996,14 @@ private struct FeedCard: SwiftUI.View {
                     if !info.isEmpty { Text(info).font(.caption).foregroundColor(.secondary).lineLimit(2) }
                     if !row.bodyText.isEmpty { Text(row.bodyText).font(.body).fixedSize(horizontal:false,vertical:true) }
                 }.frame(maxWidth:.infinity, alignment:.leading).padding(.vertical,5)
+                if narrow {
+                    Menu {
+                        if let play { Button("Воспроизвести") { model.perform(play) } }
+                        if let channel { Button("Открыть канал") { model.perform(channel) } }
+                    } label: {
+                        Image(systemName:"ellipsis").frame(width:44,height:44)
+                    }.accessibilityLabel("Действия с Shorts")
+                }
             }.padding(.horizontal,narrow ? 0 : 14).padding(.vertical,5)
             if !narrow { Divider() }
         }
@@ -1352,6 +1365,118 @@ private struct Preferences: SwiftUI.View {
     }
 }
 
+private struct TopicMarker: PreferenceKey {
+    static var defaultValue: [String:CGFloat] = [:]
+    static func reduce(value:inout [String:CGFloat],nextValue:() -> [String:CGFloat]) {
+        value.merge(nextValue(),uniquingKeysWith:{ _,next in next })
+    }
+}
+
+private struct Topics: SwiftUI.View {
+    let page:ApplePage
+    let model:Presentation
+    @Binding var open:Bool
+    let width:CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @GestureState private var holding = false
+    @State private var finger:CGFloat?
+    @State private var centers = [String:CGFloat]()
+    @State private var scrolling = false
+    @State private var original = false
+    private var selected:String { page.sections.first(where:{ $0.selected })?.key ?? "" }
+    private var nearest:String? {
+        guard let x = finger else { return nil }
+        return centers.min { abs($0.value-x) < abs($1.value-x) }?.key
+    }
+    private func choose(_ key:String?) {
+        guard let key, key != selected, let choice = page.action("SELECT_SECTION",key) else { return }
+        model.perform(choice)
+    }
+    private func swipe(_ drag:DragGesture.Value) {
+        let dx = drag.translation.width
+        guard !holding, finger == nil, abs(dx) > abs(drag.translation.height), abs(dx) < 100,
+              let index = page.sections.firstIndex(where:{ $0.selected }) else { return }
+        let next = index + (dx < 0 ? 1 : -1)
+        if page.sections.indices.contains(next) { choose(page.sections[next].key) }
+    }
+    var body: some SwiftUI.View {
+        ZStack(alignment:.leading) {
+            if open {
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal,showsIndicators:false) {
+                        HStack(spacing:4) {
+                            ForEach(page.sections,id:\.key) { section in
+                                Button {
+                                    if !holding && finger == nil { choose(section.key) }
+                                } label: {
+                                    Text(section.title).font(.subheadline.weight(.medium)).lineLimit(1)
+                                        .padding(.horizontal,13).frame(minHeight:44)
+                                        .foregroundColor((nearest ?? selected) == section.key ? .accentColor : .primary)
+                                        .background(GeometryReader { geo in
+                                            Color.clear.preference(key:TopicMarker.self,value:[section.key:geo.frame(in:.named("topics")).midX])
+                                        })
+                                }.buttonStyle(RCButton(.shared)).id(section.key)
+                                    .disabled(!section.selected && page.action("SELECT_SECTION",section.key) == nil)
+                                    .accessibilityAddTraits(section.selected ? .isSelected : [])
+                            }
+                        }.padding(3)
+                    }.frame(width:width,height:50)
+                        .coordinateSpace(name:"topics")
+                        .onPreferenceChange(TopicMarker.self) { centers = $0 }
+                        .onAppear { proxy.scrollTo(selected,anchor:.center) }
+                        .onChange(of:selected) { key in proxy.scrollTo(key,anchor:.center) }
+                        .task(id:holding) {
+                            while holding && !Task.isCancelled {
+                                do { try await Task.sleep(nanoseconds:210_000_000) } catch { return }
+                                guard let x = finger, x < 24 || x > width-24,
+                                      let index = page.sections.firstIndex(where:{ $0.key == nearest }) else { continue }
+                                let next = index + (x < 24 ? -1 : 1)
+                                if page.sections.indices.contains(next) {
+                                    proxy.scrollTo(page.sections[next].key,anchor:x < 24 ? .leading : .trailing)
+                                }
+                            }
+                        }
+                }
+            } else {
+                Button { open = true } label: {
+                    Label(page.sections.first(where:{ $0.selected })?.title ?? "Разделы",systemImage:"line.3.horizontal.decrease")
+                        .font(.subheadline.weight(.medium)).lineLimit(1).frame(minHeight:46).padding(.horizontal,16)
+                }.buttonStyle(RCButton(.shared))
+            }
+        }
+        .controlGlass(Capsule())
+        .simultaneousGesture(DragGesture(minimumDistance:16).onEnded(swipe))
+        .simultaneousGesture(LongPressGesture(minimumDuration:0.33)
+            .sequenced(before:DragGesture(minimumDistance:0))
+            .updating($holding) { value,state,_ in
+                if case .second(true,_) = value { state = true }
+            }.onChanged { value in
+                if case .second(true,let drag) = value {
+                    if !scrolling { original = open; scrolling = true }
+                    open = true
+                    finger = drag?.location.x
+                }
+            }.onEnded { value in
+                if case .second(true,let drag) = value, let drag, abs(drag.location.y-25) < 64 {
+                    choose(nearest)
+                } else { open = original }
+                scrolling = false
+                finger = nil
+            })
+        .onChange(of:holding) { active in
+            if !active && scrolling { open = original; scrolling = false; finger = nil }
+        }
+        .animation(reduced ? nil : RCMotion.control(0.18),value:open)
+    }
+}
+
+private struct ShelfMarker: PreferenceKey {
+    static var defaultValue: [String:CGFloat] = [:]
+    static func reduce(value:inout [String:CGFloat], nextValue:() -> [String:CGFloat]) {
+        value.merge(nextValue(),uniquingKeysWith:{ _,next in next })
+    }
+}
+
 private struct ScrollMarker: PreferenceKey {
     static var defaultValue: [String:CGFloat] = [:]
     static func reduce(value: inout [String:CGFloat], nextValue: () -> [String:CGFloat]) {
@@ -1670,6 +1795,7 @@ private struct MainUI: SwiftUI.View {
     @FocusState private var typing: Bool
     @State private var lastHomeEnd = ""
     @State private var homeDirection = 0
+    @State private var shelfBookmarks: [String:String] = [:]
     @State private var bookmarks: [String:String] = [:]
     @State private var translation: CGFloat = 0
     @State private var edgeScope: String?
@@ -1730,6 +1856,12 @@ private struct MainUI: SwiftUI.View {
                         guard key != nil else { return }
                         if panel != nil { panel = nil }
                         else { openChannel() }
+                    }
+                    .onChange(of:page.accountEpoch) { _ in
+                        bookmarks.removeAll()
+                        shelfBookmarks.removeAll()
+                        lastHomeEnd = ""
+                        topicsOpen = true
                     }
                     .onChange(of:page.scopeKey) { key in
                         guard let page = model.page, page.scopeKey == key else { return }
@@ -2073,7 +2205,7 @@ private struct MainUI: SwiftUI.View {
             edgeBlur(top:top+(toolbar ? 82 : 0),bottom:bottom+(inset ? 84 : 8))
             VStack(spacing:0) {
                 if back { navigation(page).frame(height:50) }
-                if page.context == "HOME" { homeToolbar(page) }
+                if page.context == "HOME" { homeToolbar(page,size.width) }
                 else if page.context == "SETTINGS" {
                     Text("Настройки").font(.largeTitle.bold()).frame(maxWidth:.infinity,alignment:.leading)
                         .padding(.horizontal,20).padding(.top,12)
@@ -2436,61 +2568,51 @@ private struct MainUI: SwiftUI.View {
         let blocks: [FeedBlock] = page.channelClips ? [] : FeedBlock.make(rows)
         let key = page.scopeKey
         let queryKey = page.context == "SEARCH" ? page.query : ""
-        let scrollKey = key + ":" + queryKey + (page.context == "SEARCH" ? ":" + searchFilter : "")
+        let section = page.sections.first(where:{ $0.selected })?.key ?? ""
+        let owner = page.context == "HOME" || page.context.hasPrefix("CHANNEL:") ? page.context : key
+        let scrollKey = "\(page.accountEpoch):\(owner):\(section):\(queryKey)" + (page.context == "SEARCH" ? ":" + searchFilter : "")
         return ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment:.leading,spacing:0) {
+                LazyVStack(alignment:.leading,spacing:0,pinnedViews:[.sectionHeaders]) {
                     if page.watch { watchDetails(page) }
-                    else if page.context != "HOME" || page.fromLastVideo || page.rows.isEmpty {
+                    else {
                         Color.clear.frame(height:top+(page.context == "SEARCH" ? 66 : 54)).accessibilityHidden(true)
                     }
                     if page.loading && page.rows.isEmpty {
                         FeedPlaceholder(width:width).transition(.opacity)
                     }
-                    if !page.channelName.isEmpty && !page.watch {
-                        HStack {
-                            Artwork(source:page.channelImage,avatar:true,fallback:page.channelName)
-                                .frame(width:56,height:56).clipShape(Circle())
-                            VStack(alignment:.leading) {
-                                Text(page.channelName).font(.headline)
-                                if !page.channelText.isEmpty {
-                                    Text(page.channelText).font(.caption).foregroundColor(.secondary).lineLimit(3)
-                                }
-                            }
-                        }.padding(16)
-                    }
-                    if !page.sections.isEmpty && page.context != "HOME" {
-                        ScrollView(.horizontal,showsIndicators:false) {
-                            HStack {
-                                ForEach(page.sections,id:\.key) { section in
-                                    let choice = page.action("SELECT_SECTION",section.key)
-                                    Button { model.perform(choice) } label: {
-                                        Text(section.title).font(.subheadline.weight(.medium))
-                                            .foregroundColor(section.selected ? .accentColor : .primary)
-                                            .padding(.horizontal,13).frame(height:44)
-                                    }.buttonStyle(RCButton())
-                                        .disabled(choice == nil)
-                                        .accessibilityAddTraits(section.selected ? .isSelected : [])
-                                }
-                            }.padding(.horizontal,16)
-                        }.padding(.vertical,5)
+                    if !page.channelName.isEmpty && !page.watch { channelHeader(page,width) }
+                    if page.signedIn && page.context == "HOME" {
+                        Text("Моя подборка Liquid Snake").font(.headline).padding(.horizontal,18).padding(.vertical,10)
                     }
                     if page.fromLastVideo {
                         Text("По последнему видео").font(.headline).padding(.horizontal,18).padding(.vertical,12)
                     }
-                    if page.channelClips { channelGrid(page,width) }
+                    if page.context == "HOME" && !page.replayKey.isEmpty && page.activeKey.isEmpty,
+                       let restart = page.action("PLAY",page.replayKey) {
+                        Button { model.perform(restart) } label: {
+                            Label("Запустить последнее видео заново",systemImage:"play.circle").padding(12)
+                        }.buttonStyle(RCButton()).padding(.horizontal,16)
+                    }
+                    SwiftUI.Section {
+                    if page.channelClips { channelGrid(page,width,scrollKey) }
                     if let start = page.action("START_SHORTS") {
                         Button { model.perform(start) } label: {
                             Label("Смотреть Shorts",systemImage:"play.fill").frame(maxWidth:.infinity,minHeight:44)
                         }.buttonStyle(RCButton()).padding()
                     }
                     ForEach(blocks) { block in
-                        blockContent(block,page,width)
+                        blockContent(block,page,width,scrollKey)
                             .background(GeometryReader { geo in
                                 Color.clear.preference(key:ScrollMarker.self,value:[block.id:geo.frame(in:.named(scrollKey)).minY])
                             }).id(block.id)
                     }
                     footer(page)
+                    } header: {
+                        if page.context.hasPrefix("CHANNEL:") && !page.sections.isEmpty {
+                            channelTabs(page)
+                        }
+                    }
                     Color.clear.frame(height:bottom+(page.roots.isEmpty ? 12 : 68)).accessibilityHidden(true)
                 }
                 .animation(reduceMotion ? nil : .easeOut(duration:0.16),value:page.loading && page.rows.isEmpty)
@@ -2531,7 +2653,7 @@ private struct MainUI: SwiftUI.View {
             }
             .onAppear {
                 if page.context == "HOME" { homeDirection = 0 }
-                if let item = bookmarks[scrollKey], blocks.contains(where:{ $0.id == item }) {
+                if let item = bookmarks[scrollKey], blocks.contains(where:{ $0.id == item }) || (page.channelClips && rows.contains(where:{ $0.key == item })) {
                     proxy.scrollTo(item,anchor:.top)
                 }
             }
@@ -2539,12 +2661,64 @@ private struct MainUI: SwiftUI.View {
         }.frame(maxWidth:.infinity,maxHeight:.infinity)
     }
 
-    private func channelGrid(_ page: ApplePage, _ width: CGFloat) -> some SwiftUI.View {
+    private func channelTabs(_ page:ApplePage) -> some SwiftUI.View {
+        ScrollView(.horizontal,showsIndicators:false) {
+                            HStack {
+                                ForEach(page.sections,id:\.key) { section in
+                                    let choice = page.action("SELECT_SECTION",section.key)
+                                    Button { model.perform(choice) } label: {
+                                        Text(section.title).font(.subheadline.weight(.medium))
+                                            .foregroundColor(section.selected ? .accentColor : .primary)
+                                            .padding(.horizontal,13).frame(height:44)
+                                    }.buttonStyle(RCButton())
+                                        .disabled(choice == nil)
+                                        .accessibilityAddTraits(section.selected ? .isSelected : [])
+                                }
+                            }.padding(.horizontal,16)
+                        }.padding(.vertical,5)
+            .background(.regularMaterial)
+    }
+
+    private func channelHeader(_ page:ApplePage,_ width:CGFloat) -> some SwiftUI.View {
+        VStack(alignment:.leading,spacing:10) {
+            if !page.channelBanner.isEmpty {
+                Artwork(source:page.channelBanner).frame(width:max(1,width-32),height:width*0.18)
+                    .clipShape(RoundedRectangle(cornerRadius:12))
+            }
+            HStack {
+                Artwork(source:page.channelImage,avatar:true,fallback:page.channelName)
+                    .frame(width:68,height:68).clipShape(Circle())
+                VStack(alignment:.leading,spacing:3) {
+                    Text(page.channelName).font(.title2.bold())
+                    if !page.channelHandle.isEmpty { Text(page.channelHandle).font(.subheadline) }
+                    if !page.channelStats.isEmpty { Text(page.channelStats).font(.caption).foregroundColor(.secondary) }
+                }
+            }
+            if !page.channelText.isEmpty {
+                DisclosureGroup("Описание канала") {
+                    Text(page.channelText).font(.subheadline).textSelection(.enabled)
+                        .frame(maxWidth:.infinity,alignment:.leading)
+                }
+            }
+            if page.subscribed {
+                Label("Вы подписаны",systemImage:"checkmark").font(.subheadline)
+            } else if let command = page.action("NET.SUBSCRIBE") {
+                Button("Подписаться") { model.perform(command) }.buttonStyle(.borderedProminent)
+            } else if !page.signedIn {
+                Button("Подписаться") { model.signInNeeded = true }.buttonStyle(.borderedProminent)
+            }
+        }.padding(16)
+    }
+
+    private func channelGrid(_ page: ApplePage, _ width: CGFloat, _ key:String) -> some SwiftUI.View {
         let count = max(2,Int(width / 120))
         let cell = max(1,(width - 3 * CGFloat(count-1)) / CGFloat(count))
         return LazyVGrid(columns:Array(repeating:GridItem(.fixed(cell),spacing:3,alignment:.top),count:count),spacing:10) {
             ForEach(page.rows,id:\.key) { row in
                 card(row,page,cell,narrow:true)
+                    .background(GeometryReader { geo in
+                        Color.clear.preference(key:ScrollMarker.self,value:[row.key:geo.frame(in:.named(key)).minY])
+                    }).id(row.key)
             }
         }.padding(.vertical,8)
     }
@@ -2555,16 +2729,31 @@ private struct MainUI: SwiftUI.View {
             .onAppear { model.metrics.appeared(row, in:page) }
     }
 
-    @ViewBuilder private func blockContent(_ block: FeedBlock, _ page: ApplePage, _ width: CGFloat) -> some SwiftUI.View {
-        if block.shorts && block.cards.count > 1 {
+    @ViewBuilder private func blockContent(_ block: FeedBlock, _ page: ApplePage, _ width: CGFloat, _ key:String) -> some SwiftUI.View {
+        if block.shorts {
             VStack(alignment:.leading,spacing:10) {
-                Text("Shorts").font(.title3.bold()).padding(.horizontal,18)
-                ScrollView(.horizontal,showsIndicators:false) {
-                    LazyHStack(alignment:.top,spacing:10) {
-                        ForEach(block.cards,id:\.key) { row in
-                            card(row,page,width * 0.415,narrow:true)
+                let shelf = key + "/" + block.id
+                Text(page.publicShelf ? "Shorts · Публичная подборка" : "Shorts")
+                    .font(.title3.bold()).padding(.horizontal,18)
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal,showsIndicators:false) {
+                        LazyHStack(alignment:.top,spacing:10) {
+                            ForEach(block.cards,id:\.key) { row in
+                                card(row,page,width * 0.415,narrow:true)
+                                    .background(GeometryReader { geo in
+                                        Color.clear.preference(key:ShelfMarker.self,value:[row.key:geo.frame(in:.named(shelf)).minX])
+                                    }).id(row.key)
+                            }
+                        }.padding(.horizontal,18)
+                    }.coordinateSpace(name:shelf)
+                        .onPreferenceChange(ShelfMarker.self) { x in
+                            if let id = x.min(by:{ abs($0.value-18) < abs($1.value-18) })?.key {
+                                shelfBookmarks[shelf] = id
+                            }
                         }
-                    }.padding(.horizontal,18)
+                        .onAppear {
+                            if let id = shelfBookmarks[shelf] { proxy.scrollTo(id,anchor:.leading) }
+                        }
                 }
             }.padding(.vertical,12)
         } else if let row = block.cards.first {
@@ -2607,7 +2796,7 @@ private struct MainUI: SwiftUI.View {
                 }
             }
             if !page.viewedKey.isEmpty {
-                if page.action("NET.RATE_VIDEO") != nil {
+                if page.current != nil {
                     ClipActions(page:page,model:model,comments:{ openComments(page) },share:{ panel = .share },inline:true,pitch:44).controlGlass(Capsule())
                 }
                 Divider().padding(.horizontal,12)
@@ -2618,63 +2807,24 @@ private struct MainUI: SwiftUI.View {
                         Spacer()
                         Image(systemName:"chevron.up.chevron.down").font(.caption)
                     }.frame(minHeight:48).padding(.horizontal,14)
-                }.buttonStyle(RCButton(.shared)).accessibilityIdentifier("watch.comments")
+                }.buttonStyle(RCButton()).accessibilityIdentifier("watch.comments")
+                if !page.commentPreview.isEmpty {
+                    Text(page.commentPreview).lineLimit(3).font(.subheadline).padding(.horizontal,12)
+                }
             }
             if !page.rows.isEmpty { Text("По теме видео").font(.headline).padding(.top,4) }
         }.padding(.horizontal,16).padding(.vertical,12)
     }
 
-    private func homeToolbar(_ page: ApplePage) -> some SwiftUI.View {
-        HStack(spacing:10) {
+    private func homeToolbar(_ page: ApplePage, _ width:CGFloat) -> some SwiftUI.View {
+        HStack(spacing:8) {
             if !page.sections.isEmpty {
-                ZStack(alignment:.leading) {
-                if topicsOpen {
-                    ScrollView(.horizontal,showsIndicators:false) {
-                        HStack(spacing:4) {
-                            ForEach(page.sections,id:\.key) { section in
-                                let command = page.action("SELECT_SECTION",section.key)
-                                Button {
-                                    withAnimation(motion) { topicsOpen = false }
-                                    model.perform(command)
-                                } label: {
-                                    Text(section.title).font(.subheadline.weight(.medium))
-                                        .padding(.horizontal,13).frame(height:44)
-                                        .foregroundColor(section.selected ? .accentColor : .primary)
-                                }.disabled(!section.selected && command == nil)
-                                    .accessibilityAddTraits(section.selected ? .isSelected : [])
-                            }
-                        }.padding(3)
-                    }.frame(height:50)
-                        .transition(.scale(scale:0.85,anchor:.leading).combined(with:.opacity))
-                } else {
-                    Button { withAnimation(reduceMotion ? nil : RCMotion.control(0.18)) { topicsOpen = true } } label: {
-                        Label(page.sections.first(where: { $0.selected })?.title ?? "Разделы",systemImage:"line.3.horizontal.decrease")
-                            .font(.subheadline.weight(.medium)).lineLimit(1)
-                            .frame(minHeight:46).padding(.horizontal,16)
-                    }.transition(.opacity)
-                }
-                }
-                .controlGlass(Capsule())
-                .simultaneousGesture(LongPressGesture(minimumDuration:0.33).onEnded { _ in
-                    withAnimation(motion) { topicsOpen = true }
-                })
-                .simultaneousGesture(DragGesture(minimumDistance:16).onEnded { drag in
-                    let dx = drag.translation.width
-                    guard abs(dx) > abs(drag.translation.height), abs(dx) < 100,
-                          let index = page.sections.firstIndex(where:{ $0.selected }) else { return }
-                    let next = index + (dx < 0 ? 1 : -1)
-                    guard page.sections.indices.contains(next) else { return }
-                    model.perform(page.action("SELECT_SECTION",page.sections[next].key))
-                })
+                Topics(page:page,model:model,open:$topicsOpen,width:max(1,(width-32)*0.76))
             }
             Spacer(minLength:0)
-            Glyph(name:topicsOpen && !page.sections.isEmpty ? "xmark" : "bell",title:topicsOpen && !page.sections.isEmpty ? "Свернуть разделы" : "Диагностика") {
-                if topicsOpen && !page.sections.isEmpty { withAnimation(motion) { topicsOpen = false } }
-                else { model.logs.history() }
-            }.matchedGeometryEffect(id:"bell-to-keyboard",in:toolbarFrames).id(topicsOpen)
-                .transition(.scale(scale:0.7).combined(with:.opacity))
-                .padding(1)
-        }.buttonStyle(RCButton(.shared)).padding(.horizontal,16).padding(.top,6)
+            Glyph(name:"waveform.path.ecg",title:"Диагностика") { model.logs.history() }
+                .matchedGeometryEffect(id:"bell-to-keyboard",in:toolbarFrames)
+        }.padding(.horizontal,16).padding(.top,6)
     }
 
     private func shortActions(_ page:ApplePage) -> some SwiftUI.View {
@@ -2686,7 +2836,8 @@ private struct MainUI: SwiftUI.View {
         VStack(spacing:12) {
             if page.loading && !page.rows.isEmpty { ProgressView() }
             if !page.loading && page.rows.isEmpty && !page.watch && page.message.isEmpty && model.problem.isEmpty && page.context != "SEARCH" {
-                Text("Пока нет видео").font(.headline).foregroundColor(.secondary)
+                Text(page.signedIn && page.context == "SUBSCRIPTIONS" ? "В подписках пока нет доступных публикаций" : "Пока нет видео")
+                    .font(.headline).foregroundColor(.secondary)
             }
             if page.context == "SEARCH" && !page.query.isEmpty && page.rows.isEmpty && !page.loading
                 && page.message.isEmpty && model.problem.isEmpty {
