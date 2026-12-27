@@ -243,7 +243,10 @@ internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter, Playe
         pauseRequested = false
         surface.send("play", 0.0)
     }
-    override fun seek(position: Long) = surface.send("seek", position / 1000.0)
+    override fun seek(position: Long) {
+        if (released || request == null || frame == null) return
+        surface.send("seek", position / 1000.0)
+    }
     override fun cancelLoad(generation: Long) { if (request?.generation == generation) stop() }
     override fun stop() {
         request?.trace?.emit(Address.MEDIA,Stage.RELEASE,ResultKind.OK)

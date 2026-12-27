@@ -1,6 +1,7 @@
 import UIKit
 import AVFoundation
 import AVKit
+import os
 import LiquidSnakeCore
 
 private final class Picture: UIView {
@@ -28,6 +29,12 @@ final class NativeMovie: NSObject, PlaybackSurface, Mount, AVPictureInPictureCon
     private var advanced = false
     private var milestone = 0
     private var waitingForSeek = false
+    private var seekID = 0
+    private var frameShown = false
+    private var seekTimeout: DispatchWorkItem?
+    private var frameProbe: Task<Void,Never>?
+    private var sampleOutput: AVPlayerItemVideoOutput?
+    private let seekLog = Logger(subsystem:"LiquidSnake",category:"seek")
     private var lastState: Int32?
     private var player: AVPlayer?
     private var observations = [NSKeyValueObservation]()
@@ -343,6 +350,11 @@ final class NativeMovie: NSObject, PlaybackSurface, Mount, AVPictureInPictureCon
         guard firstFrame || picture?.video.isReadyForDisplay == true ||
             (UIApplication.shared.applicationState == .background && audioActive && av.timeControlStatus == .playing && t > 0) else { return }
         if lastSize != item.presentationSize { reportOptions(ticket) }
+        if !frameShown && picture?.video.isReadyForDisplay == true {
+            frameShown = true
+            host?.frameShown(token:ticket,video:content)
+            note(ticket,PlaybackMetric(stage:"FIRST_FRAME"))
+        }
         if !firstFrame {
             firstFrame = true
             note(ticket,PlaybackMetric(stage:route))
@@ -352,9 +364,6 @@ final class NativeMovie: NSObject, PlaybackSurface, Mount, AVPictureInPictureCon
             }
             let size = item.presentationSize
             if size.height > 0 && size.width > 0 { aspectChanged?(size.width/size.height) }
-            if picture?.video.isReadyForDisplay == true {
-                note(ticket,PlaybackMetric(stage:"FIRST_FRAME"))
-            }
         }
         if !advanced && t > 0.4 && av.timeControlStatus == .playing {
             advanced = true
@@ -364,7 +373,7 @@ final class NativeMovie: NSObject, PlaybackSurface, Mount, AVPictureInPictureCon
             milestone = Int(t/15)
             note(ticket,PlaybackMetric(stage:"POSITION",position:Int64(t*1000)))
         }
-        if paused || interrupted { emit(ticket,2,t) }
+        if paused || interrupted || (av.timeControlStatus == .paused && lastState != nil) { emit(ticket,2,t) }
         else if av.timeControlStatus == .playing { emit(ticket,1,t) }
         else if lastState != nil { emit(ticket,3,t) }
     }
@@ -373,22 +382,87 @@ final class NativeMovie: NSObject, PlaybackSurface, Mount, AVPictureInPictureCon
         lastState = state
         host?.receive(token:ticket,video:content,code:state,time:t,duration:duration,index:0,length:0)
     }
+    private func stopProbe() {
+        frameProbe?.cancel()
+        frameProbe = nil
+        if let sampleOutput { player?.currentItem?.remove(sampleOutput) }
+        sampleOutput = nil
+    }
+
     private func seek(_ seconds: Double, _ ticket: Int32) {
-        guard let av = player, let item = av.currentItem else { return }
-        let time = CMTime(seconds:seconds,preferredTimescale:600)
-        guard item.seekableTimeRanges.contains(where:{ CMTimeRangeContainsTime($0.timeRangeValue,time:time) }) else {
-            note(ticket,PlaybackMetric(stage:"POSITION",result:"REJECTED"))
-            if !paused { play() }
+        guard let av = player, let item = av.currentItem, seconds.isFinite, seconds >= 0 else { return }
+        let start = ProcessInfo.processInfo.systemUptime
+        seekID &+= 1
+        let id = seekID
+        seekTimeout?.cancel()
+        stopProbe()
+        if waitingForSeek {
+            note(ticket,PlaybackMetric(stage:"POSITION",result:"CANCELLED",request:id-1))
+            item.cancelPendingSeeks()
+            waitingForSeek = false
+        }
+        let ranges = item.seekableTimeRanges.map { $0.timeRangeValue }
+        let goal = duration > 0 && seconds >= duration-0.001 ? max(0,duration-1/600.0) : seconds
+        let time = CMTime(seconds:goal,preferredTimescale:600)
+        guard ranges.contains(where:{ CMTimeRangeContainsTime($0,time:time) }) else {
+            host?.seekResult(token:ticket,seconds:seconds,actual:0,accepted:false)
+            note(ticket,PlaybackMetric(stage:"POSITION",result:"REJECTED",request:id))
+            if !paused && !interrupted && lastState == nil { play() }
             return
         }
+        let buffered = item.loadedTimeRanges.contains { CMTimeRangeContainsTime($0.timeRangeValue,time:time) }
+        seekLog.info("adapter id=\(id) uptime=\(start) buffered=\(buffered) route=\(self.route,privacy:.public)")
+        let output = AVPlayerItemVideoOutput(pixelBufferAttributes:nil)
+        item.add(output)
+        sampleOutput = output
         waitingForSeek = true
-        av.seek(to:time) { [weak self] done in
+        let timeout = DispatchWorkItem { [weak self, weak item] in
+            guard let self, let item, self.seekID == id, self.token == ticket,
+                  self.player?.currentItem === item, self.waitingForSeek else { return }
+            self.seekID &+= 1
+            self.waitingForSeek = false
+            item.cancelPendingSeeks()
+            self.stopProbe()
+            self.host?.seekResult(token:ticket,seconds:seconds,actual:0,accepted:false)
+            self.note(ticket,PlaybackMetric(stage:"POSITION",result:"FAILED",request:id))
+            self.refresh(ticket)
+        }
+        seekTimeout = timeout
+        DispatchQueue.main.asyncAfter(deadline:.now()+8,execute:timeout)
+        let tolerance = CMTime(seconds:buffered ? 0.05 : 0.2,preferredTimescale:600)
+        av.seek(to:time,toleranceBefore:tolerance,toleranceAfter:tolerance) { [weak self,weak item] done in
             DispatchQueue.main.async {
-                guard let self, self.token == ticket, self.player?.currentItem === item else { return }
+                guard let self, let item, self.token == ticket, self.seekID == id,
+                      let av = self.player, av.currentItem === item else { return }
+                self.seekTimeout?.cancel()
                 self.waitingForSeek = false
-                if done { self.lastState = nil }
-                if !self.paused && !self.interrupted { self.play() }
+                let actual = av.currentTime().seconds
+                let ok = done && actual.isFinite
+                let elapsed = Int64((ProcessInfo.processInfo.systemUptime-start)*1000)
+                self.note(ticket,PlaybackMetric(stage:"POSITION",result:ok ? "OK" : "CANCELLED",request:id,
+                    position:ok ? Int64(actual*1000) : -1,processed:elapsed))
+                if ok {
+                    self.lastState = nil
+                    if !self.paused && !self.interrupted && av.rate == 0 { self.play() }
+                }
                 self.refresh(ticket)
+                self.host?.seekResult(token:ticket,seconds:seconds,actual:ok ? actual : 0,accepted:ok)
+                guard ok, self.seekID == id else { self.stopProbe(); return }
+                // The decoder's first available sample is a proxy, not proof of display.
+                self.frameProbe = Task { @MainActor [weak self, weak item] in
+                    for _ in 0..<120 {
+                        guard let self, let item, !Task.isCancelled, self.seekID == id,
+                              self.player?.currentItem === item else { return }
+                        let now = item.currentTime()
+                        if output.hasNewPixelBuffer(forItemTime:now) && self.picture?.video.isReadyForDisplay == true {
+                            let ms = Int64((ProcessInfo.processInfo.systemUptime-start)*1000)
+                            self.seekLog.info("sample id=\(id) elapsedMs=\(ms) completeMs=\(elapsed) error=\(actual-seconds)")
+                            break
+                        }
+                        try? await Task.sleep(nanoseconds:16_000_000)
+                    }
+                    if self?.seekID == id { self?.stopProbe() }
+                }
             }
         }
     }
@@ -396,7 +470,10 @@ final class NativeMovie: NSObject, PlaybackSurface, Mount, AVPictureInPictureCon
         guard let token else { return }
         switch operation {
         case "pause": paused = true; player?.pause(); refresh(token)
-        case "play": paused = false; interrupted = false; if !waitingForSeek { play() }
+        case "play":
+            paused = false
+            interrupted = false
+            if !waitingForSeek { play() }
         case "seek":
             if player?.currentItem == nil { initialTime = max(0,seconds) }
             else { seek(seconds,token) }
@@ -421,6 +498,11 @@ final class NativeMovie: NSObject, PlaybackSurface, Mount, AVPictureInPictureCon
         initialTime = 0
     }
     private func releaseItem() {
+        seekID &+= 1
+        seekTimeout?.cancel()
+        seekTimeout = nil
+        stopProbe()
+        frameShown = false
         inspection?.cancel()
         inspection = nil
         pip?.delegate = nil

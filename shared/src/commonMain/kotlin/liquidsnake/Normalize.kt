@@ -332,6 +332,10 @@ private fun watchPage(watch: JsonElement?, context: RequestContext, page: Page):
     val current = if (info == null && owner == null) null else ContentRow(requireNotNull(context.contentId), ContentKind.VIDEO,
         info.at("title").label(), owner.at("navigationEndpoint", "browseEndpoint").field("browseId") ?: owner.at("title").authorId(),
         owner.at("title").label(), channelAvatar = owner.at("thumbnail").image(),
+        likes = info.at("videoActions").objects().firstNotNullOfOrNull { obj ->
+            val button = obj.at("likeButtonViewModel")
+            button.field("likeCount")?.toLongOrNull()?.takeIf { it >= 0 }
+        },
         text = description, countText = info.at("viewCount", "videoViewCountRenderer", "viewCount").label(),
         published = info.at("dateText").label())
     val section = primary.mapNotNull { it.at("itemSectionRenderer") }

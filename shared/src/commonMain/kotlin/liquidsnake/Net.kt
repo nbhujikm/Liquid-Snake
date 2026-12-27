@@ -55,6 +55,7 @@ data class ContentRow(
     val published: String = "",
     val countText: String = "",
     val images: List<String> = emptyList(),
+    val likes: Long? = null,
 )
 
 data class Section(val id: String, val label: String, val request: RequestContext, val shorts: Boolean = false)

@@ -488,7 +488,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         if (previous == null || new.id != previous.id) new else new.copy(
             title = new.title.ifEmpty { previous.title }, channelId = new.channelId ?: previous.channelId,
             channelName = new.channelName.ifEmpty { previous.channelName }, thumbnail = new.thumbnail ?: previous.thumbnail,
-            channelAvatar = new.channelAvatar ?: previous.channelAvatar,
+            channelAvatar = new.channelAvatar ?: previous.channelAvatar, likes = new.likes ?: previous.likes,
         )
 
     fun replace(query: String, page: Page) {
@@ -660,7 +660,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
                 (current.channelId == null || owner.channelId == null || current.channelId == owner.channelId)) {
                 rememberMetadata(current.copy(channelId = owner.channelId ?: current.channelId,
                     channelName = owner.channelName.ifBlank { current.channelName },
-                    channelAvatar = owner.channelAvatar ?: current.channelAvatar))
+                    channelAvatar = owner.channelAvatar ?: current.channelAvatar, likes = owner.likes ?: current.likes))
                 metadataRevision++
             }
             c.commentInfo = details.comments?.takeIf { it.request.contentId == id }

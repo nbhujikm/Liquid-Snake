@@ -34,6 +34,10 @@ internal class AppleTransportFailure(val stage: Stage, val details: Measurement)
         else -> "Ошибка соединения"
     })
 
+interface AppleSeekDisplay {
+    fun seekResult(seconds: Double, actual: Double, accepted: Boolean)
+    fun frameShown(video: String)
+}
 interface AppleDisplay {
     fun display(page: ApplePage)
     fun progress(seconds: Double)
@@ -55,6 +59,7 @@ class AppleCard internal constructor(row: ContentRow) {
     val author = row.channelName.ifBlank { row.author }
     val channelKey = row.channelId.orEmpty()
     val imageURL = row.thumbnail ?: row.images.firstOrNull().orEmpty()
+    val likeCount = row.likes?.toString().orEmpty()
     val avatarURL = row.channelAvatar.orEmpty()
     val subtitle = listOf(row.countText, row.published).filter(String::isNotBlank).joinToString(" · ")
     val bodyText = row.text
@@ -93,6 +98,7 @@ class ApplePage internal constructor(nav: ControlSnapshot, feed: FeedView, media
     val shorts = context == "SHORT_VIEW" || context == "SHORTS"
     val current = feed.current?.let(::AppleCard) ?: feed.shortsIndex?.let { rows.getOrNull(it) }
     val viewedKey = if (context == "WATCH" || shorts) current?.key.orEmpty() else ""
+    val likeCount = current?.likeCount.orEmpty()
     val rating = account.ratings[viewedKey].orEmpty()
     val subscribed = current?.channelKey in account.subscriptions
     val savedVideo = viewedKey in account.saved
@@ -332,6 +338,13 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
         if (!active || nextClip != null) stage()
         visibility?.invoke(active)
     }
+    fun seekResult(token: Int, seconds: Double, actual: Double, accepted: Boolean) {
+        if (player.generation(token) != null) (display as? AppleSeekDisplay)?.seekResult(seconds,actual,accepted)
+    }
+    fun frameShown(token: Int, video: String) {
+        if (player.generation(token) != null && player.presenting(video)) (display as? AppleSeekDisplay)?.frameShown(video)
+    }
+
     fun playbackOptions(token: Int, rate: Double, muted: Boolean, quality: String, audio: String, captions: String,
                         format: String, qualities: List<String>, tracks: List<String>, subtitles: List<String>) {
         player.options(token, PlayerMenu(rate, muted, quality, audio, captions, format,
@@ -388,6 +401,8 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
         scope.launch {
             try {
                 val result = ui.activate(item.command, input)
+                if (result is Rejected && item.command.offer.action == Action.SEEK)
+                    (display as? AppleSeekDisplay)?.seekResult(seconds,0.0,false)
                 if (result is Rejected && !result.cancelled && item.action != "CHANNEL_INFO") display.report(result.reason)
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) { display.report("Не удалось выполнить команду") }
