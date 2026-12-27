@@ -1319,6 +1319,77 @@ private struct ReaderSheet: SwiftUI.View {
     }
 }
 
+// This overlay owns gestures only. It never attaches a second playback surface.
+private struct WatchGestures: UIViewRepresentable {
+    let page: ApplePage
+    let model: Presentation
+    let tap: () -> Void
+    @SwiftUI.Binding var zoom: CGFloat
+    @SwiftUI.Binding var boosting: Bool
+
+    final class Coordinator: NSObject {
+        var view: WatchGestures
+        private var original: (String,Double)?
+        private var startScale: CGFloat = 1
+        private var lastSeek: (String,TimeInterval,Double)?
+        init(_ view: WatchGestures) { self.view = view }
+        @objc func single() { view.tap() }
+        @objc func double(_ gesture:UITapGestureRecognizer) {
+            guard let layer = gesture.view, let page = view.model.page, page.sessionKey == view.page.sessionKey,
+                  let seek = page.action("SEEK"), page.duration > 0 else { return }
+            let x = gesture.location(in:layer).x/max(1,layer.bounds.width)
+            guard x < 0.4 || x > 0.6 else { view.tap(); return }
+            let now = ProcessInfo.processInfo.systemUptime
+            var initial = view.model.clock.seconds
+            if let last = lastSeek, last.0 == page.sessionKey, now-last.1 < 0.75 { initial = last.2 }
+            let target = max(0,min(page.duration,initial+(x < 0.4 ? -10 : 10)))
+            lastSeek = (page.sessionKey,now,target)
+            view.model.perform(seek,seconds:target)
+        }
+        @objc func pinch(_ gesture:UIPinchGestureRecognizer) {
+            if gesture.state == .began { startScale = view.zoom }
+            if gesture.state == .changed { view.zoom = min(3,max(1,startScale*gesture.scale)) }
+            if gesture.state == .cancelled { view.zoom = startScale }
+        }
+        @objc func hold(_ gesture:UILongPressGestureRecognizer) {
+            switch gesture.state {
+            case .began:
+                guard let page = view.model.page, page.playing, page.sessionKey == view.page.sessionKey,
+                      let rate = page.action("MEDIA.RATE") else { return }
+                original = (page.sessionKey,page.playerMenu.rate)
+                view.model.perform(rate,text:"2")
+                view.boosting = true
+            case .ended,.failed,.cancelled: release()
+            default: break
+            }
+        }
+        func release() {
+            guard let (key,rate) = original else { return }
+            original = nil
+            view.boosting = false
+            if let page = view.model.page, page.sessionKey == key {
+                view.model.perform(page.action("MEDIA.RATE"),text:String(rate))
+            }
+        }
+    }
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func makeUIView(context:Context) -> UIView {
+        let area = UIView()
+        let handler = context.coordinator
+        let single = UITapGestureRecognizer(target:handler,action:#selector(Coordinator.single))
+        let twice = UITapGestureRecognizer(target:handler,action:#selector(Coordinator.double(_:)))
+        twice.numberOfTapsRequired = 2
+        single.require(toFail:twice)
+        area.addGestureRecognizer(single)
+        area.addGestureRecognizer(twice)
+        area.addGestureRecognizer(UIPinchGestureRecognizer(target:handler,action:#selector(Coordinator.pinch(_:))))
+        area.addGestureRecognizer(UILongPressGestureRecognizer(target:handler,action:#selector(Coordinator.hold(_:))))
+        return area
+    }
+    func updateUIView(_ uiView:UIView,context:Context) { context.coordinator.view = self }
+    static func dismantleUIView(_ uiView:UIView,coordinator:Coordinator) { coordinator.release() }
+}
+
 // A stable surface slot with only the current presentation and local gestures.
 private struct PlayerUI<ShortDrag: Gesture, Move: Gesture, Extras: SwiftUI.View, Controls: SwiftUI.View>: SwiftUI.View {
     let page: ApplePage
@@ -1333,6 +1404,10 @@ private struct PlayerUI<ShortDrag: Gesture, Move: Gesture, Extras: SwiftUI.View,
     let poster: String?
     let shortDrag: ShortDrag
     let move: Move
+    let model: Presentation
+    @SwiftUI.Binding var locked: Bool
+    @State private var zoom: CGFloat = 1
+    @State private var boosting = false
     let tap: () -> Void
     @ViewBuilder var extras: () -> Extras
     @ViewBuilder var controls: () -> Controls
@@ -1340,6 +1415,7 @@ private struct PlayerUI<ShortDrag: Gesture, Move: Gesture, Extras: SwiftUI.View,
     var body: some SwiftUI.View {
         ZStack {
             MovieSlot(movie:movie)
+                .scaleEffect(page.watch && !mini ? zoom : 1)
                 .allowsHitTesting(false).accessibilityHidden(true)
                 .frame(width:width,height:height)
                 .offset(y:offset)
@@ -1384,9 +1460,22 @@ private struct PlayerUI<ShortDrag: Gesture, Move: Gesture, Extras: SwiftUI.View,
             }
         }
         .gesture(move,including:mini ? .gesture : .subviews)
-        .onTapGesture(perform:tap)
+        .gesture(TapGesture().onEnded { tap() },including:short || mini ? .gesture : .subviews)
+        .overlay {
+            if page.watch && !mini && !locked {
+                WatchGestures(page:page,model:model,tap:tap,zoom:$zoom,boosting:$boosting)
+                    .id(page.sessionKey)
+                if boosting { Text("2×").font(.headline).foregroundColor(.white).padding().controlGlass(Capsule()).allowsHitTesting(false) }
+            }
+        }
         .overlay(alignment:.bottomTrailing,content:extras)
-        .overlay(content:controls)
+        .overlay {
+            if locked && page.watch && !mini {
+                Glyph(name:"lock.open",title:"Разблокировать") { locked = false }
+                    .foregroundColor(.white).padding(12).controlGlass(Capsule())
+            } else { controls() }
+        }
+        .onChange(of:page.sessionKey) { _ in zoom = 1; boosting = false; locked = false }
     }
 }
 
@@ -1418,6 +1507,7 @@ private struct MainUI: SwiftUI.View {
     @State private var edgeScope: String?
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @State private var controlsHidden = false
+    @State private var locked = false
     @GestureState private var touching = false
     @State private var pocket = CGPoint(x:1,y:1)
     @State private var flightTime:CGFloat = 0
@@ -1479,6 +1569,7 @@ private struct MainUI: SwiftUI.View {
                         absorbing = false
                         panel = nil
                         fullscreen = false
+                        locked = false
                         translation = 0
                         edgeScope = nil
                         resetSwipe()
@@ -1666,7 +1757,7 @@ private struct MainUI: SwiftUI.View {
                      width:width,height:height,short:clip,mini:mini,shown:shown,full:full,
                      offset:clip && !reduceMotion && !landing ? slide : 0,landing:landing,landingImage:landingImage,
                      next:clip ? neighbour(page,forward:true) : nil,previous:clip ? neighbour(page,forward:false) : nil,
-                     poster:source?.image,shortDrag:shortDrag(page,height:height),move:moveMini(travel),
+                     poster:source?.image,shortDrag:shortDrag(page,height:height),move:moveMini(travel),model:model,locked:$locked,
                 tap:{
                     guard !gestureBlocked else { return }
                     if mini { expandMini(page,from:miniRect) }
@@ -2054,6 +2145,9 @@ private struct MainUI: SwiftUI.View {
                         mediaButton(stop,compact:true)
                     }
                     if !mini && !short {
+                        if fullscreen || wide {
+                            Glyph(name:"lock",title:"Блокировать касания") { locked = true }
+                        }
                         OutputPicker().frame(width:44,height:44)
                         if page.action("MEDIA.RATE") != nil { PlayerSettings(page:page,model:model) }
                         Glyph(name:fullscreen || wide ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
