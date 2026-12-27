@@ -1142,6 +1142,8 @@ private struct MainUI: SwiftUI.View {
     @State private var readingVideo = ""
     @State private var draft = ""
     @FocusState private var typing: Bool
+    @State private var lastHomeEnd = ""
+    @State private var homeDirection = 0
     @State private var bookmarks: [String:String] = [:]
     @State private var translation: CGFloat = 0
     @State private var edgeScope: String?
@@ -1851,7 +1853,6 @@ private struct MainUI: SwiftUI.View {
                             Text("Все").tag("ALL")
                             Text("Видео").tag("VIDEO")
                             Text("Shorts").tag("SHORT")
-                            Text("Каналы").tag("CHANNEL")
                         }
                         if !draft.isEmpty { Button("Очистить текст") { draft = "" } }
                     } label: {
@@ -1932,7 +1933,23 @@ private struct MainUI: SwiftUI.View {
             }
             .frame(width:width)
             .coordinateSpace(name:scrollKey)
+            .simultaneousGesture(DragGesture(minimumDistance:12).onChanged { drag in
+                guard page.context == "HOME", abs(drag.translation.height) > abs(drag.translation.width) else { return }
+                let direction = drag.translation.height < 0 ? 1 : -1
+                if homeDirection != direction { homeDirection = direction }
+            })
             .onPreferenceChange(ScrollMarker.self) { values in
+                if page.context == "HOME", homeDirection == 1,
+                   blocks.suffix(3).contains(where:{ values[$0.id] != nil }),
+                   let current = model.page, current.scopeKey == key, current.context == "HOME",
+                   current.rows.last?.key == rows.last?.key, current.rows.count == rows.count,
+                   !current.loading, let more = current.action("LOAD_MORE"), let last = blocks.last {
+                    let end = scrollKey + ":" + last.id
+                    if lastHomeEnd != end {
+                        lastHomeEnd = end
+                        model.perform(more)
+                    }
+                }
                 if let first = values.filter({ $0.value <= 1 }).max(by:{ $0.value < $1.value }) {
                     bookmarks[scrollKey] = first.key
                 } else if let y = values[blocks.first?.id ?? ""], y > 0 {
@@ -1940,6 +1957,7 @@ private struct MainUI: SwiftUI.View {
                 }
             }
             .onAppear {
+                if page.context == "HOME" { homeDirection = 0 }
                 if let item = bookmarks[scrollKey], blocks.contains(where:{ $0.id == item }) {
                     proxy.scrollTo(item,anchor:.top)
                 }

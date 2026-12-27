@@ -75,7 +75,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
     private val catalog = mutableMapOf<Pair<ContentKind, String>, ContentRow>()
     private var search: Long? = null
     private var confirmedWatch: Long? = null
-    private var suggestions = emptyList<ContentRow>()
+    private var suggestions: Collection? = null
     private var homeNudge = false
     private lateinit var readLast: Port<Unit, String?>
     private lateinit var writeLast: Port<String, Unit>
@@ -145,9 +145,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
             val request = RequestContext(ContextKind.WATCH, contentId = id)
             val page = pageRequest(PageRequest(request), Dispatch())
             if (!eligible() || page.rows.isEmpty()) return
-            suggestions = page.rows.map { it.copy(images = it.images.snapshotList()) }.snapshotList()
-            suggestions.forEach(::rememberMetadata)
-            metadataRevision++
+            replaceSuggestions(request, page.rows, page.continuation)
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { supervisor.record(Address.FEED, "Не удалось восстановить рекомендации") }
     }
@@ -164,7 +162,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         roots.clear()
         channels.clear()
         catalog.clear()
-        suggestions = emptyList()
+        suggestions = null
         confirmedWatch = null
         homeNudge = false
         pinned = emptySet()
@@ -195,12 +193,24 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
     }
 
     override fun collection(id: Long): CollectionView? = collections[id]?.let { toView(it, it) }
+    // An independent WATCH page chain, never a BROWSE cursor or a playback queue.
+    private fun replaceSuggestions(request: RequestContext?, rows: List<ContentRow>, cursor: Cursor?,
+                                   seen: Set<Cursor> = emptySet()) {
+        suggestions?.let { drop(it.id) }
+        suggestions = null
+        if (request == null || rows.isEmpty()) return
+        val source = create(request, Retention.CACHE)
+        applyPage(source, Page(rows, cursor?.takeIf { it.endpoint == Endpoint.NEXT }), false, null)
+        source.cursors.addAll(seen)
+        suggestions = source
+    }
+
     private fun useSuggestions(c: Collection) = c.request.kind == ContextKind.HOME &&
-        c.rows.isEmpty() && suggestions.isNotEmpty() && (homeNudge || c.state == LoadState.READY)
+        c.rows.isEmpty() && suggestions != null && (homeNudge || c.state == LoadState.READY)
 
     fun items(id: Long): List<ContentRow> {
         val c = collections[id] ?: return emptyList()
-        if (useSuggestions(c)) return suggestions
+        if (useSuggestions(c)) return requireNotNull(suggestions).rows
         // Recommendations belong to the Watch response, even when Browse
         // returns the same video with different or more complete metadata.
         if (c.request.kind == ContextKind.WATCH) return c.rows
@@ -221,8 +231,8 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
     private fun toView(c: Collection, base: Collection) = CollectionView(c.id, c.request, c.retention, c.parent,
         items(c.id), if (base.sections.isEmpty()) emptyList() else
             listOf(SectionMenu(base.sections.snapshotList(), selected(base))), c.cursor,
-        if (initializing(c)) LoadState.LOADING else if (useSuggestions(c)) LoadState.READY else c.state,
-        c.error.takeUnless { initializing(c) || useSuggestions(c) },
+        if (initializing(c)) LoadState.LOADING else if (useSuggestions(c)) requireNotNull(suggestions).state else c.state,
+        if (useSuggestions(c)) suggestions?.error else c.error.takeUnless { initializing(c) },
         base.channel, fromLastVideo = useSuggestions(c))
 
     private fun rememberMetadata(row: ContentRow) {
@@ -281,9 +291,14 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
             if (section.id != selected(owner)) route(Action.SELECT_SECTION, section.id, binding.copy(collection = owner.id))
         }
         if (c.state != LoadState.LOADING && !initializing(c)) {
-            if (c.state == LoadState.ERROR) data(Action.RETRY)
-            else if (c.request.kind != ContextKind.SEARCH && !(c.shorts && c.id in pinned)) data(Action.REFRESH)
-            if (c.state == LoadState.READY && c.cursor != null && !(c.shorts && c.id in pinned)) data(Action.LOAD_MORE)
+            val source = suggestions?.takeIf { useSuggestions(c) }
+            if (source?.state == LoadState.ERROR) {
+                add(Offer.to(address, Group.FEED, Action.RETRY, binding.copy(collection = source.id)))
+            } else if (source?.state != LoadState.LOADING && c.state == LoadState.ERROR) data(Action.RETRY)
+            else if (source?.state != LoadState.LOADING && c.request.kind != ContextKind.SEARCH && !(c.shorts && c.id in pinned)) data(Action.REFRESH)
+            val more = source ?: c
+            if (more.state == LoadState.READY && more.cursor != null && !(c.shorts && c.id in pinned))
+                add(Offer.to(address, Group.FEED, Action.LOAD_MORE, binding.copy(collection = more.id)))
         }
         if (c.commentInfo != null && (nav.context == Modal.WATCH.name || c.shorts && c.focused != null) && c.id in pinned) {
             if (browse.comments == c.id) {
@@ -380,12 +395,15 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
             result[row.id] = merge(row, result[row.id] ?: previous[row.id])
         }
         c.rows = result.values.snapshotList()
-        if (c.request.kind == ContextKind.HOME) homeNudge = false
-        if (c.id == confirmedWatch) suggestions = c.rows
+        if (c.request.kind == ContextKind.HOME) {
+            homeNudge = false
+            if (c.rows.isNotEmpty()) replaceSuggestions(null, emptyList(), null)
+        }
         c.cursor = page.continuation?.takeUnless(c.cursors::contains)
         if (page.continuation != null && c.cursor == null) {
             supervisor.record(Address.FEED, "Источник повторил курсор, подгрузка остановлена", c.request.contentId)
         }
+        if (c.id == confirmedWatch) replaceSuggestions(c.request, c.rows, c.cursor, c.cursors)
         c.state = LoadState.READY
         c.count = page.count ?: c.count
         c.channel = page.channel ?: c.channel
@@ -434,11 +452,10 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         if (watchId == null) {
             collections[browse.shortView]?.let { it.lastShort = it.focused }
         }
-        // A ready or late WATCH response can supply cards, never its cursor, comments or playback links.
         if (watchId != null) {
             val watch = collections[watchId]?.takeIf { it.request.kind == ContextKind.WATCH }
             confirmedWatch = watch?.id
-            suggestions = watch?.rows.orEmpty()
+            replaceSuggestions(watch?.request, watch?.rows.orEmpty(), watch?.cursor, watch?.cursors.orEmpty())
             initialHome = null
             restoring?.cancel()
             val id = watch?.request?.contentId
@@ -641,7 +658,9 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         if (!control.accepts(message, address)) return Rejected("Команда ленты устарела")
         val c = current() ?: return Rejected("Коллекция закрыта")
         val binding = command.offer.binding
-        if (binding?.scope != control.navigationSnapshot().scope || binding.collection != c.id)
+        val source = suggestions?.takeIf { useSuggestions(c) && binding?.collection == it.id &&
+            (action == Action.LOAD_MORE || action == Action.RETRY) } ?: c
+        if (binding?.scope != control.navigationSnapshot().scope || binding.collection != source.id)
             return Rejected("Представление изменилось")
         return when (action) {
             Action.CHANNEL_INFO -> {
@@ -655,8 +674,8 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
                 load(info, dispatch = message.dispatch).await()
             }
             Action.REFRESH -> load(c, dispatch = message.dispatch).await()
-            Action.LOAD_MORE -> load(c, append = true, dispatch = message.dispatch).await()
-            Action.RETRY -> load(c, c.retryAppend, message.dispatch).await()
+            Action.LOAD_MORE -> load(source, append = true, dispatch = message.dispatch).await()
+            Action.RETRY -> load(source, source.retryAppend, message.dispatch).await()
             Action.MORE_COMMENTS, Action.RETRY_COMMENTS -> {
                 val child = collections[c.commentsId] ?: return Rejected("Комментарии закрыты")
                 load(child, action == Action.MORE_COMMENTS || child.retryAppend, message.dispatch).await()

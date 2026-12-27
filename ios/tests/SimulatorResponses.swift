@@ -11,6 +11,17 @@ func simulatorResponse(_ host:AppleHost, ticket:Int32, url:String, body:String?)
     // Test that the bar can open and fold while waiting for the Shorts page.
     // The real bridge cancels the pending ticket when the application closes.
     if url.contains("/navigation/resolve_url?") { return }
+    if ProcessInfo.processInfo.arguments.contains("-home-pages"), url.contains("/v1/browse?") {
+        let more = body?.contains("page21") == true
+        let rows = (more ? 21...22 : 1...20).map { n in
+            #"{"videoRenderer":{"videoId":"\#(String(format:"clip%07d",n))","title":{"simpleText":"Home card \#(n)"}}}"#
+        }.joined(separator:",")
+        let text = more
+            ? #"{"onResponseReceivedActions":[{"appendContinuationItemsAction":{"continuationItems":[\#(rows)]}}]}"#
+            : #"{"contents":{"richGridRenderer":{"contents":[\#(rows),{"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"page21"}}}}]}}}"#
+        host.response(ticket:ticket,status:200,text:text,declared:-1,received:Int64(text.utf8.count))
+        return
+    }
     let text = body == nil
         ? #"{"INNERTUBE_API_KEY":"fixture","INNERTUBE_CLIENT_VERSION":"1"}"#
         : #"{"contents":{"richGridRenderer":{"contents":[]}}}"#

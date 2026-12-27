@@ -165,6 +165,46 @@ class CoreContractsTest {
     }
 
     @Test
+    fun homeContinuesPastTwentyWithOriginalEndpointAndStopsRepeatedCursor() = runTest {
+        val rows = (1..20).joinToString { """{"videoRenderer":{"videoId":"clip${it.toString().padStart(7, '0')}"}}""" }
+        val next = """{"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"page21"}}}}"""
+        for (fallback in listOf(false, true)) {
+            val net = TestNetwork()
+            val storage = TestStorage()
+            storage.values["liquid-snake.FEED"] = video
+            net.home = CompletableDeferred(HttpsReply(200, if (fallback) """{"contents":{"feedNudgeRenderer":{}}}"""
+                else """{"contents":{"richGridRenderer":{"contents":[$rows,$next]}}}"""))
+            net.watch = CompletableDeferred(HttpsReply(200, """{"contents":{"twoColumnWatchNextResults":{
+                "secondaryResults":{"secondaryResults":{"results":[$rows,$next]}}}}}"""))
+            val app = host(net, storage, remember = true)
+            try {
+                val ui = app.app.ui
+                runCurrent()
+                fun home() = assertNotNull(ui.collections.value.collection)
+                assertEquals(20, home().rows.size)
+                assertEquals(fallback, home().fromLastVideo)
+                if (fallback) assertNull(home().continuation)
+                val more = command(ui, Action.LOAD_MORE)
+                net.page21 = HttpsReply(503, "")
+                assertIs<Rejected>(ui.activate(more))
+                assertEquals(20, home().rows.size)
+                net.page21 = HttpsReply(200, """{"onResponseReceivedActions":[{"appendContinuationItemsAction":{
+                    "continuationItems":[{"videoRenderer":{"videoId":"clip0000020"}},
+                    {"videoRenderer":{"videoId":"$other"}},$next]}}]}""")
+                assertIs<Accepted>(ui.activate(command(ui, Action.RETRY)))
+                assertEquals(21, home().rows.size)
+                assertEquals(other, home().rows.last().id)
+                assertNotNull(find(ui, Action.PLAY, other))
+                assertNull(find(ui, Action.LOAD_MORE))
+                assertIs<Rejected>(ui.activate(more))
+                assertTrue(net.pageEndpoints.isNotEmpty())
+                assertTrue(net.pageEndpoints.all { it == if (fallback) "next" else "browse" })
+                assertTrue(app.player.loads.isEmpty())
+            } finally { app.app.close() }
+        }
+    }
+
+    @Test
     fun coldStartRestoresOnlyConfirmedVideoAndNeverStartsPlayer() = runTest {
         val storage = TestStorage()
         val first = host(storage = storage, remember = true)
@@ -1001,6 +1041,8 @@ class CoreContractsTest {
     }
 
     private class TestNetwork : NetworkTransport {
+        var page21: HttpsReply? = null
+        val pageEndpoints = mutableListOf<String>()
         var sequence = false
         var homeRequests = 0
         var watchRequests = 0
@@ -1014,6 +1056,10 @@ class CoreContractsTest {
             if ("/navigation/resolve_url?" in url) {
                 seedRequests++
                 delayShorts?.await()
+            }
+            if (body?.contains("page21") == true) {
+                pageEndpoints += url.substringAfter("/v1/").substringBefore('?')
+                return requireNotNull(page21)
             }
             if ("/v1/next?" in url) watchRequests++
             if ("/v1/browse?" in url && body?.contains("FEwhat_to_watch") == true) {

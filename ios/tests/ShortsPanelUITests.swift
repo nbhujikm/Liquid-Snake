@@ -3,6 +3,23 @@ import UIKit
 
 final class ShortsPanelUITests: XCTestCase {
     @MainActor
+    func testHomeScrollLoadsCardTwentyOne() {
+        let app = XCUIApplication()
+        app.launchArguments.append("-home-pages")
+        app.launch()
+        let cards = app.descendants(matching:.any)
+        func card(_ number:Int) -> XCUIElement {
+            cards.matching(NSPredicate(format:"label CONTAINS %@", "Home card " + String(number))).firstMatch
+        }
+        XCTAssertTrue(card(1).waitForExistence(timeout:20))
+        for _ in 0..<18 {
+            if card(21).exists { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(card(21).waitForExistence(timeout:5))
+    }
+
+    @MainActor
     func testSearchFailureCanBeInspectedCopiedAndClosed() {
         continueAfterFailure = false
         let app = XCUIApplication()
