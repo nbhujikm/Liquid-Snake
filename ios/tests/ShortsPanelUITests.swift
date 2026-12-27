@@ -3,6 +3,24 @@ import UIKit
 
 final class ShortsPanelUITests: XCTestCase {
     @MainActor
+    func testLocalMP4Seeks() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments += ["-local-seek-check"]
+        app.launch()
+        let summary = app.staticTexts["seek.summary"]
+        XCTAssertTrue(summary.waitForExistence(timeout:120))
+        let values = summary.label
+        print("Local seek median/p95 in ms\n" + values)
+        let report = XCTAttachment(string:values)
+        report.name = "Seek-MP4"
+        report.lifetime = .keepAlways
+        add(report)
+        XCTAssertTrue(values.contains("adapter n=20 "),values)
+        XCTAssertTrue(values.contains("replies=1 paused"),values)
+    }
+
+    @MainActor
     func testShortPauseAndStablePlayerPreferences() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -34,6 +52,32 @@ final class ShortsPanelUITests: XCTestCase {
         XCTAssertTrue(speed.label.contains("1.5"))
         app.buttons["Закрыть"].firstMatch.tap()
         XCTAssertTrue(app.buttons["shorts.author"].waitForExistence(timeout:8))
+    }
+
+    @MainActor
+    func testCompactSearchAfterDisclosureInOverlapAndDrawer() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        for placement in ["2","3"] {
+            app.launchArguments = ["-active-short","-shorts.placement",placement]
+            app.launch()
+            let tab = app.buttons["tab.SHORTS"]
+            XCTAssertTrue(tab.waitForExistence(timeout:25))
+            tab.tap()
+            let left = app.buttons["shorts.sections"]
+            XCTAssertTrue(left.waitForExistence(timeout:10))
+            XCTAssertTrue(app.buttons["player.PAUSE"].waitForExistence(timeout:10))
+            left.tap()
+            XCTAssertTrue(tab.waitForExistence(timeout:8))
+            tab.tap()
+            let search = app.buttons["shorts.search"]
+            XCTAssertTrue(search.waitForExistence(timeout:8))
+            XCTAssertTrue(search.isHittable)
+            search.tap()
+            XCTAssertTrue(app.textFields.firstMatch.waitForExistence(timeout:10))
+            XCTAssertFalse(left.exists)
+            app.terminate()
+        }
     }
 
     @MainActor

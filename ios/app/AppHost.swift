@@ -98,6 +98,14 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLo
             return
         }
         started = true
+#if SABR_UI_TEST && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-local-seek-check") {
+            let fixture = SeekFixture()
+            window.rootViewController = fixture
+            window.makeKeyAndVisible()
+            return
+        }
+#endif
         movie.host = host
         movie.aspectChanged = { [weak self] in self?.screen.videoAspect($0) }
         screen.ui = host.screen

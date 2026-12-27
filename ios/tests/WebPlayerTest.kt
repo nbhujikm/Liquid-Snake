@@ -74,6 +74,29 @@ class WebPlayerTest {
         p.release()
     }
 
+    @Test fun seeksRequireAConfirmedFrameAndPreservePause() = runTest {
+        val sent = mutableListOf<Pair<String, Double>>()
+        val s = object : Surface() {
+            override fun send(operation: String, seconds: Double) { sent += operation to seconds }
+        }
+        val p = WebPlayer(s)
+        p.seek(500)
+        val load = async(start=CoroutineStart.UNDISPATCHED) {
+            p.load(PlayerRequest(9,"a",0,true,null))
+        }
+        p.seek(900)
+        assertTrue(sent.isEmpty())
+        p.update(s.token,"a",5,0.0,10.0,0,0)
+        load.await()
+        for (position in listOf(2000L,8000L,3500L)) p.seek(position)
+        p.update(s.token,"a",2,3.5,10.0,0,0)
+        assertEquals(3500L,p.snapshot()?.position)
+        assertEquals(PlaybackState.PAUSED,p.snapshot()?.state)
+        p.release()
+        p.seek(4000)
+        assertEquals(listOf("seek" to 2.0,"seek" to 8.0,"seek" to 3.5),sent)
+    }
+
     @Test fun rejectsOldFramesAndWrongIdentity() = runTest {
         val s = Surface()
         val p = WebPlayer(s)

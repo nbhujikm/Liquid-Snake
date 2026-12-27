@@ -30,6 +30,20 @@ final class NativeMovie: NSObject, PlaybackSurface, Mount, AVPictureInPictureCon
     private var milestone = 0
     private var waitingForSeek = false
     private var seekID = 0
+#if SABR_UI_TEST && targetEnvironment(simulator)
+    // Isolated silent fixture. The test drives the shipping seek implementation.
+    var seekObserved: ((Bool, Double) -> Void)?
+    func bindSeekFixture(_ av:AVPlayer, in container:UIView) {
+        token = 1
+        paused = true
+        player = av
+        let view = Picture(frame:container.bounds)
+        view.video.player = av
+        container.addSubview(view)
+        picture = view
+    }
+    var fixtureReady:Bool { picture?.video.isReadyForDisplay == true }
+#endif
     private var frameShown = false
     private var seekTimeout: DispatchWorkItem?
     private var frameProbe: Task<Void,Never>?
@@ -438,6 +452,9 @@ final class NativeMovie: NSObject, PlaybackSurface, Mount, AVPictureInPictureCon
                 self.waitingForSeek = false
                 let actual = av.currentTime().seconds
                 let ok = done && actual.isFinite
+#if SABR_UI_TEST && targetEnvironment(simulator)
+                self.seekObserved?(ok,actual)
+#endif
                 let elapsed = Int64((ProcessInfo.processInfo.systemUptime-start)*1000)
                 self.note(ticket,PlaybackMetric(stage:"POSITION",result:ok ? "OK" : "CANCELLED",request:id,
                     position:ok ? Int64(actual*1000) : -1,processed:elapsed))

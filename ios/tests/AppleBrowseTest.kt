@@ -179,6 +179,43 @@ class AppleBrowseTest {
         }
     }
 
+    @Test fun accountLibraryRetainsTheProviderCursorAndDistinguishesReadErrors() = runBlocking {
+        var status = 200
+        var body = """{"nextPageToken":"next-subscriptions","items":[]}"""
+        val tokens = mutableListOf<String>()
+        val api = object : AccountReader,AccountAdapter {
+            override suspend fun perform(action: AccountAction) = AccountReply(AccountResult.CHANNEL)
+            override suspend fun library(operation: String, ids: String, token: String): HttpsReply {
+                if (operation == "likes") return HttpsReply(403,"")
+                assertEquals("subscriptions",operation)
+                tokens.add(token)
+                return HttpsReply(status,body)
+            }
+        }
+        val user = Account(api) {}
+        user.run(AccountAction.RESTORE,null)
+        val source = AccountFeed(api,Dispatchers.Default)
+        val root = RequestContext(ContextKind.SUBSCRIPTIONS)
+        val start = source.page(root,null,user) { true }
+        val more = assertNotNull(start.continuation)
+        assertEquals("next-subscriptions",more.value)
+        for ((http,reason,expected) in listOf(Triple(401,"","отозван"),
+            Triple(403,"quotaExceeded","квота"),Triple(403,"forbidden","запретил"),
+            Triple(429,"","квота"),Triple(0,"","соединения"))) {
+            status = http
+            body = """{"error":{"errors":[{"reason":"$reason"}]}}"""
+            val error = assertFailsWith<ProviderFailure> { source.page(root,more,user) { true } }
+            assertTrue(expected in error.message.orEmpty())
+        }
+        status = 200
+        body = """{"nextPageToken":"next-subscriptions","items":[]}"""
+        val last = source.page(root,more,user) { true }
+        assertNull(last.continuation)
+        assertTrue(last.rows.isEmpty())
+        assertEquals(listOf("")+List(6) { "next-subscriptions" },tokens)
+        assertTrue(user.snapshots.value.connected)
+    }
+
     @Test fun personalizedPagesSwitchAccountsAndRejectLateResponses() = runBlocking {
         Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
         val d = Device().apply { configured = true; restored = true }
