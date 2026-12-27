@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 // Compile against the same PanelMotion as the app. Drive real time steps,
 // including the first frame after switching away from a normal root.
