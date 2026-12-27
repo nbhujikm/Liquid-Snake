@@ -187,11 +187,19 @@ func panelEase(_ value: CGFloat) -> CGFloat {
 enum ShortsPlacement: Int, CaseIterable {
     case above = 1, overlap, drawer
     static let key = "shorts.placement"
-    static func resolve(_ raw:Int) -> ShortsPlacement { ShortsPlacement(rawValue:raw) ?? .overlap }
-    static let active = resolve(UserDefaults.standard.integer(forKey:key))
-    var title: String {
-        switch self { case .above: return "Над панелью"; case .overlap: return "С перекрытием"; case .drawer: return "Внизу · тест" }
+    static func resolve(_ raw:Int) -> ShortsPlacement { ShortsPlacement(rawValue:raw) ?? .above }
+    static var saved: ShortsPlacement { resolve(UserDefaults.standard.integer(forKey:key)) }
+    func store(in defaults:UserDefaults = .standard) -> Bool {
+        defaults.set(rawValue,forKey:Self.key)
+        return defaults.integer(forKey:Self.key) == rawValue
     }
+    var title: String {
+        switch self { case .above: return "Над панелью"; case .overlap: return "С перекрытием"; case .drawer: return "Внизу" }
+    }
+}
+
+func capsuleFraction(_ x:CGFloat,_ bounds:CGRect) -> Double {
+    Double(min(1,max(0,(x-bounds.minX)/max(1,bounds.width))))
 }
 
 struct CapsuleTravel {
@@ -231,14 +239,24 @@ struct PanelMetrics {
     func scale(for g: PanelLayout) -> CGFloat {
         scale + (compactScale-scale)*g.compactness
     }
-    var rowHeight: CGFloat { max(44,46*scale) }
+    var rowHeight: CGFloat { max(54,48*scale) }
     var gap: CGFloat { 7 }
     var rise: CGFloat { (glassHeight+rowHeight)/2 + gap }
-    var compactHeight: CGFloat { max(44,48*compactScale) }
+    var compactHeight: CGFloat { rowHeight }
+    var highEdge: CGFloat { baseline + rise + rowHeight/2 + gap }
+    func railEdge(_ placement: ShortsPlacement, pitch:CGFloat) -> CGFloat {
+        placement == .overlap ? max(baseline+compactHeight/2+gap,highEdge-gap-pitch) : highEdge
+    }
+    func overlap(_ placement: ShortsPlacement, pitch:CGFloat, layout:PanelLayout) -> CGFloat {
+        guard placement == .overlap else { return 0 }
+        let top = baseline-playerY(layout)+playerHeight(layout)/2
+        return min(1,max(0,(top-railEdge(placement,pitch:pitch))/pitch))
+    }
 
     func playerY(_ g: PanelLayout) -> CGFloat { (g.y-138)*rise/60 }
     func playerHeight(_ g: PanelLayout) -> CGFloat {
-        max(g.height*scale(for:g), min(44,g.height))
+        let moving = max(g.height*scale(for:g), min(44,g.height))
+        return moving+(rowHeight-moving)*g.content
     }
 
     // UITabBar owns a separate material. As the droplet reaches its rim,
@@ -333,7 +351,6 @@ struct PanelMotion {
     private var deformation = PanelSpring()
     private var preparation = PanelSpring()
     private var elapsed: CGFloat = 0
-    private var staged = false
     private var reduced = false
     private var previewing = false
     private var cancellingBack = false
@@ -348,9 +365,6 @@ struct PanelMotion {
         cancellingBack = previewing && next == .channel
         previewing = false
         let old = form
-        if !running && !cancellingBack && (old == .normal || old == .channel) {
-            staged = UserDefaults.standard.string(forKey:"shorts.transition") == "B"
-        }
         form = next
         reduced = reduce
         elapsed = 0
@@ -407,7 +421,7 @@ struct PanelMotion {
         switch path {
         case .split, .rows:
             let goal: CGFloat = form == .compact ? 1 : 0
-            split.step(goal,dt,speed:path == .split ? 0.255 : 0.30)
+            split.step(goal,dt,speed:0.30)
             running = split.x != goal || split.velocity != 0
         case .shrink:
             lift.step(0.52,dt)
@@ -462,7 +476,7 @@ struct PanelMotion {
             g.hand = panelEase(elapsed/0.1)*panelEase((0.25-elapsed)/0.15)
             return g
         }
-        var p = min(1,max(0,split.x))
+        let p = min(1,max(0,split.x))
         let u = lift.x
         g.angle = 0.47*sin(2*CGFloat.pi*4.4*elapsed-0.7)
         switch path {
@@ -505,17 +519,6 @@ struct PanelMotion {
         case .split:
             // Edge split is also the reverse path back to the full bar.
             if tabsReady { return PanelLayout() }
-            if staged && p < 0.44 {
-                let phase = p/0.44
-                g.nativeBlend = 1
-                g.droplet = true
-                g.bridge = panelEase(phase/0.3)*(1-panelEase((phase-0.43)/0.48))
-                g.width = 44.2*panelEase(phase/0.38)
-                g.height = g.width
-                g.y = 138-65.1*panelEase(phase)
-                return g
-            }
-            if staged { p = (p-0.44)/0.56 }
             g.nativeBlend = panelEase((0.20-p)/0.17)
             let e = panelEase(p/0.48), b = panelEase((p-0.49)/0.51)
             g.compactness = b
@@ -533,12 +536,6 @@ struct PanelMotion {
             g.labels = 1-panelEase(p/0.43)
             g.home = 1-panelEase((p-0.11)/0.24)
             g.blur = panelEase(p/0.43)
-            if staged {
-                g.y = 72.9+65.1*panelEase((p-0.27)/0.73)
-                g.width = 44.2+203.8*panelEase(p)
-                g.height = 44.2+3.8*p
-                g.reach = (g.right-g.left)*(1-panelEase(p/0.65))
-            }
             g.content = panelEase((p-0.71)/0.29)
         }
         if g.edgeTravel == 0 && g.blur == 0 { g.edgeTravel = 20.4*g.shift }

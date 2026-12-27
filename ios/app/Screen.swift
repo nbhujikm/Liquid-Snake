@@ -1,10 +1,11 @@
 import UIKit
 import SwiftUI
 import AVKit
+import os
 import Combine
 import LiquidSnakeCore
 
-final class Screen: UIViewController, AppleDisplay, AppleLogDisplay {
+final class Screen: UIViewController, AppleDisplay, AppleLogDisplay, AppleSeekDisplay {
     private let model = Presentation()
     private lazy var playback = SystemPlayback { [weak self] item,seconds in
         self?.model.perform(item,seconds:seconds)
@@ -52,7 +53,6 @@ final class Screen: UIViewController, AppleDisplay, AppleLogDisplay {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        _ = ShortsPlacement.active
         movie.isHidden = true
         model.returnToPortrait = { [weak self] in self?.requestPortrait() }
         visibility = movie.observe(\.isHidden, options: [.new]) { [weak self] _, _ in
@@ -87,31 +87,80 @@ final class Screen: UIViewController, AppleDisplay, AppleLogDisplay {
         model.problem = ""
         model.metrics.received(page)
         model.rememberParents(for:page)
+        if page.sessionKey != model.page?.sessionKey || !page.pendingKey.isEmpty {
+            model.clock.cancel()
+            if model.frameVideo != page.activeKey && model.frameVideo != page.pendingKey { model.frameVideo = "" }
+        }
         model.page = page
         playback.update(page)
         updateOrientation(page.watch)
     }
-    func progress(seconds: Double) { model.clock.seconds = seconds; playback.position(seconds) }
+    func progress(seconds: Double) { model.clock.receive(seconds); playback.position(seconds) }
+    func frameShown(video:String) { model.frameVideo = video }
+    func seekResult(seconds:Double,actual:Double,accepted:Bool) {
+        if model.clock.confirm(seconds,actual:actual,accepted:accepted) && !accepted {
+            model.problem = "Эта позиция пока недоступна. Повторите перемотку."
+        }
+    }
     func report(message: String) { model.problem = message }
 }
 
 private final class PlaybackClock: ObservableObject {
     @Published var seconds = 0.0
+    @Published private(set) var pending:Double?
+    private var confirmed:Double?
+    private var timeout:DispatchWorkItem?
+    private let log = Logger(subsystem:"LiquidSnake",category:"seek")
+    func begin(_ target:Double) {
+        cancel()
+        pending = target
+        log.info("release uptime=\(ProcessInfo.processInfo.systemUptime) target=\(target)")
+        let work = DispatchWorkItem { [weak self] in self?.cancel() }
+        timeout = work
+        DispatchQueue.main.asyncAfter(deadline:.now()+9,execute:work)
+    }
+    func cancel() {
+        timeout?.cancel()
+        confirmed = nil
+        pending = nil
+    }
+    func receive(_ value:Double) {
+        seconds = value
+        if let confirmed, abs(confirmed-value) < 0.55 {
+            log.info("position uptime=\(ProcessInfo.processInfo.systemUptime)")
+            cancel()
+        }
+    }
+    func confirm(_ target:Double,actual:Double,accepted:Bool) -> Bool {
+        guard let pending, abs(pending-target) < 0.002 else { return false }
+        if accepted {
+            confirmed = actual
+            if abs(seconds-actual) < 0.1 { cancel() }
+        } else { cancel() }
+        return true
+    }
 }
 
 private final class Presentation: ObservableObject {
+    @Published var frameVideo = ""
+    @Published var signInNeeded = false
+    @Published var playlistVideo:String?
+    @Published var placement = ShortsPlacement.saved
     @Published var page: ApplePage?
     // Keep the existing scroll view mounted while WATCH is presented.
     private(set) var beneathWatch: ApplePage?
     private var parents = [String:ApplePage]()
     @Published var channelTarget: String?
     private var channelScope = ""
+    private var channelVideo = ""
+    private var channelCommand:AppleItem?
 
     // Hold only the destination during the visual handoff. Re-resolve the live command.
     func finishChannel() {
-        defer { channelTarget = nil }
+        defer { channelTarget = nil; channelCommand = nil }
         guard let key = channelTarget, let current = page, current.scopeKey == channelScope,
-              let item = current.action("OPEN_CHANNEL",key) else { return }
+              current.viewedKey == channelVideo, let command = channelCommand,
+              let item = current.action("OPEN_CHANNEL",key), item.sameCommand(other:command) else { return }
         activate?(item,"",0)
     }
     func rememberParents(for next:ApplePage) {
@@ -147,14 +196,29 @@ private final class Presentation: ObservableObject {
     let metrics = FeedMetrics()
     let logs = LogModel()
     var activate: ((AppleItem, String, Double) -> Void)?
+    func social(_ name:String, on source:ApplePage, value:String = "") {
+        guard let current = page, current.scopeKey == source.scopeKey, current.viewedKey == source.viewedKey,
+              current.sessionKey == source.sessionKey, !source.viewedKey.isEmpty else { return }
+        guard current.signedIn else { signInNeeded = true; return }
+        guard let action = current.action("NET."+name), let original = source.action("NET."+name),
+              action.sameCommand(other:original) else {
+            problem = "Для этого ролика действие пока недоступно."
+            return
+        }
+        if name == "SAVE_VIDEO" && value.isEmpty { playlistVideo = current.viewedKey; return }
+        perform(action,text:value)
+    }
     func perform(_ item: AppleItem?, text: String = "", seconds: Double = 0) {
         guard let item = item, page?.items.contains(where: { $0 === item }) == true else { return }
         if item.action == "OPEN_CHANNEL", let current = page, current.watch || current.shorts {
             guard channelTarget == nil else { return }
             channelScope = current.scopeKey
+            channelVideo = current.viewedKey
+            channelCommand = item
             channelTarget = item.target
             return
         }
+        if item.action == "SEEK" { clock.begin(seconds) }
         activate?(item, text, seconds)
     }
 }
@@ -276,7 +340,7 @@ private struct Timeline: SwiftUI.View {
         drag = nil
         scrub.end(token)
     }
-    private var value: Double { min(max(drag ?? clock.seconds,0),duration) }
+    private var value: Double { min(max(drag ?? clock.pending ?? clock.seconds,0),duration) }
     private func time(_ seconds: Double) -> String {
         let s = Int(seconds)
         return s >= 3600 ? String(format:"%d:%02d:%02d",s/3600,s/60%60,s%60)
@@ -437,7 +501,7 @@ private struct CapsuleProgress: SwiftUI.View {
     let preview: Double?
     var body: some SwiftUI.View {
         GeometryReader { frame in
-            let part = duration > 0 ? min(1,max(0,(preview ?? clock.seconds)/duration)) : 0
+            let part = duration > 0 ? min(1,max(0,(preview ?? clock.pending ?? clock.seconds)/duration)) : 0
             if part > 0 {
                 RoundedRectangle(cornerRadius:5,style:.continuous)
                     .fill(Color.red.opacity(0.38))
@@ -460,14 +524,14 @@ private struct ShortsPanel: SwiftUI.View {
     @State private var lift: CGFloat = 0
     @State private var origin: CGFloat = 0
     @State private var vertical: Bool?
-    @State private var sample: (Date,CGFloat)?
-    @State private var velocity: CGFloat = 0
+    @State private var contact:CGRect?
+    @State private var samples:[(Date,CGFloat)] = []
     @State private var preview: Double?
     @State private var owner = UUID()
     @GestureState private var draggingPanel = false
     private var travel: CapsuleTravel {
-        CapsuleTravel(limit:max(90,availableHeight*0.60-safeBottom-metrics.baseline-22),
-                      intermediate:ShortsPlacement.active == .drawer)
+        CapsuleTravel(limit:max(90,availableHeight*0.60-safeBottom-metrics.baseline-metrics.rowHeight/2-(expanded ? metrics.rise : 0)),
+                      intermediate:model.placement == .drawer)
     }
     @SwiftUI.Binding var expanded: Bool
     @SwiftUI.Binding var absorbing: Bool
@@ -516,8 +580,7 @@ private struct ShortsPanel: SwiftUI.View {
         let shape = PanelGlassShape(contact:contact)
         material(id,w,h,shape:shape)
             .opacity(Double(opacity))
-            .contentShape(shape)
-            .onTapGesture { }
+            .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
 
@@ -575,7 +638,7 @@ private struct ShortsPanel: SwiftUI.View {
                     .offset(y:-metrics.glassHeight/2+2)
                     .allowsHitTesting(false)
             }
-            if g.width > 0 {
+            if g.width > 0 && lift == 0 {
                 let frame = metrics.playerFrame(g,overSystemBar:systemTabs)
                 if frame.opacity > 0 {
                     surface("player",frame.width,frame.height,contact:frame.contact)
@@ -651,47 +714,6 @@ private struct ShortsPanel: SwiftUI.View {
         })
     }
 
-    private func control(_ command: AppleItem) -> some SwiftUI.View {
-        Button { if !scrub.busy { model.perform(command) } } label: {
-            Image(systemName:symbols[command.action] ?? "play.circle")
-                .frame(width:44,height:44).contentShape(Rectangle())
-        }.buttonStyle(RCButton(.shared)).accessibilityLabel(Text(labels[command.action] ?? command.action))
-    }
-
-    private func accessory(_ g: PanelLayout) -> some SwiftUI.View {
-        let card = page.current
-        let channel = page.action("OPEN_CHANNEL",card?.channelKey ?? "")
-        let name = [card?.author,card?.channelKey].compactMap { $0 }.first { !$0.isEmpty } ?? (page.loading || page.detailsLoading ? "Загрузка…" : "Автор недоступен")
-        let confirmed = page.playingShort && !page.viewedKey.isEmpty && page.pendingKey.isEmpty && page.viewedKey == page.activeKey
-        return HStack(spacing:0) {
-            Button { if !scrub.busy { model.perform(channel) } } label: {
-                Artwork(source:card?.avatarURL ?? "",avatar:true,fallback:name)
-                    .frame(width:32,height:32).clipShape(RoundedRectangle(cornerRadius:9))
-                    .frame(width:44,height:44).contentShape(Rectangle())
-            }.buttonStyle(RCButton(.shared)).disabled(channel == nil)
-                .accessibilityLabel(Text("Канал "+name))
-                .accessibilityHidden(true)
-            VStack(alignment:.leading,spacing:0) {
-                Button { if !scrub.busy { model.perform(channel) } } label: {
-                    VStack(alignment:.leading,spacing:0) {
-                        Text(card?.title ?? "").font(.caption.bold())
-                        Text(name).font(.caption2).foregroundColor(.secondary)
-                    }.lineLimit(1).frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
-                }.buttonStyle(RCButton(.shared)).disabled(channel == nil)
-                    .accessibilityIdentifier("shorts.author")
-            }
-            .frame(height:44).contentShape(Rectangle())
-            .accessibilityElement(children:.contain)
-            .accessibilityAction(named:Text("Описание ролика")) { settle(travel.limit) }
-            .simultaneousGesture(capsuleDrag(max(1,g.width*metrics.scale(for:g)-98)))
-            if confirmed && !page.buffering, let item = page.action("RESUME") ?? page.action("PAUSE") {
-                control(item)
-            } else {
-                Color.clear.frame(width:44,height:44).accessibilityHidden(true)
-            }
-        }.padding(.horizontal,5).dynamicTypeSize(...DynamicTypeSize.large)
-    }
-
     private func settle(_ value:CGFloat) {
         let target = min(travel.limit,max(0,value))
         withAnimation(reduceMotion ? nil : .spring(response:0.34,dampingFraction:0.9)) {
@@ -702,76 +724,126 @@ private struct ShortsPanel: SwiftUI.View {
     private func finishDrag() {
         preview = nil
         vertical = nil
-        sample = nil
-        velocity = 0
+        contact = nil
+        samples = []
         scrub.end(owner)
     }
-    private func capsuleDrag(_ space:CGFloat) -> some Gesture {
-        DragGesture(minimumDistance:5,coordinateSpace:.global)
+    private func nextStep() {
+        settle(lift >= travel.limit-1 ? 0 : (travel.intermediate && lift < travel.step ? travel.step : travel.limit))
+    }
+    private func handleTap(_ x:CGFloat, width:CGFloat) {
+        guard let current = model.page, current.viewedKey == page.viewedKey, current.scopeKey == page.scopeKey,
+              !page.viewedKey.isEmpty else { return }
+        if x < 48 {
+            guard let channel = current.action("OPEN_CHANNEL",page.current?.channelKey ?? "") else {
+                model.problem = "Канал пока недоступен."; return
+            }
+            model.perform(channel)
+        } else if x > width-48 {
+            if travel.intermediate {
+                if !current.shareURL.isEmpty { share() }
+            } else if !page.subscribed { model.social("SUBSCRIBE",on:page) }
+        } else { nextStep() }
+    }
+    private func capsuleDrag(_ frame:CGRect) -> some Gesture {
+        DragGesture(minimumDistance:0,coordinateSpace:.global)
             .updating($draggingPanel) { _,state,_ in state = true }
             .onChanged { drag in
                 guard !page.viewedKey.isEmpty else { return }
-                if vertical == nil {
-                    vertical = abs(drag.translation.height) >= abs(drag.translation.width)
+                if contact == nil {
                     origin = lift
+                    contact = frame
+                    samples = [(drag.time,0)]
+                }
+                guard let bounds = contact else { return }
+                let dx = drag.translation.width, dy = -drag.translation.height
+                if vertical == nil {
+                    guard hypot(dx,dy) >= 7 else { return }
+                    vertical = abs(dy) >= abs(dx)
                 }
                 if vertical == true {
-                    let y = -drag.translation.height
-                    if let (time,last) = sample {
-                        let elapsed = drag.time.timeIntervalSince(time)
-                        if elapsed >= 0.04 {
-                            velocity = elapsed <= 0.12 ? (y-last)/CGFloat(elapsed) : 0
-                            sample = (drag.time,y)
-                        }
-                    } else { sample = (drag.time,y) }
-                    lift = max(0,min(travel.limit,origin+y))
+                    if travel.intermediate && drag.startLocation.y-bounds.minY > 22 { return }
+                    samples.removeAll { drag.time.timeIntervalSince($0.0) > 0.08 }
+                    samples.append((drag.time,dy))
+                    lift = min(travel.limit,max(0,origin+dy))
                     absorbing = lift > 0
                 } else if travel.description(lift) == 0, page.duration > 0, page.activeKey == page.viewedKey,
                           page.action("SEEK") != nil, scrub.begin(owner) {
-                    let start = drag.startLocation.x - (width-space)/2
-                    preview = page.duration*Double(min(1,max(0,(start+drag.translation.width)/space)))
+                    preview = page.duration * capsuleFraction(drag.location.x,bounds)
                 }
             }
             .onEnded { drag in
+                defer { finishDrag() }
+                guard let bounds = contact, let current = model.page, current.scopeKey == page.scopeKey,
+                      current.sessionKey == page.sessionKey, current.viewedKey == page.viewedKey else { return }
                 if vertical == true {
-                    let speed = sample.map { drag.time.timeIntervalSince($0.0) < 0.10 ? velocity : 0 } ?? 0
-                    settle(travel.target(lift,velocity:speed))
-                } else if let value = preview, let current = model.page,
-                          current.viewedKey == page.viewedKey, current.sessionKey == page.sessionKey {
-                    model.perform(current.action("SEEK"),seconds:value)
+                    let first = samples.first { drag.time.timeIntervalSince($0.0) <= 0.08 }
+                    let dt = first.map { drag.time.timeIntervalSince($0.0) } ?? 0
+                    let v = dt > 0.01 ? (-drag.translation.height-(first?.1 ?? 0))/CGFloat(dt) : 0
+                    if !travel.intermediate || drag.startLocation.y-bounds.minY <= 22 {
+                        settle(travel.target(lift,velocity:v))
+                    }
+                } else if vertical == false, preview != nil, let seek = current.action("SEEK") {
+                    model.perform(seek,seconds:current.duration*capsuleFraction(drag.location.x,bounds))
+                } else if vertical == nil && hypot(drag.translation.width,drag.translation.height) < 7 {
+                    handleTap(drag.startLocation.x-bounds.minX,width:bounds.width)
                 }
-                finishDrag()
             }
     }
 
-    private func player(_ g: PanelLayout) -> some SwiftUI.View {
-        let progress = travel.description(lift)
-        let start = max(1,g.width*metrics.scale(for:g))
-        let w = start + (width-start)*progress
-        let extra = progress*(safeBottom+metrics.baseline-metrics.playerY(g)-22)
-        let h = max(44,metrics.playerHeight(g))+lift+extra
-        let radius = 22*(1-progress)
+    private func accessory(_ w:CGFloat, _ h:CGFloat) -> some SwiftUI.View {
+        let card = page.current
+        let name = [card?.author,card?.channelKey].compactMap { $0 }.first { !$0.isEmpty } ?? (page.loading || page.detailsLoading ? "Загрузка…" : "Автор недоступен")
         let confirmed = page.playingShort && page.activeKey == page.viewedKey && page.pendingKey.isEmpty
-        return VStack(spacing:0) {
-            accessory(g)
-                .frame(height:44)
-                .overlay(alignment:.top) {
-                    Capsule().fill(.secondary).frame(width:32,height:3).allowsHitTesting(false)
-                }
-                .background(CapsuleProgress(clock:model.clock,duration:confirmed ? page.duration : 0,preview:preview)
-                    .opacity(Double(max(0,1-progress/0.16))))
-            if travel.intermediate && lift > 0 {
-                HStack {
-                    AccountButtons(page:page,model:model,drawer:true)
-                    Glyph(name:"bubble.right",title:"Комментарии") { comments() }
-                    if let subscribe = page.action("NET.SUBSCRIBE") {
-                        Glyph(name:"person.badge.plus",title:"Подписаться") { model.perform(subscribe) }
-                    }
-                    if !page.shareURL.isEmpty { Glyph(name:"square.and.arrow.up",title:"Поделиться") { share() } }
-                    Glyph(name:"chevron.down",title:"Свернуть") { settle(0) }
-                }.frame(height:travel.step).allowsHitTesting(lift >= travel.step)
+        let send = travel.intermediate
+        return HStack(spacing:0) {
+            Button { handleTap(0,width:w) } label: {
+                Artwork(source:card?.avatarURL ?? "",avatar:true,fallback:name)
+                    .frame(width:34,height:34).clipShape(Circle()).frame(width:48,height:h)
+            }.accessibilityLabel("Канал "+name).accessibilityIdentifier("shorts.avatar")
+            Button { nextStep() } label: {
+                VStack(spacing:1) {
+                    if let title = card?.title, !title.isEmpty { Text(title).font(.caption.bold()) }
+                    Text(name).font(.caption2)
+                }.lineLimit(1).frame(maxWidth:.infinity,minHeight:44)
+            }.accessibilityIdentifier("shorts.author").accessibilityHint("Описание ролика")
+            Button { handleTap(w,width:w) } label: {
+                Image(systemName:send ? "square.and.arrow.up" : page.subscribed ? "checkmark" : "plus")
+                    .font(.headline).frame(width:48,height:h)
+            }.accessibilityIdentifier(send ? "shorts.share" : "shorts.subscribe")
+                .accessibilityLabel(send ? "Поделиться" : page.subscribed ? "Вы подписаны" : "Подписаться")
+        }
+        .buttonStyle(.plain)
+        .frame(width:w,height:h)
+        .overlay(alignment:.top) { Capsule().fill(.secondary).frame(width:32,height:3).padding(.top,3) }
+        .background(CapsuleProgress(clock:model.clock,duration:confirmed ? page.duration : 0,preview:preview)
+            .opacity(Double(max(0,1-travel.description(lift)/0.16))))
+        .overlay {
+            GeometryReader { geo in
+                Color.clear.contentShape(Rectangle()).gesture(capsuleDrag(geo.frame(in:.global))).accessibilityHidden(true)
             }
-            if progress > 0 {
+        }
+        .accessibilityElement(children:.contain)
+        .id(page.viewedKey)
+    }
+
+    private func player(_ g:PanelLayout) -> some SwiftUI.View {
+        let p = travel.description(lift)
+        let frame = metrics.playerFrame(g,overSystemBar:systemTabs)
+        let revealed = travel.step > 0 ? min(1,lift/travel.step) : 0
+        let start = frame.width + max(0,224-frame.width)*revealed
+        let w = start + (width-start)*p
+        let extra = p*(safeBottom+metrics.baseline-frame.centerY-frame.height/2)
+        let h = frame.height+lift+extra
+        return VStack(spacing:0) {
+            if travel.intermediate && lift > 0 {
+                ClipActions(page:page,model:model,comments:comments,share:share,inline:true,pitch:44)
+                    .frame(height:travel.step*revealed).clipped()
+                    .opacity(Double(revealed*(1-p))).allowsHitTesting(revealed == 1 && p == 0 && contact == nil)
+                    .accessibilityHidden(revealed != 1 || p > 0)
+            }
+            accessory(w,frame.height)
+            if p > 0 {
                 HStack {
                     Text("Описание").font(.headline)
                     Spacer()
@@ -785,21 +857,39 @@ private struct ShortsPanel: SwiftUI.View {
         }
         .frame(width:w,height:h,alignment:.top)
         .background {
-            if lift > 0 {
-                RoundedRectangle(cornerRadius:22,style:.continuous).fill(.regularMaterial)
-                    .padding(.bottom,-22*progress)
-            }
+            if lift > 0 { RoundedRectangle(cornerRadius:frame.height/2,style:.continuous).fill(.regularMaterial).padding(.bottom,-28*p) }
         }
-        .clipShape(RoundedRectangle(cornerRadius:radius,style:.continuous))
+        .clipShape(RoundedRectangle(cornerRadius:frame.height/2*(1-p),style:.continuous))
         .offset(y:(extra-lift)/2)
         .onChange(of:draggingPanel) { active in
-            if !active && vertical != nil {
-                if vertical == true { settle(travel.target(lift,velocity:0)) }
+            if !active && contact != nil {
+                if vertical == true { settle(travel.target(origin,velocity:0)) }
                 finishDrag()
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for:UIApplication.willResignActiveNotification)) { _ in
+            if contact != nil { settle(origin); finishDrag() }
+        }
         .onChange(of:page.viewedKey) { _ in finishDrag(); settle(0) }
         .onDisappear { finishDrag(); lift = 0; absorbing = false }
+    }
+
+    @ViewBuilder private func rail(_ g:PanelLayout) -> some SwiftUI.View {
+        if model.placement != .drawer && page.shortRoot && !page.viewedKey.isEmpty {
+            let room = availableHeight-safeBottom-metrics.highEdge-120
+            let pitch = min(56,max(44,room/5))
+            let edge = metrics.railEdge(model.placement,pitch:pitch)
+            let covered = metrics.overlap(model.placement,pitch:pitch,layout:g)
+            let action = ClipActions(page:page,model:model,comments:comments,share:share,covered:covered,pitch:pitch)
+            Group {
+                if room < 220 { ScrollView { action }.frame(width:48,height:max(60,room)) }
+                else { action }
+            }.foregroundColor(.white)
+                .padding(.trailing,16).padding(.bottom,edge)
+                .opacity(absorbing ? 0 : 1)
+                .allowsHitTesting(!absorbing && !scrub.busy && !typing)
+                .accessibilityHidden(absorbing || typing)
+        }
     }
 
     var body: some SwiftUI.View {
@@ -828,6 +918,8 @@ private struct ShortsPanel: SwiftUI.View {
         // Include the upper row inside the panel's layout bounds. The clear
         // space surrounding the capsules has no gesture or content shape.
         .padding(.top,metrics.rise+metrics.rowHeight/2)
+        .frame(width:width,height:max(1,availableHeight-safeBottom),alignment:.bottom)
+        .background(alignment:.bottomTrailing) { rail(g) }
         .opacity(typing && !driver.motion.running ? 0 : 1)
         .allowsHitTesting(!typing || driver.motion.running)
         .accessibilityHidden(typing)
@@ -963,54 +1055,23 @@ private struct OutputPicker: UIViewRepresentable {
     func updateUIView(_ view:AVRoutePickerView,context:Context) {}
 }
 
-private struct AccountButtons: SwiftUI.View {
-    let page: ApplePage
-    let model: Presentation
-    var vertical = false
-    var drawer = false
-    @State private var save = false
+private struct SavePlaylist: SwiftUI.View {
+    let page:ApplePage
+    let model:Presentation
     @State private var playlist = ""
-    private func action(_ name:String, _ icon:String, _ label:String, _ value:String = "") -> some SwiftUI.View {
-        Button {
-            if name == "SAVE_VIDEO" { save = true }
-            else { model.perform(page.action("NET."+name),text:value) }
-        } label: {
-            Image(systemName:icon).frame(width:44,height:44).contentShape(Rectangle())
-        }.accessibilityLabel(label)
-    }
-    @ViewBuilder private var buttons: some SwiftUI.View {
-        if page.action("NET.RATE_VIDEO") != nil {
-            action("RATE_VIDEO",page.rating == "like" ? "hand.thumbsup.fill" : "hand.thumbsup",
-                   page.rating == "like" ? "Убрать отметку «Нравится»" : "Нравится",page.rating == "like" ? "none" : "like")
-            action("RATE_VIDEO",page.rating == "dislike" ? "hand.thumbsdown.fill" : "hand.thumbsdown",
-                   page.rating == "dislike" ? "Убрать отметку «Не нравится»" : "Не нравится",page.rating == "dislike" ? "none" : "dislike")
-        }
-        if !drawer {
-            if page.action("NET.SUBSCRIBE") != nil { action("SUBSCRIBE","person.badge.plus","Подписаться") }
-            else if page.subscribed { Image(systemName:"person.fill.checkmark").accessibilityLabel("Подписка оформлена") }
-            if page.action("NET.SAVE_VIDEO") != nil {
-                action("SAVE_VIDEO",page.savedVideo ? "bookmark.fill" : "bookmark","Сохранить в плейлист")
-            }
-        }
-    }
     var body: some SwiftUI.View {
-        Group {
-            if vertical { VStack(spacing:2) { buttons } }
-            else { HStack(spacing:2) { buttons } }
-        }
-        .sheet(isPresented:$save) {
             VStack(alignment:.leading,spacing:16) {
                 Text("Сохранить в плейлист").font(.title2.bold())
                 TextField("ID вашего плейлиста (PL…)",text:$playlist)
                     .textInputAutocapitalization(.never).disableAutocorrection(true).textFieldStyle(.roundedBorder)
                 Text("Google запросит отдельное разрешение на запись для этого действия.").font(.footnote)
                 HStack {
-                    Button("Отмена") { save = false }
+                    Button("Отмена") { model.playlistVideo = nil }
                     Spacer()
                     Button("Продолжить") {
                         let id = page.viewedKey
                         let value = playlist
-                        save = false
+                        model.playlistVideo = nil
                         Task { @MainActor in
                             try? await Task.sleep(nanoseconds:400_000_000)
                             guard let current = model.page, current.viewedKey == id, current.scopeKey == page.scopeKey else { return }
@@ -1019,66 +1080,160 @@ private struct AccountButtons: SwiftUI.View {
                     }.disabled(!playlist.hasPrefix("PL"))
                 }
             }.padding(24)
+    }
+}
+
+private struct ClipActions: SwiftUI.View {
+    let page:ApplePage
+    let model:Presentation
+    let comments:() -> Void
+    let share:() -> Void
+    var inline = false
+    var covered:CGFloat = 0
+    var pitch:CGFloat = 52
+    private func icon(_ symbol:String, _ count:String = "") -> some SwiftUI.View {
+        VStack(spacing:1) {
+            Image(systemName:symbol).font(.system(size:18,weight:.semibold))
+            if !count.isEmpty {
+                Text(Int64(count).map { $0.formatted(.number.notation(.compactName)) } ?? count)
+                    .font(.caption2.bold()).lineLimit(1).minimumScaleFactor(0.65)
+            }
+        }.frame(width:44,height:pitch).contentShape(Rectangle())
+    }
+    private func action(_ symbol:String,_ label:String,_ id:String,_ count:String = "",_ tap:@escaping () -> Void) -> some SwiftUI.View {
+        Button(action:tap) { icon(symbol,count) }
+            .buttonStyle(RCButton(.shared)).accessibilityLabel(label).accessibilityValue(count)
+            .accessibilityIdentifier("shorts."+id)
+    }
+    @ViewBuilder private var actions: some SwiftUI.View {
+        action(page.rating == "like" ? "hand.thumbsup.fill" : "hand.thumbsup","Нравится","like",page.likeCount) {
+            model.social("RATE_VIDEO",on:page,value:page.rating == "like" ? "none" : "like")
         }
+        action(page.rating == "dislike" ? "hand.thumbsdown.fill" : "hand.thumbsdown","Не нравится","dislike") {
+            model.social("RATE_VIDEO",on:page,value:page.rating == "dislike" ? "none" : "dislike")
+        }
+        action("bubble.right","Комментарии","comments",page.commentCount,comments)
+        if inline {
+            action(page.subscribed ? "checkmark" : "plus",page.subscribed ? "Вы подписаны" : "Подписаться","subscribe") {
+                if !page.subscribed { model.social("SUBSCRIBE",on:page) }
+            }
+        } else { action("square.and.arrow.up","Поделиться","share","",share) }
+        Menu {
+            Button(page.savedVideo ? "Сохранить в другой плейлист" : "Сохранить в плейлист") {
+                model.social("SAVE_VIDEO",on:page)
+            }
+            if page.modal {
+                if let author = page.action("OPEN_CHANNEL",page.current?.channelKey ?? "") {
+                    Button("Открыть канал") { model.perform(author) }
+                }
+                if page.action("NET.SUBSCRIBE") != nil {
+                    Button("Подписаться") { model.social("SUBSCRIBE",on:page) }
+                }
+            }
+        } label: { icon("ellipsis") }
+        .accessibilityLabel("Ещё").accessibilityIdentifier("shorts.more")
+        .opacity(Double(1-covered)).allowsHitTesting(covered == 0).accessibilityHidden(covered > 0)
+    }
+    var body: some SwiftUI.View {
+        if inline { HStack(spacing:0) { actions }.frame(maxWidth:.infinity) }
+        else { VStack(spacing:0) { actions }.frame(width:46).controlGlass(Capsule()) }
     }
 }
 
 private struct PlayerSettings: SwiftUI.View {
-    let page: ApplePage
-    let model: Presentation
-    private func option(_ text:String, _ item:AppleItem, _ value:String, _ selected:Bool) -> some SwiftUI.View {
-        Button { model.perform(item,text:value) } label: {
-            if selected { Label(text,systemImage:"checkmark") } else { Text(text) }
+    @ObservedObject var model:Presentation
+    @Environment(\.dismiss) private var dismiss
+    @State private var changed = false
+    private func option(_ page:ApplePage, _ title:String, _ item:AppleItem, _ text:String, _ checked:Bool) -> some SwiftUI.View {
+        Button {
+            guard let current = model.page, current.sessionKey == page.sessionKey,
+                  let live = current.action(item.action), live.sameCommand(other:item) else { return }
+            model.perform(live,text:text)
+        } label: {
+            HStack { Text(title); Spacer(); if checked { Image(systemName:"checkmark") } }
         }
     }
-    @ViewBuilder private func choices(_ action:String, _ title:String, _ values:[String], _ selected:String) -> some SwiftUI.View {
-        if let item = page.action("MEDIA."+action) {
-            Menu(title + (selected.isEmpty ? "" : " · "+selected)) {
-                ForEach(Array(Set(values)).sorted(),id:\.self) { value in
-                    option(value.isEmpty ? "Выкл." : value,item,value,value == selected)
-                }
+    private func link(_ title:String,_ action:String,_ value:String) -> some SwiftUI.View {
+        NavigationLink(destination:PlayerPreference(model:model,action:action,title:title)) {
+            HStack {
+                Text(title)
+                Spacer()
+                Text(value).foregroundColor(.secondary)
             }
+        }.accessibilityIdentifier("option."+action)
+    }
+    var body: some SwiftUI.View {
+        NavigationView {
+            List {
+                if changed { Text("Ролик изменился. Показаны настройки текущего видео.").foregroundColor(.secondary) }
+                if !model.problem.isEmpty { Text(model.problem).foregroundColor(.red) }
+                if let page = model.page {
+                    let menu = page.playerMenu
+                    link("Скорость","RATE",String(format:"%g×",menu.rate))
+                    link("Ограничение качества","QUALITY",menu.quality)
+                    if !menu.format.isEmpty { Text("Сейчас · "+menu.format).font(.footnote) }
+                    link("Аудиодорожка","AUDIO_TRACK",menu.audio)
+                    link("Субтитры","CAPTIONS",menu.subtitles.isEmpty ? "Выкл." : menu.subtitles)
+                    link("Таймер сна","SLEEP",page.sleepMinutes == -1 ? "До конца" :
+                         page.sleepMinutes > 0 ? String(page.sleepMinutes)+" мин" : "Выкл.")
+                    if let mute = page.action("MEDIA.MUTE") { option(page,"Без звука",mute,String(!menu.muted),menu.muted) }
+                    if let repeatItem = page.action("MEDIA.REPEAT") { option(page,"Повтор ролика",repeatItem,"",page.repeatItem) }
+                    if let auto = page.action(page.shorts ? "MEDIA.AUTO_SHORT" : "AUTOPLAY") {
+                        option(page,"Автопереход",auto,"",auto.checked)
+                    }
+                    if let pip = page.action("MEDIA.SYSTEM_PIP") {
+                        option(page,"Картинка в картинке",pip,"",false)
+                    }
+                }
+            }.navigationTitle("Настройки плеера").navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement:.confirmationAction) { Button("Закрыть") { dismiss() } } }
+        }.navigationViewStyle(.stack)
+            .onChange(of:model.page?.viewedKey) { _ in changed = true }
+    }
+}
+
+private struct PlayerPreference: SwiftUI.View {
+    @ObservedObject var model:Presentation
+    let action:String
+    let title:String
+    @State private var changed = false
+    private func options(_ page:ApplePage) -> [(String,String,Bool)] {
+        let menu = page.playerMenu
+        switch action {
+        case "RATE": return (1...8).map { i in
+            let speed = Double(i)/4
+            return (String(format:"%g×",speed),String(speed),menu.rate == speed)
+        }
+        case "SLEEP": return [0,-1,5,10,15,30,45,60].map { n in
+            let label = n == 0 ? "Выкл." : (n == -1 ? "До конца ролика" : String(n)+" мин")
+            return (label,String(n),Int(page.sleepMinutes) == n)
+        }
+        case "QUALITY": return menu.qualities.map { ($0,$0,$0 == menu.quality) }
+        case "AUDIO_TRACK": return menu.audioTracks.map { ($0,$0,$0 == menu.audio) }
+        default: return ([""]+menu.captionTracks).map { ($0.isEmpty ? "Выкл." : $0,$0,$0 == menu.subtitles) }
         }
     }
     var body: some SwiftUI.View {
-        let menu = page.playerMenu
-        Menu {
-            if let rate = page.action("MEDIA.RATE") {
-                Menu("Скорость · "+String(format:"%g×",menu.rate)) {
-                    ForEach(1...8,id:\.self) { index in
-                        let speed = Double(index)/4
-                        option(String(format:"%g×",speed),rate,String(speed),speed == menu.rate)
+        List {
+            if changed { Text("Ролик изменился. Выберите значение заново.") }
+            if !model.problem.isEmpty { Text(model.problem).foregroundColor(.red) }
+            if let page = model.page, let command = page.action("MEDIA."+action) {
+                let rows = options(page)
+                ForEach(rows.indices,id:\.self) { index in
+                    let row = rows[index]
+                    Button {
+                        guard let current = model.page, current.sessionKey == page.sessionKey,
+                              let item = current.action(command.action), item.sameCommand(other:command) else { return }
+                        model.perform(item,text:row.1)
+                    } label: {
+                        HStack { Text(row.0); Spacer(); if row.2 { Image(systemName:"checkmark") } }
                     }
                 }
+            } else {
+                Text("Для этого ролика параметр сейчас недоступен.").foregroundColor(.secondary)
             }
-            if !menu.format.isEmpty { Text("Сейчас · "+menu.format) }
-            choices("QUALITY","Ограничение качества",menu.qualities,menu.quality)
-            choices("AUDIO_TRACK","Аудиодорожка",menu.audioTracks,menu.audio)
-            choices("CAPTIONS","Субтитры",[""]+menu.captionTracks,menu.subtitles)
-            if let mute = page.action("MEDIA.MUTE") {
-                Button(menu.muted ? "Включить звук" : "Выключить звук") { model.perform(mute,text:String(!menu.muted)) }
-            }
-            if let repeatItem = page.action("MEDIA.REPEAT") {
-                option("Повтор ролика",repeatItem,"",page.repeatItem)
-            }
-            if let sleep = page.action("MEDIA.SLEEP") {
-                Menu("Таймер сна") {
-                    ForEach([0,-1,5,10,15,30,45,60],id:\.self) { minutes in
-                        option(minutes == 0 ? "Выкл." : minutes == -1 ? "До конца ролика" : String(minutes)+" мин",
-                               sleep,String(minutes),Int(page.sleepMinutes) == minutes)
-                    }
-                    if page.sleepMinutes > 0 { Text("Осталось минут · "+String(page.sleepMinutes)) }
-                }
-            }
-            if let auto = page.action(page.shorts ? "MEDIA.AUTO_SHORT" : "AUTOPLAY") {
-                option("Автопереход",auto,"",auto.checked)
-            }
-            if let pip = page.action("MEDIA.SYSTEM_PIP") {
-                Button("Картинка в картинке") { model.perform(pip) }
-            }
-        } label: {
-            Image(systemName:"gearshape.fill").frame(width:44,height:44).contentShape(Circle())
-        }.accessibilityLabel("Настройки плеера")
+        }.navigationTitle(title)
+            .onChange(of:model.page?.viewedKey) { _ in changed = true }
     }
 }
 
@@ -1086,8 +1241,16 @@ private struct Preferences: SwiftUI.View {
     let page: ApplePage
     let model: Presentation
     let top, bottom: CGFloat
-    @State private var selected = ShortsPlacement.resolve(UserDefaults.standard.integer(forKey:ShortsPlacement.key))
-    @AppStorage("shorts.transition") private var transition = "C"
+    @State private var selected = ShortsPlacement.saved
+    @State private var pending: ShortsPlacement?
+    @State private var saveFailed = false
+    private func applyPlacement(_ now:Bool) {
+        guard let choice = pending else { return }
+        guard choice.store(), ShortsPlacement.saved == choice else { saveFailed = true; return }
+        selected = choice
+        if now { model.placement = ShortsPlacement.saved }
+        pending = nil
+    }
     private var accountMessage: String {
         switch page.accountState {
         case "CHANNEL": return "Доступ к каналу подтверждён"
@@ -1123,24 +1286,31 @@ private struct Preferences: SwiftUI.View {
                 }
             }
             SwiftUI.Section(header:Text("Интерфейс")) {
-                Picker("Кнопки Shorts",selection:SwiftUI.Binding(get:{ selected },set:{ value in
-                    let defaults = UserDefaults.standard
-                    defaults.set(value.rawValue,forKey:ShortsPlacement.key)
-                    guard defaults.integer(forKey:ShortsPlacement.key) == value.rawValue else {
-                        model.problem = "Не удалось сохранить расположение кнопок"; return
-                    }
-                    selected = value
+                Picker("Кнопки Shorts",selection:SwiftUI.Binding(get:{ selected },set:{ choice in
+                    guard choice != selected else { return }
+                    pending = choice
+                    if choice == model.placement { applyPlacement(false) }
                 })) {
                     ForEach(ShortsPlacement.allCases,id:\.rawValue) { option in Text(option.title).tag(option) }
+                }.pickerStyle(.menu).accessibilityIdentifier("placement.picker")
+                if selected == model.placement {
+                    Text("Потребуется перезапуск").font(.footnote).foregroundColor(.secondary)
+                } else {
+                    Text("Применится после перезапуска. Сейчас — "+model.placement.title).font(.footnote)
+                    Button("Перезапустить сейчас") { pending = selected; applyPlacement(true) }
                 }
-                if selected != ShortsPlacement.active {
-                    Text("Сейчас используется „"+ShortsPlacement.active.title+"“. Изменение применится при следующем запуске приложения.")
-                        .font(.footnote).foregroundColor(.secondary)
-                }
-                Picker("Переход",selection:SwiftUI.Binding(get:{ transition == "B" ? "B" : "C" },set:{ transition = $0 })) {
-                    Text("Б · Сначала капля").tag("B")
-                    Text("В · От краёв").tag("C")
-                }
+            }
+            .alert("Перезапустить Liquid Snake?",isPresented:SwiftUI.Binding(get:{ pending != nil && !saveFailed },
+                set:{ _ in })) {
+                Button("Перезапустить сейчас") { applyPlacement(true) }
+                Button("Позже") { applyPlacement(false) }
+                Button("Отмена",role:.cancel) { pending = nil }
+            } message: {
+                Text("Чтобы применить новое расположение кнопок Shorts, нужно перезапустить интерфейс. До этого останется прежнее расположение. Воспроизведение продолжится.")
+            }
+            .alert("Не удалось сохранить расположение",isPresented:$saveFailed) {
+                Button("Повторить") { saveFailed = false; applyPlacement(false) }
+                Button("Отмена",role:.cancel) { pending = nil }
             }
             SwiftUI.Section(header:Text("Аккаунт Google"),footer:Text("Вход проверяет доступ к вашему каналу. Публичные видео открываются отдельно.")) {
                 if page.accountState == "BUSY" {
@@ -1451,9 +1621,7 @@ private struct PlayerUI<ShortDrag: Gesture, Move: Gesture, Extras: SwiftUI.View,
         .background(Color.black).clipped().contentShape(Rectangle())
         .gesture(shortDrag,including:short ? .gesture : .subviews)
         .overlay {
-            if mini && (!shown || page.buffering) {
-                ProgressView().tint(.white).allowsHitTesting(false)
-            } else if page.watch && !full && (!shown || page.buffering) {
+            if page.watch && !full && !mini && model.frameVideo != page.viewedKey && !page.viewedKey.isEmpty {
                 Artwork(source:page.current?.imageURL ?? poster ?? "")
                     .frame(width:width,height:height)
                     .transition(.opacity).allowsHitTesting(false)
@@ -1506,6 +1674,7 @@ private struct MainUI: SwiftUI.View {
     @State private var translation: CGFloat = 0
     @State private var edgeScope: String?
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @State private var playerOptions = false
     @State private var controlsHidden = false
     @State private var locked = false
     @GestureState private var touching = false
@@ -1580,6 +1749,8 @@ private struct MainUI: SwiftUI.View {
                         if !message.isEmpty { withAnimation(motion) { translation = 0 } }
                     }
                     .onChange(of:page.viewedKey) { id in
+                        model.playlistVideo = nil
+                        model.channelTarget = nil
                         absorbing = false
                         if id != leavingKey || swipeBegan != nil { resetSwipe() }
                         if panel == .details || panel == .share || panel == .shortDetails || (panel == .comments && id != readingVideo) {
@@ -1619,8 +1790,20 @@ private struct MainUI: SwiftUI.View {
             translation = 0
             if departing == 0 && slide != 0 { cancelSwipe() }
         }
+        .alert("Нужен вход в Google",isPresented:$model.signInNeeded) {
+            if let settings = model.page?.action("SELECT_ROOT","SETTINGS") {
+                Button("Открыть настройки") { model.perform(settings) }
+            }
+            Button("Закрыть",role:.cancel) {}
+        } message: { Text("Для оценок, подписки и сохранения войдите в Google в разделе «Настройки».") }
+        .sheet(isPresented:SwiftUI.Binding(get:{ model.playlistVideo != nil },set:{ if !$0 { model.playlistVideo = nil } })) {
+            if let page = model.page, model.playlistVideo == page.viewedKey { SavePlaylist(page:page,model:model) }
+        }
         .onReceive(model.logs.$next) { next in
             if let next, panel == nil && logSheet == nil { logSheet = next }
+        }
+        .sheet(isPresented:$playerOptions,onDismiss:{ controlsHidden = false }) {
+            PlayerSettings(model:model)
         }
         .sheet(item:$logSheet,onDismiss:{ model.logs.consume() }) { request in
             LogSheet(logs:model.logs,request:request,page:model.page) { item,text in
@@ -1680,8 +1863,8 @@ private struct MainUI: SwiftUI.View {
         let clip = short && (!page.viewedKey.isEmpty || page.playingShort)
         let full = (fullscreen || wide) && page.watch
         let mini = !page.watch && !short && page.action("EXPAND") != nil
-        let canHide = shown && !mini && page.action("PAUSE") != nil && !page.buffering && !voiceOver
-        let visible = !canHide || !controlsHidden
+        let canHide = !playerOptions && shown && !mini && page.action("PAUSE") != nil && !page.buffering && !voiceOver
+        let visible = !canHide || !controlsHidden || page.paused || page.buffering
         let panelMetrics = PanelMetrics(availableWidth:size.width)
         let panelTop = panelMetrics.baseline + (expanded
             ? panelMetrics.rise + panelMetrics.rowHeight/2 : panelMetrics.compactHeight/2)
@@ -1767,13 +1950,9 @@ private struct MainUI: SwiftUI.View {
                     else if canHide { withAnimation(motion) { controlsHidden.toggle() } }
                 }, extras:{
                     if clip && (!page.shareURL.isEmpty || !page.viewedKey.isEmpty) && slide == 0 && departing == 0 {
-                        if page.modal || ShortsPlacement.active != .drawer {
-                            let overlay = page.shortRoot && ShortsPlacement.active == .overlap
-                            let covered = absorbing || (overlay && expanded)
-                            shortActions(page).allowsHitTesting(!scrub.busy && !covered)
-                                .accessibilityHidden(covered).opacity(absorbing ? 0 : 1)
-                                .padding(.bottom,bottom+(overlay ? panelMetrics.baseline+panelMetrics.compactHeight/2 : dock)+16)
-                                .padding(.trailing,12)
+                        if page.modal {
+                            shortActions(page).allowsHitTesting(!scrub.busy)
+                                .padding(.bottom,bottom+dock+16).padding(.trailing,16)
                         }
                     }
                 }, controls:{
@@ -1842,6 +2021,10 @@ private struct MainUI: SwiftUI.View {
         }
         .animation(motion,value:typing)
         .onChange(of:canHide) { if !$0 { controlsHidden = false } }
+        .onChange(of:page.paused) { if $0 { locked = false; controlsHidden = false } }
+        .onReceive(NotificationCenter.default.publisher(for:UIApplication.didBecomeActiveNotification)) { _ in
+            if page.paused { locked = false; controlsHidden = false }
+        }
         .task(id:canHide && visible && !scrub.busy && !touching && slide == 0 && !expanded ? page.activeKey : "") {
             guard canHide, visible, !scrub.busy, !touching, slide == 0, !expanded, !page.activeKey.isEmpty else { return }
             do { try await Task.sleep(nanoseconds:4_000_000_000) } catch { return }
@@ -2089,18 +2272,22 @@ private struct MainUI: SwiftUI.View {
             if page.buffering || page.loading { ProgressView().padding(.horizontal) }
         }.padding(.horizontal,12).padding(.vertical,3)
     }
+    private var settingsButton: some SwiftUI.View {
+        Glyph(name:"gearshape.fill",title:"Настройки плеера") {
+            controlsHidden = false
+            playerOptions = true
+        }.accessibilityIdentifier("player.settings")
+    }
     private func shortHeader(_ page: ApplePage) -> some SwiftUI.View {
         HStack {
             if let back = page.action("BACK") {
                 Glyph(name:"xmark",title:"Закрыть Shorts") { model.perform(back) }
                     .accessibilityIdentifier("shorts.close")
             }
-            Text("Shorts").font(.title3.bold())
+            Text("Shorts").font(.title3.bold()).padding(.horizontal,15).frame(height:44).controlGlass(Capsule())
             Spacer()
-            if page.playingShort && page.action("MEDIA.RATE") != nil { PlayerSettings(page:page,model:model) }
-            if page.playingShort, let refresh = page.action("REFRESH") {
-                Glyph(name:"arrow.clockwise",title:"Обновить") { model.perform(refresh) }
-            }
+            if page.modal { Glyph(name:"info.circle",title:"Описание Shorts") { panel = .shortDetails } }
+            settingsButton
         }.padding(.horizontal,16).frame(height:46)
     }
     private func timeline(_ page: ApplePage) -> some SwiftUI.View {
@@ -2120,7 +2307,7 @@ private struct MainUI: SwiftUI.View {
 
     // All actions use the current CONTROL snapshot. The presentation never talks to WebKit.
     private func movieControls(_ page: ApplePage, short: Bool, mini: Bool, wide: Bool, miniRect:CGRect) -> some SwiftUI.View {
-        let center = ["RESUME","PAUSE","RETRY_PLAYBACK"].compactMap { page.action($0) }
+        let center = page.action("RETRY_PLAYBACK") ?? page.action("RESUME") ?? page.action("PAUSE")
         let corner = page.playerItems.filter { !["STOP","PREVIOUS","NEXT","RESUME","PAUSE","RETRY_PLAYBACK"].contains($0.action) }
         return ZStack {
             VStack(spacing:0) {
@@ -2149,7 +2336,7 @@ private struct MainUI: SwiftUI.View {
                             Glyph(name:"lock",title:"Блокировать касания") { locked = true }
                         }
                         OutputPicker().frame(width:44,height:44)
-                        if page.action("MEDIA.RATE") != nil { PlayerSettings(page:page,model:model) }
+                        settingsButton
                         Glyph(name:fullscreen || wide ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                               title:fullscreen || wide ? "Свернуть" : "На весь экран") {
                             if wide {
@@ -2174,8 +2361,13 @@ private struct MainUI: SwiftUI.View {
             HStack(spacing:mini ? 12 : 26) {
                 if !short, let previous = page.action("PREVIOUS") { mediaButton(previous,compact:true) }
                 else { Color.clear.frame(width:44,height:44).allowsHitTesting(false).accessibilityHidden(true) }
-                if short && page.buffering { ProgressView().tint(.white) }
-                ForEach(center.filter { !short || (!page.buffering && $0.action != "PAUSE") },id:\.action) { item in mediaButton(item,compact:mini) }
+                ZStack {
+                    if page.buffering {
+                        ProgressView().tint(.white).accessibilityIdentifier("player.loading")
+                    } else if let center {
+                        mediaButton(center,compact:mini).accessibilityIdentifier("player."+center.action)
+                    }
+                }.frame(width:mini ? 44 : 64,height:mini ? 44 : 64)
                 if !short, let next = page.action("NEXT") { mediaButton(next,compact:true) }
                 else { Color.clear.frame(width:44,height:44).allowsHitTesting(false).accessibilityHidden(true) }
             }.allowsHitTesting(!scrub.busy)
@@ -2416,7 +2608,7 @@ private struct MainUI: SwiftUI.View {
             }
             if !page.viewedKey.isEmpty {
                 if page.action("NET.RATE_VIDEO") != nil {
-                    AccountButtons(page:page,model:model).id(page.viewedKey).controlGlass(Capsule())
+                    ClipActions(page:page,model:model,comments:{ openComments(page) },share:{ panel = .share },inline:true,pitch:44).controlGlass(Capsule())
                 }
                 Divider().padding(.horizontal,12)
                 Button { openComments(page) } label: {
@@ -2485,28 +2677,9 @@ private struct MainUI: SwiftUI.View {
         }.buttonStyle(RCButton(.shared)).padding(.horizontal,16).padding(.top,6)
     }
 
-    private func shortActions(_ page: ApplePage) -> some SwiftUI.View {
-        VStack(spacing:12) {
-            if page.action("NET.RATE_VIDEO") != nil {
-                AccountButtons(page:page,model:model,vertical:true).id(page.viewedKey).controlGlass(Capsule())
-            }
-            if page.modal && !page.viewedKey.isEmpty {
-                Glyph(name:"info.circle",title:"Описание ролика") { panel = .shortDetails }
-                if let channel = page.action("OPEN_CHANNEL",page.current?.channelKey ?? "") {
-                    Glyph(name:"person.circle",title:"Канал") { model.perform(channel) }
-                }
-            }
-            if !page.viewedKey.isEmpty {
-                VStack(spacing:0) {
-                    Glyph(name:"bubble.right",title:"Комментарии") { openComments(page) }
-                    if !page.commentCount.isEmpty { Text(page.commentCount).font(.caption2.bold()) }
-                }
-            }
-            if !page.shareURL.isEmpty {
-                Glyph(name:"square.and.arrow.up",title:"Поделиться") { panel = .share }
-            }
-        }
-        .foregroundColor(.white).padding(3)
+    private func shortActions(_ page:ApplePage) -> some SwiftUI.View {
+        ClipActions(page:page,model:model,comments:{ openComments(page) },share:{ panel = .share })
+            .foregroundColor(.white)
     }
 
     private func footer(_ page: ApplePage) -> some SwiftUI.View {

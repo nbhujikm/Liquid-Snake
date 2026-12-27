@@ -5,12 +5,27 @@ import Foundation
 @main
 struct PanelChecks {
     static func main() {
+        for width:CGFloat in [164,248,380,398] {
+            let rect = CGRect(x:71,y:13,width:width,height:54)
+            for percent in [0,1,25,50,75,99,100] {
+                let part = Double(percent)/100
+                precondition(abs(capsuleFraction(rect.minX+width*CGFloat(part),rect)-part)<0.00001)
+            }
+        }
         let travel = CapsuleTravel(limit:400,intermediate:true)
         precondition(travel.target(40,velocity:0) == 52)
         precondition(travel.target(20,velocity:1200) == 400)
         precondition(travel.target(400,velocity:-1400) == 0)
         precondition(travel.description(52) == 0 && travel.description(400) == 1)
-        precondition(ShortsPlacement.resolve(99) == .overlap)
+        precondition(ShortsPlacement.resolve(99) == .above && ShortsPlacement.resolve(0) == .above)
+        let suite = "PanelChecks."+UUID().uuidString
+        let defaults = UserDefaults(suiteName:suite)!
+        defer { defaults.removePersistentDomain(forName:suite) }
+        for option in ShortsPlacement.allCases {
+            precondition(option.store(in:defaults))
+            defaults.set("B",forKey:"shorts.transition")
+            precondition(ShortsPlacement.resolve(defaults.integer(forKey:ShortsPlacement.key)) == option)
+        }
         precondition(ShortsPlacement.resolve(1) == .above)
         for fps in [60,120] {
             check(fps:fps)
@@ -62,6 +77,12 @@ struct PanelChecks {
                 if form == .expanded {
                     let gap = -m.playerY(g) - (m.glassHeight+m.playerHeight(g))/2
                     precondition(abs(gap-7) < 0.001)
+                    let edge = m.baseline-m.playerY(g)+m.playerHeight(g)/2
+                    for pitch: CGFloat in [44,56] {
+                        precondition(abs(m.railEdge(.above,pitch:pitch)-edge-7) < 0.001)
+                        let overlap = edge-m.railEdge(.overlap,pitch:pitch)
+                        precondition(overlap > 0 && overlap <= pitch)
+                    }
                     precondition(abs(g.width*m.scale-m.glassWidth) < 0.001)
                 } else if form == .compact {
                     precondition(m.playerY(g) == 0 && m.playerHeight(g) == m.compactHeight)

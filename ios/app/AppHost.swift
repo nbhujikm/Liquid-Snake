@@ -77,7 +77,11 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLo
     private var started = false
     private var background = false
     private let guest = WKWebsiteDataStore.nonPersistent()
+#if SABR_UI_TEST && targetEnvironment(simulator)
+    private lazy var movie = SimulatorMovie()
+#else
     private lazy var movie = NativeMovie()
+#endif
     private let screen = Screen()
     private lazy var host = AppleHost(services:self, surface:movie, mount:movie, display:screen)
     fileprivate func connect(_ window: InteractionWindow) {

@@ -3,6 +3,40 @@ import UIKit
 
 final class ShortsPanelUITests: XCTestCase {
     @MainActor
+    func testShortPauseAndStablePlayerPreferences() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments += ["-active-short","-shorts.placement","1","-shorts.transition","B"]
+        app.launch()
+        let shorts = app.buttons["tab.SHORTS"]
+        XCTAssertTrue(shorts.waitForExistence(timeout:25))
+        shorts.tap()
+        let pause = app.buttons["player.PAUSE"]
+        XCTAssertTrue(pause.waitForExistence(timeout:10))
+        pause.tap()
+        let play = app.buttons["player.RESUME"]
+        XCTAssertTrue(play.waitForExistence(timeout:6))
+        play.tap()
+        XCTAssertTrue(pause.waitForExistence(timeout:6))
+        app.buttons["player.settings"].tap()
+        let speed = app.buttons["option.RATE"]
+        XCTAssertTrue(speed.waitForExistence(timeout:10))
+        Thread.sleep(forTimeInterval:30)
+        XCTAssertTrue(speed.isHittable)
+        speed.tap()
+        let choice = app.buttons["1.5×"]
+        XCTAssertTrue(choice.waitForExistence(timeout:8))
+        Thread.sleep(forTimeInterval:30)
+        XCTAssertTrue(choice.isHittable)
+        choice.tap()
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(speed.waitForExistence(timeout:5))
+        XCTAssertTrue(speed.label.contains("1.5"))
+        app.buttons["Закрыть"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["shorts.author"].waitForExistence(timeout:8))
+    }
+
+    @MainActor
     func testHomeScrollLoadsTwoBatches() {
         let app = XCUIApplication()
         app.launchArguments.append("-home-pages")
