@@ -423,16 +423,25 @@ private struct RootTabStrip: UIViewRepresentable {
         }
     }
 
+    final class Host: UIView {
+        let bar = UITabBar()
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            bar.frame = bounds
+        }
+    }
     func makeCoordinator() -> Coordinator { Coordinator() }
-    func makeUIView(context: Context) -> UITabBar {
-        let view = UITabBar()
-        view.delegate = context.coordinator
-        return view
+    func makeUIView(context: Context) -> Host {
+        let host = Host()
+        host.bar.delegate = context.coordinator
+        host.addSubview(host.bar)
+        return host
     }
 
-    func updateUIView(_ view: UITabBar, context: Context) {
+    func updateUIView(_ host: Host, context: Context) {
         let coordinator = context.coordinator
-        // SwiftUI opacity alone can leave the backing UITabBar in the AX tree.
+        // Keep the items and identifiers stable. SwiftUI owns the outer view.
+        let view = host.bar
         view.isHidden = !visible
         view.isUserInteractionEnabled = interactive
         view.accessibilityElementsHidden = !interactive
@@ -446,17 +455,13 @@ private struct RootTabStrip: UIViewRepresentable {
                 return item
             }
         }
-        for (index,item) in (view.items ?? []).enumerated() where roots.indices.contains(index) {
-            let identifier = interactive ? "tab." + roots[index] : nil
-            if item.accessibilityIdentifier != identifier { item.accessibilityIdentifier = identifier }
-        }
         if let index = roots.firstIndex(of:selected), view.selectedItem?.tag != index {
             view.selectedItem = view.items?[index]
         }
     }
 
-    static func dismantleUIView(_ view: UITabBar, coordinator: Coordinator) {
-        view.delegate = nil
+    static func dismantleUIView(_ host: Host, coordinator: Coordinator) {
+        host.bar.delegate = nil
         coordinator.choose = nil
     }
 }
@@ -665,7 +670,7 @@ private struct ShortsPanel: SwiftUI.View {
 #endif
     }
 
-    private func tab(_ index: Int, _ g: PanelLayout) -> some SwiftUI.View {
+    @ViewBuilder private func tab(_ index: Int, _ g: PanelLayout) -> some SwiftUI.View {
         let scale = metrics.scale(for:g)
         let key = page.roots[index]
         let left = key == "SHORTS", right = key == "SEARCH"
@@ -682,31 +687,35 @@ private struct ShortsPanel: SwiftUI.View {
         let span = left ? max(height,(2*g.radius+g.reach)*scale)*(1-0.034*g.bump) : height
         let center = left ? -outer+span/2 : (right ? outer-height/2 : x)
         let title = labels[key] ?? key
-        return Button { select(key) } label: {
-            VStack(spacing:1+g.alignment) {
-                Image(systemName:symbols[key] ?? "square.grid.2x2")
-                    .font(.system(size:20+2*g.alignment,weight:.medium))
-                Text(title).font(.caption2).lineLimit(1).minimumScaleFactor(0.65)
-                    .frame(height:14*g.labels).opacity(Double(g.labels)).clipped()
-            }
-            .frame(width:max(44,(72.8-24.8*g.shift)*scale),height:max(44,48*scale))
-            .foregroundColor(active ? .blue : .primary)
-            .offset(x:x-center)
-            .frame(width:span,height:height)
-            .contentShape(Capsule())
+        let glyph = VStack(spacing:1+g.alignment) {
+            Image(systemName:symbols[key] ?? "square.grid.2x2")
+                .font(.system(size:20+2*g.alignment,weight:.medium))
+            Text(title).font(.caption2).lineLimit(1).minimumScaleFactor(0.65)
+                .frame(height:14*g.labels).opacity(Double(g.labels)).clipped()
         }
-        .buttonStyle(RCButton(.shared))
-        .modifier(ShortsGlass(enabled:left || right,opaque:opaque || contrast == .increased))
-        .zIndex(left ? 0 : 1)
-        .accessibilityLabel(Text(compact && left ? "Shorts, раскрыть навигацию" : title))
-        .accessibilityAddTraits(active ? .isSelected : [])
-        .accessibilityIdentifier(compact && left ? "shorts.sections" : compact && right ? "shorts.search" : "tab."+key)
-        .blur(radius:index == 2 || index == 3 ? 4*g.blur : 0)
-        .scaleEffect(key == "HOME" ? 1-0.36*(1-g.home) : 1)
-        .opacity(Double(opacity))
-        .allowsHitTesting(ready && !scrub.busy && opacity > 0.9)
-        .accessibilityHidden(!ready || opacity <= 0.9)
-        .position(x:width/2+center,y:metrics.glassHeight/2)
+        .frame(width:max(44,(72.8-24.8*g.shift)*scale),height:max(44,48*scale))
+        .foregroundColor(active ? .blue : .primary)
+        .offset(x:x-center)
+        .frame(width:span,height:height)
+        .contentShape(Capsule())
+        if left || right {
+            Button { select(key) } label: { glyph }
+                .buttonStyle(RCButton(.shared))
+                .modifier(ShortsGlass(enabled:true,opaque:opaque || contrast == .increased))
+                .accessibilityLabel(Text(compact && left ? "Shorts, раскрыть навигацию" : title))
+                .accessibilityAddTraits(active ? .isSelected : [])
+                .accessibilityIdentifier(left ? "shorts.sections" : "shorts.search")
+                .allowsHitTesting(ready && !scrub.busy && opacity > 0.9)
+                .accessibilityHidden(!ready || opacity <= 0.9)
+                .position(x:width/2+center,y:metrics.glassHeight/2)
+        } else if opacity > 0 {
+            // Transitional glyphs cross the two buttons. They never own a touch.
+            glyph.blur(radius:index == 2 || index == 3 ? 4*g.blur : 0)
+                .scaleEffect(key == "HOME" ? 1-0.36*(1-g.home) : 1)
+                .opacity(Double(opacity))
+                .position(x:width/2+center,y:metrics.glassHeight/2)
+                .allowsHitTesting(false).accessibilityHidden(true)
+        }
     }
 
     @ViewBuilder private func compactTabs(_ g:PanelLayout) -> some SwiftUI.View {
@@ -1719,6 +1728,7 @@ private struct PlayerUI<ShortDrag: Gesture, Move: Gesture, Extras: SwiftUI.View,
     let previewKey: String
     let width, height: CGFloat
     let short, mini, shown, full: Bool
+    let reservedBottom: CGFloat
     let offset: CGFloat
     let landing: Bool
     let landingImage: String?
@@ -1771,7 +1781,6 @@ private struct PlayerUI<ShortDrag: Gesture, Move: Gesture, Extras: SwiftUI.View,
         }
         .frame(width:width,height:height)
         .background(Color.black).clipped().contentShape(Rectangle())
-        .gesture(shortDrag,including:short ? .gesture : .subviews)
         .overlay {
             if page.watch && !full && !mini && model.frameVideo != page.viewedKey && !page.viewedKey.isEmpty {
                 Artwork(source:page.current?.imageURL ?? poster ?? "")
@@ -1780,7 +1789,16 @@ private struct PlayerUI<ShortDrag: Gesture, Move: Gesture, Extras: SwiftUI.View,
             }
         }
         .gesture(move,including:mini ? .gesture : .subviews)
-        .gesture(TapGesture().onEnded { tap() },including:short || mini ? .gesture : .subviews)
+        .gesture(TapGesture().onEnded { tap() },including:mini ? .gesture : .subviews)
+        .overlay(alignment:.top) {
+            // The video fills the screen. Its gestures end above the visible controls.
+            if short {
+                Color.clear.frame(width:width,height:max(0,height-reservedBottom))
+                    .contentShape(Rectangle())
+                    .gesture(shortDrag.exclusively(before: TapGesture().onEnded { tap() }))
+                    .accessibilityHidden(true)
+            }
+        }
         .overlay {
             if page.watch && !mini && !locked {
                 WatchGestures(page:page,model:model,tap:tap,zoom:$zoom,boosting:$boosting)
@@ -2097,6 +2115,7 @@ private struct MainUI: SwiftUI.View {
             // Move the same movie view in every mode. Only its bounds change.
             PlayerUI(page:page,movie:movie,preview:preview,previewKey:model.previewKey,
                      width:width,height:height,short:clip,mini:mini,shown:shown,full:full,
+                     reservedBottom:page.shortRoot ? dock+bottom : 0,
                      offset:clip && !reduceMotion && !landing ? slide : 0,landing:landing,landingImage:landingImage,
                      next:clip ? neighbour(page,forward:true) : nil,previous:clip ? neighbour(page,forward:false) : nil,
                      poster:source?.image,shortDrag:shortDrag(page,height:height),move:moveMini(travel),model:model,locked:$locked,

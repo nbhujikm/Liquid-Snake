@@ -55,10 +55,10 @@ final class ShortsPanelUITests: XCTestCase {
     }
 
     @MainActor
-    func testCompactSearchAfterDisclosureInOverlapAndDrawer() {
+    func testCompactSearchAfterDisclosureInAllPlacements() {
         continueAfterFailure = false
         let app = XCUIApplication()
-        for placement in ["2","3"] {
+        for placement in ["1","2","3"] {
             app.launchArguments = ["-active-short","-shorts.placement",placement]
             app.launch()
             let tab = app.buttons["tab.SHORTS"]
@@ -71,8 +71,12 @@ final class ShortsPanelUITests: XCTestCase {
             XCTAssertTrue(author.waitForExistence(timeout:8))
             let row = author.frame.midY
             XCTAssertTrue(left.isHittable)
+            XCTAssertFalse(tab.exists,"The full strip is still accessible behind the compact buttons")
+            XCTAssertFalse(app.buttons["tab.HOME"].exists)
             left.tap()
-            XCTAssertTrue(tab.waitForExistence(timeout:8))
+            XCTAssertTrue(tab.waitForExistence(timeout:8),"No disclosure in placement " + placement)
+            XCTAssertTrue(tab.isHittable)
+            XCTAssertTrue(tab.isSelected)
             XCTAssertLessThan(author.frame.midY,row-36,"The accessory should move up with the visible tabs")
             XCTAssertFalse(app.buttons["player.RESUME"].exists,"Tapping the strip paused the video")
             XCTAssertFalse(left.exists)
@@ -80,10 +84,11 @@ final class ShortsPanelUITests: XCTestCase {
             let search = app.buttons["shorts.search"]
             XCTAssertTrue(search.waitForExistence(timeout:8))
             XCTAssertTrue(search.isHittable)
+            XCTAssertFalse(tab.exists)
             XCTAssertGreaterThan(search.frame.midX,app.frame.width*0.80)
             XCTAssertEqual(author.frame.midY,row,accuracy:18)
             search.tap()
-            XCTAssertTrue(app.textFields.firstMatch.waitForExistence(timeout:10))
+            XCTAssertTrue(app.textFields["search.input"].waitForExistence(timeout:10))
             XCTAssertFalse(left.exists)
             app.terminate()
         }
@@ -145,7 +150,11 @@ final class ShortsPanelUITests: XCTestCase {
         capture.lifetime = .keepAlways
         add(capture)
         close.tap()
+        XCTAssertTrue(app.textFields["search.input"].waitForExistence(timeout:8))
+        XCTAssertTrue(app.buttons["search.filter"].exists)
         XCTAssertTrue(search.waitForExistence(timeout:8))
+        XCTAssertTrue(search.isSelected)
+        XCTAssertTrue(search.isHittable)
         XCTAssertFalse(app.buttons["Скопировано"].exists)
     }
 
