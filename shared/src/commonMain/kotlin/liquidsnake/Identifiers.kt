@@ -46,6 +46,7 @@ data class Action(val name: String) {
     companion object {
         val SELECT_ROOT = Action("SELECT_ROOT")
         val BACK = Action("BACK")
+        val OPEN_NOTIFICATIONS = Action("OPEN_NOTIFICATIONS")
         val QUERY = Action("QUERY")
         val REFRESH = Action("REFRESH")
         val LOAD_MORE = Action("LOAD_MORE")

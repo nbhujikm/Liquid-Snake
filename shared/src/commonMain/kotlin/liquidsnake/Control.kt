@@ -215,9 +215,13 @@ class Control(private val scope: CoroutineScope) : Executor {
         val old = byProvider
         val next = linkedMapOf<Address, Map<Offer, Command>>()
         val sameView = current.value.navigation === navigation
-        val back = if (navigation.atRoot) emptyList()
-            else listOf(Offer.to(Address.CONTROL, Group.NAV, Action.BACK, Binding(scope = navigation.scope)))
-        next[Address.CONTROL] = commandsFor(Address.CONTROL, back)
+        val route = when {
+            !navigation.atRoot -> Action.BACK
+            navigation.root == "HOME" -> Action.OPEN_NOTIFICATIONS
+            else -> null
+        }
+        val routes = route?.let { listOf(Offer.to(address, Group.NAV, it, Binding(scope = navigation.scope))) }
+        next[address] = commandsFor(address, routes.orEmpty())
         for ((owner, provider) in providers) {
             val offers = provider.second(navigation)
             // Reuse only the exact immutable publication for the same navigation snapshot.
@@ -299,6 +303,9 @@ class Control(private val scope: CoroutineScope) : Executor {
         val changed = when (action) {
             Action.SELECT_ROOT -> (value as? Input.Text)?.value?.let(::selectRoot) == true
             Action.BACK -> back()
+            Action.OPEN_NOTIFICATIONS -> value == null && command.provider == address &&
+                navigation.atRoot && navigation.root == "HOME" && command.offer.binding?.scope == navigation.scope &&
+                push("NOTIFICATIONS", "NOTIFICATIONS")
             Action.OPEN_CHANNEL, Action.SELECT_SECTION, Action.OPEN_COMMENTS, Action.CLOSE_COMMENTS ->
                 return browse.activate(action, command.offer)
             else -> false

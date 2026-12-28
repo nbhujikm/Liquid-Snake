@@ -18,6 +18,74 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalCoroutinesApi::class)
 class CoreContractsTest {
     @Test
+    fun notificationsAreOneHomeChildAndBackRestoresTheVisitWithoutRequests() = runTest {
+        val net = TestNetwork()
+        val host = host(net, preload = true)
+        try {
+            val ui = host.app.ui
+            runCurrent()
+            val action = Action.OPEN_NOTIFICATIONS
+            val home = ui.navigation.value.navigation.view
+            val collection = assertNotNull(ui.collections.value.collection)
+            val requests = net.requests
+            val bell = command(ui, action)
+            assertEquals(home.scope, bell.offer.binding?.scope)
+            assertIs<Rejected>(ui.activate(bell, Input.Text("unexpected")))
+            assertIs<Accepted>(ui.activate(bell))
+            val child = ui.navigation.value.navigation
+            assertEquals("NOTIFICATIONS", child.context)
+            assertEquals(listOf(home, child.view), child.path)
+            assertNull(child.modal)
+            assertNull(find(ui, action))
+            assertNull(find(ui, Action.LOAD_MORE))
+            assertNull(ui.collections.value.collection)
+            assertIs<Rejected>(ui.activate(bell))
+            val back = command(ui, Action.BACK)
+            assertIs<Accepted>(ui.activate(back))
+            runCurrent()
+            assertEquals(home, ui.navigation.value.navigation.view)
+            assertEquals(collection.id, ui.collections.value.collection?.id)
+            assertEquals(collection.rows, ui.collections.value.collection?.rows)
+            assertIs<Rejected>(ui.activate(bell))
+            assertIs<Accepted>(ui.activate(command(ui, action)))
+            assertIs<Rejected>(ui.activate(back))
+            open(ui, "HOME")
+            assertTrue(ui.navigation.value.navigation.atRoot)
+            assertNull(find(ui, Action.BACK))
+            assertIs<Accepted>(ui.activate(command(ui, action)))
+            open(ui, "SETTINGS")
+            assertNull(find(ui, action))
+            assertNull(find(ui, Action.BACK))
+            runCurrent()
+            assertEquals(requests, net.requests)
+            assertTrue(host.player.loads.isEmpty())
+        } finally { host.app.close() }
+    }
+
+    @Test
+    fun notificationsStayOpenWhenThePendingHomeRequestCompletes() = runTest {
+        val pending = CompletableDeferred<HttpsReply>()
+        val net = TestNetwork().apply { home = pending }
+        val host = host(net)
+        try {
+            val ui = host.app.ui
+            runCurrent()
+            assertEquals(1, net.homeRequests)
+            assertIs<Accepted>(ui.activate(command(ui, Action.OPEN_NOTIFICATIONS)))
+            val back = command(ui, Action.BACK)
+            pending.complete(HttpsReply(200, """{"contents":{"richGridRenderer":{"contents":[
+                {"videoRenderer":{"videoId":"$video"}}]}}}"""))
+            runCurrent()
+            assertEquals("NOTIFICATIONS", ui.navigation.value.navigation.context)
+            assertNull(ui.collections.value.collection)
+            assertSame(back, command(ui, Action.BACK))
+            assertIs<Accepted>(ui.activate(back))
+            assertEquals(listOf(video), ui.collections.value.collection?.rows?.map { it.id })
+            assertEquals(1, net.homeRequests)
+        } finally { host.app.close() }
+    }
+
+    @Test
     fun rootsAndQueryKeepCompatibleCommandsAndRevokeCommandsThatLeftTheScope() = runTest {
         val host = host()
         try {
@@ -451,6 +519,13 @@ class CoreContractsTest {
             assertIs<Accepted>(ui.activate(command(ui,Action.SELECT_SECTION,"topic:Space")))
             runCurrent()
             assertEquals(listOf(river),ui.collections.value.collection?.rows?.map { it.id })
+            val topic = ui.navigation.value.navigation.view
+            val requests = net.requests
+            assertIs<Accepted>(ui.activate(command(ui, Action.OPEN_NOTIFICATIONS)))
+            assertIs<Accepted>(ui.activate(command(ui, Action.BACK)))
+            assertEquals(topic, ui.navigation.value.navigation.view)
+            assertEquals(listOf(river), ui.collections.value.collection?.rows?.map { it.id })
+            assertEquals(requests, net.requests)
             assertIs<Accepted>(ui.activate(command(ui,Action.SELECT_SECTION,"all")))
             assertEquals(home.id,ui.collections.value.collection?.id)
             assertEquals("",ui.query.value.query)
@@ -1115,6 +1190,7 @@ class CoreContractsTest {
     }
 
     private class TestNetwork : NetworkTransport {
+        var requests = 0
         var recommend: ((String) -> HttpsReply)? = null
         var page21: HttpsReply? = null
         val pageEndpoints = mutableListOf<String>()
@@ -1128,6 +1204,7 @@ class CoreContractsTest {
         var watch: CompletableDeferred<HttpsReply>? = null
 
         override suspend fun request(url: String, headers: Map<String, String>, body: String?): HttpsReply {
+            requests++
             if ("/navigation/resolve_url?" in url) {
                 seedRequests++
                 delayShorts?.await()
