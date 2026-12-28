@@ -18,6 +18,77 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalCoroutinesApi::class)
 class CoreContractsTest {
     @Test
+    fun rankedShortsUseTheActiveProfileAndKeepProviderContinuations() = runTest {
+        val a = "UC" + "A".repeat(22)
+        val b = "UC" + "B".repeat(22)
+        val source = object : AccountAdapter, AccountReader {
+            override suspend fun perform(action: AccountAction) = AccountReply(AccountResult.CHANNEL)
+            override suspend fun library(operation: String, ids: String, token: String) =
+                HttpsReply(200, """{"items":[]}""")
+        }
+        val feed = AccountFeed(source,StandardTestDispatcher(testScheduler))
+        val account = Account(source) {}
+        val context = RequestContext(ContextKind.SHORTS)
+        val rows = listOf(ContentRow("AAAAAAAAAAA",ContentKind.SHORT,channelId=a),
+            ContentRow("BBBBBBBBBBB",ContentKind.SHORT,channelId=b,occurrence=Occurrence(params="second")))
+        val page = Page(rows + rows[0],Cursor(context,"page2",Endpoint.REEL_SEQUENCE))
+        assertIs<Accepted>(account.run(AccountAction.SIGN_IN,null))
+        account.include(setOf(b),emptyMap())
+        val first = feed.shorts(page,account) { true }
+        assertEquals(rows.reversed(),first.rows)
+        assertEquals(page.continuation,first.continuation)
+        assertIs<Accepted>(account.run(AccountAction.SIGN_IN,null))
+        account.include(setOf(a),emptyMap())
+        val second = feed.shorts(page,account) { true }
+        assertEquals(rows,second.rows)
+        val stale = runCatching { feed.shorts(page,account) { false } }.exceptionOrNull()
+        assertIs<kotlinx.coroutines.CancellationException>(stale)
+        assertEquals(setOf(a),account.snapshots.value.subscriptions)
+        assertIs<Accepted>(account.run(AccountAction.SIGN_OUT,null))
+        assertTrue(account.snapshots.value.subscriptions.isEmpty())
+    }
+
+    @Test
+    fun onlyConfirmedWritesChangeCountsAndStaleReadsCannotRestoreRemovedSubscriptions() = runTest {
+        val creator = "UC" + "C".repeat(22)
+        val gate = CompletableDeferred<Unit>()
+        var reply = AccountResult.CHANNEL
+        var writes = 0
+        val account = Account(object : AccountAdapter, AccountWriter {
+            override val supportsWrites = true
+            override suspend fun perform(action: AccountAction) = AccountReply(AccountResult.CHANNEL)
+            override suspend fun write(request: AccountWrite, valid: () -> Boolean): AccountReply {
+                writes++
+                gate.await()
+                return AccountReply(reply)
+            }
+        }) {}
+        assertIs<Accepted>(account.run(AccountAction.SIGN_IN,null))
+        suspend fun send(action: Action, input: String = "") =
+            account.write(AccountWrite(action,video,creator,input)) { true }
+        val first = async { send(subscribe) }
+        runCurrent()
+        assertIs<Rejected>(send(subscribe))
+        assertEquals(1,writes)
+        gate.complete(Unit)
+        assertIs<Accepted>(first.await())
+        assertIs<Rejected>(send(subscribe))
+        assertIs<Accepted>(send(unsubscribe))
+        account.include(setOf(creator),emptyMap())
+        assertTrue(creator !in account.snapshots.value.subscriptions)
+        assertIs<Accepted>(send(rateVideo,"like"))
+        assertEquals(1,account.snapshots.value.likesDelta[video])
+        reply = AccountResult.DENIED
+        assertIs<Rejected>(send(rateVideo,"none"))
+        assertEquals("like",account.snapshots.value.ratings[video])
+        reply = AccountResult.CHANNEL
+        assertIs<Accepted>(send(rateVideo,"none"))
+        assertEquals(0,account.snapshots.value.likesDelta[video])
+        assertIs<Accepted>(send(postComment,"demo"))
+        assertEquals(1,account.snapshots.value.newComments[video])
+    }
+
+    @Test
     fun notificationsAreOneHomeChildAndBackRestoresTheVisitWithoutRequests() = runTest {
         val net = TestNetwork()
         val host = host(net, preload = true)

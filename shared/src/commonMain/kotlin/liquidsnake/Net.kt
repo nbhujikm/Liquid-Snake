@@ -203,11 +203,31 @@ class Net(
             }
         }
         val operationSession = session
-        val job = scope.async(trace ?: kotlin.coroutines.EmptyCoroutineContext) { source.page(context, cursor, operationSession) }
+        val owner = accountSession
+        val shorts = context.kind == ContextKind.SHORTS || context.kind == ContextKind.SHORT_LIBRARY
+        val ranking = if (shorts && owner.authenticated) libraries[ContextKind.HOME] else null
+        val job = scope.async(trace ?: kotlin.coroutines.EmptyCoroutineContext) {
+            val first = source.page(context,cursor,operationSession)
+            if (ranking == null) return@async first
+            if (owner != accountSession) throw CancellationException("Account changed")
+            // The root resolver normally yields one seed. Rank it with the first
+            // continuation, leaving the original continuation usable on a transient error.
+            val more = first.continuation
+            val batch = if (cursor == null && context.kind == ContextKind.SHORTS && first.rows.size == 1 && more != null) {
+                try {
+                    val next = source.page(context,more,operationSession)
+                    first.copy(rows=first.rows+next.rows,continuation=next.continuation?.takeUnless { it == more })
+                } catch (e: CancellationException) { throw e }
+                  catch (_: ProviderFailure) { first }
+            } else first
+            if (owner != accountSession) throw CancellationException("Account changed")
+            ranking.shorts(batch,requireNotNull(account)) { owner == accountSession && operationSession == session }
+        }
         operations += job
         try {
             val result = job.await()
-            if (operationSession != session) throw CancellationException("Network session changed")
+            if (operationSession != session || shorts && owner != accountSession)
+                throw CancellationException("Network session changed")
             return result
         } finally {
             job.cancel()

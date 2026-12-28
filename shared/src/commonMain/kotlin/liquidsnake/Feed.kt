@@ -129,13 +129,24 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         homeNudge = false
         confirmedWatch = null
         replaceSuggestions(null, emptyList(), null)
-        val fresh = listOf(ContextKind.HOME,ContextKind.SUBSCRIPTIONS).map { kind ->
+        warming?.cancel()
+        collections.values.filter { it.request.kind == ContextKind.SHORT_LIBRARY }.map { it.id }.forEach(::drop)
+        val fresh = listOf(ContextKind.HOME,ContextKind.SUBSCRIPTIONS,ContextKind.SHORTS).map { kind ->
             roots[kind.name]?.let(::drop)
-            create(RequestContext(kind),Retention.CACHE).also { roots[kind.name] = it.id }
+            create(RequestContext(kind),Retention.CACHE,shorts = kind == ContextKind.SHORTS)
+                .also { roots[kind.name] = it.id }
         }
         control.batch {
             publish()
-            fresh.forEach { load(it) }
+            val home = load(fresh[0])
+            load(fresh[1])
+            val clips = fresh[2]
+            if (current() === clips) load(clips)
+            else if (preloadShorts) warming = scope.launch {
+                home.join()
+                if (collections[clips.id] === clips && clips.state == LoadState.IDLE)
+                    load(clips,speculative=true).join()
+            }
         }
     }
 
@@ -389,13 +400,16 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
             fun write(action: Action) = add(Offer.to(Address.NET, Group.FEED, action, target, video.channelId))
             write(rateVideo)
             write(saveVideo)
-            if (video.channelId != null && video.channelId !in net.accountView.value.subscriptions) write(subscribe)
+            if (video.channelId != null)
+                write(if (video.channelId in net.accountView.value.subscriptions) unsubscribe else subscribe)
             if (browse.comments == c.id && c.commentInfo != null) write(postComment)
         }
         if (user != null && nav.context.startsWith("CHANNEL:")) {
             val id = owner.channel?.id
-            if (id != null && id !in net.accountView.value.subscriptions)
-                add(Offer.to(Address.NET,Group.FEED,subscribe,binding.copy(session=user,content=id),id))
+            if (id != null) {
+                val action = if (id in net.accountView.value.subscriptions) unsubscribe else subscribe
+                add(Offer.to(Address.NET,Group.FEED,action,binding.copy(session=user,content=id),id))
+            }
         }
         val authorIds = visibleRows.mapNotNullTo(linkedSetOf()) { it.channelId }
         c.current?.let(::decorate)?.channelId?.let(authorIds::add)
@@ -509,7 +523,8 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
                 channelId = incoming.channelId ?: owner?.id,
                 channelName = incoming.channelName.ifBlank { owner?.name.orEmpty() },
                 channelAvatar = incoming.channelAvatar ?: owner?.avatar)
-            if (!net.accountSession.authenticated || c.request.kind !in setOf(ContextKind.HOME,ContextKind.SUBSCRIPTIONS))
+            if (!net.accountSession.authenticated || c.request.kind !in setOf(ContextKind.HOME,ContextKind.SUBSCRIPTIONS,
+                    ContextKind.SHORTS,ContextKind.SHORT_LIBRARY))
                 rememberMetadata(row)
             result[row.id] = merge(row, result[row.id] ?: previous[row.id])
         }

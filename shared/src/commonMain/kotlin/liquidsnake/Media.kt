@@ -99,6 +99,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
     private var saved: Session? = null
     // Only a surviving Shorts root visit can reclaim this confirmed session.
     private var channelShort: Session? = null
+    private var shortEpoch = 1L
     private var currentGeneration: Long? = null
     private var serial = 0L
     private var pending: Operation? = null
@@ -152,6 +153,12 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
         links.observe(control.navigationChanges) { navigate(it.next, it.previous) }
         connected = true
         links.observe(feed.changes) {
+            val epoch = feed.snapshots.value.accountEpoch
+            if (shortEpoch != epoch) {
+                shortEpoch = epoch
+                channelShort = null
+                if (active?.kind == PlayKind.SHORT || pending?.kind == PlayKind.SHORT) closeShorts(explicit = true)
+            }
             cardOffers = cards()
             publish()
         }

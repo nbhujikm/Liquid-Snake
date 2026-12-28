@@ -120,10 +120,11 @@ internal class AccountFeed(private val reader: AccountReader, private val parsin
             while (candidates.isNotEmpty()) {
                 val choice = candidates.maxBy { (index,video) ->
                     val author = video.row.channelId
-                    var score = -index - 12 * (counts[author] ?: 0)
+                    var score = -index - (if (author == null) 0 else 12 * (counts[author] ?: 0))
                     if (author in creators) score += 9
                     if (video.category in topics) score += 5
-                    if (author in state.subscriptions) score += 3
+                    if (author in state.subscriptions) score += if (video.row.kind == ContentKind.SHORT) 14 else 3
+                    if (video.row.kind == ContentKind.SHORT && state.ratings[video.row.id] == "like") score += 7
                     if (state.ratings[video.row.id] == "dislike") score -= 50
                     score
                 }
@@ -133,6 +134,35 @@ internal class AccountFeed(private val reader: AccountReader, private val parsin
                 add(row)
             }
         }
+    }
+
+    // Preserve the provider's Short classification, sequence metadata and opaque cursor.
+    // Only the order within this page is local. The selected shelf item stays first.
+    suspend fun shorts(page: Page, account: Account, valid: () -> Boolean): Page {
+        val clips = page.rows.filter { it.kind == ContentKind.SHORT && videoId.matches(it.id) }.distinctBy { it.id }
+        if (clips.isEmpty()) return page
+        val ids = clips.take(50).map { it.id }.toSet()
+        val joined = ids.joinToString(",")
+        val details = optional("videos",joined).mapNotNull(::video).associateBy { it.row.id }
+        val ratings = optional("ratings",joined).mapNotNull { item ->
+            val id = item.at("videoId").string()?.takeIf { it in ids } ?: return@mapNotNull null
+            item.at("rating").string()?.takeIf { it in setOf("like","dislike","none") }?.let { id to it }
+        }.toMap()
+        currentCoroutineContext().ensureActive()
+        if (!valid()) throw kotlinx.coroutines.CancellationException("Сессия заменена")
+        account.include(emptySet(),ratings)
+        val videos = clips.map { clip ->
+            val extra = details[clip.id]
+            val info = extra?.row
+            val row = if (info == null) clip else clip.copy(
+                title=clip.title.ifBlank { info.title }, channelId=clip.channelId ?: info.channelId,
+                channelName=clip.channelName.ifBlank { info.channelName }, thumbnail=clip.thumbnail ?: info.thumbnail,
+                likes=info.likes ?: clip.likes, countText=info.countText.ifBlank { clip.countText })
+            Video(row,extra?.category.orEmpty())
+        }
+        val state = account.snapshots.value
+        val ranked = ranked(Batch(videos,null,emptySet(),ratings),state)
+        return page.copy(rows=ranked)
     }
 
     suspend fun page(context: RequestContext, cursor: Cursor?, account: Account, valid: () -> Boolean): Page = lock.withLock {

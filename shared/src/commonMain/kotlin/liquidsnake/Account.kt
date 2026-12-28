@@ -17,9 +17,10 @@ interface AccountAdapter {
 
 internal val rateVideo = Address.NET.action("RATE_VIDEO")
 internal val subscribe = Address.NET.action("SUBSCRIBE")
+internal val unsubscribe = Address.NET.action("UNSUBSCRIBE")
 internal val saveVideo = Address.NET.action("SAVE_VIDEO")
 internal val postComment = Address.NET.action("COMMENT")
-internal val writes = setOf(rateVideo,subscribe,saveVideo,postComment)
+internal val writes = setOf(rateVideo,subscribe,unsubscribe,saveVideo,postComment)
 internal data class AccountWrite(val action: Action, val video: String, val channel: String, val value: String)
 internal interface AccountWriter {
     val supportsWrites: Boolean
@@ -29,6 +30,8 @@ internal interface AccountWriter {
 data class AccountView(val connected: Boolean = false, val busy: Boolean = false,
                        val result: AccountResult = AccountResult.GUEST,
                        val ratings: Map<String,String> = emptyMap(), val subscriptions: Set<String> = emptySet(),
+                       val removedChannels: Set<String> = emptySet(), val likesDelta: Map<String,Int> = emptyMap(),
+                       val newComments: Map<String,Int> = emptyMap(),
                        val epoch: Long = 1, val posted: Long = 0, val saved: Set<String> = emptySet())
 internal val signIn = Address.NET.action("SIGN_IN")
 internal val signOut = Address.NET.action("SIGN_OUT")
@@ -56,7 +59,7 @@ internal class Account(private val adapter: AccountAdapter, private val changeSe
 
     suspend fun run(action: AccountAction, trace: TraceLink?): Outcome {
         val prior = view.value
-        if (prior.busy) return Rejected("Операция уже выполняется")
+        if (prior.busy || writing) return Rejected("Операция уже выполняется")
         val ticket = ++generation
         publish(prior.copy(busy=true))
         trace?.emit(Address.NET,Stage.ACCOUNT,ResultKind.STARTED)
@@ -89,7 +92,7 @@ internal class Account(private val adapter: AccountAdapter, private val changeSe
     }
     fun include(channels: Set<String>, ratings: Map<String,String>) {
         val prior = view.value
-        val next = prior.copy(subscriptions=prior.subscriptions + channels,ratings=ratings + prior.ratings)
+        val next = prior.copy(subscriptions=prior.subscriptions + (channels - prior.removedChannels),ratings=ratings + prior.ratings)
         if (next != prior) publish(next)
     }
     private var writing = false
@@ -100,12 +103,15 @@ internal class Account(private val adapter: AccountAdapter, private val changeSe
         val value = request.value
         val validInput = when (request.action) {
             rateVideo -> value in setOf("like","dislike","none")
-            subscribe -> request.channel.matches(Regex("UC[a-zA-Z0-9_-]{22}"))
+            subscribe, unsubscribe -> request.channel.matches(Regex("UC[a-zA-Z0-9_-]{22}"))
             saveVideo -> value.matches(Regex("PL[a-zA-Z0-9_-]{10,80}"))
             postComment -> value.isNotBlank() && value.length <= 10000
             else -> false
         }
-        if (!validInput || (request.action != subscribe && !videoId.matches(request.video))) return Rejected("Проверьте введённое значение")
+        if (!validInput || (request.action !in setOf(subscribe,unsubscribe) && !videoId.matches(request.video))) return Rejected("Проверьте введённое значение")
+        val subscribed = request.channel in view.value.subscriptions
+        if (request.action == subscribe && subscribed || request.action == unsubscribe && !subscribed)
+            return Rejected("Состояние подписки изменилось")
         val owner = generation
         writing = true
         try {
@@ -114,12 +120,27 @@ internal class Account(private val adapter: AccountAdapter, private val changeSe
             if (owner != generation || !valid() || result.result == AccountResult.CANCELLED)
                 return Rejected("Действие отменено",cancelled=true)
             if (result.result != AccountResult.CHANNEL)
-                return Rejected("YouTube не подтвердил действие" + (result.http?.let { " (HTTP $it)" } ?: ""))
+                return Rejected(when (result.result) {
+                    AccountResult.EXPIRED -> "Доступ для записи отозван. Подтвердите его при следующем действии."
+                    AccountResult.DENIED -> "Запись недоступна. Проверьте выбранный канал и разрешения Google."
+                    AccountResult.QUOTA -> "Лимит запросов YouTube исчерпан. Попробуйте позже."
+                    AccountResult.NETWORK -> "Нет подтверждения от YouTube. Проверьте результат перед повтором."
+                    AccountResult.STORAGE -> "Не удалось сохранить разрешение в связке ключей."
+                    else -> "YouTube не подтвердил действие" + (result.http?.let { " (HTTP $it)" } ?: "")
+                })
             val prior = view.value
             publish(when (request.action) {
-                rateVideo -> prior.copy(ratings = prior.ratings + (request.video to value))
-                subscribe -> prior.copy(subscriptions = prior.subscriptions + request.channel)
-                postComment -> prior.copy(posted = prior.posted + 1)
+                rateVideo -> {
+                    val delta = (if (value == "like") 1 else 0) - (if (prior.ratings[request.video] == "like") 1 else 0)
+                    prior.copy(ratings = prior.ratings + (request.video to value),
+                        likesDelta = prior.likesDelta + (request.video to ((prior.likesDelta[request.video] ?: 0) + delta)))
+                }
+                subscribe -> prior.copy(subscriptions = prior.subscriptions + request.channel,
+                    removedChannels = prior.removedChannels - request.channel)
+                unsubscribe -> prior.copy(subscriptions = prior.subscriptions - request.channel,
+                    removedChannels = prior.removedChannels + request.channel)
+                postComment -> prior.copy(posted = prior.posted + 1, newComments = prior.newComments +
+                    (request.video to ((prior.newComments[request.video] ?: 0) + 1)))
                 else -> prior.copy(saved = prior.saved + request.video)
             })
             return Accepted()
