@@ -409,6 +409,7 @@ private struct SeekAccessibility: ViewModifier {
 private struct RootTabStrip: UIViewRepresentable {
     let roots: [String]
     let selected: String
+    let visible: Bool
     let interactive: Bool
     let select: (String) -> Void
 
@@ -431,6 +432,8 @@ private struct RootTabStrip: UIViewRepresentable {
 
     func updateUIView(_ view: UITabBar, context: Context) {
         let coordinator = context.coordinator
+        // SwiftUI opacity alone can leave the backing UITabBar in the AX tree.
+        view.isHidden = !visible
         view.isUserInteractionEnabled = interactive
         view.accessibilityElementsHidden = !interactive
         coordinator.choose = interactive ? select : nil
@@ -442,6 +445,10 @@ private struct RootTabStrip: UIViewRepresentable {
                 item.accessibilityIdentifier = "tab." + key
                 return item
             }
+        }
+        for (index,item) in (view.items ?? []).enumerated() where roots.indices.contains(index) {
+            let identifier = interactive ? "tab." + roots[index] : nil
+            if item.accessibilityIdentifier != identifier { item.accessibilityIdentifier = identifier }
         }
         if let index = roots.firstIndex(of:selected), view.selectedItem?.tag != index {
             view.selectedItem = view.items?[index]
@@ -690,21 +697,24 @@ private struct ShortsPanel: SwiftUI.View {
         }
         .buttonStyle(RCButton(.shared))
         .modifier(ShortsGlass(enabled:left || right,opaque:opaque || contrast == .increased))
-        .zIndex(left ? -1 : 0)
+        .zIndex(left ? 0 : 1)
         .accessibilityLabel(Text(compact && left ? "Shorts, раскрыть навигацию" : title))
         .accessibilityAddTraits(active ? .isSelected : [])
         .accessibilityIdentifier(compact && left ? "shorts.sections" : compact && right ? "shorts.search" : "tab."+key)
         .blur(radius:index == 2 || index == 3 ? 4*g.blur : 0)
         .scaleEffect(key == "HOME" ? 1-0.36*(1-g.home) : 1)
-        .opacity(Double(opacity)).offset(x:center)
+        .opacity(Double(opacity))
         .allowsHitTesting(ready && !scrub.busy && opacity > 0.9)
         .accessibilityHidden(!ready || opacity <= 0.9)
+        .position(x:width/2+center,y:metrics.glassHeight/2)
     }
 
     @ViewBuilder private func compactTabs(_ g:PanelLayout) -> some SwiftUI.View {
-        let buttons = ZStack {
+        // Both side buttons must lie inside the actual bounds of the glass container.
+        // An offset from a centred 54 pt stack draws the controls outside its hit area.
+        let buttons = ZStack(alignment:.topLeading) {
             ForEach(page.roots.indices,id:\.self) { i in tab(i,g) }
-        }
+        }.frame(width:width,height:metrics.glassHeight)
 #if compiler(>=6.2)
         if #available(iOS 26.0,*) {
             GlassEffectContainer(spacing:8*scale) { buttons }
@@ -719,7 +729,7 @@ private struct ShortsPanel: SwiftUI.View {
         return ZStack {
             // Keep UIKit and its selection lens mounted through the swipe.
             // Only the visible, settled controls may receive touches.
-            RootTabStrip(roots:page.roots,selected:page.root,interactive:interactive,select:select)
+            RootTabStrip(roots:page.roots,selected:page.root,visible:systemTabs,interactive:interactive,select:select)
                 .frame(width:metrics.tabWidth,height:metrics.tabHeight)
                 .scaleEffect(x:1-0.034*min(0,g.bump),y:1)
                 .offset(y:metrics.tabOffset)

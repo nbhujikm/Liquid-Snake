@@ -67,12 +67,21 @@ final class ShortsPanelUITests: XCTestCase {
             let left = app.buttons["shorts.sections"]
             XCTAssertTrue(left.waitForExistence(timeout:10))
             XCTAssertTrue(app.buttons["player.PAUSE"].waitForExistence(timeout:10))
+            let author = app.buttons["shorts.author"]
+            XCTAssertTrue(author.waitForExistence(timeout:8))
+            let row = author.frame.midY
+            XCTAssertTrue(left.isHittable)
             left.tap()
             XCTAssertTrue(tab.waitForExistence(timeout:8))
+            XCTAssertLessThan(author.frame.midY,row-36,"The accessory should move up with the visible tabs")
+            XCTAssertFalse(app.buttons["player.RESUME"].exists,"Tapping the strip paused the video")
+            XCTAssertFalse(left.exists)
             tab.tap()
             let search = app.buttons["shorts.search"]
             XCTAssertTrue(search.waitForExistence(timeout:8))
             XCTAssertTrue(search.isHittable)
+            XCTAssertGreaterThan(search.frame.midX,app.frame.width*0.80)
+            XCTAssertEqual(author.frame.midY,row,accuracy:18)
             search.tap()
             XCTAssertTrue(app.textFields.firstMatch.waitForExistence(timeout:10))
             XCTAssertFalse(left.exists)
