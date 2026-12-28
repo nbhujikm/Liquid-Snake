@@ -8,6 +8,7 @@ import CoreGraphics
 @main
 struct PanelChecks {
     static func main() {
+        checkHomeBar()
         for width:CGFloat in [164,248,380,398] {
             let rect = CGRect(x:71,y:13,width:width,height:54)
             for percent in [0,1,25,50,75,99,100] {
@@ -32,6 +33,33 @@ struct PanelChecks {
         precondition(ShortsPlacement.resolve(1) == .above)
         for fps in [60,120] {
             check(fps:fps)
+        }
+    }
+
+    static func checkHomeBar() {
+        for width:CGFloat in [320,375,393,440] {
+            for title:CGFloat in [156,172,320] {
+                let home = HomeBarLayout(width:width,title:title,progress:0)
+                let child = HomeBarLayout(width:width,title:title,progress:1)
+                precondition(home.offset + home.button/2 == home.available/2)
+                precondition(home.bellOpacity == 1 && home.titleOpacity == 0 && home.backOpacity == 0)
+                precondition(child.offset == 0 && child.trailingWidth == child.title)
+                precondition(child.titleOpacity == 1 && child.backOpacity == 1 && child.topicOpacity == 0)
+                for measured in [home.topics, CGFloat(106), home.button] {
+                    precondition(child.leadingWidth(measured) == child.button)
+                    for step in 0...120 {
+                        let p = CGFloat(step)/120
+                        let bar = HomeBarLayout(width:width,title:title,progress:p)
+                        let leading = bar.leadingWidth(measured)
+                        let rightStart = bar.available/2 + bar.offset - bar.trailingWidth/2
+                        precondition(rightStart - leading >= 7.99)
+                        precondition(rightStart + bar.trailingWidth <= bar.available + 0.01)
+                        precondition(leading >= 44 && bar.trailingWidth >= 44)
+                        precondition(bar.topicOpacity + bar.backOpacity > 0)
+                        precondition(bar.bellOpacity + bar.titleOpacity > 0)
+                    }
+                }
+            }
         }
     }
 

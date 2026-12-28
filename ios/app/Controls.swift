@@ -163,6 +163,34 @@ struct RCButton: ButtonStyle {
 
 #endif
 
+// Widths are measured inside the 16 pt margins. Both surfaces use one
+// fraction so an interrupted pop can reverse without recreating either one.
+struct HomeBarLayout {
+    let button: CGFloat = 46
+    let available, topics, title, fraction: CGFloat
+
+    init(width:CGFloat, title:CGFloat, progress:CGFloat) {
+        let inner = max(0,width-32)
+        available = inner
+        topics = max(button,min(inner*0.76,inner-button-10))
+        self.title = max(button,min(title,inner-2*(button+8)))
+        fraction = min(1,max(0,progress))
+    }
+
+    func leadingWidth(_ measured:CGFloat) -> CGFloat {
+        button+(max(button,min(measured,topics))-button)*(1-fraction)
+    }
+    func leadingHeight(_ measured:CGFloat) -> CGFloat {
+        button+(measured-button)*(1-fraction)
+    }
+    var trailingWidth: CGFloat { button+(title-button)*fraction }
+    var offset: CGFloat { (available-button)/2*(1-fraction) }
+    var topicOpacity: CGFloat { max(0,1-2.5*fraction) }
+    var backOpacity: CGFloat { min(1,max(0,2.5*fraction-0.55)) }
+    var bellOpacity: CGFloat { max(0,1-2*fraction) }
+    var titleOpacity: CGFloat { min(1,max(0,2.5*fraction-0.7)) }
+}
+
 private struct PanelSpring {
     var x: CGFloat = 0
     var velocity: CGFloat = 0

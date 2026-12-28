@@ -1408,6 +1408,108 @@ private struct TopicMarker: PreferenceKey {
     }
 }
 
+// The glass and touch boundary follow the actual width of the selected topic.
+private struct TopicSurface: Shape {
+    let layout: HomeBarLayout
+    let mirrored: Bool
+
+    func path(in rect:CGRect) -> Path {
+        let w = layout.leadingWidth(rect.width)
+        let h = layout.leadingHeight(rect.height)
+        return Capsule().path(in:CGRect(x:mirrored ? rect.maxX-w : rect.minX,
+                                        y:rect.midY-h/2,width:w,height:h))
+    }
+}
+
+// The two glass surfaces outlive the slide between Home and its notifications.
+private struct HomeBar: SwiftUI.View, Animatable {
+    let page: ApplePage
+    let home: ApplePage?
+    let model: Presentation
+    @SwiftUI.Binding var open: Bool
+    let width: CGFloat
+    var progress: CGFloat
+    @Environment(\.layoutDirection) private var direction
+    @ScaledMetric(relativeTo:.headline) private var titleWidth:CGFloat = 172
+
+    init(page:ApplePage, home:ApplePage?, model:Presentation, open:SwiftUI.Binding<Bool>,
+         width:CGFloat, progress:CGFloat) {
+        self.page = page
+        self.home = home
+        self.model = model
+        self._open = open
+        self.width = width
+        self.progress = progress
+    }
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    private var inNotifications: Bool { page.context == "NOTIFICATIONS" }
+    private var bell: AppleItem? { page.action("OPEN_NOTIFICATIONS") }
+    private var back: AppleItem? { page.action("BACK") }
+
+    @ViewBuilder private func topicContent(_ layout:HomeBarLayout) -> some SwiftUI.View {
+        if let home, !home.sections.isEmpty {
+            Topics(page:home,model:model,open:$open,width:layout.topics)
+                .opacity(Double(layout.topicOpacity))
+                .allowsHitTesting(!inNotifications)
+                .accessibilityHidden(inNotifications)
+        } else {
+            Color.clear.frame(width:layout.button,height:layout.button)
+                .allowsHitTesting(false).accessibilityHidden(true)
+        }
+    }
+
+    var body: some SwiftUI.View {
+        let layout = HomeBarLayout(width:width,title:titleWidth,progress:progress)
+        let hasTopics = home?.sections.isEmpty == false
+        let surface = TopicSurface(layout:layout,mirrored:direction == .rightToLeft)
+        ZStack {
+            ZStack(alignment:.leading) {
+                topicContent(layout)
+                Button { model.perform(back) } label: {
+                    Image(systemName:"chevron.backward").font(.system(size:18,weight:.semibold))
+                        .frame(width:layout.button,height:layout.button).contentShape(Circle())
+                }
+                .buttonStyle(RCButton(.shared))
+                .opacity(Double(layout.backOpacity))
+                .allowsHitTesting(back != nil).accessibilityHidden(back == nil)
+                .accessibilityLabel("Назад").accessibilityIdentifier("notifications.back")
+            }
+            .clipShape(surface).contentShape(surface).controlGlass(surface)
+            .opacity(hasTopics ? 1 : Double(layout.fraction))
+            .frame(width:layout.topics,alignment:.leading)
+            .frame(maxWidth:.infinity,alignment:.leading)
+
+            ZStack {
+                Button { model.perform(bell) } label: {
+                    Image(systemName:"bell").font(.system(size:19,weight:.medium))
+                        .frame(width:layout.button,height:layout.button).contentShape(Circle())
+                }
+                .buttonStyle(RCButton(.shared))
+                .opacity(Double(layout.bellOpacity))
+                .allowsHitTesting(bell != nil).accessibilityHidden(bell == nil)
+                .accessibilityLabel("Уведомления").accessibilityIdentifier("home.notifications")
+
+                Text("Уведомления").font(.headline).lineLimit(1).minimumScaleFactor(0.65)
+                    .frame(width:max(1,layout.title-20))
+                    .scaleEffect(0.82+0.18*layout.fraction)
+                    .opacity(Double(layout.titleOpacity))
+                    .allowsHitTesting(false).accessibilityHidden(!inNotifications)
+                    .accessibilityAddTraits(.isHeader).accessibilityIdentifier("notifications.title")
+            }
+            .frame(width:layout.trailingWidth,height:layout.button)
+            .clipShape(Capsule()).controlGlass(Capsule())
+            .offset(x:direction == .rightToLeft ? -layout.offset : layout.offset)
+        }
+        .frame(width:layout.available,height:50)
+        .padding(.top,6)
+    }
+}
+
 private struct Topics: SwiftUI.View {
     let page:ApplePage
     let model:Presentation
@@ -1477,10 +1579,9 @@ private struct Topics: SwiftUI.View {
                 Button { open = true } label: {
                     Label(page.sections.first(where:{ $0.selected })?.title ?? "Разделы",systemImage:"line.3.horizontal.decrease")
                         .font(.subheadline.weight(.medium)).lineLimit(1).frame(minHeight:46).padding(.horizontal,16)
-                }.buttonStyle(RCButton(.shared))
+                }.buttonStyle(RCButton(.shared)).accessibilityIdentifier("home.topics.collapsed")
             }
         }
-        .controlGlass(Capsule())
         .simultaneousGesture(DragGesture(minimumDistance:16).onEnded(swipe))
         .simultaneousGesture(LongPressGesture(minimumDuration:0.33)
             .sequenced(before:DragGesture(minimumDistance:0))
@@ -1832,7 +1933,6 @@ private struct MainUI: SwiftUI.View {
     @State private var topicsOpen = true
     @State private var absorbing = false
     @Namespace private var detailsZoom
-    @Namespace private var toolbarFrames
     @State private var panel: DetailPanel?
     @State private var logSheet: LogRequest?
     @State private var readingVideo = ""
@@ -1908,10 +2008,10 @@ private struct MainUI: SwiftUI.View {
                         lastHomeEnd = ""
                         topicsOpen = true
                     }
+                    .onChange(of:page.pathKeys.first) { _ in topicsOpen = true }
                     .onChange(of:page.scopeKey) { key in
                         guard let page = model.page, page.scopeKey == key else { return }
                         if page.root != "SHORTS" { expanded = false }
-                        topicsOpen = page.context == "HOME"
                         absorbing = false
                         panel = nil
                         fullscreen = false
@@ -2227,10 +2327,13 @@ private struct MainUI: SwiftUI.View {
 
     private func hierarchy(_ base:ApplePage, _ size:CGSize, _ top:CGFloat, _ bottom:CGFloat) -> some SwiftUI.View {
         let drag = !base.modal && base.scopeKey == edgeScope ? min(size.width,translation) : 0
+        let layers = model.layers(for:base).filter { !$0.shorts }
+        let notifications = base.context == "NOTIFICATIONS"
+        let sharedHeader = notifications || base.context == "HOME"
         return ZStack {
-            ForEach(model.layers(for:base).filter { !$0.shorts },id:\.depth) { layer in
+            ForEach(layers,id:\.depth) { layer in
                 let front = layer.depth == base.depth
-                browsing(layer,size,top,bottom)
+                browsing(layer,size,top,bottom,sharedHeader:sharedHeader)
                     .background(Color(uiColor:.systemBackground))
                     .offset(x:sign*(front ? drag : (drag-size.width)*0.27))
                     .zIndex(Double(layer.depth))
@@ -2239,10 +2342,19 @@ private struct MainUI: SwiftUI.View {
                     .transition(reduceMotion ? .identity : .move(edge:.trailing))
             }
         }
-        .animation(reduceMotion ? nil : .timingCurve(0.2,0.75,0.25,1,duration:0.32),value:base.depth)
+        .overlay(alignment:.top) {
+            if sharedHeader {
+                HomeBar(page:base,home:layers.first { $0.context == "HOME" },model:model,open:$topicsOpen,
+                        width:size.width,progress:notifications ? 1-drag/max(1,size.width) : 0)
+                    .padding(.top,top)
+                    .animation(reduceMotion ? nil : RCMotion.control(0.18),value:topicsOpen)
+            }
+        }
+        .animation(pageTurn,value:base.depth)
     }
 
-    private func browsing(_ page: ApplePage, _ size: CGSize, _ top: CGFloat, _ bottom: CGFloat) -> some SwiftUI.View {
+    private func browsing(_ page: ApplePage, _ size: CGSize, _ top: CGFloat, _ bottom: CGFloat,
+                          sharedHeader:Bool) -> some SwiftUI.View {
         let inset = !page.roots.isEmpty && !typing
         let back = page.action("BACK") != nil
         let toolbar = back || ["HOME","SEARCH","SETTINGS"].contains(page.context)
@@ -2250,9 +2362,13 @@ private struct MainUI: SwiftUI.View {
             content(page,size.width,top:top,bottom:bottom)
             edgeBlur(top:top+(toolbar ? 82 : 0),bottom:bottom+(inset ? 84 : 8))
             VStack(spacing:0) {
-                if back { navigation(page).frame(height:50) }
-                if page.context == "HOME" { homeToolbar(page,size.width) }
-                else if page.context == "SETTINGS" {
+                if sharedHeader {
+                    Color.clear.frame(height:56).allowsHitTesting(false).accessibilityHidden(true)
+                } else if page.context == "HOME" {
+                    HomeBar(page:page,home:page,model:model,open:$topicsOpen,width:size.width,progress:0)
+                } else if back {
+                    navigation(page).frame(height:50)
+                } else if page.context == "SETTINGS" {
                     Text("Настройки").font(.largeTitle.bold()).frame(maxWidth:.infinity,alignment:.leading)
                         .padding(.horizontal,20).padding(.top,12)
                 } else if page.context == "SEARCH" { searchField(page) }
@@ -2561,7 +2677,14 @@ private struct MainUI: SwiftUI.View {
     }
 
     @ViewBuilder private func content(_ page: ApplePage, _ width: CGFloat, top: CGFloat, bottom: CGFloat) -> some SwiftUI.View {
-        if page.context == "SETTINGS" {
+        if page.context == "NOTIFICATIONS" {
+            Text("Уведомления пока недоступны")
+                .font(.body).foregroundColor(.secondary).multilineTextAlignment(.center)
+                .padding(.horizontal,32)
+                .accessibilityIdentifier("notifications.unavailable")
+                .frame(maxWidth:.infinity,maxHeight:.infinity)
+                .padding(.top,top+56).padding(.bottom,bottom+84)
+        } else if page.context == "SETTINGS" {
             Preferences(page:page,model:model,top:top,bottom:bottom)
         } else {
             feed(page,width,top:top,bottom:bottom)
@@ -2860,17 +2983,6 @@ private struct MainUI: SwiftUI.View {
             }
             if !page.rows.isEmpty { Text("По теме видео").font(.headline).padding(.top,4) }
         }.padding(.horizontal,16).padding(.vertical,12)
-    }
-
-    private func homeToolbar(_ page: ApplePage, _ width:CGFloat) -> some SwiftUI.View {
-        HStack(spacing:8) {
-            if !page.sections.isEmpty {
-                Topics(page:page,model:model,open:$topicsOpen,width:max(1,(width-32)*0.76))
-            }
-            Spacer(minLength:0)
-            Glyph(name:"waveform.path.ecg",title:"Диагностика") { model.logs.history() }
-                .matchedGeometryEffect(id:"bell-to-keyboard",in:toolbarFrames)
-        }.padding(.horizontal,16).padding(.top,6)
     }
 
     private func shortActions(_ page:ApplePage) -> some SwiftUI.View {

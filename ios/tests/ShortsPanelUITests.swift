@@ -95,6 +95,60 @@ final class ShortsPanelUITests: XCTestCase {
     }
 
     @MainActor
+    func testHomeNotificationsPushBackAndEdgeGesture() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-home-pages"]
+        app.launch()
+        let bell = app.buttons["home.notifications"]
+        let back = app.buttons["notifications.back"]
+        let title = app.staticTexts["notifications.title"]
+        let home = app.buttons["tab.HOME"]
+        let message = app.staticTexts["notifications.unavailable"]
+        let card = app.descendants(matching:.any)
+            .matching(NSPredicate(format:"label CONTAINS %@", "Home card 1")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout:20))
+        XCTAssertTrue(bell.waitForExistence(timeout:8))
+        XCTAssertGreaterThan(bell.frame.midX,app.frame.width*0.8)
+        XCTAssertFalse(back.exists)
+        let originalY = card.frame.midY
+        bell.tap()
+        XCTAssertTrue(message.waitForExistence(timeout:8))
+        XCTAssertTrue(title.waitForExistence(timeout:5))
+        XCTAssertTrue(back.isHittable)
+        XCTAssertLessThan(back.frame.midX,app.frame.width*0.2)
+        XCTAssertEqual(title.frame.midX,app.frame.midX,accuracy:3)
+        XCTAssertFalse(bell.exists)
+        XCTAssertTrue(home.isHittable && home.isSelected)
+        back.tap()
+        XCTAssertTrue(bell.waitForExistence(timeout:8))
+        XCTAssertTrue(card.waitForExistence(timeout:5))
+        XCTAssertEqual(card.frame.midY,originalY,accuracy:4)
+        XCTAssertFalse(title.exists)
+
+        app.swipeUp()
+        let collapsed = app.buttons["home.topics.collapsed"]
+        XCTAssertTrue(collapsed.waitForExistence(timeout:8))
+        bell.tap()
+        XCTAssertTrue(back.waitForExistence(timeout:8))
+        let edge = app.coordinate(withNormalizedOffset:CGVector(dx:0.015,dy:0.46))
+        let shallow = edge.withOffset(CGVector(dx:26,dy:0))
+        edge.press(forDuration:0.08,thenDragTo:shallow)
+        XCTAssertTrue(message.exists && back.isHittable)
+        let far = app.coordinate(withNormalizedOffset:CGVector(dx:0.78,dy:0.46))
+        edge.press(forDuration:0.08,thenDragTo:far)
+        XCTAssertTrue(bell.waitForExistence(timeout:8))
+        XCTAssertTrue(collapsed.waitForExistence(timeout:5))
+        XCTAssertFalse(back.exists)
+
+        bell.tap()
+        XCTAssertTrue(message.waitForExistence(timeout:8))
+        home.tap()
+        XCTAssertTrue(bell.waitForExistence(timeout:8))
+        XCTAssertFalse(message.exists)
+    }
+
+    @MainActor
     func testHomeScrollLoadsTwoBatches() {
         let app = XCUIApplication()
         app.launchArguments.append("-home-pages")
