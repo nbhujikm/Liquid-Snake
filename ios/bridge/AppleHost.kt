@@ -111,7 +111,9 @@ class ApplePage internal constructor(nav: ControlSnapshot, feed: FeedView, media
     val shorts = context == "SHORT_VIEW" || context == "SHORTS"
     val current = feed.current?.let(::AppleCard) ?: feed.shortsIndex?.let { rows.getOrNull(it) }
     val viewedKey = if (context == "WATCH" || shorts) current?.key.orEmpty() else ""
-    val likeCount = current?.likeCount.orEmpty()
+    val likeCount = current?.likeCount?.toLongOrNull()?.let {
+        (it + (account.likesDelta[viewedKey] ?: 0)).coerceAtLeast(0).toString()
+    }.orEmpty()
     val rating = account.ratings[viewedKey].orEmpty()
     val subscribed = (current?.channelKey ?: channelKey) in account.subscriptions
     val savedVideo = viewedKey in account.saved
@@ -123,7 +125,9 @@ class ApplePage internal constructor(nav: ControlSnapshot, feed: FeedView, media
     val commentsError = feed.comments?.error.orEmpty()
     val canMinimize = media.config.pip && (media.pendingVideo || media.active?.kind == PlayKind.VIDEO)
     val shortDescription = feed.shortDescription
-    val commentCount = feed.commentsCount?.toString().orEmpty()
+    val commentCount = feed.commentsCount?.let {
+        (it + (account.newComments[viewedKey] ?: 0)).toString()
+    }.orEmpty()
     val loading = feed.collection?.state == LoadState.LOADING ||
         (context == "HOME" && (feed.collection == null || feed.collection.state == LoadState.IDLE)) ||
         (context == "SEARCH" && search.pending != null)
@@ -211,6 +215,7 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
     private var visibility: ((Boolean) -> Unit)? = null
     private var visible = true
     private var nextClip: AppleCard? = null
+    private var previewEpoch = 1L
     private fun stage() {
         val next = nextClip.takeIf { visible }
         surface.prepare(next?.key.orEmpty(), next?.imageURL.orEmpty())
@@ -405,6 +410,11 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
                     .collect { page ->
                         // Keep a primed seed through navigation. Move on to its neighbour only
                         // once present() has taken ownership, even if PLAYING has not arrived.
+                        if (previewEpoch != page.accountEpoch) {
+                            previewEpoch = page.accountEpoch
+                            nextClip = null
+                            surface.prepare("","")
+                        }
                         if (surface !is NativeSurface && (!page.shorts || player.presenting(page.viewedKey) || page.message.isNotEmpty())) {
                             val next = page.upNext
                             if (next?.key != nextClip?.key) {

@@ -11,6 +11,8 @@ import UIKit
     var configured: Bool { !client.isEmpty }
     private var channelID: String?
     private var readBearer: String?
+    private var writeAccess: (channel:String, bearer:String, until:Date)?
+    private func writeKey(_ channel:String) -> String { client + ".write." + channel }
     private var reading = [Int32:Task<Void,Never>]()
 
     func cancelLibrary(_ ticket:Int32) { reading.removeValue(forKey:ticket)?.cancel() }
@@ -184,9 +186,11 @@ import UIKit
     }
 
     private func perform(_ action:String, _ write:Write?) async throws -> Failure {
-        let account = client
+        let account = write.flatMap { _ in channelID.map(writeKey) } ?? client
         if action == "SIGN_OUT" {
-            try await KeychainToken.replace(nil,account:account)
+            if let channelID { try await KeychainToken.replace(nil,account:writeKey(channelID)) }
+            writeAccess = nil
+            try await KeychainToken.replace(nil,account:client)
             replaceLibrary(nil)
             channelID = nil
             return Failure(outcome:"GUEST")
@@ -200,7 +204,19 @@ import UIKit
             fields["grant_type"] = "refresh_token"
             fields["refresh_token"] = stored
         case "SIGN_IN","WRITE":
-            if let write, !write.valid() || channelID == nil { throw CancellationError() }
+            if let write {
+                guard write.valid(), let channelID else { throw CancellationError() }
+                if let saved = writeAccess, saved.channel == channelID, saved.until > Date() {
+                    return try await submit(write,bearer:saved.bearer)
+                }
+                if let token = try await KeychainToken.read(account) {
+                    existing = token
+                    fields["grant_type"] = "refresh_token"
+                    fields["refresh_token"] = token
+                    break
+                }
+                guard write.valid() else { throw CancellationError() }
+            }
             let verifier = try random()
             fields["code"] = try await authorize(verifier,writing:write != nil)
             fields["code_verifier"] = verifier
@@ -240,32 +256,103 @@ import UIKit
         }
         let channel = items.first?["id"] as? String
         if let write {
-            guard let channel, channel == channelID,
-                  (tokens?["scope"] as? String)?.components(separatedBy:" ").contains(Self.writeScope) == true
-                else { throw Failure(outcome:"DENIED") }
+            let granted = (tokens?["scope"] as? String)?.components(separatedBy:" ").contains(Self.writeScope)
+            // A refresh response may omit an unchanged scope. Only a verified
+            // write grant for this exact client and YouTube channel lives here.
+            guard let channel, channel == channelID, account == writeKey(channel),
+                  granted ?? (existing != nil) else {
+                if existing != nil { try await KeychainToken.replace(nil,account:account) }
+                throw Failure(outcome:"DENIED")
+            }
+            guard write.valid() else { throw CancellationError() }
+            if let renewal = tokens?["refresh_token"] as? String, !renewal.isEmpty, renewal != existing {
+                try await KeychainToken.replace(renewal,account:account)
+            }
+            try Task.checkCancellation()
+            guard write.valid() else { throw CancellationError() }
+            let ttl = (tokens?["expires_in"] as? NSNumber)?.doubleValue ?? 0
+            writeAccess = (channel,bearer,Date().addingTimeInterval(max(0,ttl-90)))
             return try await submit(write,bearer:bearer)
         }
         guard let refresh = (tokens?["refresh_token"] as? String) ?? existing, !refresh.isEmpty
             else { throw Failure(outcome:"DENIED",tokenEndpoint:true) }
         if refresh != existing { try await KeychainToken.replace(refresh,account:account) }
         try Task.checkCancellation()
+        writeAccess = nil
         replaceLibrary(bearer)
         channelID = channel
         return Failure(outcome:items.isEmpty ? "NO_CHANNEL" : "CHANNEL",status:reply.statusCode)
     }
 
-    // A write grant is used once and never replaces the read-only Keychain entry.
+    // Read back idempotent actions before retrying them. A timeout never
+    // resubmits a mutation and a subscription is deleted by its own ID only.
+    private func checked(_ response:URLResponse,_ data:Data) throws -> Int {
+        guard let reply = response as? HTTPURLResponse else { throw Failure(outcome:"NETWORK") }
+        let status = reply.statusCode
+        if (200...299).contains(status) { return status }
+        if status == 401 { writeAccess = nil }
+        let raw = try? JSONSerialization.jsonObject(with:data) as? [String:Any]
+        let error = raw?["error"] as? [String:Any]
+        let reason = (error?["errors"] as? [[String:Any]])?.first?["reason"] as? String
+        let limit = status == 429 || ["dailyLimitExceeded","quotaExceeded","rateLimitExceeded"].contains(reason ?? "")
+        throw Failure(outcome:limit ? "QUOTA" : status == 401 ? "EXPIRED" : "DENIED",status:status)
+    }
+
+    private func lookup(_ action:Write,_ bearer:String) async throws -> String? {
+        var url = URLComponents(string:"https://youtube.googleapis.com/youtube/v3/")!
+        var params:[String:String]
+        switch action.operation {
+        case "NET.SUBSCRIBE","NET.UNSUBSCRIBE":
+            url.path += "subscriptions"
+            params = ["part":"id","mine":"true","forChannelId":action.channel]
+        case "NET.SAVE_VIDEO":
+            url.path += "playlistItems"
+            params = ["part":"id","playlistId":action.value,"videoId":action.video]
+        case "NET.RATE_VIDEO":
+            url.path += "videos/getRating"
+            params = ["id":action.video]
+        default: return nil
+        }
+        url.queryItems = params.map { URLQueryItem(name:$0.key,value:$0.value) }
+        guard let endpoint = url.url, action.valid() else { throw CancellationError() }
+        var request = URLRequest(url:endpoint)
+        request.setValue("Bearer "+bearer,forHTTPHeaderField:"Authorization")
+        let (data,reply) = try await api.data(for:request)
+        try Task.checkCancellation()
+        _ = try checked(reply,data)
+        guard let json = try? JSONSerialization.jsonObject(with:data) as? [String:Any],
+              let rows = json["items"] as? [[String:Any]] else { throw Failure(outcome:"FAILED") }
+        if action.operation == "NET.RATE_VIDEO" {
+            return rows.first { ($0["videoId"] as? String) == action.video }?["rating"] as? String
+        }
+        guard let row = rows.first else { return nil }
+        guard let id = row["id"] as? String, !id.isEmpty else { throw Failure(outcome:"FAILED") }
+        return id
+    }
+
     private func submit(_ action:Write, bearer:String) async throws -> Failure {
+        let before = try await lookup(action,bearer)
+        try Task.checkCancellation()
+        guard action.valid() else { throw CancellationError() }
         var endpoint = URLComponents(string:"https://youtube.googleapis.com/youtube/v3/")!
         var snippet: [String:Any]?
+        var method = "POST"
         switch action.operation {
         case "NET.RATE_VIDEO":
+            if before == action.value { return Failure(outcome:"CHANNEL",status:200) }
             endpoint.path += "videos/rate"
             endpoint.queryItems = [URLQueryItem(name:"id",value:action.video),URLQueryItem(name:"rating",value:action.value)]
         case "NET.SUBSCRIBE":
+            if before != nil { return Failure(outcome:"CHANNEL",status:200) }
             endpoint.path += "subscriptions"
             snippet = ["resourceId":["kind":"youtube#channel","channelId":action.channel]]
+        case "NET.UNSUBSCRIBE":
+            guard let id = before else { return Failure(outcome:"CHANNEL",status:200) }
+            endpoint.path += "subscriptions"
+            endpoint.queryItems = [URLQueryItem(name:"id",value:id)]
+            method = "DELETE"
         case "NET.SAVE_VIDEO":
+            if before != nil { return Failure(outcome:"CHANNEL",status:200) }
             endpoint.path += "playlistItems"
             snippet = ["playlistId":action.value,"resourceId":["kind":"youtube#video","videoId":action.video]]
         case "NET.COMMENT":
@@ -276,7 +363,7 @@ import UIKit
         if snippet != nil { endpoint.queryItems = [URLQueryItem(name:"part",value:"snippet")] }
         guard let url = endpoint.url else { throw Failure(outcome:"FAILED") }
         var request = URLRequest(url:url)
-        request.httpMethod = "POST"
+        request.httpMethod = method
         request.setValue("Bearer "+bearer,forHTTPHeaderField:"Authorization")
         if let snippet {
             request.setValue("application/json",forHTTPHeaderField:"Content-Type")
@@ -284,10 +371,20 @@ import UIKit
         }
         try Task.checkCancellation()
         guard action.valid() else { throw CancellationError() }
-        let (_,response) = try await api.data(for:request)
-        guard let reply = response as? HTTPURLResponse else { throw Failure(outcome:"NETWORK") }
-        guard (200...299).contains(reply.statusCode) else { throw Failure(outcome:"DENIED",status:reply.statusCode) }
-        return Failure(outcome:"CHANNEL",status:reply.statusCode)
+        let (data,response) = try await api.data(for:request)
+        let status = try checked(response,data)
+        try Task.checkCancellation()
+        guard action.valid() else { throw CancellationError() }
+        if action.operation == "NET.COMMENT" {
+            guard let json = try? JSONSerialization.jsonObject(with:data) as? [String:Any],
+                  let id = json["id"] as? String, !id.isEmpty else { throw Failure(outcome:"FAILED") }
+        } else {
+            let after = try await lookup(action,bearer)
+            let verified = action.operation == "NET.RATE_VIDEO" ? after == action.value :
+                action.operation == "NET.UNSUBSCRIBE" ? after == nil : after != nil
+            guard verified else { throw Failure(outcome:"FAILED") }
+        }
+        return Failure(outcome:"CHANNEL",status:status)
     }
 
     private actor KeychainToken {
