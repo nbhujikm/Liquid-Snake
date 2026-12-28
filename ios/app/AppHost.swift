@@ -89,6 +89,16 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLo
     private lazy var movie = NativeMovie()
 #endif
     private let screen = Screen()
+    private var emulator: InterfaceEmulator?
+    private func enterEmulator() {
+        guard emulator == nil else { return }
+        let demo = InterfaceEmulator()
+        emulator = demo
+        demo.open(over:screen) { [weak self] in
+            self?.emulator?.close()
+            self?.emulator = nil
+        }
+    }
     private lazy var host = AppleHost(services:self, surface:movie, mount:movie, display:screen)
     fileprivate func connect(_ window: InteractionWindow) {
         InteractionWindow.current = window
@@ -108,6 +118,7 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLo
 #endif
         movie.host = host
         movie.aspectChanged = { [weak self] in self?.screen.videoAspect($0) }
+        screen.setupEmulator(active:false) { [weak self] in self?.enterEmulator() }
         screen.ui = host.screen
         window.rootViewController = screen
         window.makeKeyAndVisible()
@@ -139,16 +150,20 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLo
     fileprivate func enterBackground() {
         guard !background else { return }
         background = true
+        emulator?.foreground(false)
         screen.setBackground(true)
         host.foreground(active:false)
     }
     fileprivate func enterForeground() {
         guard background else { return }
         background = false
+        emulator?.foreground(true)
         screen.setBackground(false)
         host.foreground(active:true)
     }
     func applicationWillTerminate(_ application: UIApplication) {
+        emulator?.close()
+        emulator = nil
         guest.httpCookieStore.remove(self)
         host.close()
     }

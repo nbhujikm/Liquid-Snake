@@ -21,6 +21,38 @@ final class ShortsPanelUITests: XCTestCase {
     }
 
     @MainActor
+    func testInstalledEmulatorKeepsLiveSettingsAndCloses() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-home-pages"]
+        app.launch()
+        let settings = app.buttons["tab.SETTINGS"]
+        XCTAssertTrue(settings.waitForExistence(timeout:25))
+        settings.tap()
+        let open = app.buttons["settings.emulator"]
+        XCTAssertTrue(open.waitForExistence(timeout:8))
+        if !open.isHittable { app.swipeUp() }
+        open.tap()
+        let close = app.buttons["emulator.exit"]
+        XCTAssertTrue(close.waitForExistence(timeout:10))
+        let notifications = app.buttons["home.notifications"]
+        XCTAssertTrue(notifications.waitForExistence(timeout:12))
+        notifications.tap()
+        let back = app.buttons["notifications.back"]
+        XCTAssertTrue(back.waitForExistence(timeout:8))
+        back.tap()
+        app.buttons["tab.SHORTS"].tap()
+        let tap = app.buttons["shorts.tapToPause"]
+        XCTAssertTrue(tap.waitForExistence(timeout:15))
+        app.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.46)).tap()
+        XCTAssertTrue(app.buttons["player.RESUME"].waitForExistence(timeout:8))
+        close.tap()
+        XCTAssertTrue(open.waitForExistence(timeout:8))
+        XCTAssertTrue(settings.isSelected)
+        XCTAssertFalse(close.exists)
+    }
+
+    @MainActor
     func testShortPauseAndStablePlayerPreferences() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -29,9 +61,10 @@ final class ShortsPanelUITests: XCTestCase {
         let shorts = app.buttons["tab.SHORTS"]
         XCTAssertTrue(shorts.waitForExistence(timeout:25))
         shorts.tap()
-        let pause = app.buttons["player.PAUSE"]
+        let pause = app.buttons["shorts.tapToPause"]
         XCTAssertTrue(pause.waitForExistence(timeout:10))
-        pause.tap()
+        XCTAssertFalse(app.buttons["player.PAUSE"].exists)
+        app.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.46)).tap()
         let play = app.buttons["player.RESUME"]
         XCTAssertTrue(play.waitForExistence(timeout:6))
         play.tap()
@@ -66,7 +99,7 @@ final class ShortsPanelUITests: XCTestCase {
             tab.tap()
             let left = app.buttons["shorts.sections"]
             XCTAssertTrue(left.waitForExistence(timeout:10))
-            XCTAssertTrue(app.buttons["player.PAUSE"].waitForExistence(timeout:10))
+            XCTAssertTrue(app.buttons["shorts.tapToPause"].waitForExistence(timeout:10))
             let author = app.buttons["shorts.author"]
             XCTAssertTrue(author.waitForExistence(timeout:8))
             let row = author.frame.midY
