@@ -1,6 +1,9 @@
 package liquidsnake
 
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
@@ -30,12 +33,18 @@ internal class AccountFeed(private val reader: AccountReader, private val parsin
     private val catalog = mutableMapOf<String,Video>()
     private var interests: List<Video>? = null
     private var subscriptions: String? = null
+    var nextStart = 0
+        private set
+    var completeFollows: Set<String>? = null
+        private set
 
     private suspend fun read(operation: String, ids: String = "", token: String = ""): Part {
         val reply = reader.library(operation, ids, token)
         return withContext(parsing) {
             val json = runCatching { Json.parseToJsonElement(reply.body) }.getOrNull()
             val reason = (json.at("error","errors") as? JsonArray)?.firstOrNull().at("reason").string()
+            if (operation == "uploads" && reply.status == 404 && reason == "playlistNotFound")
+                return@withContext Part(emptyList(),null)
             if (reply.status != 200) throw ProviderFailure(when {
                 reply.status == 401 -> "Доступ Google истёк или отозван. Войдите снова в настройках."
                 reply.status == 429 || reason in setOf("quotaExceeded","dailyLimitExceeded","rateLimitExceeded") ->
@@ -80,38 +89,61 @@ internal class AccountFeed(private val reader: AccountReader, private val parsin
     private suspend fun optional(operation: String, ids: String = ""): List<JsonElement> =
         try { read(operation, ids).items } catch (_: ProviderFailure) { emptyList() }
 
-    private suspend fun next(key: String?): Batch {
+    private suspend fun next(key: String?, startAt:Int, limit:Int): Batch {
         if (key != null && batches.values.lastOrNull()?.next != key)
             throw ProviderFailure("Подборка обновилась. Обновите страницу.")
         val follows = mutableSetOf<String>()
         val queue = pending.toMutableList()
         var nextSubscription = subscriptions
-        val requests = if (key == null || nextSubscription != null) {
-            val page = read("subscriptions", token=nextSubscription.orEmpty())
-            nextSubscription = page.next?.takeUnless { it == nextSubscription }
-            for (item in page.items) {
-                val snippet = item.at("snippet")
-                val channel = snippet.at("resourceId","channelId").string() ?: continue
-                follows.add(channel)
-                snippet.at("thumbnails","default","url").string()?.takeIf { it.startsWith("https://") }
-                    ?.let { avatars[channel] = it }
-            }
-            if (follows.isEmpty()) emptyList()
-            else read("channels",follows.joinToString(",")).items.mapNotNull { channel ->
-                channel.at("contentDetails","relatedPlaylists","uploads").string()?.let { Uploads(it,"") }
-            }.distinct().let { channels ->
-                // Keep the remaining creators ahead of older pages of the first five.
-                queue.addAll(channels.drop(5).filter { it !in seen && it !in queue })
-                channels.take(5)
-            }
-        } else queue.take(5).also { queue.subList(0,it.size).clear() }
+        // Follow provider tokens far enough to reach the next creator window.
+        // Never persist a token or reuse it in a new library.
+        var start = 0
+        if (key == null || nextSubscription != null) {
+            val tokens = mutableSetOf<String>()
+            do {
+                val token = nextSubscription.orEmpty()
+                tokens.add(token)
+                val page = read("subscriptions",token=token)
+                nextSubscription = page.next?.takeUnless { it in tokens }
+                for (item in page.items) {
+                    val snippet = item.at("snippet")
+                    val channel = snippet.at("resourceId","channelId").string() ?: continue
+                    follows.add(channel)
+                    snippet.at("thumbnails","default","url").string()?.takeIf { it.startsWith("https://") }
+                        ?.let { avatars[channel] = it }
+                }
+            } while (key == null && nextSubscription != null && follows.isNotEmpty() &&
+                follows.size < startAt + limit && tokens.size < 20)
+            val channels = follows.chunked(50).flatMap { group ->
+                read("channels",group.joinToString(",")).items.sortedBy {
+                    group.indexOf(it.at("id").string())
+                }.mapNotNull { channel ->
+                    channel.at("contentDetails","relatedPlaylists","uploads").string()?.let { Uploads(it,"") }
+                }
+            }.distinct().filter { it !in seen && it !in queue }
+            if (key == null && channels.isNotEmpty()) start = startAt % channels.size
+            queue.addAll(0,channels.drop(start) + channels.take(start))
+        }
+        val creatorCount = queue.size
         val ids = linkedSetOf<String>()
-        for (req in requests) {
-            val uploads = read("uploads",req.list,req.token)
-            uploads.items.mapNotNullTo(ids) { it.at("contentDetails","videoId").string()?.takeIf(videoId::matches) }
-            uploads.next?.let { Uploads(req.list,it) }?.takeUnless {
-                it == req || it in seen || it in queue
-            }?.let(queue::add)
+        val requests = mutableListOf<Uploads>()
+        // Avoid stalling on a window of inactive channels. Keep the burst
+        // bounded and consume responses in request order, not completion order.
+        while (ids.isEmpty() && queue.isNotEmpty() && requests.size < limit * 3) {
+            val window = queue.take(limit)
+            queue.subList(0,window.size).clear()
+            requests.addAll(window)
+            for (group in window.chunked(3)) {
+                val replies = coroutineScope {
+                    group.map { req -> async { read("uploads",req.list,req.token) } }.awaitAll()
+                }
+                for ((req,uploads) in group.zip(replies)) {
+                    uploads.items.mapNotNullTo(ids) { it.at("contentDetails","videoId").string()?.takeIf(videoId::matches) }
+                    uploads.next?.let { Uploads(req.list,it) }?.takeUnless {
+                        it in requests || it in seen || it in queue
+                    }?.let(queue::add)
+                }
+            }
         }
         val joined = ids.joinToString(",")
         val videos = if (ids.isEmpty()) emptyList() else read("videos",joined).items.mapNotNull(::video)
@@ -124,6 +156,15 @@ internal class AccountFeed(private val reader: AccountReader, private val parsin
         }.toMap()
         currentCoroutineContext().ensureActive()
         interests = liked
+        if (key == null) {
+            val advanced = start + requests.size
+            nextStart = when {
+                creatorCount == 0 -> 0
+                nextSubscription != null && advanced <= creatorCount -> advanced
+                else -> advanced % creatorCount
+            }
+            completeFollows = if (nextSubscription == null) follows.toSet() else null
+        }
         requests.forEach { seen.add(it) }
         subscriptions = nextSubscription
         pending.clear()
@@ -198,10 +239,10 @@ internal class AccountFeed(private val reader: AccountReader, private val parsin
         return page.copy(rows=ranked)
     }
 
-    suspend fun page(context: RequestContext, cursor: Cursor?, account: Account, valid: () -> Boolean): Page = lock.withLock {
+    suspend fun page(context: RequestContext, cursor: Cursor?, account: Account, startAt:Int = 0, limit:Int = 5, valid: () -> Boolean): Page = lock.withLock {
         require(cursor == null || cursor.context == context)
         val key = cursor?.value
-        val batch = batches[key] ?: next(key).also { batches[key] = it }
+        val batch = batches[key] ?: next(key,startAt,limit).also { batches[key] = it }
         currentCoroutineContext().ensureActive()
         if (!valid()) throw kotlinx.coroutines.CancellationException("Сессия заменена")
         account.include(batch.follows,batch.ratings)

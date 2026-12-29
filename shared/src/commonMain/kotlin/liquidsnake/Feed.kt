@@ -332,6 +332,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
                     load(clips,speculative=true).join()
             }
         }
+        updateInbox(control.navigationSnapshot())
     }
 
     override suspend fun init() {
@@ -879,7 +880,15 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
                 rememberMetadata(row)
             result[row.id] = merge(row, result[row.id] ?: previous[row.id])
         }
-        c.rows = result.values.snapshotList()
+        if (c.request.kind == ContextKind.SUBSCRIPTIONS && net.accountSession.authenticated) {
+            // A refresh scans a window of creators. Absence from that window
+            // is not a deletion. Discard former subscriptions only on a full scan.
+            val follows = net.subscriptionChannels
+            if (!append) previous.values.asSequence().filter {
+                (follows == null || it.channelId in follows) && it.id !in result
+            }.take(200).forEach { result[it.id] = it }
+            c.rows = result.values.sortedByDescending { it.published }.snapshotList()
+        } else c.rows = result.values.snapshotList()
         if (c.request.kind == ContextKind.HOME) {
             homeNudge = false
             if (c.rows.isNotEmpty()) replaceSuggestions(null, emptyList(), null)

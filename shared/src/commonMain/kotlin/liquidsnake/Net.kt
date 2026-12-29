@@ -99,6 +99,42 @@ class Net(
     internal var accountSession = NetworkSession(1)
         private set
     private val libraries = mutableMapOf<ContextKind,AccountFeed>()
+    private lateinit var readRotation: Port<Unit,String?>
+    private lateinit var writeRotation: Port<String,Unit>
+    private var homeStart:Int? = null
+    private var inboxStart = 0
+    private var recent = emptyList<String>()
+
+    // Only first-page recommendations count. Speculative pagination must not
+    // make a card look previously presented, or advance the next launch.
+    private suspend fun restoreRotation(owner:NetworkSession) {
+        if (homeStart != null) return
+        val parts = try { readRotation(Unit)?.split(',').orEmpty() }
+            catch (e:CancellationException) { throw e }
+            catch (_:Exception) { emptyList() }
+        if (owner != accountSession) throw CancellationException("Account changed")
+        if (homeStart != null) return
+        homeStart = parts.firstOrNull()?.toIntOrNull()?.takeIf { it in 0..1000 } ?: 0
+        recent = parts.drop(1).filter(videoId::matches).distinct().take(120)
+    }
+
+    private suspend fun rankHome(page:Page, previous:Set<String>, nextStart:Int):Page {
+        val positions = recent.withIndex().associate { it.value to it.index }
+        // Stable ties retain topic affinity. During a repeat, demote the
+        // previous head first even when the provider has no unseen videos.
+        val rows = page.rows.sortedWith(compareBy<ContentRow> { it.id in previous }
+            .thenByDescending { positions[it.id] ?: Int.MAX_VALUE })
+        if (rows.isNotEmpty()) {
+            homeStart = nextStart
+            val ids = rows.map { it.id }
+            val current = ids.toSet()
+            recent = (listOf(ids.first()) + recent.filter { it in current } + ids + recent).distinct().take(120)
+            try { writeRotation((listOf(nextStart.toString()) + recent).joinToString(",")) }
+            catch (e:CancellationException) { throw e }
+            catch (_:Exception) { /* Continue with the session's in-memory order. */ }
+        }
+        return page.copy(rows=rows)
+    }
     private val reader = accountAdapter as? AccountReader
     private val parser = parsingDispatcher
     private val newLibrary = { (accountAdapter as? AccountReader)?.let { AccountFeed(it,parsingDispatcher) } }
@@ -106,6 +142,9 @@ class Net(
         Account(adapter) { signedIn ->
             accountSession = NetworkSession(accountSession.id + 1, signedIn)
             libraries.clear()
+            homeStart = null
+            inboxStart = 0
+            recent = emptyList()
             if (signedIn) newLibrary()?.let { source ->
                 libraries[ContextKind.HOME] = source
                 libraries[ContextKind.SUBSCRIPTIONS] = source
@@ -115,12 +154,16 @@ class Net(
     private var control: Control? = null
     private var journal: DiagnosticJournal? = null
     private var restore: kotlinx.coroutines.Job? = null
+    internal val subscriptionChannels get() = libraries[ContextKind.SUBSCRIPTIONS]?.completeFollows
     internal val writeSession get() = accountSession.id.takeIf { account?.writable == true }
     internal val accountView = account?.snapshots ?: MutableStateFlow(AccountView())
     override val commandOffers = account?.commands ?: Publication<OfferSelector>({ emptyList() }).updates
 
     override fun connect(links: Links) {
         if (account != null) {
+            val storage = links.require<PersistentStorage>(Address.PERSISTENT_STORAGE)
+            readRotation = links.port(storage,PersistentStorage::readOptions)
+            writeRotation = links.port(storage,PersistentStorage::writeOptions)
             control = links.require(Address.CONTROL)
             journal = links.require<Supervisor>(Address.SUPERVISOR).trace
         }
@@ -246,21 +289,35 @@ class Net(
             try {
                 val profile = requireNotNull(account)
                 var source = personalized
-                var page = source.page(context,cursor,profile) { owner == accountSession }
-                if (refresh && query != null && query.previous.isNotEmpty()) {
-                    if (context.kind == ContextKind.HOME && page.rows.none { it.id !in query.previous }) {
+                restoreRotation(owner)
+                val inbox = context.kind == ContextKind.SUBSCRIPTIONS
+                val start = if (refresh && inbox) inboxStart else homeStart ?: 0
+                var page = source.page(context,cursor,profile,start,if (refresh && inbox) 10 else 5) { owner == accountSession }
+                val nextStart = source.nextStart
+                val previous = if (refresh) query?.previous.orEmpty() else recent.toSet()
+                if (cursor == null && previous.isNotEmpty()) {
+                    if (!inbox && page.rows.none { it.id !in previous }) {
                         val old = libraries[context.kind]
-                        val resume = query.resume?.takeIf { it.context == context && old != null }
+                        val resume = query?.resume?.takeIf { it.context == context && old != null }
                         val next = resume ?: page.continuation
                         if (next != null) {
                             if (resume != null) source = requireNotNull(old)
-                            val more = source.page(context,next,profile) { owner == accountSession }
-                            page = more.copy(rows=(more.rows+page.rows).distinctBy { it.id })
+                            try {
+                                val more = source.page(context,next,profile) { owner == accountSession }
+                                page = more.copy(rows=(more.rows+page.rows).distinctBy { it.id })
+                            } catch (e:ProviderFailure) {
+                                if (refresh || page.rows.isEmpty()) throw e
+                            }
                         }
                     }
-                    if (page.rows.isEmpty()) throw ProviderFailure("Нет свежих данных. Сохранена предыдущая лента.")
-                    if (context.kind == ContextKind.HOME)
-                        page = page.copy(rows=page.rows.sortedBy { it.id in query.previous })
+                    if (page.rows.isEmpty() && refresh) {
+                        if (inbox) inboxStart = nextStart else homeStart = nextStart
+                        throw ProviderFailure("Нет свежих данных. Сохранена предыдущая лента.")
+                    }
+                }
+                if (cursor == null) {
+                    if (inbox) inboxStart = nextStart
+                    else page = rankHome(page,query?.previous.orEmpty(),nextStart)
                 }
                 if (owner != accountSession) throw CancellationException("Account changed")
                 if (refresh) libraries[context.kind] = source
