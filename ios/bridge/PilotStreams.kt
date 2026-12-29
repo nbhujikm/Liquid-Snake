@@ -9,7 +9,7 @@ import liquidsnake.*
 class AppleStreams internal constructor(
     val contentId: String, val manifest: String?, val video: String?, val audio: String?,
     val height: Int, val duration: Double, val originalLanguage: String = "",
-    val originalVideo: String? = null, val originalAudio: String? = null, val originalHeight: Int = 0
+    val originalVideo: String? = null, val originalAudio: String? = null, val originalHeight: Int = 0, val live:Boolean = false, val fps:Int = 0
 )
 
 internal class StreamUnavailable(message: String) : Exception(message)
@@ -128,6 +128,7 @@ internal object PilotStreams {
         val chosen = if (720 in originals) 720 else originals.keys.maxOrNull() ?: 0
         val pair = originals[chosen]
         return AppleStreams(id,manifest,selected?.first,selected?.second,best,duration,originalLanguage,
-            pair?.first,pair?.second,chosen)
+            pair?.first,pair?.second,chosen,details.text("isLive") == "true",
+            adaptive.firstOrNull { it.text("height")?.toIntOrNull()==best }?.text("fps")?.toIntOrNull() ?: 0)
     }
 }

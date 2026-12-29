@@ -62,10 +62,17 @@ import UIKit
             method = "playlistItems"
             args = ["playlistId":ids,"part":"contentDetails","maxResults":"5",
                     "fields":"nextPageToken,items(contentDetails/videoId)"]
+        case "live":
+            method = "videos"
+            args = ["id":ids,"part":"liveStreamingDetails","fields":"items(id,liveStreamingDetails/activeLiveChatId)"]
+        case "chat":
+            method = "liveChat/messages"
+            args = ["liveChatId":ids,"part":"snippet,authorDetails","maxResults":"200",
+                    "fields":"nextPageToken,pollingIntervalMillis,items(id,snippet/displayMessage,authorDetails/displayName)"]
         case "videos":
             method = "videos"
             args = ["id":ids,"part":"snippet,statistics,contentDetails",
-                    "fields":"items(id,snippet(title,channelTitle,channelId,categoryId,publishedAt,thumbnails),statistics(viewCount,likeCount),contentDetails/duration)"]
+                    "fields":"items(id,snippet(title,channelTitle,channelId,categoryId,liveBroadcastContent,publishedAt,thumbnails),statistics(viewCount,likeCount),contentDetails/duration)"]
         case "likes":
             method = "videos"
             args = ["myRating":"like","part":"snippet","maxResults":"25",
@@ -396,6 +403,10 @@ import UIKit
             if before != nil { return Failure(outcome:"CHANNEL",status:200) }
             endpoint.path += "playlistItems"
             snippet = ["playlistId":action.value,"resourceId":["kind":"youtube#video","videoId":action.video]]
+        case "NET.CHAT_MESSAGE":
+            endpoint.path += "liveChat/messages"
+            snippet = ["liveChatId":action.channel,"type":"textMessageEvent",
+                       "textMessageDetails":["messageText":action.value]]
         case "NET.COMMENT":
             endpoint.path += "commentThreads"
             snippet = ["videoId":action.video,"topLevelComment":["snippet":["textOriginal":action.value]]]
@@ -416,7 +427,7 @@ import UIKit
         let status = try checked(response,data)
         try Task.checkCancellation()
         guard action.valid() else { throw CancellationError() }
-        if action.operation == "NET.COMMENT" {
+        if action.operation == "NET.COMMENT" || action.operation == "NET.CHAT_MESSAGE" {
             guard let json = try? JSONSerialization.jsonObject(with:data) as? [String:Any],
                   let id = json["id"] as? String, !id.isEmpty else { throw Failure(outcome:"FAILED") }
         } else {

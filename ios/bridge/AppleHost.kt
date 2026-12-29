@@ -58,6 +58,7 @@ class AppleItem internal constructor(internal val command: Command, settings: Se
 }
 
 class AppleCard internal constructor(row: ContentRow, account: AccountView? = null) {
+    val live = row.live
     val durationText = row.durationText
     val rating = account?.ratings?.get(row.id).orEmpty()
     val saved = row.id in account?.saved.orEmpty()
@@ -128,6 +129,12 @@ class ApplePage internal constructor(nav: ControlSnapshot, feed: FeedView, media
     val subscribed = (current?.channelKey ?: channelKey) in account.subscriptions
     val savedVideo = viewedKey in account.saved
     val posted = account.posted
+    val chatSent = account.chatSent
+    val chatOpen = feed.chatOpen
+    val chatLines = feed.chatLines
+    val chatError = feed.chatError
+    val blocked = feed.blocked
+    val live = current?.live == true || (media.active?.contentId == viewedKey && media.menu.live)
     val detailsLoading = if (shorts) feed.shortDetailsLoading else feed.collection?.state == LoadState.LOADING
     val commentsOpen = commentOwner.isNotEmpty() && commentOwner == viewedKey
     val comments = if (commentsOpen) feed.comments?.rows.orEmpty().map { AppleCard(it) } else emptyList()
@@ -168,6 +175,11 @@ class ApplePage internal constructor(nav: ControlSnapshot, feed: FeedView, media
     val buffering = media.active?.state == PlaybackState.BUFFERING || media.pendingId != null
 }
 
+interface AppleWarmSurface {
+    fun keepClips(keys:List<String>)
+    fun prepareClip(streams:AppleStreams)
+}
+
 interface Mount {
     fun attach(container: Any)
     fun detach(container: Any)
@@ -191,6 +203,39 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
         sessionRequest?.cancel()
         sessionRequest = null
     }
+    private val clips = mutableMapOf<String,AppleStreams>()
+    private val preparing = mutableMapOf<String,Job>()
+    private var neighbours = emptySet<String>()
+    private fun warm(page:ApplePage?) {
+        val output = surface as? AppleWarmSurface ?: return
+        val focus = page?.takeIf { visible && it.shorts }?.viewedKey.orEmpty()
+        val rows = page?.rows.orEmpty()
+        val index = rows.indexOfFirst { it.key == focus }
+        val keys = if (index < 0) emptySet() else listOfNotNull(rows.getOrNull(index-1),rows[index],rows.getOrNull(index+1))
+            .filter { it.kind == "SHORT" && videoId.matches(it.key) }.map { it.key }.toSet()
+        if (keys == neighbours) return
+        neighbours = keys
+        output.keepClips(keys.toList())
+        clips.keys.retainAll(keys)
+        preparing.keys.toList().filter { it !in keys || it == focus }.forEach { preparing.remove(it)?.cancel() }
+        for (id in keys) if (id != focus && id !in clips && id !in preparing) {
+            val owner = previewEpoch
+            val task = scope.launch(start=CoroutineStart.LAZY) {
+                try {
+                    val stream = PilotStreams.resolve(network,id)
+                    if (isActive && owner == previewEpoch && id in neighbours) {
+                        clips[id] = stream
+                        output.prepareClip(stream)
+                    }
+                } catch (e:CancellationException) { throw e }
+                  catch (_:Exception) { /* Activation performs one ordinary request. */ }
+                finally { if (preparing[id] === coroutineContext[Job]) preparing.remove(id) }
+            }
+            preparing[id] = task
+            task.start()
+        }
+    }
+
     fun requestSession(token: Int, video: String) {
         val native = surface as? NativeSurface ?: return
         val generation = player.generation(token) ?: return
@@ -203,7 +248,7 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
         }
         sessionRequest = scope.launch(player.trace(token) ?: kotlin.coroutines.EmptyCoroutineContext) {
             val streams = try {
-                PilotStreams.resolve(network,video)
+                (if (short) clips[video] else null) ?: PilotStreams.resolve(network,video)
             } catch (e: CancellationException) { throw e }
             catch (failure: Exception) {
                 if (isActive && player.generation(token) == generation)
@@ -213,8 +258,10 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
                     })
                 return@launch
             }
-            if (isActive && player.generation(token) == generation)
+            if (isActive && player.generation(token) == generation) {
+                if (short && video in neighbours) clips[video] = streams
                 native.sessionReady(token, generation, short, streams)
+            }
         }
     }
     fun playbackFailure(token: Int, reason: String) {
@@ -224,6 +271,7 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
     private var app: Application? = null
     private var visibility: ((Boolean) -> Unit)? = null
     private var visible = true
+    private var visiblePage: ApplePage? = null
     private var nextClip: AppleCard? = null
     private var previewEpoch = 1L
     private fun stage() {
@@ -381,6 +429,7 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
     fun foreground(active: Boolean) {
         player.foreground = active
         visible = active
+        warm(if (active) visiblePage else null)
         if (!active || nextClip != null) stage()
         visibility?.invoke(active)
     }
@@ -391,10 +440,14 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
         if (player.generation(token) != null && player.presenting(video)) (display as? AppleSeekDisplay)?.frameShown(video)
     }
 
+    fun window(token:Int, live:Boolean, start:Double, end:Double, fps:Double, buffered:Double) {
+        if (!listOf(start,end,fps,buffered).all { it.isFinite() && it >= 0 }) return
+        player.options(token,player.menu.copy(live=live,windowStart=start,windowEnd=end,fps=fps,bufferedMs=(buffered*1000).toLong()))
+    }
     fun playbackOptions(token: Int, rate: Double, muted: Boolean, quality: String, audio: String, captions: String,
                         format: String, qualities: List<String>, tracks: List<String>, subtitles: List<String>) {
-        player.options(token, PlayerMenu(rate, muted, quality, audio, captions, format,
-            qualities.snapshotList(), tracks.snapshotList(), subtitles.snapshotList()))
+        player.options(token, player.menu.copy(rate=rate, muted=muted, quality=quality, audio=audio, subtitles=captions, format=format,
+            qualities=qualities.snapshotList(), audioTracks=tracks.snapshotList(), captionTracks=subtitles.snapshotList()))
     }
 
     fun receive(token: Int, video: String, code: Int, time: Double, duration: Double, index: Int, length: Int) {
@@ -421,6 +474,7 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
                         // Keep a primed seed through navigation. Move on to its neighbour only
                         // once present() has taken ownership, even if PLAYING has not arrived.
                         if (previewEpoch != page.accountEpoch) {
+                            warm(null)
                             previewEpoch = page.accountEpoch
                             nextClip = null
                             surface.prepare("","")
@@ -432,6 +486,8 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
                                 stage()
                             }
                         }
+                        visiblePage = page
+                        warm(page)
                         display.display(page)
                     }
             } catch (e: CancellationException) { throw e }
@@ -442,7 +498,7 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
         val ui = app?.ui ?: return
         val input = when (item.command.offer.action) {
             exportTrace -> text.takeIf { it.isNotEmpty() }?.let(Input::Text)
-            detailedTrace -> Input.Toggle(!item.checked)
+            detailedTrace,originalTitles,clearBlocked -> Input.Toggle(!item.checked)
             Action.QUERY, in writes, backgroundModeAction, sleepAction, in playbackActions -> Input.Text(text)
             originalAudioAction -> Input.Toggle(!ui.playback.value.config.originalAudio)
             autoShortAction -> Input.Toggle(!ui.playback.value.config.autoShort)
@@ -454,7 +510,7 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
         scope.launch {
             try {
                 val result = ui.activate(item.command, input)
-                if (result is Rejected && item.command.offer.action == Action.SEEK)
+                if (result is Rejected && item.command.offer.action in setOf(Action.SEEK,frameSeek))
                     (display as? AppleSeekDisplay)?.seekResult(seconds,0.0,false)
                 if (result is Rejected && !result.cancelled && item.action != "CHANNEL_INFO") display.report(result.reason)
             } catch (e: CancellationException) { throw e }
@@ -464,6 +520,8 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
     internal suspend fun awaitClosed() = scope.coroutineContext.job.join()
 
     fun close() {
+        visiblePage = null
+        warm(null)
         cancelSession()
         nextClip = null
         stage()

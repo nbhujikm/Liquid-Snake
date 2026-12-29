@@ -10,6 +10,7 @@ import liquidsnake.*
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppleBrowseTest {
     private class Device(val anonymous: Boolean = false) : AppleServices, AppleDisplay, WebSurface, Mount, AppleLogServices, AppleLogDisplay, AppleAccountServices, AppleWriteServices, AppleLibraryServices {
+        var clipPages = 0
         var profile = "A"
         var pausedReads = false
         var restored = false
@@ -22,6 +23,10 @@ class AppleBrowseTest {
             if (pausedReads && operation == "subscriptions") { holds.trySend(ticket); return }
             val creator = "UC" + profile.repeat(22)
             val reply = when (operation) {
+                "live" -> """{"items":[{"id":"$ids","liveStreamingDetails":{"activeLiveChatId":"room"}}]}"""
+                "chat" -> """{"nextPageToken":"page2","pollingIntervalMillis":9000,"items":[
+                    {"id":"m","authorDetails":{"displayName":"User"},"snippet":{"displayMessage":"Hello"}},
+                    {"id":"m","snippet":{"displayMessage":"Duplicate"}}]}"""
                 "subscriptions" -> """{"items":[{"snippet":{"resourceId":{"channelId":"$creator"}}}]}"""
                 "channels" -> {
                     assertEquals(creator,ids)
@@ -106,6 +111,7 @@ class AppleBrowseTest {
                 else -> Unit
             }
             val creator = "UC1234567890123456789012"
+            if (body != null && "/v1/browse?" in url && creator in body && "clips" in body) clipPages++
             val reply = when {
                 body == null -> """{"INNERTUBE_API_KEY":"fixture","INNERTUBE_CLIENT_VERSION":"1"}"""
                 "/navigation/resolve_url?" in url -> """{"endpoint":{"reelWatchEndpoint":{"params":"seed"}}}"""
@@ -214,6 +220,93 @@ class AppleBrowseTest {
         assertTrue(last.rows.isEmpty())
         assertEquals(listOf("")+List(6) { "next-subscriptions" },tokens)
         assertTrue(user.snapshots.value.connected)
+    }
+
+    @Test fun previewAndPreciseSeekRejectInvalidCoordinates() {
+        val menu = PlayerMenu()
+        assertTrue(menu.accepts(previewAction,"0.0,0"))
+        assertTrue(menu.accepts(previewAction,"15.5,1"))
+        assertTrue(menu.accepts(previewAction,"off"))
+        assertTrue(menu.accepts(frameSeek,"5.41666666667"))
+        for (bad in listOf("NaN","Infinity","-1","")) {
+            assertFalse(menu.accepts(frameSeek,bad))
+            assertFalse(menu.accepts(previewAction,"$bad,1"))
+        }
+        assertFalse(menu.accepts(previewAction,"0.5,2"))
+    }
+
+    @Test fun topicsUseRealSectionsAndKeepPostsSeparateFromPlaylists() {
+        val root = RequestContext(ContextKind.HOME)
+        val live = Section("source-live","Live",RequestContext(ContextKind.HOME_TAB,section="live"))
+        val menu = homeMenu(root,listOf(live))
+        assertEquals(listOf("Главная","Сейчас в эфире","Подкасты","Записи","Джемы"),menu.map { it.label })
+        assertEquals(live.request,menu[1].request)
+        val rows = listOf(ContentRow("p",ContentKind.POST,"Post"),ContentRow("a",ContentKind.PLAYLIST,"Mix"),
+            ContentRow("b",ContentKind.PLAYLIST,"Show",podcast=true), ContentRow("c",ContentKind.VIDEO,"Now",live=true))
+        assertEquals("p",rows.topic("ls-posts").single().id)
+        assertEquals("a",rows.topic("ls-mixes").single().id)
+        assertEquals("b",rows.topic("ls-podcasts").single().id)
+        assertEquals("c",rows.topic("ls-live").single().id)
+        val opts = FeedOptions(true,setOf("UC1234567890123456789012"))
+        assertEquals(opts,FeedOptions.parse(opts.encoded()))
+        assertTrue(FeedOptions.parse("false|invalid").blocked.isEmpty())
+    }
+
+    @Test fun subscriptionsExposeOtherHomeTopicsAndTitleSettingUsesSettings() = runBlocking {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val d = Device().apply { configured = true; restored = true }
+        try {
+            withTimeout(10000) {
+                d.host.start()
+                val home = d.until { it.context == "HOME" && it.signedIn && it.rows.isNotEmpty() && !it.loading }
+                d.click(home,"SELECT_ROOT","SUBSCRIPTIONS")
+                val subs = d.until { it.context == "SUBSCRIPTIONS" && it.sections.any { s -> s.key == "all" } }
+                assertTrue(subs.sections.none { it.selected })
+                assertTrue(subs.sections.any { it.key == "ls-posts" })
+                d.click(subs,"CONTROL.HOME_SECTION","all")
+                val again = d.until { it.root == "HOME" && it.sections.any { s -> s.selected && s.key == "all" } }
+                d.click(again,"SELECT_ROOT","SETTINGS")
+                val settings = d.until { it.context == "SETTINGS" && it.items.any { i -> i.action == "FEED.ORIGINAL_TITLES" } }
+                d.click(settings,"FEED.ORIGINAL_TITLES")
+                d.until { it.items.any { i -> i.action == "FEED.ORIGINAL_TITLES" && i.checked } }
+                assertTrue(d.writes.isEmpty())
+            }
+        } finally { d.shutdown(); Dispatchers.resetMain() }
+    }
+
+    @Test fun broadcastRequiresExplicitSendAndRevokesRoomOnDismiss() = runBlocking {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val d = Device().apply { configured = true; restored = true }
+        try {
+            withTimeout(10000) {
+                d.host.start()
+                val home = d.until { it.context == "HOME" && it.signedIn && it.rows.isNotEmpty() && !it.loading }
+                d.click(home,"SELECT_ROOT","SEARCH")
+                d.click(d.until { it.context == "SEARCH" && it.items.any { i -> i.action == "QUERY" } },"QUERY",text="test")
+                val results = d.until { it.context == "SEARCH" && it.rows.size == 2 }
+                d.click(results,"PLAY","AAAAAAAAAAA")
+                val (token,id) = d.presented.receive()
+                d.host.receive(token,id,1,0.5,60.0,-1,0)
+                val watch = d.until { it.playing && it.items.any { i -> i.action == "FEED.OPEN_CHAT" } }
+                assertFalse(watch.chatOpen)
+                assertFalse(watch.items.any { it.action == "NET.CHAT_MESSAGE" })
+                d.click(watch,"FEED.OPEN_CHAT")
+                val chat = d.until { it.chatOpen && it.items.any { i -> i.action == "NET.CHAT_MESSAGE" } }
+                assertEquals("Hello",chat.chatLines.single().text)
+                val send = chat.items.single { it.action == "NET.CHAT_MESSAGE" }
+                assertEquals("room",send.target)
+                assertTrue(d.writes.isEmpty())
+                d.host.screen.activate(send,"Approved message",0.0)
+                val sent = d.until { it.chatSent > chat.chatSent }
+                d.click(sent,"FEED.CLOSE_CHAT")
+                d.until { !it.chatOpen && it.context == "WATCH" }
+                d.host.screen.activate(send,"Expired",0.0)
+                while (d.reports.isEmpty()) yield()
+                assertEquals("Команда недоступна",d.reports.removeAt(0))
+                assertEquals(listOf("NET.CHAT_MESSAGE"),d.writes)
+                assertEquals(1,d.reads.count { "/chat/" in it })
+            }
+        } finally { d.shutdown(); Dispatchers.resetMain() }
     }
 
     @Test fun homeWritesTargetOneCardAndExpireOnDeparture() = runBlocking {
@@ -485,6 +578,12 @@ class AppleBrowseTest {
                 d.click(playing, "BACK")
                 val back = d.until { it.scopeKey == grid.scopeKey && it.activeKey.isEmpty() && it.rows.firstOrNull()?.key == id }
                 assertFalse(back.shorts)
+                val other = back.items.first { it.action == "SELECT_SECTION" }
+                d.click(back,"SELECT_SECTION",other.target)
+                val another = d.until { it.context == channel.context && it.items.any { i -> i.action == "SELECT_SECTION" && i.target == "shorts" } }
+                d.click(another,"SELECT_SECTION","shorts")
+                d.until { it.context == channel.context && it.rows.firstOrNull()?.key == id && !it.loading }
+                assertEquals(1,d.clipPages)
                 assertEquals(2, d.loads)
                 Unit
             }

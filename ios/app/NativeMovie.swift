@@ -10,7 +10,7 @@ private final class Picture: UIView {
 }
 
 // Lifecycle and MEDIA callbacks are serialized on the host's main dispatcher.
-final class NativeMovie: NSObject, PlaybackSurface, Mount, AVPictureInPictureControllerDelegate {
+final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVPictureInPictureControllerDelegate {
     weak var host: AppleHost?
     private var shortPresentation = false
     private var originalAudio = false
@@ -95,6 +95,79 @@ final class NativeMovie: NSObject, PlaybackSurface, Mount, AVPictureInPictureCon
         restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler:@escaping (Bool) -> Void) {
         completionHandler(controller === pip && parent?.window != nil)
     }
+    private var warmAssets:[String:AVURLAsset] = [:]
+    private var warmTasks:[String:Task<Void,Never>] = [:]
+    private var retainedClips = Set<String>()
+    func keepClips(keys:[String]) {
+        retainedClips = Set(keys)
+        for key in Array(warmTasks.keys) where !retainedClips.contains(key) {
+            warmTasks.removeValue(forKey:key)?.cancel()
+        }
+        warmAssets = warmAssets.filter { retainedClips.contains($0.key) }
+    }
+    func prepareClip(streams:AppleStreams) {
+        let id = streams.contentId
+        guard retainedClips.contains(id), warmAssets[id] == nil,
+              let url = PilotPlayback.validated(streams.manifest,manifest:true) else { return }
+        let asset = PilotPlayback.asset(url,mime:"application/vnd.apple.mpegurl")
+        warmAssets[id] = asset
+        warmTasks[id] = Task { @MainActor [weak self] in
+            let playable = try? await asset.load(.isPlayable)
+            guard !Task.isCancelled, let self, self.warmAssets[id] === asset else { return }
+            if playable != true { self.warmAssets.removeValue(forKey:id) }
+            self.warmTasks[id] = nil
+        }
+    }
+
+    var previewChanged:((String,Double,[Int:UIImage]) -> Void)?
+    private var previewAsset:AVAsset?
+    private var generator:AVAssetImageGenerator?
+    private var imageRequest = UUID()
+    private var live = false
+    private var rateHint:Double = 0
+    private var reportedSecond = -1
+    private func cancelImages() {
+        imageRequest = UUID()
+        generator?.cancelAllCGImageGeneration()
+        generator = nil
+    }
+    private func requestImages(_ input:String,_ ticket:Int32,_ item:AVPlayerItem) -> Bool {
+        cancelImages()
+        if input == "off" { return true }
+        let values = input.split(separator:",")
+        guard !live,values.count == 2,let seconds = Double(values[0]),seconds.isFinite else { return false }
+        let strip = values[1] == "1"
+        let interval = 1/max(1,rateHint > 0 ? rateHint : 30)
+        let asset = previewAsset ?? item.asset
+        let make = AVAssetImageGenerator(asset:asset)
+        make.appliesPreferredTrackTransform = true
+        make.maximumSize = CGSize(width:strip ? 192 : 384,height:216)
+        let precision = CMTime(seconds:strip ? interval*0.49 : 0.12,preferredTimescale:60000)
+        make.requestedTimeToleranceBefore = precision
+        make.requestedTimeToleranceAfter = precision
+        generator = make
+        let request = imageRequest
+        let indices = strip ? [0,-1,1,-2,2,-3,3,-4,4] : [0]
+        var table = [Int64:Int]()
+        for i in indices {
+            let time = seconds+interval*Double(i)
+            if time >= 0 && time <= duration { table[CMTime(seconds:time,preferredTimescale:60000).value] = i }
+        }
+        let slots = table
+        let targets = slots.keys.sorted().map { NSValue(time:CMTime(value:$0,timescale:60000)) }
+        guard !targets.isEmpty else { return false }
+        var frames = [Int:UIImage]()
+        make.generateCGImagesAsynchronously(forTimes:targets) { [weak self] asked,image,_,_,_ in
+            let index = slots[Int64((asked.seconds * 60000).rounded())]
+            DispatchQueue.main.async {
+                guard let self, self.token == ticket, self.imageRequest == request, let index else { return }
+                if let image { frames[index] = UIImage(cgImage:image) }
+                self.previewChanged?(self.content,seconds,frames)
+            }
+        }
+        return true
+    }
+
     private func activateAudio() {
         audioActive = audioQueue.sync {
             let session = AVAudioSession.sharedInstance()
@@ -139,6 +212,11 @@ final class NativeMovie: NSObject, PlaybackSurface, Mount, AVPictureInPictureCon
         inspection = Task { @MainActor [weak self, weak item] in
             guard let item else { return }
             let asset = item.asset
+            if let track = try? await asset.loadTracks(withMediaType:.video).first,
+               let rate = try? await track.load(.nominalFrameRate), rate.isFinite, rate > 0,
+               !Task.isCancelled, self?.token == ticket {
+                self?.rateHint = Double(rate)
+            }
             let audio = try? await asset.loadMediaSelectionGroup(for:.audible)
             let captions = try? await asset.loadMediaSelectionGroup(for:.legible)
             var sizes = [String:CGSize]()
@@ -224,6 +302,11 @@ final class NativeMovie: NSObject, PlaybackSurface, Mount, AVPictureInPictureCon
         }
         guard let ticket = token, let av = player, let item = av.currentItem else { return false }
         switch option {
+        case "PREVIEW": return requestImages(value,ticket,item)
+        case "FRAME_SEEK":
+            guard !live, let seconds = Double(value) else { return false }
+            seek(seconds,ticket,exact:true)
+            return true
         case "RATE":
             guard let rate = Float(value), (0.25...2).contains(rate) else { return false }
             speed = rate
@@ -279,14 +362,22 @@ final class NativeMovie: NSObject, PlaybackSurface, Mount, AVPictureInPictureCon
         shortPresentation = shortClip
         originalLanguage = streams.originalLanguage
         duration = streams.duration
+        live = streams.live
+        rateHint = Double(streams.fps)
+        reportedSecond = -1
         let original = PilotPlayback.Tracks(video:streams.originalVideo,audio:streams.originalAudio,quality:streams.originalHeight)
         let regular = PilotPlayback.Tracks(video:streams.video,audio:streams.audio,quality:streams.height)
         let tracks = originalAudio ? original ?? regular : regular
+        if !shortClip && !live, let url = tracks?.video {
+            previewAsset = PilotPlayback.asset(url,mime:"video/mp4")
+        }
         if let url = PilotPlayback.validated(streams.manifest,manifest:true) {
             fallback = tracks
             route = "REMOTE_HLS"
             note(token,PlaybackMetric(stage:route,result:"STARTED"))
-            let asset = PilotPlayback.asset(url,mime:"application/vnd.apple.mpegurl")
+            let asset = warmAssets[content].flatMap { $0.url == url ? $0 : nil } ??
+                PilotPlayback.asset(url,mime:"application/vnd.apple.mpegurl")
+            if shortClip && retainedClips.contains(content) { warmAssets[content] = asset }
             let item = AVPlayerItem(asset:asset)
             if originalAudio {
                 delivery = Task { @MainActor [weak self] in
@@ -435,7 +526,18 @@ final class NativeMovie: NSObject, PlaybackSurface, Mount, AVPictureInPictureCon
         }
         guard item.status == .readyToPlay, !waitingForSeek, lastState != 0 else { return }
         let length = item.duration.seconds
-        if length.isFinite && length > 0 { duration = length }
+        if !live && length.isFinite && length > 0 { duration = length }
+        let range = item.seekableTimeRanges.last?.timeRangeValue
+        let lower = range?.start.seconds ?? 0
+        let upper = range.map { CMTimeRangeGetEnd($0).seconds } ?? 0
+        if live { duration = upper.isFinite && upper > lower ? upper : 0 }
+        let tick = Int(ProcessInfo.processInfo.systemUptime)
+        if !shortPresentation && tick != reportedSecond {
+            reportedSecond = tick
+            let loaded = item.loadedTimeRanges.last.map { CMTimeRangeGetEnd($0.timeRangeValue).seconds } ?? 0
+            host?.window(token:ticket,live:live,start:live && lower.isFinite ? max(0,lower) : 0,
+                         end:live ? duration : 0,fps:rateHint,buffered:loaded.isFinite ? max(0,loaded.rounded(.down)) : 0)
+        }
         if initialTime > 0 {
             let requested = initialTime
             initialTime = 0
@@ -486,7 +588,7 @@ final class NativeMovie: NSObject, PlaybackSurface, Mount, AVPictureInPictureCon
         sampleOutput = nil
     }
 
-    private func seek(_ seconds: Double, _ ticket: Int32) {
+    private func seek(_ seconds: Double, _ ticket: Int32, exact:Bool = false) {
         guard let av = player, let item = av.currentItem, seconds.isFinite, seconds >= 0 else { return }
         let start = ProcessInfo.processInfo.systemUptime
         seekID &+= 1
@@ -500,7 +602,7 @@ final class NativeMovie: NSObject, PlaybackSurface, Mount, AVPictureInPictureCon
         }
         let ranges = item.seekableTimeRanges.map { $0.timeRangeValue }
         let goal = duration > 0 && seconds >= duration-0.001 ? max(0,duration-1/600.0) : seconds
-        let time = CMTime(seconds:goal,preferredTimescale:600)
+        let time = CMTime(seconds:goal,preferredTimescale:exact ? 60000 : 600)
         guard ranges.contains(where:{ CMTimeRangeContainsTime($0,time:time) }) else {
             host?.seekResult(token:ticket,seconds:seconds,actual:0,accepted:false)
             note(ticket,PlaybackMetric(stage:"POSITION",result:"REJECTED",request:id))
@@ -526,7 +628,7 @@ final class NativeMovie: NSObject, PlaybackSurface, Mount, AVPictureInPictureCon
         }
         seekTimeout = timeout
         DispatchQueue.main.asyncAfter(deadline:.now()+8,execute:timeout)
-        let tolerance = CMTime(seconds:buffered ? 0.05 : 0.2,preferredTimescale:600)
+        let tolerance = exact ? CMTime.zero : CMTime(seconds:buffered ? 0.05 : 0.2,preferredTimescale:600)
         av.seek(to:time,toleranceBefore:tolerance,toleranceAfter:tolerance) { [weak self,weak item] done in
             DispatchQueue.main.async {
                 guard let self, let item, self.token == ticket, self.seekID == id,
@@ -601,8 +703,12 @@ final class NativeMovie: NSObject, PlaybackSurface, Mount, AVPictureInPictureCon
         content = ""
         duration = 0
         initialTime = 0
+        live = false
+        previewAsset = nil
+        rateHint = 0
     }
     private func releaseItem() {
+        cancelImages()
         seekID &+= 1
         seekTimeout?.cancel()
         seekTimeout = nil

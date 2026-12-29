@@ -117,6 +117,9 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLo
         }
 #endif
         movie.host = host
+        movie.previewChanged = { [weak self] id,seconds,images in
+            self?.screen.seekFrames(id,seconds,images)
+        }
         movie.aspectChanged = { [weak self] in self?.screen.videoAspect($0) }
         screen.setupEmulator(active:false) { [weak self] in self?.enterEmulator() }
         screen.ui = host.screen
