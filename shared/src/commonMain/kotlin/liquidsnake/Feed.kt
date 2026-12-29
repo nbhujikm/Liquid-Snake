@@ -230,6 +230,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
     private fun base(context: String): Collection? = collections[when (context) {
         Modal.WATCH.name -> browse.watch
         Modal.SHORT_VIEW.name -> browse.shortView
+        "NOTIFICATIONS" -> roots["SUBSCRIPTIONS"]?.takeIf { net.accountSession.authenticated }
         "SEARCH" -> search
         else -> roots[context] ?: channels[browse.channel(context)]
     }]

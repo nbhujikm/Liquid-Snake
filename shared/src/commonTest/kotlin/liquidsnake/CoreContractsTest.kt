@@ -18,87 +18,27 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalCoroutinesApi::class)
 class CoreContractsTest {
     @Test
-    fun rootShortsLoadTheSubscribedChannelTabAndReuseItsActualCursor() = runTest {
-        val a = "UC" + "A".repeat(22)
-        val b = "UC" + "B".repeat(22)
-        val reader = object : AccountAdapter, AccountReader {
-            override suspend fun perform(action: AccountAction) = AccountReply(AccountResult.CHANNEL)
-            override suspend fun library(operation: String, ids: String, token: String) =
-                HttpsReply(200,if (operation == "subscriptions")
-                    """{"items":[{"snippet":{"resourceId":{"channelId":"$a"}}}]}""" else """{"items":[]}""")
-        }
-        val account = Account(reader) {}
-        assertIs<Accepted>(account.run(AccountAction.SIGN_IN,null))
-        val profile = AccountFeed(reader,StandardTestDispatcher(testScheduler))
-        val root = RequestContext(ContextKind.SHORTS)
-        val tab = RequestContext(ContextKind.CHANNEL_TAB,channelId=a,section="shorts",params="from-provider")
-        val next = Cursor(tab,"actual-next",Endpoint.BROWSE)
-        var count = 0
-        suspend fun load(c: RequestContext, cursor: Cursor?): Page {
-            count++
-            assertEquals(a,c.channelId)
-            if (c.kind == ContextKind.CHANNEL) return Page(emptyList(),
-                sections=listOf(Section("shorts","Shorts",tab)),channel=Channel(a,"Автор",null,null))
-            assertEquals(tab,c)
-            if (cursor != null) {
-                assertEquals(next,cursor)
-                return Page(listOf(ContentRow("DDDDDDDDDDD",ContentKind.SHORT)),next)
-            }
-            return Page(listOf(ContentRow("AAAAAAAAAAA",ContentKind.SHORT),
-                ContentRow("BBBBBBBBBBB",ContentKind.SHORT,channelId=b),
-                ContentRow("CCCCCCCCCCC",ContentKind.VIDEO)),next)
-        }
-        val first = profile.subscribedShorts(root,null,account,::load) { true }
-        assertEquals("AAAAAAAAAAA",first.rows.single().id)
-        assertEquals(a,first.rows.single().channelId)
-        assertEquals("actual-next",first.continuation?.value)
-        assertEquals(root,first.continuation?.context)
-        val late = runCatching { profile.subscribedShorts(root,first.continuation,account,::load) { false } }
-        assertIs<kotlinx.coroutines.CancellationException>(late.exceptionOrNull())
-        val more = profile.subscribedShorts(root,first.continuation,account,::load) { true }
-        assertEquals("DDDDDDDDDDD",more.rows.single().id)
-        assertNull(more.continuation)
-        assertEquals(3,count)
-        assertIs<ProviderFailure>(runCatching {
-            profile.subscribedShorts(root,first.continuation,account,::load) { true }
-        }.exceptionOrNull())
-    }
-
-    @Test
-    fun subscriptionShortsSkipEmptyChannelsAndStopAtTheEndWithoutPublicFallback() = runTest {
-        val a = "UC" + "A".repeat(22)
-        val b = "UC" + "B".repeat(22)
-        val tokens = mutableListOf<String>()
-        var empty = false
-        val reader = object : AccountAdapter, AccountReader {
+    fun shortsPreferLikedTopicsOverSubscriptionMembership() = runTest {
+        val source = object : AccountAdapter, AccountReader {
             override suspend fun perform(action: AccountAction) = AccountReply(AccountResult.CHANNEL)
             override suspend fun library(operation: String, ids: String, token: String): HttpsReply {
-                if (operation != "subscriptions" || empty) return HttpsReply(200,"""{"items":[]}""")
-                tokens.add(token)
-                return HttpsReply(200,if (token.isEmpty())
-                    """{"items":[{"snippet":{"resourceId":{"channelId":"$a"}}}],"nextPageToken":"next"}"""
-                    else """{"items":[{"snippet":{"resourceId":{"channelId":"$b"}}}],"nextPageToken":"next"}""")
+                val rows = when (operation) {
+                    "likes" -> """{"id":"LLLLLLLLLLL","snippet":{"title":"Like","channelId":"L","categoryId":"8"}}"""
+                    "videos" -> """{"id":"AAAAAAAAAAA","snippet":{"title":"A","channelId":"A","categoryId":"2"}},
+                        {"id":"BBBBBBBBBBB","snippet":{"title":"B","channelId":"B","categoryId":"8"}}"""
+                    "ratings" -> ""
+                    else -> error("An uploads list cannot supply the Shorts feed")
+                }
+                return HttpsReply(200,"""{"items":[$rows]}""")
             }
         }
-        val account = Account(reader) {}
+        val feed = AccountFeed(source,StandardTestDispatcher(testScheduler))
+        val account = Account(source) {}
         assertIs<Accepted>(account.run(AccountAction.SIGN_IN,null))
-        val profile = AccountFeed(reader,StandardTestDispatcher(testScheduler))
-        val root = RequestContext(ContextKind.SHORTS)
-        suspend fun load(c: RequestContext, cursor: Cursor?): Page {
-            assertNull(cursor)
-            assertEquals(ContextKind.CHANNEL,c.kind)
-            val id = requireNotNull(c.channelId)
-            val kind = if (id == b) ContentKind.SHORT else ContentKind.VIDEO
-            return Page(listOf(ContentRow("AAAAAAAAAAA",kind)),channel=Channel(id,"Канал",null,null))
-        }
-        val found = profile.subscribedShorts(root,null,account,::load) { true }
-        assertEquals(b,found.rows.single().channelId)
-        assertEquals(listOf("","next"),tokens)
-        assertNull(found.continuation)
-        empty = true
-        assertIs<ProviderFailure>(runCatching {
-            profile.subscribedShorts(root,null,account,::load) { true }
-        }.exceptionOrNull())
+        account.include(setOf("A"),emptyMap())
+        assertEquals("LLLLLLLLLLL",feed.recommendationSeed(account) { true })
+        val clips = listOf("AAAAAAAAAAA","BBBBBBBBBBB").map { ContentRow(it,ContentKind.SHORT) }
+        assertEquals(clips.reversed().map { it.id },feed.shorts(Page(clips),account) { true }.rows.map { it.id })
     }
 
     @Test
@@ -1214,6 +1154,9 @@ class CoreContractsTest {
             val ui = host.app.ui
             open(ui,"SETTINGS")
             assertIs<Accepted>(ui.activate(command(ui,autoShortAction), Input.Toggle(true)))
+            assertTrue(ui.playback.value.config.autoShort)
+            assertIs<Accepted>(ui.activate(command(ui,originalAudioAction), Input.Toggle(true)))
+            assertTrue(ui.playback.value.config.originalAudio)
             assertTrue(ui.playback.value.config.autoShort)
             open(ui,"SEARCH")
             assertIs<Accepted>(ui.activate(command(ui,Action.QUERY),Input.Text("nature")))

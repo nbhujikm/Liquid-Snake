@@ -57,11 +57,12 @@ data class Session(
 )
 data class MediaConfig(val pip: Boolean = true, val autoplay: Boolean = true,
                        val backgroundMode: BackgroundMode = BackgroundMode.AUDIO,
-                       val autoShort: Boolean = false) : SettingValues {
+                       val autoShort: Boolean = false, val originalAudio: Boolean = false) : SettingValues {
     override fun get(action: Action): Input? = when (action) {
         Action.PIP_ENABLED -> Input.Toggle(pip)
         Action.AUTOPLAY -> Input.Toggle(autoplay)
         autoShortAction -> Input.Toggle(autoShort)
+        originalAudioAction -> Input.Toggle(originalAudio)
         backgroundModeAction -> Input.Text(backgroundMode.name)
         else -> null
     }
@@ -137,7 +138,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
         add(Action.PIP_ENABLED)
         add(Action.AUTOPLAY)
         if (modeSupported) add(backgroundModeAction)
-        if (controls != null) add(autoShortAction)
+        if (controls != null) { add(autoShortAction); add(originalAudioAction) }
     }
 
     override fun connect(links: Links) {
@@ -175,11 +176,12 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
         val defaults = MediaConfig(backgroundMode = if (player.supportsSystemPip && controls == null) BackgroundMode.PIP else BackgroundMode.AUDIO)
         try {
             val fields = readSettings(Unit)?.split(',')
-            config = if (fields != null && fields.size in 2..4) {
+            config = if (fields != null && fields.size in 2..5) {
                 val mode = BackgroundMode.values().find { it.name == fields.getOrNull(2) }
                 MediaConfig(fields[0].toBooleanStrict(), fields[1].toBooleanStrict(),
                     mode?.takeIf { modeSupported && (it != BackgroundMode.PIP || player.supportsSystemPip) } ?: defaults.backgroundMode,
-                    fields.getOrNull(3)?.toBooleanStrictOrNull() ?: false)
+                    fields.getOrNull(3)?.toBooleanStrictOrNull() ?: false,
+                    fields.getOrNull(4)?.toBooleanStrictOrNull() ?: false)
             } else defaults
         } catch (failure: CancellationException) {
             throw failure
@@ -188,6 +190,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
             supervisor.record(Address.MEDIA, "Не удалось прочитать настройки плеера")
         }
         controls?.setMode(config.backgroundMode)
+        controls?.preferOriginal(config.originalAudio)
         publish()
     }
 
@@ -224,18 +227,21 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
             val next = when (action) {
                 Action.PIP_ENABLED -> config.copy(pip = enabled ?: return@async Rejected("Недопустимое значение"))
                 Action.AUTOPLAY -> config.copy(autoplay = enabled ?: return@async Rejected("Недопустимое значение"))
+                originalAudioAction -> config.copy(originalAudio = enabled ?: return@async Rejected("Недопустимое значение"))
                 autoShortAction -> config.copy(autoShort = enabled ?: return@async Rejected("Недопустимое значение"))
                 backgroundModeAction -> config.copy(backgroundMode = checkNotNull(mode))
                 else -> return@async Rejected("Настройка недоступна")
             }
             try {
                 val extra = when {
-                    controls != null -> ",${next.backgroundMode.name},${next.autoShort}"
+                    controls != null -> ",${next.backgroundMode.name},${next.autoShort},${next.originalAudio}"
                     player.supportsSystemPip -> ",${next.backgroundMode.name}"
                     else -> ""
                 }
                 writeSettings("${next.pip},${next.autoplay}$extra", message.dispatch)
+                val audioChanged = config.originalAudio != next.originalAudio
                 config = next
+                if (audioChanged) controls?.preferOriginal(next.originalAudio)
                 controls?.setMode(config.backgroundMode)
                 if (!canPlay() && currentGeneration != null) player.pause()
                 enforceScope(control.navigationSnapshot())

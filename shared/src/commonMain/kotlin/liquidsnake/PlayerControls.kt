@@ -13,6 +13,7 @@ interface PlayerControls {
     val available: Boolean
     fun applyPlayback(action: String, value: String): Boolean
     fun setMode(mode: BackgroundMode)
+    fun preferOriginal(enabled: Boolean) {}
 }
 
 internal val rateAction = Address.MEDIA.action("RATE")
@@ -21,6 +22,7 @@ internal val qualityAction = Address.MEDIA.action("QUALITY")
 internal val trackAction = Address.MEDIA.action("AUDIO_TRACK")
 internal val captionAction = Address.MEDIA.action("CAPTIONS")
 internal val repeatAction = Address.MEDIA.action("REPEAT")
+internal val originalAudioAction = Address.MEDIA.action("ORIGINAL_AUDIO")
 internal val autoShortAction = Address.MEDIA.action("AUTO_SHORT")
 internal val sleepAction = Address.MEDIA.action("SLEEP")
 internal val cancelNextAction = Address.MEDIA.action("CANCEL_NEXT")

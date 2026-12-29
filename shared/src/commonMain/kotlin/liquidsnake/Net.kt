@@ -103,7 +103,6 @@ class Net(
             if (signedIn) newLibrary()?.let { source ->
                 libraries[ContextKind.HOME] = source
                 libraries[ContextKind.SUBSCRIPTIONS] = source
-                libraries[ContextKind.SHORTS] = requireNotNull(newLibrary())
             }
         }
     }
@@ -206,18 +205,32 @@ class Net(
         val operationSession = session
         val owner = accountSession
         val shorts = context.kind == ContextKind.SHORTS || context.kind == ContextKind.SHORT_LIBRARY
+        val ranking = if (shorts && owner.authenticated) libraries[ContextKind.HOME] else null
         val job = scope.async(trace ?: kotlin.coroutines.EmptyCoroutineContext) {
-            fun valid() = owner == accountSession && operationSession == session
-            if (context.kind == ContextKind.SHORTS && owner.authenticated) {
-                val profile = libraries[ContextKind.SHORTS] ?: throw ProviderFailure("Нет доступа к подпискам")
-                return@async profile.subscribedShorts(context,cursor,requireNotNull(account),
-                    { request, next -> source.page(request,next,operationSession) },::valid)
-            }
             val first = source.page(context,cursor,operationSession)
-            if (context.kind != ContextKind.SHORT_LIBRARY || !owner.authenticated) return@async first
+            if (ranking == null) return@async first
+            if (owner != accountSession) throw CancellationException("Account changed")
+            // The root resolver normally yields one seed. Rank it with the first
+            // continuation, leaving the original continuation usable on a transient error.
+            val more = first.continuation
+            val batch = if (cursor == null && context.kind == ContextKind.SHORTS && first.rows.size == 1 && more != null) {
+                try {
+                    val next = source.page(context,more,operationSession)
+                    first.copy(rows=first.rows+next.rows,continuation=next.continuation?.takeUnless { it == more })
+                } catch (e: CancellationException) { throw e }
+                  catch (_: ProviderFailure) { first }
+            } else first
+            if (owner != accountSession) throw CancellationException("Account changed")
+            fun valid() = owner == accountSession && operationSession == session
+            val profile = requireNotNull(account)
+            val seed = if (context.kind == ContextKind.SHORTS && cursor == null)
+                ranking.recommendationSeed(profile,::valid) else null
+            val related = if (seed == null) emptyList() else try {
+                source.page(RequestContext(ContextKind.WATCH,contentId=seed),null,operationSession)
+                    .rows.filter { it.kind == ContentKind.SHORT && it.id != seed }.take(12)
+            } catch (_: ProviderFailure) { emptyList() }
             if (!valid()) throw CancellationException("Account changed")
-            val ranking = libraries[ContextKind.HOME] ?: return@async first
-            ranking.shorts(first,requireNotNull(account),::valid)
+            ranking.shorts(batch.copy(rows=related+batch.rows),profile,::valid)
         }
         operations += job
         try {
