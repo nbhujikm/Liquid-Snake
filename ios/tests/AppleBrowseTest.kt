@@ -10,6 +10,7 @@ import liquidsnake.*
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppleBrowseTest {
     private class Device(val anonymous: Boolean = false) : AppleServices, AppleDisplay, WebSurface, Mount, AppleLogServices, AppleLogDisplay, AppleAccountServices, AppleWriteServices, AppleLibraryServices {
+        var firstPage = "1"
         var failMore = false
         var reelSeeds = 0
         var clipPages = 0
@@ -37,7 +38,7 @@ class AppleBrowseTest {
                 "uploads" -> {
                     assertEquals("UU$profile",ids)
                     if (failMore && token.isNotEmpty()) { host.libraryReply(ticket,503,""); return }
-                    val page = if (token.isEmpty()) "1" else "2"
+                    val page = if (token.isEmpty()) firstPage else "2"
                     val next = if (token.isEmpty()) ""","nextPageToken":"more$profile" """ else ""
                     """{"items":[{"contentDetails":{"videoId":"$profile${page}000000001"}},
                         {"contentDetails":{"videoId":"$profile${page}000000002"}}]$next}"""
@@ -335,15 +336,55 @@ class AppleBrowseTest {
         } finally { d.shutdown(); Dispatchers.resetMain() }
     }
 
-    @Test fun refreshWithRepeatedFirstPageKeepsRowsOnFailureAndRetriesContinuation() = runBlocking {
+    @Test fun preparedRowsAppearBeforeRefreshResponse() = runBlocking {
         Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
         val d = Device().apply { configured = true; restored = true }
         try {
             withTimeout(10000) {
                 d.host.start()
                 val home = d.until { it.context == "HOME" && it.signedIn && it.rows.isNotEmpty() && !it.loading }
-                val before = home.rows.filter { it.kind == "VIDEO" }.map { it.key }
+                while ("A/uploads/moreA" !in d.reads) yield()
+                kotlinx.coroutines.delay(150)
+                d.pausedReads = true
+                d.click(home,"REFRESH")
+                val ticket = d.holds.receive()
+                d.until { it.loading && it.rows.firstOrNull()?.key == "A2000000002" }
+                d.pausedReads = false
+                d.libraryRequest(ticket,"subscriptions","","")
+                d.until { !it.loading && it.rows.firstOrNull()?.key == "A2000000002" }
+                assertTrue(d.writes.isEmpty())
+            }
+        } finally { d.shutdown(); Dispatchers.resetMain() }
+    }
+
+    @Test fun notificationsRefreshOnEntryAndResume() = runBlocking {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val d = Device().apply { configured = true; restored = true }
+        try {
+            withTimeout(10000) {
+                d.host.start()
+                val home = d.until { it.context == "HOME" && it.signedIn && it.rows.isNotEmpty() && !it.loading }
+                d.firstPage = "3"
+                d.click(home,"OPEN_NOTIFICATIONS")
+                d.until { it.context == "NOTIFICATIONS" && !it.loading && it.rows.firstOrNull()?.key == "A3000000001" }
+                d.host.foreground(false)
+                d.firstPage = "4"
+                d.host.foreground(true)
+                d.until { it.context == "NOTIFICATIONS" && !it.loading && it.rows.firstOrNull()?.key == "A4000000001" }
+                assertTrue(d.writes.isEmpty())
+            }
+        } finally { d.shutdown(); Dispatchers.resetMain() }
+    }
+
+    @Test fun refreshWithRepeatedFirstPageKeepsRowsOnFailureAndRetriesContinuation() = runBlocking {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val d = Device().apply { configured = true; restored = true }
+        try {
+            withTimeout(10000) {
                 d.failMore = true
+                d.host.start()
+                val home = d.until { it.context == "HOME" && it.signedIn && it.rows.isNotEmpty() && !it.loading }
+                val before = home.rows.filter { it.kind == "VIDEO" }.map { it.key }
                 d.click(home,"REFRESH")
                 val failed = d.until { p -> p.items.any { it.action == "RETRY" } }
                 assertEquals(before,failed.rows.filter { it.kind == "VIDEO" }.map { it.key })
@@ -352,7 +393,7 @@ class AppleBrowseTest {
                 d.click(failed,"RETRY")
                 val updated = d.until { !it.loading && it.rows.firstOrNull()?.key?.startsWith("A2") == true }
                 assertEquals(4,updated.rows.filter { it.kind == "VIDEO" }.distinctBy { it.key }.size)
-                assertEquals(2,d.reads.count { it == "A/uploads/moreA" })
+                assertEquals(3,d.reads.count { it == "A/uploads/moreA" })
                 assertTrue(d.writes.isEmpty())
             }
         } finally { d.shutdown(); Dispatchers.resetMain() }
@@ -396,16 +437,17 @@ class AppleBrowseTest {
                     val next = d.until { it.context == "HOME" && it.rows.count { row -> row.kind == "VIDEO" } == 4 }
                     assertEquals(listOf("1000000002","1000000001","2000000002","2000000001").map { profile + it },
                         next.rows.filter { it.kind == "VIDEO" }.map { it.key })
+                    assertEquals(1,d.reads.count { it == "$profile/uploads/more$profile" })
                     d.click(next,"OPEN_NOTIFICATIONS")
                     val news = d.until { it.context == "NOTIFICATIONS" && it.rows.firstOrNull()?.key == profile + "1000000001" }
                     assertTrue(news.items.any { it.action == "PLAY" })
                     d.click(news,"BACK")
                     d.click(d.until { it.context == "HOME" },"SELECT_ROOT","SUBSCRIPTIONS")
-                    val sub = d.until { it.context == "SUBSCRIPTIONS" && it.rows.firstOrNull()?.key == profile + "1000000001" }
+                    val sub = d.until { it.context == "SUBSCRIPTIONS" && !it.loading && it.rows.firstOrNull()?.key == profile + "1000000001" }
                     d.click(sub,"LOAD_MORE")
                     val more = d.until { it.context == "SUBSCRIPTIONS" && it.rows.size == 4 }
                     assertTrue(more.rows.all { it.key.startsWith(profile) })
-                    assertEquals(1,d.reads.count { it == "$profile/uploads/more$profile" })
+                    assertEquals(2,d.reads.count { it == "$profile/uploads/more$profile" })
                     d.click(more,"SELECT_ROOT","SETTINGS")
                     return d.until { it.context == "SETTINGS" && it.items.any { i -> i.action == "NET.SIGN_IN" } }
                 }

@@ -1316,12 +1316,12 @@ private struct FeedCard: SwiftUI.View {
 private struct FeedInteraction: ViewModifier {
     let locked:Bool
     let allowsRefresh:Bool
-    let refresh:AppleItem?
+    let scope:String
     let model:Presentation
 
-    @MainActor private func refreshFeed(_ command:AppleItem) async {
-        guard let initial = model.page, !initial.loading,
-              initial.action("REFRESH")?.sameCommand(other:command) == true else { return }
+    @MainActor private func refreshFeed() async {
+        guard let initial = model.page, initial.scopeKey == scope,
+              let command = initial.action("REFRESH") else { return }
         model.perform(command)
         // Activation returns before the FEED snapshot arrives. Keep only the
         // native indicator alive, without issuing a second command.
@@ -1340,8 +1340,8 @@ private struct FeedInteraction: ViewModifier {
         if #available(iOS 16.0,*) {
             if allowsRefresh {
                 content.scrollDisabled(locked).refreshable {
-                    guard !locked, let refresh else { return }
-                    await refreshFeed(refresh)
+                    guard !locked else { return }
+                    await refreshFeed()
                 }
             } else { content.scrollDisabled(locked) }
         } else { content }
@@ -3465,6 +3465,8 @@ private struct MainUI: SwiftUI.View {
                 }.padding(.top,8).padding(.bottom,bottom+96)
             }
             .modifier(BrowseChrome(page:page,model:model,width:width,top:top,headerSpace:headerSpace))
+            .modifier(FeedInteraction(locked:edgeScope != nil,allowsRefresh:page.signedIn,
+                                      scope:page.scopeKey,model:model))
             .id(page.accountEpoch)
         } else if page.context == "SETTINGS" {
             Preferences(page:page,model:model,top:top,bottom:bottom)
@@ -3574,7 +3576,7 @@ private struct MainUI: SwiftUI.View {
             .modifier(BrowseChrome(page:page,model:model,width:width,top:top,headerSpace:headerSpace))
             .frame(width:width)
             .coordinateSpace(name:scrollKey)
-            .modifier(FeedInteraction(locked:edgeScope != nil,allowsRefresh:!page.watch && page.context != "SEARCH",refresh:page.action("REFRESH"),model:model))
+            .modifier(FeedInteraction(locked:edgeScope != nil,allowsRefresh:!page.watch && page.context != "SEARCH",scope:page.scopeKey,model:model))
             .simultaneousGesture(DragGesture(minimumDistance:12).onChanged { drag in
                 guard page.context == "HOME", abs(drag.translation.height) > abs(drag.translation.width) else { return }
                 let direction = drag.translation.height < 0 ? 1 : -1
