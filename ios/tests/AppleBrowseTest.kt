@@ -11,6 +11,9 @@ import liquidsnake.*
 class AppleBrowseTest {
     private class Device(val anonymous: Boolean = false) : AppleServices, AppleDisplay, WebSurface, Mount, AppleLogServices, AppleLogDisplay, AppleAccountServices, AppleWriteServices, AppleLibraryServices {
         var firstPage = "1"
+        var channels = 0
+        var inactive = 0
+        var disk = mutableMapOf<String,String>()
         var failMore = false
         var reelSeeds = 0
         var clipPages = 0
@@ -25,6 +28,26 @@ class AppleBrowseTest {
             reads += "$profile/$operation/$token"
             if (pausedReads && operation == "subscriptions") { holds.trySend(ticket); return }
             val creator = "UC" + profile.repeat(22)
+            if (channels > 0 && operation in setOf("subscriptions","channels","uploads","videos")) {
+                val entries = when (operation) {
+                    "subscriptions" -> ((if (token.isEmpty()) 1 else 51)..(if (token.isEmpty()) minOf(50,channels) else channels)).map { n ->
+                        """{"snippet":{"resourceId":{"channelId":"UC${n.toString().padStart(22,'0')}"}}}"""
+                    }
+                    "channels" -> ids.split(",").map { id ->
+                        """{"id":"$id","contentDetails":{"relatedPlaylists":{"uploads":"UU${id.drop(2)}"}}}"""
+                    }
+                    "uploads" -> if (ids.drop(2).toInt() <= inactive) emptyList()
+                        else listOf("""{"contentDetails":{"videoId":"V${ids.takeLast(10)}"}}""")
+                    else -> ids.split(",").map { id ->
+                        val day = id.drop(1).toInt().coerceAtMost(28).toString().padStart(2,'0')
+                        """{"id":"$id","snippet":{"title":"$id","channelId":"UC${id.drop(1).padStart(22,'0')}","publishedAt":"2026-12-${day}T12:00:00Z"}}"""
+                    }
+                }
+                val next = if (operation == "subscriptions" && channels > 50 && token.isEmpty())
+                    """"nextPageToken":"page-two",""" else ""
+                host.libraryReply(ticket,200,"""{$next"items":[${entries.joinToString()}]}""")
+                return
+            }
             val reply = when (operation) {
                 "live" -> """{"items":[{"id":"$ids","liveStreamingDetails":{"activeLiveChatId":"room"}}]}"""
                 "chat" -> """{"nextPageToken":"page2","pollingIntervalMillis":9000,"items":[
@@ -101,8 +124,8 @@ class AppleBrowseTest {
             loads++
             presented.trySend(token to video)
         }
-        override fun read(key: String): String? = null
-        override fun save(key: String, value: String) {}
+        override fun read(key: String): String? = disk["$profile/$key"]
+        override fun save(key: String, value: String) { disk["$profile/$key"] = value }
         override fun clear() {}
         override fun cancel(ticket: Int) {}
         override fun send(operation: String, seconds: Double) {}
@@ -334,6 +357,75 @@ class AppleBrowseTest {
                 assertTrue(d.writes.isEmpty())
             }
         } finally { d.shutdown(); Dispatchers.resetMain() }
+    }
+
+    @Test fun sameProviderDataRotatesAfterRelaunchAndKeepsOtherAccountIndependent() = runBlocking {
+        val store = mutableMapOf<String,String>()
+        suspend fun launch(name:String):List<String> {
+            Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+            val d = Device().apply { configured = true; restored = true; channels = 4; disk = store; profile = name }
+            try {
+                d.host.start()
+                return withTimeout(10000) {
+                    d.until { it.context == "HOME" && it.signedIn && !it.loading && it.rows.size == 4 }.rows.map { it.key }
+                }
+            } finally { d.shutdown() }
+        }
+        val first = launch("A")
+        val again = launch("A")
+        assertEquals(first.toSet(),again.toSet())
+        assertTrue(first.first() != again.first())
+        assertEquals(first,launch("B"))
+    }
+
+    @Test fun inactiveCreatorsAndSecondSubscriptionPageDoNotTrapRotation() = runBlocking {
+        suspend fun firstKeys(count:Int,skip:Int,empty:Int):Set<Int> {
+            Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+            val d = Device().apply {
+                configured = true; restored = true; channels = count; inactive = empty
+                disk["A/liquid-snake.NET.options"] = skip.toString()
+            }
+            try {
+                d.host.start()
+                val home = withTimeout(10000) {
+                    d.until { it.context == "HOME" && it.signedIn && !it.loading && it.rows.isNotEmpty() }
+                }
+                if (skip == 50) assertTrue("A/subscriptions/page-two" in d.reads)
+                return home.rows.map { it.key.drop(1).toInt() }.toSet()
+            } finally { d.shutdown() }
+        }
+        assertEquals((6..10).toSet(),firstKeys(12,0,5))
+        assertEquals((51..55).toSet(),firstKeys(60,50,0))
+    }
+
+    @Test fun unchangedUploadsRotateAcrossRefreshesAndInboxFindsOtherCreators() = runBlocking {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val d = Device().apply { configured = true; restored = true; channels = 12 }
+        try {
+            withTimeout(10000) {
+                d.host.start()
+                var home = d.until { it.context == "HOME" && it.signedIn && !it.loading && it.rows.size == 5 }
+                val original = home.rows.map { it.key }
+                d.click(home,"OPEN_NOTIFICATIONS")
+                d.until { it.context == "NOTIFICATIONS" && it.loading }
+                val news = d.until { it.context == "NOTIFICATIONS" && !it.loading }
+                val inbox = news.rows.map { it.key }
+                assertTrue(inbox.containsAll(original) && inbox.any { it !in original })
+                assertEquals(inbox.distinct().sortedDescending(),inbox)
+                d.click(news,"BACK")
+                home = d.until { it.context == "HOME" && !it.loading }
+                val batches = mutableListOf(original.toSet())
+                repeat(2) {
+                    d.click(home,"REFRESH")
+                    d.until { it.context == "HOME" && it.loading }
+                    home = d.until { it.context == "HOME" && !it.loading }
+                    batches.add(home.rows.map { it.key }.toSet())
+                }
+                assertEquals(3,batches.distinct().size)
+                assertEquals(12,batches.flatten().distinct().size)
+                assertTrue(d.writes.isEmpty())
+            }
+        } finally { d.shutdown() }
     }
 
     @Test fun preparedRowsAppearBeforeRefreshResponse() = runBlocking {

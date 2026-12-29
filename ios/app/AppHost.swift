@@ -180,10 +180,12 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLo
         return URLSession(configuration:config,delegate:RedirectGuard(),delegateQueue:nil)
     }()
     func read(key: String) -> String? {
-        key == "liquid-snake.FEED" ? GuestVault.lastVideo() : UserDefaults.standard.string(forKey:key)
+        if key == "liquid-snake.NET.options" { return google.feedRotation }
+        return key == "liquid-snake.FEED" ? GuestVault.lastVideo() : UserDefaults.standard.string(forKey:key)
     }
     func save(key: String, value: String) {
-        if key == "liquid-snake.FEED" { GuestVault.saveVideo(value) }
+        if key == "liquid-snake.NET.options" { google.feedRotation = value }
+        else if key == "liquid-snake.FEED" { GuestVault.saveVideo(value) }
         else { UserDefaults.standard.set(value,forKey:key) }
     }
     func cancel(ticket: Int32) { tasks.removeValue(forKey:ticket)?.cancel() }

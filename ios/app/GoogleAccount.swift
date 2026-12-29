@@ -10,6 +10,28 @@ import UIKit
     private var callback: String { scheme + ":/oauth2redirect" }
     var configured: Bool { !client.isEmpty }
     private var channelID: String?
+    // Only a local namespace crosses into AppHost. Neither the Google
+    // channel identifier nor account credentials enter the shared module.
+    private static let rotationKey = "liquid-snake.NET.options"
+    private var rotationOwner: String? {
+        guard let channelID, !channelID.isEmpty else { return nil }
+        return Data(SHA256.hash(data:Data((client + "/" + channelID).utf8))).base64EncodedString()
+    }
+    var feedRotation: String? {
+        get {
+            guard let owner = rotationOwner,
+                  let saved = UserDefaults.standard.dictionary(forKey:Self.rotationKey),
+                  saved["owner"] as? String == owner else { return nil }
+            return saved["value"] as? String
+        }
+        set {
+            guard let owner = rotationOwner, let newValue else {
+                UserDefaults.standard.removeObject(forKey:Self.rotationKey)
+                return
+            }
+            UserDefaults.standard.set(["owner":owner,"value":newValue],forKey:Self.rotationKey)
+        }
+    }
     private var readBearer: String?
     private struct WriteAccess: Codable {
         let channel: String
@@ -52,12 +74,12 @@ import UIKit
         switch operation {
         case "subscriptions":
             method = "subscriptions"
-            args = ["mine":"true","part":"snippet","maxResults":"5",
+            args = ["mine":"true","part":"snippet","maxResults":"50",
                     "fields":"nextPageToken,items(snippet(resourceId/channelId,thumbnails/default/url))"]
         case "channels":
             method = "channels"
             args = ["id":ids,"part":"contentDetails","maxResults":"50",
-                    "fields":"items(contentDetails/relatedPlaylists/uploads)"]
+                    "fields":"items(id,contentDetails/relatedPlaylists/uploads)"]
         case "uploads":
             method = "playlistItems"
             args = ["playlistId":ids,"part":"contentDetails","maxResults":"5",
@@ -226,6 +248,7 @@ import UIKit
             writeAccess = nil
             try await KeychainToken.replace(nil,account:client)
             replaceLibrary(nil)
+            feedRotation = nil
             channelID = nil
             return Failure(outcome:"GUEST")
         }
@@ -329,6 +352,8 @@ import UIKit
         writeAccess = nil
         replaceLibrary(bearer)
         channelID = channel
+        let storedOwner = UserDefaults.standard.dictionary(forKey:Self.rotationKey)?["owner"] as? String
+        if storedOwner != rotationOwner { feedRotation = nil }
         return Failure(outcome:items.isEmpty ? "NO_CHANNEL" : "CHANNEL",status:reply.statusCode)
     }
 
