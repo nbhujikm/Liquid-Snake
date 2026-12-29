@@ -12,6 +12,9 @@ private final class Picture: UIView {
 // Lifecycle and MEDIA callbacks are serialized on the host's main dispatcher.
 final class NativeMovie: NSObject, PlaybackSurface, Mount, AVPictureInPictureControllerDelegate {
     weak var host: AppleHost?
+    private var shortPresentation = false
+    private var originalAudio = false
+    private var originalLanguage = ""
     var aspectChanged: ((CGFloat) -> Void)?
     private weak var parent: UIView?
     private var picture: Picture?
@@ -144,6 +147,7 @@ final class NativeMovie: NSObject, PlaybackSurface, Mount, AVPictureInPictureCon
             self.variants = sizes
             self.groups["AUDIO_TRACK"] = audio
             self.groups["CAPTIONS"] = captions
+            if self.originalAudio { self.selectOriginal(item) }
             self.reportOptions(ticket)
         }
     }
@@ -162,7 +166,33 @@ final class NativeMovie: NSObject, PlaybackSurface, Mount, AVPictureInPictureCon
             tracks:groups["AUDIO_TRACK"]?.options.map { $0.displayName } ?? [],
             subtitles:groups["CAPTIONS"]?.options.map { $0.displayName } ?? [])
     }
+    private func selectOriginal(_ item:AVPlayerItem) {
+        guard let group = groups["AUDIO_TRACK"] else { return }
+        guard originalAudio else {
+            item.selectMediaOptionAutomatically(in:group)
+            return
+        }
+        let explicit = group.options.first {
+            $0.displayName.localizedCaseInsensitiveContains("original") ||
+            $0.displayName.localizedCaseInsensitiveContains("оригинал")
+        }
+        let language = originalLanguage.lowercased().split(separator:"-").first
+        let matching = group.options.first {
+            language != nil && $0.extendedLanguageTag?.lowercased().split(separator:"-").first == language
+        }
+        if let choice = explicit ?? matching {
+            item.select(choice,in:group)
+        }
+    }
     func tune(option:String, value:String) -> Bool {
+        if option == "ORIGINAL_AUDIO" {
+            originalAudio = value == "true"
+            if let item = player?.currentItem, let ticket = token {
+                selectOriginal(item)
+                reportOptions(ticket)
+            }
+            return true
+        }
         guard let ticket = token, let av = player, let item = av.currentItem else { return false }
         switch option {
         case "RATE":
@@ -216,6 +246,8 @@ final class NativeMovie: NSObject, PlaybackSurface, Mount, AVPictureInPictureCon
     func sessionReady(token:Int32, generation:Int64, shortClip:Bool, streams:AppleStreams) {
         guard token == self.token, streams.contentId == content else { return }
         attempt = "\(shortClip ? "Short" : "Watch") #\(generation)"
+        shortPresentation = shortClip
+        originalLanguage = streams.originalLanguage
         duration = streams.duration
         let tracks = PilotPlayback.Tracks(video:streams.video,audio:streams.audio,quality:streams.height)
         if let url = PilotPlayback.validated(streams.manifest,manifest:true) {
@@ -377,7 +409,7 @@ final class NativeMovie: NSObject, PlaybackSurface, Mount, AVPictureInPictureCon
                 note(ticket,PlaybackMetric(stage:"FALLBACK"))
             }
             let size = item.presentationSize
-            if size.height > 0 && size.width > 0 { aspectChanged?(size.width/size.height) }
+            if !shortPresentation && size.height > 0 && size.width > 0 { aspectChanged?(size.width/size.height) }
         }
         if !advanced && t > 0.4 && av.timeControlStatus == .playing {
             advanced = true

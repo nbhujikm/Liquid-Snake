@@ -8,7 +8,7 @@ import liquidsnake.*
 // AVFoundation-compatible codecs. No account credentials or URL transformations.
 class AppleStreams internal constructor(
     val contentId: String, val manifest: String?, val video: String?, val audio: String?,
-    val height: Int, val duration: Double
+    val height: Int, val duration: Double, val originalLanguage: String = ""
 )
 
 internal class StreamUnavailable(message: String) : Exception(message)
@@ -88,8 +88,14 @@ internal object PilotStreams {
         val manifest = data.text("hlsManifestUrl")?.takeIf { it.matches(hls) }
         val duration = details.text("lengthSeconds")?.toDoubleOrNull()?.takeIf { it in 0.0..604800.0 } ?: 0.0
         val options = mutableMapOf<Int,Pair<String,String?>>()
+        var originalLanguage = ""
         if (details.text("isLive") != "true") {
             val adaptive = data.rows("adaptiveFormats")
+            originalLanguage = adaptive.firstOrNull {
+                it.text("url")?.substringAfter('?')?.split('&')?.contains("atype=original") == true
+            }?.obj("audioTrack")?.text("id")?.substringBefore('.')?.takeIf {
+                it.matches(Regex("[a-zA-Z]{2,3}(-[a-zA-Z0-9]+)*"))
+            }.orEmpty()
             val audio = adaptive.filter { it.text("mimeType")?.startsWith("audio/mp4; codecs=\"mp4a.40.2\"") == true }
                 .maxByOrNull {
                     val track = it.obj("audioTrack")
@@ -112,6 +118,6 @@ internal object PilotStreams {
         val best = if (720 in options) 720 else options.keys.maxOrNull() ?: 0
         val selected = options[best]
         if (manifest == null && selected == null) throw StreamUnavailable("Player · нет совместимых HLS или MP4")
-        return AppleStreams(id,manifest,selected?.first,selected?.second,best,duration)
+        return AppleStreams(id,manifest,selected?.first,selected?.second,best,duration,originalLanguage)
     }
 }

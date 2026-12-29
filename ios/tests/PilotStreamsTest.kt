@@ -40,6 +40,12 @@ class PilotStreamsTest {
         assertEquals(81.0,source.duration)
     }
 
+    @Test fun originalTrackLanguageComesOnlyFromProviderMetadata() {
+        val original = JsonObject(audio + ("audioTrack" to buildJsonObject { put("id","fr-CA.4") }))
+        assertEquals("fr-CA",PilotStreams.select(id,response(listOf(original,video))).originalLanguage)
+        assertEquals("",PilotStreams.select(id,response()).originalLanguage)
+    }
+
     @Test fun preferMuxedAndRejectInvalidSources() {
         val source = PilotStreams.select(id,response(muxed=listOf(format("mux","avc1.42001E, mp4a.40.2")),hls=null))
         assertEquals(base + "mux",source.video)

@@ -53,7 +53,7 @@ import UIKit
         case "subscriptions":
             method = "subscriptions"
             args = ["mine":"true","part":"snippet","maxResults":"5",
-                    "fields":"nextPageToken,items(snippet/resourceId/channelId)"]
+                    "fields":"nextPageToken,items(snippet(resourceId/channelId,thumbnails/default/url))"]
         case "channels":
             method = "channels"
             args = ["id":ids,"part":"contentDetails","maxResults":"50",
@@ -356,7 +356,7 @@ import UIKit
         }
         url.queryItems = params.map { URLQueryItem(name:$0.key,value:$0.value) }
         guard let endpoint = url.url, action.valid() else { throw CancellationError() }
-        var request = URLRequest(url:endpoint)
+        var request = URLRequest(url:endpoint,cachePolicy:.reloadIgnoringLocalCacheData)
         request.setValue("Bearer "+bearer,forHTTPHeaderField:"Authorization")
         let (data,reply) = try await api.data(for:request)
         try Task.checkCancellation()
@@ -420,10 +420,18 @@ import UIKit
             guard let json = try? JSONSerialization.jsonObject(with:data) as? [String:Any],
                   let id = json["id"] as? String, !id.isEmpty else { throw Failure(outcome:"FAILED") }
         } else {
-            let after = try await lookup(action,bearer)
-            let verified = action.operation == "NET.RATE_VIDEO" ? after == action.value :
-                action.operation == "NET.UNSUBSCRIBE" ? after == nil : after != nil
-            guard verified else { throw Failure(outcome:"FAILED") }
+            // YouTube can acknowledge a write before the read endpoint catches up.
+            // Retry only the idempotent lookup, never the mutation.
+            for delay: UInt64 in [0,350_000_000,950_000_000] {
+                if delay > 0 { try await Task.sleep(nanoseconds:delay) }
+                guard action.valid() else { throw CancellationError() }
+                let after = try await lookup(action,bearer)
+                guard action.valid() else { throw CancellationError() }
+                let verified = action.operation == "NET.RATE_VIDEO" ? after == action.value :
+                    action.operation == "NET.UNSUBSCRIBE" ? after == nil : after != nil
+                if verified { return Failure(outcome:"CHANNEL",status:status) }
+            }
+            throw Failure(outcome:"NETWORK")
         }
         return Failure(outcome:"CHANNEL",status:status)
     }

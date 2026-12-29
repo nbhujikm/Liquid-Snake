@@ -31,6 +31,7 @@ internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter, Playe
     override val available get() = native != null
     override var menu = PlayerMenu()
         private set
+    override fun preferOriginal(enabled: Boolean) { native?.tune("ORIGINAL_AUDIO",enabled.toString()) }
     override fun setMode(mode: BackgroundMode) { native?.configureMode(mode.name) }
     override fun applyPlayback(action: String, value: String) = native?.tune(action, value) == true
     override val supportsSystemPip get() = native?.supportsPip() == true

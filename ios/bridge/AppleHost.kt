@@ -66,6 +66,7 @@ class AppleCard internal constructor(row: ContentRow) {
     val imageURL = row.thumbnail ?: row.images.firstOrNull().orEmpty()
     val likeCount = row.likes?.toString().orEmpty()
     val avatarURL = row.channelAvatar.orEmpty()
+    val published = row.published
     val subtitle = listOf(row.countText, row.published).filter(String::isNotBlank).joinToString(" · ")
     val bodyText = row.text
 }
@@ -434,6 +435,7 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
             exportTrace -> text.takeIf { it.isNotEmpty() }?.let(Input::Text)
             detailedTrace -> Input.Toggle(!item.checked)
             Action.QUERY, in writes, backgroundModeAction, sleepAction, in playbackActions -> Input.Text(text)
+            originalAudioAction -> Input.Toggle(!ui.playback.value.config.originalAudio)
             autoShortAction -> Input.Toggle(!ui.playback.value.config.autoShort)
             Action.SEEK -> Input.Position((seconds * 1000).toLong())
             Action.AUTOPLAY -> Input.Toggle(!ui.playback.value.config.autoplay)

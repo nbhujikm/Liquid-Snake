@@ -229,7 +229,11 @@ class AppleBrowseTest {
                     val next = d.until { it.context == "HOME" && it.rows.count { row -> row.kind == "VIDEO" } == 4 }
                     assertEquals(listOf("1000000002","1000000001","2000000002","2000000001").map { profile + it },
                         next.rows.filter { it.kind == "VIDEO" }.map { it.key })
-                    d.click(next,"SELECT_ROOT","SUBSCRIPTIONS")
+                    d.click(next,"OPEN_NOTIFICATIONS")
+                    val news = d.until { it.context == "NOTIFICATIONS" && it.rows.firstOrNull()?.key == profile + "1000000001" }
+                    assertTrue(news.items.any { it.action == "PLAY" })
+                    d.click(news,"BACK")
+                    d.click(d.until { it.context == "HOME" },"SELECT_ROOT","SUBSCRIPTIONS")
                     val sub = d.until { it.context == "SUBSCRIPTIONS" && it.rows.firstOrNull()?.key == profile + "1000000001" }
                     d.click(sub,"LOAD_MORE")
                     val more = d.until { it.context == "SUBSCRIPTIONS" && it.rows.size == 4 }
