@@ -220,8 +220,11 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
     // of tab stops the sequence. Any already shared page still belongs to its channel.
     private fun Collection.topicChannels():List<String> {
         val seed = if (useSuggestions(this)) suggestions?.rows.orEmpty() else rows
-        return (seed + collections[roots["SUBSCRIPTIONS"]]?.rows.orEmpty()).asSequence()
-            .mapNotNull { it.channelId }.filter { it !in options.blocked }.distinct().take(3).toList()
+        val authors = (seed + collections[roots["SUBSCRIPTIONS"]]?.rows.orEmpty()).asSequence()
+            .mapNotNull { it.channelId }.filter { it !in options.blocked }.distinct().toList()
+        val follows = net.accountView.value.subscriptions
+        val discovery = authors.firstOrNull { it !in follows }
+        return (listOfNotNull(discovery) + authors).distinct().take(3)
     }
 
     private var topicRevision = 0L
@@ -508,7 +511,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
     private fun publicClips(root: Collection): List<ContentRow> {
         if (!preloadShorts || root.request.kind != ContextKind.HOME) return emptyList()
         val main = if (useSuggestions(root)) suggestions?.rows.orEmpty() else root.rows
-        if (main.none { it.kind == ContentKind.VIDEO } || main.any { it.kind == ContentKind.SHORT }) return emptyList()
+        if (main.none { it.kind == ContentKind.VIDEO } || main.count { it.kind == ContentKind.SHORT } >= 4) return emptyList()
         val ids = main.mapTo(mutableSetOf()) { it.id }
         return collections[roots["SHORTS"]]?.rows.orEmpty().filter { it.kind == ContentKind.SHORT && it.id !in ids }
     }

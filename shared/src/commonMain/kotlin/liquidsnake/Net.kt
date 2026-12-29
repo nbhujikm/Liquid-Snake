@@ -7,6 +7,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 
 enum class ContextKind {
@@ -103,6 +106,8 @@ class Net(
     private lateinit var writeRotation: Port<String,Unit>
     private var homeStart:Int? = null
     private var inboxStart = 0
+    private var homeTurn = 0
+    private var shortsTurn = 0
     private var recent = emptyList<String>()
 
     // Only first-page recommendations count. Speculative pagination must not
@@ -144,6 +149,8 @@ class Net(
             libraries.clear()
             homeStart = null
             inboxStart = 0
+            homeTurn = 0
+            shortsTurn = 0
             recent = emptyList()
             if (signedIn) newLibrary()?.let { source ->
                 libraries[ContextKind.HOME] = source
@@ -276,6 +283,35 @@ class Net(
     suspend fun query(query: String): Page = fetch(RequestContext(ContextKind.SEARCH, query = query))
     suspend fun collection(context: RequestContext, cursor: Cursor? = null): Page = fetch(context, cursor)
 
+    // Public BROWSE and NEXT always use the guest transport. An optional
+    // recommendation failure must not discard confirmed account results.
+    private suspend fun suggestion(context:RequestContext, network:NetworkSession):Page? =
+        try { withTimeoutOrNull(5500) { source.page(context,null,network) } }
+        catch (e:CancellationException) { throw e }
+        catch (_:Exception) { null }
+
+    private suspend fun relatedPages(seeds:List<String>, network:NetworkSession):List<Page> = coroutineScope {
+        seeds.distinct().take(2).map { seed -> async {
+            suggestion(RequestContext(ContextKind.WATCH,contentId=seed),network)
+                ?.let { page -> page.copy(rows=page.rows.filter { it.id != seed }) }
+        } }.awaitAll().filterNotNull()
+    }
+
+    private suspend fun discoverHome(library:AccountFeed, profile:Account, owner:NetworkSession,
+                                     base:Page, cursor:Cursor?, context:RequestContext):Page = coroutineScope {
+        val network = session
+        fun valid() = owner == accountSession && network == session
+        val turn = if (cursor == null) homeTurn++ else homeTurn
+        val videos = base.rows.filter { it.kind == ContentKind.VIDEO && videoId.matches(it.id) }
+        val liked = if (cursor == null) library.recommendationSeed(profile,turn,::valid) else null
+        val current = if (videos.isEmpty()) null else videos[turn % videos.size].id
+        val browse = async { if (cursor == null) suggestion(context,network) else null }
+        val related = relatedPages(listOfNotNull(liked,current),network)
+        val public = browse.await()
+        if (!valid()) throw CancellationException("Session changed")
+        library.discover(base,public,related,profile.snapshots.value)
+    }
+
     private suspend fun fetch(context: RequestContext, cursor: Cursor? = null, trace: TraceLink? = null, refresh: Boolean = false,
                               home:List<ContentRow> = emptyList(), query:PageRequest? = null): Page {
         if (accountSession.authenticated && context.kind in setOf(ContextKind.HOME,ContextKind.SUBSCRIPTIONS)) {
@@ -292,13 +328,20 @@ class Net(
                 restoreRotation(owner)
                 val inbox = context.kind == ContextKind.SUBSCRIPTIONS
                 val start = if (refresh && inbox) inboxStart else homeStart ?: 0
+                if (!inbox && cursor != null && source.isPublic(cursor)) {
+                    val public = this.source.page(context,cursor,session)
+                    if (owner != accountSession) throw CancellationException("Account changed")
+                    val more = source.discover(Page(emptyList()),public,emptyList(),profile.snapshots.value)
+                    trace?.emit(address,stage,ResultKind.OK,Measurement(processed=more.rows.size.toLong()))
+                    return more
+                }
                 var page = source.page(context,cursor,profile,start,if (refresh && inbox) 10 else 5) { owner == accountSession }
                 val nextStart = source.nextStart
                 val previous = if (refresh) query?.previous.orEmpty() else recent.toSet()
                 if (cursor == null && previous.isNotEmpty()) {
                     if (!inbox && page.rows.none { it.id !in previous }) {
                         val old = libraries[context.kind]
-                        val resume = query?.resume?.takeIf { it.context == context && old != null }
+                        val resume = query?.resume?.takeIf { it.context == context && old != null && !old.isPublic(it) }
                         val next = resume ?: page.continuation
                         if (next != null) {
                             if (resume != null) source = requireNotNull(old)
@@ -310,10 +353,11 @@ class Net(
                             }
                         }
                     }
-                    if (page.rows.isEmpty() && refresh) {
-                        if (inbox) inboxStart = nextStart else homeStart = nextStart
-                        throw ProviderFailure("Нет свежих данных. Сохранена предыдущая лента.")
-                    }
+                }
+                if (!inbox) page = discoverHome(source,profile,owner,page,cursor,context)
+                if (cursor == null && previous.isNotEmpty() && page.rows.isEmpty() && refresh) {
+                    if (inbox) inboxStart = nextStart else homeStart = nextStart
+                    throw ProviderFailure("Нет свежих данных. Сохранена предыдущая лента.")
                 }
                 if (cursor == null) {
                     if (inbox) inboxStart = nextStart
@@ -356,16 +400,19 @@ class Net(
             } else first
             if (owner != accountSession) throw CancellationException("Account changed")
             fun valid() = owner == accountSession && operationSession == session
-            val seed = if (!rootClips) null else
-                ranking?.recommendationSeed(requireNotNull(account),::valid)
-                    ?: home.firstOrNull { it.kind == ContentKind.VIDEO && videoId.matches(it.id) &&
-                        (owner.authenticated || first.rows.isEmpty()) }?.id
-            val related = if (seed == null) emptyList() else try {
-                source.page(RequestContext(ContextKind.WATCH,contentId=seed),null,operationSession)
-                    .rows.filter { it.kind == ContentKind.SHORT && it.id != seed }.take(12)
-            } catch (_: ProviderFailure) { emptyList() }
+            val turn = if (rootClips && ranking != null) shortsTurn++ else 0
+            val liked = if (rootClips) ranking?.recommendationSeed(requireNotNull(account),turn,::valid) else null
+            val videos = home.filter { it.kind == ContentKind.VIDEO && videoId.matches(it.id) }
+            val seed = if (rootClips && videos.isNotEmpty() && (owner.authenticated || first.rows.isEmpty()))
+                videos[turn % videos.size].id else null
+            val related = relatedPages(listOfNotNull(liked,seed),operationSession)
+                .map { page -> page.rows.filter { it.kind == ContentKind.SHORT }.take(12) }
             if (!valid()) throw CancellationException("Account changed")
-            val mixed = batch.copy(rows=(fromHome+related+batch.rows).distinctBy { it.id })
+            val groups = (listOf(batch.rows,fromHome) + related).filter { it.isNotEmpty() }
+            val start = if (groups.isEmpty()) 0 else turn % groups.size
+            val rows = ranking?.interleave(groups.drop(start) + groups.take(start))
+                ?: (fromHome + related.flatten() + batch.rows).distinctBy { it.id }
+            val mixed = batch.copy(rows=rows)
             if (mixed.rows.isEmpty()) missing?.let { throw it }
             if (ranking == null) mixed else ranking.shorts(mixed,requireNotNull(account),::valid)
         }

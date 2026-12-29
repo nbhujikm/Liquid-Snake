@@ -203,12 +203,43 @@ internal class AccountFeed(private val reader: AccountReader, private val parsin
 
     // Preserve the provider's Short classification, sequence metadata and opaque cursor.
     // Recommendations use a liked video as context, never the uploads playlist.
-    suspend fun recommendationSeed(account: Account, valid: () -> Boolean): String? {
+    suspend fun recommendationSeed(account: Account, turn:Int = 0, valid: () -> Boolean): String? {
         val liked = interests ?: optional("likes").mapNotNull(::video)
         if (!valid()) throw kotlinx.coroutines.CancellationException("Сессия заменена")
         interests = liked
         val state = account.snapshots.value
-        return liked.firstOrNull { state.ratings[it.row.id] !in setOf("none","dislike") }?.row?.id
+        val eligible = liked.filter { state.ratings[it.row.id] !in setOf("none","dislike") }
+        return if (eligible.isEmpty()) null else eligible[turn % eligible.size].row.id
+    }
+
+    fun interleave(lists:List<List<ContentRow>>):List<ContentRow> = buildList<ContentRow> {
+        for (index in 0 until (lists.maxOfOrNull { it.size } ?: 0)) {
+            for (list in lists) list.getOrNull(index)?.let(::add)
+        }
+    }.distinctBy { it.id }
+
+    private val publicCursors = mutableSetOf<Cursor>()
+    fun isPublic(cursor:Cursor) = cursor in publicCursors
+
+    // Discovery never enters the shared uploads batches used for subscriptions.
+    fun discover(base:Page, public:Page?, related:List<Page>, state:AccountView):Page {
+        val creators = base.rows.mapNotNull { it.channelId }.toSet() + state.subscriptions
+        val suggestions = (related + listOfNotNull(public)).map { page ->
+            page.rows.filter { row ->
+                when (row.kind) {
+                    ContentKind.VIDEO -> videoId.matches(row.id) && state.ratings[row.id] != "dislike" &&
+                        (base.rows.isEmpty() || (row.channelId != null || row.channelName.isNotBlank()) &&
+                            row.channelId !in creators)
+                    ContentKind.SHORT -> videoId.matches(row.id) && state.ratings[row.id] != "dislike"
+                    ContentKind.PLAYLIST,ContentKind.POST -> true
+                    else -> false
+                }
+            }
+        }
+        val rows = interleave(listOf(base.rows) + suggestions)
+        val next = base.continuation ?: public?.continuation?.also(publicCursors::add)
+        return base.copy(rows=rows,continuation=next,sections=public?.sections.orEmpty(),
+            defaultSection=public?.defaultSection)
     }
 
     // Only the order within this page is local. The selected shelf item stays first.
