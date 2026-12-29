@@ -10,6 +10,8 @@ import liquidsnake.*
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppleBrowseTest {
     private class Device(val anonymous: Boolean = false) : AppleServices, AppleDisplay, WebSurface, Mount, AppleLogServices, AppleLogDisplay, AppleAccountServices, AppleWriteServices, AppleLibraryServices {
+        var failMore = false
+        var reelSeeds = 0
         var clipPages = 0
         var profile = "A"
         var pausedReads = false
@@ -34,6 +36,7 @@ class AppleBrowseTest {
                 }
                 "uploads" -> {
                     assertEquals("UU$profile",ids)
+                    if (failMore && token.isNotEmpty()) { host.libraryReply(ticket,503,""); return }
                     val page = if (token.isEmpty()) "1" else "2"
                     val next = if (token.isEmpty()) ""","nextPageToken":"more$profile" """ else ""
                     """{"items":[{"contentDetails":{"videoId":"$profile${page}000000001"}},
@@ -111,6 +114,7 @@ class AppleBrowseTest {
                 else -> Unit
             }
             val creator = "UC1234567890123456789012"
+            if ("/reel/reel_item_watch?" in url) reelSeeds++
             if (body != null && "/v1/browse?" in url && creator in body && "clips" in body) clipPages++
             val reply = when {
                 body == null -> """{"INNERTUBE_API_KEY":"fixture","INNERTUBE_CLIENT_VERSION":"1"}"""
@@ -132,7 +136,7 @@ class AppleBrowseTest {
                         {"videoSecondaryInfoRenderer":{"owner":{"videoOwnerRenderer":{"navigationEndpoint":{
                             "browseEndpoint":{"browseId":"$creator"}},"title":{"simpleText":"Author"}}}}}
                     ]}},"secondaryResults":{"secondaryResults":{"results":[]}}}}}"""
-                "/v1/next?" in url && "VVVVVVVVVVV" in body ->
+                "/v1/next?" in url && ("VVVVVVVVVVV" in body || "LLLLLLLLLLL" in body) ->
                     """{"contents":{"twoColumnWatchNextResults":{"secondaryResults":{"secondaryResults":{"results":[]}}}}}"""
                 "FEsubscriptions" in body -> { subscriptions = ticket; return }
                 "/v1/search?" in url -> """{"contents":{"twoColumnSearchResultsRenderer":{"primaryContents":{"sectionListRenderer":{"contents":[
@@ -305,6 +309,51 @@ class AppleBrowseTest {
                 assertEquals("Команда недоступна",d.reports.removeAt(0))
                 assertEquals(listOf("NET.CHAT_MESSAGE"),d.writes)
                 assertEquals(1,d.reads.count { "/chat/" in it })
+            }
+        } finally { d.shutdown(); Dispatchers.resetMain() }
+    }
+
+    @Test fun refreshFromSubscriptionsUpdatesHomeAndIdleShortsWithoutPlaying() = runBlocking {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val d = Device().apply { configured = true; restored = true }
+        try {
+            withTimeout(10000) {
+                d.host.start()
+                val home = d.until { it.context == "HOME" && it.signedIn && it.upNext != null && !it.loading }
+                val requests = d.reelSeeds
+                d.click(home,"SELECT_ROOT","SUBSCRIPTIONS")
+                val subs = d.until { it.context == "SUBSCRIPTIONS" && !it.loading && it.rows.isNotEmpty() }
+                d.click(subs,"REFRESH")
+                d.until { it.context == "SUBSCRIPTIONS" && it.loading }
+                val ready = d.until { it.context == "SUBSCRIPTIONS" && !it.loading }
+                d.click(ready,"SELECT_ROOT","HOME")
+                d.until { it.context == "HOME" && !it.loading && it.rows.firstOrNull()?.key?.startsWith("A2") == true }
+                while (d.reelSeeds <= requests) yield()
+                assertEquals(0,d.loads)
+                assertTrue(d.writes.isEmpty())
+            }
+        } finally { d.shutdown(); Dispatchers.resetMain() }
+    }
+
+    @Test fun refreshWithRepeatedFirstPageKeepsRowsOnFailureAndRetriesContinuation() = runBlocking {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val d = Device().apply { configured = true; restored = true }
+        try {
+            withTimeout(10000) {
+                d.host.start()
+                val home = d.until { it.context == "HOME" && it.signedIn && it.rows.isNotEmpty() && !it.loading }
+                val before = home.rows.filter { it.kind == "VIDEO" }.map { it.key }
+                d.failMore = true
+                d.click(home,"REFRESH")
+                val failed = d.until { p -> p.items.any { it.action == "RETRY" } }
+                assertEquals(before,failed.rows.filter { it.kind == "VIDEO" }.map { it.key })
+                d.failMore = false
+                d.reports.clear()
+                d.click(failed,"RETRY")
+                val updated = d.until { !it.loading && it.rows.firstOrNull()?.key?.startsWith("A2") == true }
+                assertEquals(4,updated.rows.filter { it.kind == "VIDEO" }.distinctBy { it.key }.size)
+                assertEquals(2,d.reads.count { it == "A/uploads/moreA" })
+                assertTrue(d.writes.isEmpty())
             }
         } finally { d.shutdown(); Dispatchers.resetMain() }
     }

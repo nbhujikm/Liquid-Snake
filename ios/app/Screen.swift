@@ -1318,12 +1318,30 @@ private struct FeedInteraction: ViewModifier {
     let allowsRefresh:Bool
     let refresh:AppleItem?
     let model:Presentation
+
+    @MainActor private func refreshFeed(_ command:AppleItem) async {
+        guard let initial = model.page, !initial.loading,
+              initial.action("REFRESH")?.sameCommand(other:command) == true else { return }
+        model.perform(command)
+        // Activation returns before the FEED snapshot arrives. Keep only the
+        // native indicator alive, without issuing a second command.
+        var started = false
+        let deadline = ProcessInfo.processInfo.systemUptime + 1
+        while !Task.isCancelled, let visible = model.page,
+              visible.scopeKey == initial.scopeKey, visible.accountEpoch == initial.accountEpoch {
+            if visible.loading { started = true }
+            else if started || visible.action("REFRESH")?.sameCommand(other:command) != true ||
+                        ProcessInfo.processInfo.systemUptime >= deadline { return }
+            do { try await Task.sleep(nanoseconds:50_000_000) } catch { return }
+        }
+    }
+
     @ViewBuilder func body(content:Content) -> some SwiftUI.View {
         if #available(iOS 16.0,*) {
             if allowsRefresh {
                 content.scrollDisabled(locked).refreshable {
                     guard !locked, let refresh else { return }
-                    await MainActor.run { model.perform(refresh) }
+                    await refreshFeed(refresh)
                 }
             } else { content.scrollDisabled(locked) }
         } else { content }

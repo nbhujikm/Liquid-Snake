@@ -40,7 +40,7 @@ workflows:
         - pattern: experiment/ios-sabr
           include: true
     when:
-      condition: not event or event.before == "bf85053d00038c007687536122bf0565ebf55e98"
+      condition: not event or event.before == "5367c911527bd34f295b86d608e3dc50d3a72aaf"
     name: Liquid Snake iOS Authorized Player
     instance_type: mac_mini_m2
     max_build_duration: 40
