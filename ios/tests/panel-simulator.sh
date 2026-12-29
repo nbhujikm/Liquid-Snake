@@ -76,6 +76,7 @@ while IFS=$'\t' read -r runtime kind name; do
 done < phones.tsv
 [[ -n "$device" ]] || { echo "No compatible simulator" >&2; exit 1; }
 echo "Testing $name on $runtime ($device)"
+sim_app="$work/DerivedData/Build/Products/Release-iphonesimulator/LiquidSnake.app"
 cleanup() {
     if [[ -n "$recorder" ]]; then
         kill -INT "$recorder" 2>/dev/null || true
@@ -84,6 +85,9 @@ cleanup() {
     if [[ -d "$RUNNER_TEMP/Panel.xcresult" ]]; then
         xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Panel.xcresult" \
             --output-path "$RUNNER_TEMP/Attachments" || echo "Could not export XCTest attachments" >&2
+    fi
+    if [[ -x "$sim_app/LiquidSnake" ]]; then
+        ditto -c -k --keepParent "$sim_app" "$RUNNER_TEMP/LiquidSnake-Simulator.zip"
     fi
     xcrun simctl shutdown "$device" || true
     xcrun simctl delete "$device" || true
@@ -96,5 +100,6 @@ xcrun simctl io "$device" recordVideo --codec=h264 "$RUNNER_TEMP/Panel.mp4" &
 recorder=$!
 xcodebuild test -project LiquidSnake.xcodeproj -scheme Panel -configuration Release \
     -sdk iphonesimulator -destination "platform=iOS Simulator,id=$device" \
-    -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/Panel.xcresult" \
+    -derivedDataPath "$work/DerivedData" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/Panel.xcresult" \
     ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES
+test -x "$sim_app/LiquidSnake"
