@@ -11,7 +11,28 @@ import UIKit
     var configured: Bool { !client.isEmpty }
     private var channelID: String?
     private var readBearer: String?
-    private var writeAccess: (channel:String, bearer:String, until:Date)?
+    private struct WriteAccess: Codable {
+        let channel: String
+        let bearer: String
+        let until: Date
+        func usable(for owner:String) -> Bool { channel == owner && !bearer.isEmpty && until > Date() }
+    }
+    private var writeAccess: WriteAccess?
+    // A short-lived access token is persisted only when no refresh token
+    // was issued. Use the same device-only Keychain protection for both.
+    private func rememberAccess(_ access:WriteAccess?, account:String) async throws {
+        let encoded = try access.map { try JSONEncoder().encode($0).base64EncodedString() }
+        try await KeychainToken.replace(encoded,account:account + ".access")
+    }
+    private func existingAccess(for channel:String) async throws -> WriteAccess? {
+        if let saved = writeAccess, saved.usable(for:channel) { return saved }
+        let key = writeKey(channel)
+        guard let raw = try await KeychainToken.read(key + ".access"),
+              let data = Data(base64Encoded:raw),
+              let saved = try? JSONDecoder().decode(WriteAccess.self,from:data),
+              saved.usable(for:channel) else { return nil }
+        return saved
+    }
     private func writeKey(_ channel:String) -> String { client + ".write." + channel }
     private var reading = [Int32:Task<Void,Never>]()
 
@@ -154,9 +175,12 @@ import UIKit
         let state = try random()
         let challenge = base64url(Data(SHA256.hash(data:Data(verifier.utf8))))
         var url = URLComponents(string:"https://accounts.google.com/o/oauth2/v2/auth")!
-        let values = ["client_id":client,"redirect_uri":callback,"response_type":"code","state":state,
+        var values = ["client_id":client,"redirect_uri":callback,"response_type":"code","state":state,
                       "scope":writing ? Self.writeScope : "https://www.googleapis.com/auth/youtube.readonly","code_challenge":challenge,
-                      "code_challenge_method":"S256","prompt":"select_account consent"]
+                      "code_challenge_method":"S256"]
+        // Only an explicit account selection asks for the chooser. Google
+        // asks for the separate write scope when it has not been granted.
+        if !writing { values["prompt"] = "select_account" }
         url.queryItems = values.map { URLQueryItem(name:$0.key,value:$0.value) }
         guard let endpoint = url.url, let parent = InteractionWindow.current else { throw Failure(outcome:"FAILED") }
         let id = ticket
@@ -169,7 +193,7 @@ import UIKit
                     self.finishBrowser(url,error)
                 }
             }
-            session.prefersEphemeralWebBrowserSession = true
+            session.prefersEphemeralWebBrowserSession = !writing
             session.presentationContextProvider = self
             browser = session
             if !session.start() { finishBrowser(nil,Failure(outcome:"FAILED")) }
@@ -188,7 +212,10 @@ import UIKit
     private func perform(_ action:String, _ write:Write?) async throws -> Failure {
         let account = write.flatMap { _ in channelID.map(writeKey) } ?? client
         if action == "SIGN_OUT" {
-            if let channelID { try await KeychainToken.replace(nil,account:writeKey(channelID)) }
+            if let channelID {
+                try await rememberAccess(nil,account:writeKey(channelID))
+                try await KeychainToken.replace(nil,account:writeKey(channelID))
+            }
             writeAccess = nil
             try await KeychainToken.replace(nil,account:client)
             replaceLibrary(nil)
@@ -206,8 +233,15 @@ import UIKit
         case "SIGN_IN","WRITE":
             if let write {
                 guard write.valid(), let channelID else { throw CancellationError() }
-                if let saved = writeAccess, saved.channel == channelID, saved.until > Date() {
-                    return try await submit(write,bearer:saved.bearer)
+                if let saved = try await existingAccess(for:channelID) {
+                    try Task.checkCancellation()
+                    guard channelID == self.channelID, write.valid() else { throw CancellationError() }
+                    writeAccess = saved
+                    do { return try await submit(write,bearer:saved.bearer) }
+                    catch let failure as Failure where failure.status == 401 {
+                        try await rememberAccess(nil,account:account)
+                        throw failure
+                    }
                 }
                 if let token = try await KeychainToken.read(account) {
                     existing = token
@@ -264,14 +298,21 @@ import UIKit
                 if existing != nil { try await KeychainToken.replace(nil,account:account) }
                 throw Failure(outcome:"DENIED")
             }
-            guard write.valid() else { throw CancellationError() }
-            if let renewal = tokens?["refresh_token"] as? String, !renewal.isEmpty, renewal != existing {
-                try await KeychainToken.replace(renewal,account:account)
+            // The grant belongs to this channel even if the original video
+            // has changed while the consent dialog was on screen. Never apply
+            // the original action unless its exact binding is still current.
+            let ttl = (tokens?["expires_in"] as? NSNumber)?.doubleValue ??
+                (tokens?["expires_in"] as? String).flatMap { Double($0) } ?? 0
+            let access = WriteAccess(channel:channel,bearer:bearer,until:Date().addingTimeInterval(max(0,ttl-90)))
+            writeAccess = access
+            if let renewal = tokens?["refresh_token"] as? String, !renewal.isEmpty {
+                if renewal != existing { try await KeychainToken.replace(renewal,account:account) }
+                if existing == nil { try await rememberAccess(nil,account:account) }
+            } else if existing == nil && access.usable(for:channel) {
+                try await rememberAccess(access,account:account)
             }
             try Task.checkCancellation()
             guard write.valid() else { throw CancellationError() }
-            let ttl = (tokens?["expires_in"] as? NSNumber)?.doubleValue ?? 0
-            writeAccess = (channel,bearer,Date().addingTimeInterval(max(0,ttl-90)))
             return try await submit(write,bearer:bearer)
         }
         guard let refresh = (tokens?["refresh_token"] as? String) ?? existing, !refresh.isEmpty
