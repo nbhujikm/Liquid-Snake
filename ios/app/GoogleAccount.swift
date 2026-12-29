@@ -64,8 +64,8 @@ import UIKit
                     "fields":"nextPageToken,items(contentDetails/videoId)"]
         case "videos":
             method = "videos"
-            args = ["id":ids,"part":"snippet,statistics",
-                    "fields":"items(id,snippet(title,channelTitle,channelId,categoryId,publishedAt,thumbnails),statistics(viewCount,likeCount))"]
+            args = ["id":ids,"part":"snippet,statistics,contentDetails",
+                    "fields":"items(id,snippet(title,channelTitle,channelId,categoryId,publishedAt,thumbnails),statistics(viewCount,likeCount),contentDetails/duration)"]
         case "likes":
             method = "videos"
             args = ["myRating":"like","part":"snippet","maxResults":"25",

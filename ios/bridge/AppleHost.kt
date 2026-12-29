@@ -57,7 +57,10 @@ class AppleItem internal constructor(internal val command: Command, settings: Se
     val checked = (settings[command] as? Input.Toggle)?.enabled == true
 }
 
-class AppleCard internal constructor(row: ContentRow) {
+class AppleCard internal constructor(row: ContentRow, account: AccountView? = null) {
+    val durationText = row.durationText
+    val rating = account?.ratings?.get(row.id).orEmpty()
+    val saved = row.id in account?.saved.orEmpty()
     val key = row.id
     val kind = row.kind.name
     val title = row.title
@@ -83,10 +86,16 @@ class ApplePage internal constructor(nav: ControlSnapshot, feed: FeedView, media
     val accountEpoch = account.epoch
     val replayKey = feed.replay?.id.orEmpty()
     val commentPreview = feed.commentPreview?.text.orEmpty()
+    val commentAvatar = feed.commentPreview?.thumbnail.orEmpty()
+    val commentAuthor = feed.commentPreview?.author.orEmpty()
     val publicShelf = feed.publicShelf
     val accountState = if (account.busy) "BUSY" else account.result.name
     val signedIn = account.connected
     val items = nav.commands.map { AppleItem(it, settings) }
+    private val firstCommand = items.asReversed().associateBy { it.action }
+    private val targeted = items.asReversed().associateBy { it.action to it.target }
+    fun lookup(name: String, target: String?): AppleItem? =
+        if (target == null) firstCommand[name] else targeted[name to target]
     val root = nav.navigation.root
     val context = nav.navigation.context
     val atRoot = nav.navigation.atRoot
@@ -97,7 +106,7 @@ class ApplePage internal constructor(nav: ControlSnapshot, feed: FeedView, media
     val commentOwner = feed.comments?.request?.contentId.orEmpty()
     val query = search.query
     val fromLastVideo = feed.collection?.fromLastVideo == true
-    val rows = feed.collection?.rows.orEmpty().map(::AppleCard)
+    val rows = feed.collection?.rows.orEmpty().map { AppleCard(it,account) }
     val sections = feed.collection?.menus.orEmpty().flatMap { menu ->
         menu.sections.map { AppleSection(it, menu.selected) }
     }
@@ -110,7 +119,7 @@ class ApplePage internal constructor(nav: ControlSnapshot, feed: FeedView, media
     val channelText = feed.collection?.channel?.description.orEmpty()
     // A cached feed may still belong to the outgoing route. Only CONTROL opens the viewer.
     val shorts = context == "SHORT_VIEW" || context == "SHORTS"
-    val current = feed.current?.let(::AppleCard) ?: feed.shortsIndex?.let { rows.getOrNull(it) }
+    val current = feed.current?.let { AppleCard(it) } ?: feed.shortsIndex?.let { rows.getOrNull(it) }
     val viewedKey = if (context == "WATCH" || shorts) current?.key.orEmpty() else ""
     val likeCount = current?.likeCount?.toLongOrNull()?.let {
         (it + (account.likesDelta[viewedKey] ?: 0)).coerceAtLeast(0).toString()
@@ -121,7 +130,7 @@ class ApplePage internal constructor(nav: ControlSnapshot, feed: FeedView, media
     val posted = account.posted
     val detailsLoading = if (shorts) feed.shortDetailsLoading else feed.collection?.state == LoadState.LOADING
     val commentsOpen = commentOwner.isNotEmpty() && commentOwner == viewedKey
-    val comments = if (commentsOpen) feed.comments?.rows.orEmpty().map(::AppleCard) else emptyList()
+    val comments = if (commentsOpen) feed.comments?.rows.orEmpty().map { AppleCard(it) } else emptyList()
     val commentsLoading = feed.comments?.state == LoadState.LOADING
     val commentsError = feed.comments?.error.orEmpty()
     val canMinimize = media.config.pip && (media.pendingVideo || media.active?.kind == PlayKind.VIDEO)
@@ -153,7 +162,7 @@ class ApplePage internal constructor(nav: ControlSnapshot, feed: FeedView, media
     internal val upNext = when {
         shorts && viewedKey.isNotEmpty() && viewedKey == pendingKey.ifEmpty { activeKey } ->
             feed.shortsIndex?.let { rows.getOrNull(it + 1) }?.takeIf { it.kind == "SHORT" && it.key != viewedKey }
-        !shorts && activeKey.isEmpty() && pendingKey.isEmpty() -> feed.shortPreview?.let(::AppleCard)
+        !shorts && activeKey.isEmpty() && pendingKey.isEmpty() -> feed.shortPreview?.let { AppleCard(it) }
         else -> null
     }
     val buffering = media.active?.state == PlaybackState.BUFFERING || media.pendingId != null

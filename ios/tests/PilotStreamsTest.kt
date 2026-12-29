@@ -46,6 +46,23 @@ class PilotStreamsTest {
         assertEquals("",PilotStreams.select(id,response()).originalLanguage)
     }
 
+    @Test fun explicitOriginalPairSurvivesDefaultEnglishAndMuxedFallback() {
+        val original = JsonObject(format("russian","mp4a.40.2") + ("audioTrack" to buildJsonObject {
+            put("id","ru.4"); put("displayName","Русский (оригинал)")
+        }))
+        val dub = JsonObject(format("atype=dubbed","mp4a.40.2") + ("audioTrack" to buildJsonObject {
+            put("id","en.1"); put("audioIsDefault",true)
+        }))
+        val source = PilotStreams.select(id,response(listOf(dub,original,video),
+            muxed=listOf(format("mux","avc1.42001E, mp4a.40.2"))))
+        assertEquals("ru",source.originalLanguage)
+        assertEquals(base + "russian",source.originalAudio)
+        assertEquals(base + "portrait",source.originalVideo)
+        assertEquals(720,source.originalHeight)
+        assertEquals(base + "mux",source.video)
+        assertNull(PilotStreams.select(id,response(listOf(dub,video))).originalAudio)
+    }
+
     @Test fun preferMuxedAndRejectInvalidSources() {
         val source = PilotStreams.select(id,response(muxed=listOf(format("mux","avc1.42001E, mp4a.40.2")),hls=null))
         assertEquals(base + "mux",source.video)

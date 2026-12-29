@@ -15,6 +15,10 @@ final class NativeMovie: NSObject, PlaybackSurface, Mount, AVPictureInPictureCon
     private var shortPresentation = false
     private var originalAudio = false
     private var originalLanguage = ""
+    private var manualAudio = false
+    // Serialize activation and release so an old deactivation can never run
+    // after activation of the next clip. Leaving a tab never waits on setActive.
+    private let audioQueue = DispatchQueue(label:"LiquidSnake.AudioSession",qos:.userInitiated)
     var aspectChanged: ((CGFloat) -> Void)?
     private weak var parent: UIView?
     private var picture: Picture?
@@ -92,12 +96,14 @@ final class NativeMovie: NSObject, PlaybackSurface, Mount, AVPictureInPictureCon
         completionHandler(controller === pip && parent?.window != nil)
     }
     private func activateAudio() {
-        let session = AVAudioSession.sharedInstance()
-        do {
-            try session.setCategory(.playback,mode:.moviePlayback)
-            try session.setActive(true)
-            audioActive = true
-        } catch { audioActive = false }
+        audioActive = audioQueue.sync {
+            let session = AVAudioSession.sharedInstance()
+            do {
+                try session.setCategory(.playback,mode:.moviePlayback)
+                try session.setActive(true)
+                return true
+            } catch { return false }
+        }
     }
     private func play() {
         if !audioActive { activateAudio() }
@@ -166,27 +172,50 @@ final class NativeMovie: NSObject, PlaybackSurface, Mount, AVPictureInPictureCon
             tracks:groups["AUDIO_TRACK"]?.options.map { $0.displayName } ?? [],
             subtitles:groups["CAPTIONS"]?.options.map { $0.displayName } ?? [])
     }
-    private func selectOriginal(_ item:AVPlayerItem) {
-        guard let group = groups["AUDIO_TRACK"] else { return }
-        guard originalAudio else {
-            item.selectMediaOptionAutomatically(in:group)
-            return
+    private func originalOption(_ group:AVMediaSelectionGroup) -> AVMediaSelectionOption? {
+        let options = group.options.filter { option in
+            let name = option.displayName.lowercased()
+            return !option.hasMediaCharacteristic(.dubbedTranslation) &&
+                !option.hasMediaCharacteristic(.voiceOverTranslation) &&
+                !["dubbed","auto-dub","дубляж","автоперевод"].contains(where:{ name.contains($0) })
         }
-        let explicit = group.options.first {
+        if let marked = options.first(where:{
             $0.displayName.localizedCaseInsensitiveContains("original") ||
             $0.displayName.localizedCaseInsensitiveContains("оригинал")
+        }) { return marked }
+        if !originalLanguage.isEmpty {
+            let tag = originalLanguage.lowercased()
+            if let exact = options.first(where:{ $0.extendedLanguageTag?.lowercased() == tag }) { return exact }
+            let language = tag.split(separator:"-").first
+            return options.first {
+                ($0.extendedLanguageTag ?? $0.locale?.identifier ?? "").lowercased()
+                    .split(whereSeparator:{ $0 == "-" || $0 == "_" }).first == language
+            }
         }
-        let language = originalLanguage.lowercased().split(separator:"-").first
-        let matching = group.options.first {
-            language != nil && $0.extendedLanguageTag?.lowercased().split(separator:"-").first == language
+        if options.count == 1 && options.count < group.options.count { return options.first }
+        return nil
+    }
+
+    private func selectOriginal(_ item:AVPlayerItem) {
+        guard !manualAudio, let group = groups["AUDIO_TRACK"] else { return }
+        if !originalAudio { item.selectMediaOptionAutomatically(in:group); return }
+        if let selection = originalOption(group) ?? group.defaultOption {
+            item.select(selection,in:group)
         }
-        if let choice = explicit ?? matching {
-            item.select(choice,in:group)
-        }
+    }
+
+    private func languagePolicy(_ av:AVPlayer) {
+        // Override only audio, leaving the user's accessibility caption settings intact.
+        let languages = originalLanguage.isEmpty ? [] : [originalLanguage]
+        let criteria = originalAudio ? AVPlayerMediaSelectionCriteria(
+            preferredLanguages:languages,preferredMediaCharacteristics:[]) : nil
+        av.setMediaSelectionCriteria(criteria,forMediaCharacteristic:.audible)
     }
     func tune(option:String, value:String) -> Bool {
         if option == "ORIGINAL_AUDIO" {
             originalAudio = value == "true"
+            manualAudio = false
+            if let player { languagePolicy(player) }
             if let item = player?.currentItem, let ticket = token {
                 selectOriginal(item)
                 reportOptions(ticket)
@@ -208,6 +237,7 @@ final class NativeMovie: NSObject, PlaybackSurface, Mount, AVPictureInPictureCon
             guard let group = groups[option] else { return false }
             let selection = group.options.first { $0.displayName == value }
             guard selection != nil || (value.isEmpty && group.allowsEmptySelection) else { return false }
+            if option == "AUDIO_TRACK" { manualAudio = true }
             item.select(selection,in:group)
         default: return false
         }
@@ -249,13 +279,32 @@ final class NativeMovie: NSObject, PlaybackSurface, Mount, AVPictureInPictureCon
         shortPresentation = shortClip
         originalLanguage = streams.originalLanguage
         duration = streams.duration
-        let tracks = PilotPlayback.Tracks(video:streams.video,audio:streams.audio,quality:streams.height)
+        let original = PilotPlayback.Tracks(video:streams.originalVideo,audio:streams.originalAudio,quality:streams.originalHeight)
+        let regular = PilotPlayback.Tracks(video:streams.video,audio:streams.audio,quality:streams.height)
+        let tracks = originalAudio ? original ?? regular : regular
         if let url = PilotPlayback.validated(streams.manifest,manifest:true) {
             fallback = tracks
             route = "REMOTE_HLS"
             note(token,PlaybackMetric(stage:route,result:"STARTED"))
             let asset = PilotPlayback.asset(url,mime:"application/vnd.apple.mpegurl")
-            start(token,AVPlayerItem(asset:asset))
+            let item = AVPlayerItem(asset:asset)
+            if originalAudio {
+                delivery = Task { @MainActor [weak self] in
+                    let group = try? await asset.loadMediaSelectionGroup(for:.audible)
+                    guard let self, self.token == token, !Task.isCancelled else { return }
+                    if self.originalAudio, let group, let selected = self.originalOption(group) {
+                        item.select(selected,in:group)
+                    } else if self.originalAudio, let original {
+                        // An English-only HLS master must not displace a verified
+                        // original pair supplied alongside it.
+                        self.fallback = nil
+                        self.prepare(token,original,recovery:item)
+                        return
+                    }
+                    self.groups["AUDIO_TRACK"] = group
+                    self.start(token,item)
+                }
+            } else { start(token,item) }
         } else if let tracks {
             prepare(token,tracks)
         } else {
@@ -264,7 +313,7 @@ final class NativeMovie: NSObject, PlaybackSurface, Mount, AVPictureInPictureCon
         }
     }
 
-    private func prepare(_ ticket:Int32, _ tracks:PilotPlayback.Tracks) {
+    private func prepare(_ ticket:Int32, _ tracks:PilotPlayback.Tracks, recovery:AVPlayerItem? = nil) {
         guard token == ticket else { return }
         route = tracks.stage
         attempt += " \(tracks.quality)p"
@@ -280,6 +329,11 @@ final class NativeMovie: NSObject, PlaybackSurface, Mount, AVPictureInPictureCon
                 var metric = PlaybackMetric(stage:self.route,result:"FAILED")
                 metric.capture(failure)
                 self.note(ticket,metric)
+                if let recovery {
+                    self.route = "REMOTE_HLS"
+                    self.start(ticket,recovery)
+                    return
+                }
                 self.fail(ticket,"Не удалось подготовить дорожки · \(failure.code)")
             }
         }
@@ -301,13 +355,10 @@ final class NativeMovie: NSObject, PlaybackSurface, Mount, AVPictureInPictureCon
     }
     private func start(_ ticket: Int32, _ item: AVPlayerItem) {
         guard token == ticket, player?.currentItem == nil else { return }
-        let av: AVPlayer
-        if let player {
-            av = player
-            av.replaceCurrentItem(with:item)
-        } else {
-            av = AVPlayer(playerItem:item)
-        }
+        let av = player ?? AVPlayer(playerItem:nil)
+        languagePolicy(av)
+        if originalAudio { selectOriginal(item) }
+        av.replaceCurrentItem(with:item)
         let view = Picture(frame:parent?.bounds ?? .zero)
         view.autoresizingMask = [.flexibleWidth,.flexibleHeight]
         view.isUserInteractionEnabled = false
@@ -539,7 +590,12 @@ final class NativeMovie: NSObject, PlaybackSurface, Mount, AVPictureInPictureCon
         releaseItem()
         player = nil
         speed = 1
-        if audioActive { try? AVAudioSession.sharedInstance().setActive(false,options:.notifyOthersOnDeactivation) }
+        if audioActive {
+            audioQueue.async {
+                try? AVAudioSession.sharedInstance().setActive(false,options:.notifyOthersOnDeactivation)
+            }
+        }
+        manualAudio = false
         audioActive = false
         route = ""
         content = ""

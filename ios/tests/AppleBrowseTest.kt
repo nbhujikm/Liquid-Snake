@@ -35,7 +35,7 @@ class AppleBrowseTest {
                         {"contentDetails":{"videoId":"$profile${page}000000002"}}]$next}"""
                 }
                 "videos" -> """{"items":[""" + ids.split(",").mapIndexed { index,id ->
-                    """{"id":"$id","snippet":{"channelId":"$creator","title":"$id","categoryId":"$index",
+                    """{"id":"$id","contentDetails":{"duration":"PT1H8M3S"},"snippet":{"channelId":"$creator","title":"$id","categoryId":"$index",
                          "publishedAt":"2026-12-0${5-index}T12:00:00Z"}}"""
                 }.joinToString() + "]}"
                 "ratings" -> """{"items":[]}"""
@@ -214,6 +214,31 @@ class AppleBrowseTest {
         assertTrue(last.rows.isEmpty())
         assertEquals(listOf("")+List(6) { "next-subscriptions" },tokens)
         assertTrue(user.snapshots.value.connected)
+    }
+
+    @Test fun homeWritesTargetOneCardAndExpireOnDeparture() = runBlocking {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val d = Device().apply { configured = true; restored = true }
+        try {
+            withTimeout(10000) {
+                d.host.start()
+                val home = d.until { it.context == "HOME" && it.signedIn && it.rows.size >= 2 && !it.loading }
+                val row = home.rows.last { it.kind == "VIDEO" }
+                assertEquals("1:08:03",row.durationText)
+                val stale = home.items.single { it.action == "NET.SAVE_VIDEO" && it.target == row.key }
+                d.click(home,"NET.RATE_VIDEO",row.key,"like")
+                val liked = d.until { it.rows.any { card -> card.key == row.key && card.rating == "like" } }
+                assertTrue(liked.rows.none { it.key != row.key && it.rating == "like" })
+                d.click(liked,"NET.SAVE_VIDEO",row.key,"PL12345678901234")
+                val saved = d.until { it.rows.any { card -> card.key == row.key && card.saved } }
+                d.click(saved,"SELECT_ROOT","SETTINGS")
+                d.until { it.context == "SETTINGS" }
+                d.host.screen.activate(stale,"PL12345678901234",0.0)
+                while (d.reports.isEmpty()) yield()
+                assertEquals("Команда недоступна",d.reports.removeAt(0))
+                assertEquals(listOf("NET.RATE_VIDEO","NET.SAVE_VIDEO"),d.writes)
+            }
+        } finally { d.shutdown(); Dispatchers.resetMain() }
     }
 
     @Test fun personalizedPagesSwitchAccountsAndRejectLateResponses() = runBlocking {

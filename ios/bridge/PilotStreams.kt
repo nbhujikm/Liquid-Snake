@@ -8,7 +8,8 @@ import liquidsnake.*
 // AVFoundation-compatible codecs. No account credentials or URL transformations.
 class AppleStreams internal constructor(
     val contentId: String, val manifest: String?, val video: String?, val audio: String?,
-    val height: Int, val duration: Double, val originalLanguage: String = ""
+    val height: Int, val duration: Double, val originalLanguage: String = "",
+    val originalVideo: String? = null, val originalAudio: String? = null, val originalHeight: Int = 0
 )
 
 internal class StreamUnavailable(message: String) : Exception(message)
@@ -75,6 +76,13 @@ internal object PilotStreams {
         select(id,parse(reply,"Player"))
     }
 
+    private fun JsonObject.original(): Boolean {
+        val type = text("url")?.substringAfter('?')?.split('&')?.firstOrNull { it.startsWith("atype=") }
+        if (type != null) return type == "atype=original"
+        val label = obj("audioTrack")?.text("displayName")?.lowercase().orEmpty()
+        return "original" in label || "оригинал" in label
+    }
+
     internal fun select(id: String, response: JsonObject): AppleStreams {
         val status = response.obj("playabilityStatus")?.text("status")
         if (status != "OK") {
@@ -88,18 +96,16 @@ internal object PilotStreams {
         val manifest = data.text("hlsManifestUrl")?.takeIf { it.matches(hls) }
         val duration = details.text("lengthSeconds")?.toDoubleOrNull()?.takeIf { it in 0.0..604800.0 } ?: 0.0
         val options = mutableMapOf<Int,Pair<String,String?>>()
-        var originalLanguage = ""
+        val adaptive = data.rows("adaptiveFormats")
+        val originalLanguage = adaptive.firstNotNullOfOrNull {
+            if (it.original()) it.obj("audioTrack")?.text("id")?.substringBefore('.') else null
+        }?.takeIf { it.matches(Regex("[a-zA-Z]{2,3}(-[a-zA-Z0-9]+)*")) }.orEmpty()
+        val originals = mutableMapOf<Int,Pair<String,String?>>()
         if (details.text("isLive") != "true") {
-            val adaptive = data.rows("adaptiveFormats")
-            originalLanguage = adaptive.firstOrNull {
-                it.text("url")?.substringAfter('?')?.split('&')?.contains("atype=original") == true
-            }?.obj("audioTrack")?.text("id")?.substringBefore('.')?.takeIf {
-                it.matches(Regex("[a-zA-Z]{2,3}(-[a-zA-Z0-9]+)*"))
-            }.orEmpty()
             val audio = adaptive.filter { it.text("mimeType")?.startsWith("audio/mp4; codecs=\"mp4a.40.2\"") == true }
                 .maxByOrNull {
                     val track = it.obj("audioTrack")
-                    val original = it.text("url")?.substringAfter('?')?.split('&')?.contains("atype=original") == true
+                    val original = it.original()
                     val preferred = if (track?.text("audioIsDefault") == "true") 1000 else 0
                     (if (original) 10000 else preferred) + ((it.text("averageBitrate")?.toIntOrNull() ?: 0) / 1000).coerceIn(0,500)
                 }?.text("url")
@@ -113,11 +119,15 @@ internal object PilotStreams {
                 options[quality] = row.getValue("url").jsonPrimitive.content to sound
             }
             if (audio != null) adaptive.forEach { add(it,audio) }
+            if (audio != null && adaptive.any { it.text("url") == audio && it.original() }) originals.putAll(options)
             data.rows("formats").forEach { add(it,null) }
         }
         val best = if (720 in options) 720 else options.keys.maxOrNull() ?: 0
         val selected = options[best]
         if (manifest == null && selected == null) throw StreamUnavailable("Player · нет совместимых HLS или MP4")
-        return AppleStreams(id,manifest,selected?.first,selected?.second,best,duration,originalLanguage)
+        val chosen = if (720 in originals) 720 else originals.keys.maxOrNull() ?: 0
+        val pair = originals[chosen]
+        return AppleStreams(id,manifest,selected?.first,selected?.second,best,duration,originalLanguage,
+            pair?.first,pair?.second,chosen)
     }
 }
