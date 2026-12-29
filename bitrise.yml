@@ -1,0 +1,52 @@
+format_version: "13"
+default_step_lib_source: https://github.com/bitrise-io/bitrise-steplib.git
+project_type: ios
+
+# Manual build on the project's macOS stack. No push or PR triggers.
+workflows:
+  sabr-ipa:
+    steps:
+    - activate-ssh-key@4:
+        run_if: '{{getenv "SSH_RSA_PRIVATE_KEY" | ne ""}}'
+    - git-clone@8:
+        inputs:
+        - clone_depth: "-1"
+    - script@1:
+        title: Validate SABR and prepare the device toolchain
+        inputs:
+        - content: |-
+            #!/usr/bin/env bash
+            set -euo pipefail
+            test "$BITRISE_GIT_BRANCH" = experiment/ios-sabr
+            if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+              git fetch --unshallow origin experiment/ios-sabr
+            fi
+            git fetch origin refs/heads/core:refs/remotes/origin/core
+            sh tools/check-sabr.sh
+            xcodebuild -version
+            sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
+            echo "iPhoneOS SDK $sdk"
+            test "${sdk%%.*}" = 27
+            java_home="$(/usr/libexec/java_home -v 21)"
+            envman add --key JAVA_HOME --value "$java_home"
+    - script@1:
+        title: Check contracts and package the unsigned arm64 IPA
+        inputs:
+        - content: |-
+            #!/usr/bin/env bash
+            set -euo pipefail
+            node --test ios/tests/player.test.cjs
+            ./gradlew :shared:desktopTest
+            python3 ios/tests/check_boundaries.py
+            for suite in ios.WebPlayerTest ios.AppleBrowseTest ios.PilotStreamsTest DiagnosticsTest; do
+              test -f "shared/build/test-results/desktopTest/TEST-liquidsnake.$suite.xml"
+            done
+            IOS_SDK_MAJOR=27 GITHUB_RUN_NUMBER="${BITRISE_BUILD_NUMBER:?}" bash ios/package.sh
+            files=(build/ios/*.ipa)
+            test "${#files[@]}" -eq 1
+            cp "${files[0]}" "${BITRISE_DEPLOY_DIR:?}/"
+    - deploy-to-bitrise-io@2:
+        is_always_run: false
+        inputs:
+        - is_enable_public_page: "false"
+        - notify_user_groups: "none"
