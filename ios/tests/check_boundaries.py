@@ -40,7 +40,10 @@ assert "func makeUIView(context:Context) -> UITabBar" in screen
 assert "bar.frame = bounds" not in screen
 assert "routePickerViewWillBeginPresentingRoutes" in screen and "routePickerViewDidEndPresentingRoutes" in screen
 assert "let canHide = !playerOptions && !choosingOutput" in screen
-assert "PlayerWindow(model:model" in screen and ".popover(isPresented:$playerOptions" not in screen
+assert "PlayerWindow" not in screen and ".popover(isPresented:$playerOptions" not in screen
+assert "button.showsMenuAsPrimaryAction = true" in screen and "button.menu = UIMenu(" in screen
+assert "willDisplayMenuFor configuration" in screen and "willEndFor configuration" in screen
+assert "PlayerSettings(model:model,presenting:$playerOptions)" in screen
 assert "WatchDiscussion(model:model)" in screen
 google = (app / "GoogleAccount.swift").read_text(encoding="utf-8")
 assert "select_account consent" not in google and "existingAccess(for:channelID)" in google

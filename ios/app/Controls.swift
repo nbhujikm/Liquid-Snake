@@ -693,7 +693,7 @@ struct WatchPanel: ViewModifier, Animatable {
             .background {
                 ZStack {
                     Rectangle().fill(.ultraThinMaterial).opacity(Double(RCMotion.ease(p/0.45)))
-                    Color(uiColor:.secondarySystemGroupedBackground)
+                    Color(uiColor:.systemBackground)
                         .opacity(Double(RCMotion.ease((p-0.14)/0.86)))
                 }
             }

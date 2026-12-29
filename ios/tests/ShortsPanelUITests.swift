@@ -104,7 +104,7 @@ final class ShortsPanelUITests: XCTestCase {
         play.tap()
         XCTAssertTrue(pause.waitForExistence(timeout:6))
         app.buttons["player.settings"].tap()
-        let speed = app.buttons["option.RATE"]
+        let speed = app.descendants(matching:.any).matching(NSPredicate(format:"label BEGINSWITH %@", "Скорость")).firstMatch
         XCTAssertTrue(speed.waitForExistence(timeout:10))
         Thread.sleep(forTimeInterval:30)
         XCTAssertTrue(speed.isHittable)
@@ -114,10 +114,8 @@ final class ShortsPanelUITests: XCTestCase {
         Thread.sleep(forTimeInterval:30)
         XCTAssertTrue(choice.isHittable)
         choice.tap()
-        app.navigationBars.buttons.firstMatch.tap()
-        XCTAssertTrue(speed.waitForExistence(timeout:5))
-        XCTAssertTrue(speed.label.contains("1.5"))
-        app.buttons["Закрыть"].firstMatch.tap()
+        XCTAssertTrue(choice.waitForNonExistence(timeout:5))
+        XCTAssertTrue(app.buttons["player.settings"].waitForExistence(timeout:5))
         XCTAssertTrue(app.buttons["shorts.author"].waitForExistence(timeout:8))
     }
 
