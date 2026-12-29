@@ -1,5 +1,7 @@
 package liquidsnake
 
+internal val homeSection = Address.CONTROL.action("HOME_SECTION")
+
 /** CONTROL keeps only view identities and return conditions. Pages stay in FEED. */
 internal class BrowseNavigation(private val control: Control) {
     private var visit = 0L
@@ -73,6 +75,15 @@ internal class BrowseNavigation(private val control: Control) {
                     shortParents.remove(route)
                     channels.remove(route)
                     return Rejected("Канал недоступен")
+                }
+            }
+            homeSection -> {
+                if (nav.context != "SUBSCRIPTIONS") return Rejected("Раздел недоступен")
+                val section = offer.contentId ?: return Rejected("Нет вкладки")
+                val previous = selections.put(owner,section)
+                if (!control.selectRoot("HOME")) {
+                    if (previous == null) selections.remove(owner) else selections[owner] = previous
+                    return Rejected("Главная недоступна")
                 }
             }
             Action.SELECT_SECTION -> {

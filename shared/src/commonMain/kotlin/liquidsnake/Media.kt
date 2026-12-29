@@ -332,7 +332,14 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
                     else -> if (canPlay()) playerAction(Action.RESUME)
                 }
                 if (currentGeneration != null && session.duration > 0 &&
-                    session.state != PlaybackState.BUFFERING && session.state != PlaybackState.ERROR) playerAction(Action.SEEK)
+                    session.state != PlaybackState.BUFFERING && session.state != PlaybackState.ERROR &&
+                    (options?.live != true || options.windowEnd > options.windowStart)) {
+                    playerAction(Action.SEEK)
+                    if (options != null && session.kind == PlayKind.VIDEO && !options.live && control.navigationSnapshot().context == Modal.WATCH.name) {
+                        playerAction(previewAction)
+                        playerAction(frameSeek)
+                    }
+                }
                 val playlist = session.playlist
                 if (playlist != null && currentGeneration != null) {
                     if (playlist.index + 1 < playlist.length) playerAction(Action.NEXT)
@@ -950,9 +957,13 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
             in playbackActions -> {
                 val options = controls ?: return Rejected("Параметры недоступны")
                 val text = (value as? Input.Text)?.value ?: return Rejected("Не задан параметр")
+                if (action in setOf(previewAction,frameSeek) && text != "off") {
+                    val time = text.substringBefore(',').toDoubleOrNull() ?: return Rejected("Нет позиции")
+                    if (time !in 0.0..(session.duration/1000.0)) return Rejected("Недопустимая позиция")
+                }
                 if (currentGeneration == null || !options.menu.accepts(action,text) ||
                     !options.applyPlayback(action.name.substringAfter('.'),text)) return Rejected("Параметр не применён")
-                publish()
+                if (action != previewAction) publish()
             }
             cancelNextAction -> {
                 autoplayAttempt = session.sessionId
@@ -1006,6 +1017,10 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
             Action.SEEK -> {
                 val position = (value as? Input.Position)?.milliseconds ?: return Rejected("Недопустимая позиция")
                 if (position !in 0..session.duration) return Rejected("Недопустимая позиция")
+                val window = controls?.menu
+                if (window?.live == true && (window.windowEnd <= window.windowStart ||
+                    position !in (window.windowStart*1000).toLong()..(window.windowEnd*1000).toLong()))
+                    return Rejected("Позиция вне доступной части эфира")
                 player.seek(position)
             }
             Action.STOP, Action.RESTORE -> if (session.kind == PlayKind.SHORT) closeShorts(true) else stop()

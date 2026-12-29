@@ -32,10 +32,12 @@ data class FeedView(
     val shortPreview: ContentRow? = null,
     val accountEpoch: Long = 1, val publicShelf: Boolean = false,
     val replay: ContentRow? = null, val commentPreview: ContentRow? = null,
+    val chatOpen:Boolean = false,val chatLines:List<LiveLine> = emptyList(),val chatError:String = "",
+    val blocked:Boolean = false,
 )
 
 internal class Feed(private val scope: CoroutineScope, private val rememberLastVideo: Boolean,
-                    private val preloadShorts: Boolean = false) : CollectionSource, Executor, CommandProvider, Recoverable {
+                    private val preloadShorts: Boolean = false) : CollectionSource, Executor, CommandProvider, Recoverable, SettingsOwner {
     override val address = Address.FEED
     private class Collection(
         val id: Long, var request: RequestContext, val retention: Retention,
@@ -65,6 +67,8 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         var authorJob: Job? = null
         var detailsLoading = false
         var ahead: Job? = null
+        var warm: Job? = null
+        var titles:Job? = null
         var commentInfo: Comments? = null
         var commentsId: Long? = null
         var count: Int? = null
@@ -104,10 +108,174 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
     private val offerPublisher = Publication<OfferSelector>({ emptyList() })
     override val commandOffers = offerPublisher.updates
 
+    private lateinit var readOptions: Port<Unit,String?>
+    private lateinit var writeOptions: Port<String,Unit>
+    private lateinit var titleRequest: Port<List<String>,Map<String,String>>
+    private lateinit var chatRequest: Port<ChatQuery,ChatBatch>
+    private var options = FeedOptions()
+    private val optionChanges = Publication<SettingValues>(options)
+    override val settingValues = optionChanges.updates
+    override val settingActions = setOf(originalTitles,clearBlocked)
+    private val titles = linkedMapOf<String,String>()
+    private var optionsBusy = false
+    private class Chat(val id:Long, val video:String, val epoch:Long) {
+        var room = ""
+        var lines = emptyList<LiveLine>()
+        var error = ""
+        var job:Job? = null
+    }
+    private var chat:Chat? = null
+
+    private fun closeChat() {
+        chat?.job?.cancel()
+        chat = null
+    }
+
+    private fun openChat(c:Collection, video:String) {
+        closeChat()
+        val session = Chat(c.id,video,epoch)
+        chat = session
+        publish()
+        session.job = scope.launch {
+            var next = ""
+            try {
+                while (session === chat && current() === c && epoch == session.epoch) {
+                    val result = chatRequest(ChatQuery(video,session.epoch,session.room,next),Dispatch())
+                    if (session !== chat || epoch != session.epoch || c.current?.id != video) break
+                    session.room = result.room
+                    session.lines = (session.lines + result.lines).distinctBy { it.key }.takeLast(150)
+                    next = result.next
+                    if (next.isBlank()) {
+                        session.room = ""
+                        session.error = "Трансляция завершена."
+                    }
+                    publish()
+                    if (next.isBlank()) break
+                    kotlinx.coroutines.delay(result.wait)
+                }
+            } catch (e:CancellationException) { throw e }
+              catch (e:Exception) {
+                if (session === chat) {
+                    session.room = ""
+                    session.error = (e as? ProviderFailure)?.message ?: "Не удалось обновить чат."
+                    publish()
+                }
+            }
+        }
+    }
+
+    override suspend fun updateSetting(message: Message<SettingChange>): Outcome {
+        if (message.from != Settings.ID) return Rejected("Настройка недоступна")
+        val enabled = (message.body.value as? Input.Toggle)?.enabled ?: return Rejected("Нет значения")
+        return when(message.body.action) {
+            originalTitles -> storeOptions(options.copy(original=enabled),message.dispatch)
+            clearBlocked -> if (!enabled) storeOptions(options.copy(blocked=emptySet()),message.dispatch)
+                else Rejected("Неверное действие")
+            else -> Rejected("Настройка недоступна")
+        }
+    }
+
+    private suspend fun storeOptions(next:FeedOptions,dispatch:Dispatch):Outcome {
+        if (optionsBusy) return Rejected("Настройки сохраняются")
+        optionsBusy = true
+        try {
+            writeOptions(next.encoded(),dispatch)
+            options = next
+            optionChanges.publish(options)
+            publish()
+            return Accepted()
+        } finally { optionsBusy = false }
+    }
+
+    private fun resolveTitles(c:Collection) {
+        if (!options.original || !net.accountSession.authenticated || c.titles?.isActive == true) return
+        val ids = (listOfNotNull(c.current)+c.rows.asReversed()).filter {
+            it.kind in setOf(ContentKind.VIDEO,ContentKind.SHORT) && it.originalTitle.isBlank() && it.id !in titles
+        }.map { it.id }.distinct().take(50)
+        if (ids.isEmpty()) return
+        val owner = epoch
+        c.titles = scope.launch {
+            try {
+                val response = titleRequest(ids,Dispatch())
+                if (owner != epoch || collections[c.id] !== c) return@launch
+                titles.putAll(response)
+                while (titles.size > 500) titles.remove(titles.keys.first())
+                publish()
+            } catch(e:CancellationException) { throw e }
+              catch(_:Exception) { supervisor.record(address,"Оригинальные названия недоступны") }
+        }
+    }
+
+    private fun displayed(row:ContentRow):ContentRow {
+        if (!options.original) return row
+        val name = row.originalTitle.ifBlank { titles[row.id].orEmpty() }
+        return if (name.isEmpty() || name == row.title) row else row.copy(title=name)
+    }
+
+    // Topic pages reuse the same bounded channel cache as OPEN_CHANNEL. A change
+    // of tab stops the sequence. Any already shared page still belongs to its channel.
+    private fun Collection.topicChannels():List<String> {
+        val seed = if (useSuggestions(this)) suggestions?.rows.orEmpty() else rows
+        return (seed + collections[roots["SUBSCRIPTIONS"]]?.rows.orEmpty()).asSequence()
+            .mapNotNull { it.channelId }.filter { it !in options.blocked }.distinct().take(3).toList()
+    }
+
+    private fun warmTopic(root:Collection) {
+        if (!preloadShorts || root.request.kind != ContextKind.HOME || current() !== root) return
+        val key = selected(root)
+        val slugs = when (key) {
+            "ls-posts" -> setOf("posts","community")
+            "ls-podcasts" -> setOf("shows","podcasts")
+            "ls-live" -> setOf("streams")
+            "ls-mixes" -> setOf("playlists")
+            else -> return
+        }
+        root.warm?.cancel()
+        root.warm = scope.launch {
+            fun valid() = current() === root && selected(root) == key
+            for (author in root.topicChannels()) {
+                if (!valid()) break
+                val id = channels.remove(author) ?: create(RequestContext(ContextKind.CHANNEL,channelId=author),Retention.CACHE).id
+                channels[author] = id
+                trimChannels()
+                val info = collections[id] ?: continue
+                if (info.state != LoadState.READY) load(info,speculative=true).join()
+                if (!valid() || collections[id] !== info) break
+                val tab = info.sections.firstOrNull { it.request.section in slugs } ?: continue
+                if (tab.request == info.request) continue
+                val child = info.children.getOrPut(tab.id) {
+                    create(tab.request,Retention.CHILD,id,id,tab.shorts).id
+                }
+                val section = collections[child] ?: continue
+                if (section.state != LoadState.READY) load(section,speculative=true).join()
+            }
+        }
+    }
+
+    private fun warmSections(c:Collection) {
+        if (!preloadShorts || c.request.kind != ContextKind.CHANNEL || c.state != LoadState.READY ||
+            c.warm?.isActive == true || base(control.navigationSnapshot().context) !== c) return
+        c.warm = scope.launch {
+            for (section in c.sections) {
+                if (collections[c.id] !== c || base(control.navigationSnapshot().context) !== c) break
+                if (section.request == c.request) continue
+                val id = c.children.getOrPut(section.id) {
+                    create(section.request,Retention.CHILD,c.id,c.id,section.shorts).id
+                }
+                val child = collections[id] ?: continue
+                if (child.state == LoadState.IDLE) load(child,speculative=true).join()
+            }
+        }
+    }
+
     override fun connect(links: Links) {
         net = links.require(Address.NET)
         pageRequest = links.port(net, Net::page)
         val storage = links.require<PersistentStorage>(Address.PERSISTENT_STORAGE)
+        readOptions = links.port(storage,PersistentStorage::readOptions)
+        writeOptions = links.port(storage,PersistentStorage::writeOptions)
+        titleRequest = links.port(net,Net::titles)
+        chatRequest = links.port(net,Net::live)
         readLast = links.port(storage, PersistentStorage::read)
         writeLast = links.port(storage, PersistentStorage::write)
         control = links.require(Address.CONTROL)
@@ -121,6 +289,9 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
     }
 
     private fun switchAccount() {
+        closeChat()
+        titles.clear()
+        collections.values.forEach { it.titles?.cancel() }
         epoch = net.accountSession.id
         restoring?.cancel()
         saving?.cancel()
@@ -151,6 +322,12 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
     }
 
     override suspend fun init() {
+        if (preloadShorts) {
+            options = try { FeedOptions.parse(readOptions(Unit)) }
+                catch (e:CancellationException) { throw e }
+                catch (_:Exception) { FeedOptions() }
+            optionChanges.publish(options)
+        }
         epoch = net.accountSession.id
         roots["HOME"] = create(RequestContext(ContextKind.HOME), Retention.CACHE).id
         roots["SUBSCRIPTIONS"] = create(RequestContext(ContextKind.SUBSCRIPTIONS), Retention.CACHE).id
@@ -201,11 +378,12 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
     }
 
     override suspend fun dispose() {
+        closeChat()
         restoring?.cancel()
         restoring?.join()
         warming?.cancelAndJoin()
         saving?.join()
-        val tasks = collections.values.flatMap { listOfNotNull(it.load, it.authorJob, it.ahead) }
+        val tasks = collections.values.flatMap { listOfNotNull(it.load, it.authorJob, it.ahead,it.warm,it.titles) }
         tasks.forEach { it.cancel() }
         tasks.forEach { it.join() }
         collections.clear()
@@ -235,7 +413,11 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         else -> roots[context] ?: channels[browse.channel(context)]
     }]
 
+    private fun homeForSubscriptions(root:Collection) = collections[roots["HOME"]]
+        ?.takeIf { preloadShorts && root.request.kind == ContextKind.SUBSCRIPTIONS }
+
     private fun menu(root: Collection): List<Section> {
+        if (preloadShorts && root.request.kind == ContextKind.HOME) return homeMenu(root.request,root.sections)
         if (root.request.kind != ContextKind.HOME || root.sections.isNotEmpty()) return root.sections
         return listOf(Section("all","Все",root.request),Section("videos","Видео",root.request),
             Section("clips","Shorts",root.request,true))
@@ -280,11 +462,30 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
     private fun useSuggestions(c: Collection) = c.request.kind == ContextKind.HOME &&
         c.rows.isEmpty() && suggestions != null && (homeNudge || c.state == LoadState.READY)
 
-    fun items(id: Long): List<ContentRow> {
+    fun items(id:Long):List<ContentRow> {
+        val c = collections[id] ?: return emptyList()
+        val list = rawItems(id)
+        val visible = if (options.blocked.isEmpty() || c.request.kind in setOf(ContextKind.CHANNEL,ContextKind.CHANNEL_TAB))
+            list else list.filter { it.channelId !in options.blocked || it.id == c.focused }
+        return if (options.original) visible.map(::displayed) else visible
+    }
+
+    private fun rawItems(id: Long): List<ContentRow> {
         val c = collections[id] ?: return emptyList()
         if (c.request.kind == ContextKind.HOME) {
             val rows = if (useSuggestions(c)) requireNotNull(suggestions).rows else c.rows
             val clips = publicClips(c)
+            val filter = selected(c)
+            if (filter?.startsWith("ls-") == true) {
+                val sources = c.topicChannels()
+                val extra = collections[roots["SUBSCRIPTIONS"]]?.rows.orEmpty() +
+                    collections.values.filter { it.request.kind in setOf(ContextKind.CHANNEL,ContextKind.CHANNEL_TAB) &&
+                        it.request.channelId in sources }.flatMap { source ->
+                        if (source.request.section in setOf("podcasts","shows")) source.rows.map { it.copy(podcast=true) }
+                        else source.rows
+                    }
+                return (rows+extra).topic(filter).distinctBy { it.id }
+            }
             return when (selected(c).takeIf { c.sections.isEmpty() }) {
                 "videos" -> rows.filter { it.kind == ContentKind.VIDEO }
                 "clips" -> rows.filter { it.kind == ContentKind.SHORT } + clips
@@ -309,8 +510,9 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         c.revision == initialHome && c.rows.isEmpty() && (homeNudge || c.state == LoadState.READY)
 
     private fun toView(c: Collection, base: Collection) = CollectionView(c.id, c.request, c.retention, c.parent,
-        items(c.id), if (menu(base).isEmpty()) emptyList() else
-            listOf(SectionMenu(menu(base).snapshotList(), selected(base))), c.cursor,
+        items(c.id), homeForSubscriptions(base)?.let { listOf(SectionMenu(menu(it).snapshotList(),null)) }
+            ?: if (menu(base).isEmpty()) emptyList() else
+                listOf(SectionMenu(menu(base).snapshotList(), selected(base))), c.cursor,
         if (initializing(c)) LoadState.LOADING else if (useSuggestions(c)) requireNotNull(suggestions).state else c.state,
         if (useSuggestions(c)) suggestions?.error else c.error.takeUnless { initializing(c) },
         base.channel, fromLastVideo = useSuggestions(c))
@@ -342,18 +544,19 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         val comments = c?.takeIf { browse.comments == it.id }?.commentsId?.let(collections::get)
         val author = c?.let(::focusedAuthor)
         val info = author?.let { collections[channels[it]] }
-        val shortIndex = if (c?.shorts == true) c.rows.indexOfFirst { it.id == (c.focused ?: c.lastShort) }.coerceAtLeast(0) else null
+        val shortIndex = if (c?.shorts == true) items(c.id).indexOfFirst { it.id == (c.focused ?: c.lastShort) }.coerceAtLeast(0) else null
         val preview = if (preloadShorts && nav.atRoot && nav.root != "SHORTS") {
             collections[roots["SHORTS"]]?.let { clips ->
-                clips.rows.firstOrNull { it.id == clips.lastShort } ?: clips.rows.firstOrNull()
+                items(clips.id).let { rows -> rows.firstOrNull { it.id == clips.lastShort } ?: rows.firstOrNull() }
             }
         } else null
-        view.value = FeedView(c?.let { toView(it, root ?: it) }, c?.current?.let(::decorate),
+        view.value = FeedView(c?.let { toView(it, root ?: it) }, c?.current?.let(::decorate)?.let(::displayed),
             comments?.let { toView(it, it) }, comments?.count ?: c?.commentInfo?.count, shortIndex,
-            c?.takeIf { shortIndex != null }?.rows?.size ?: 0, c?.detailsLoading == true, c?.shortDescription.orEmpty(),
+            c?.takeIf { shortIndex != null }?.let { items(it.id).size } ?: 0, c?.detailsLoading == true, c?.shortDescription.orEmpty(),
             info?.channel?.takeIf { it.id == author }, info?.state ?: LoadState.IDLE, info?.error, preview, epoch, root?.let(::publicClips)?.isNotEmpty() == true,
             replay?.takeIf { nav.context == "HOME" && root != null && selected(root) == "all" },
-            collections[c?.commentsId]?.rows?.firstOrNull())
+            collections[c?.commentsId]?.rows?.firstOrNull(),
+            chat != null,chat?.lines.orEmpty(),chat?.error.orEmpty(),root?.channel?.id in options.blocked)
         val actions = offers(nav)
         control.batch {
             offerPublisher.publish { actions }
@@ -369,6 +572,9 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         fun data(action: Action) = add(Offer.to(Address.FEED, Group.FEED, action, binding))
         fun route(action: Action, id: String? = null, b: Binding = binding) =
             add(Offer.to(Address.CONTROL, Group.FEED, action, b, id))
+        if (nav.context == "SUBSCRIPTIONS") homeForSubscriptions(owner)?.let { home ->
+            for (section in menu(home)) route(homeSection,section.id,binding.copy(collection=home.id))
+        }
         for (section in menu(owner)) {
             if (section.id != selected(owner)) route(Action.SELECT_SECTION, section.id, binding.copy(collection = owner.id))
         }
@@ -413,6 +619,16 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
                 write(if (video.channelId in net.accountView.value.subscriptions) unsubscribe else subscribe)
             if (browse.comments == c.id && c.commentInfo != null) write(postComment)
         }
+        if (nav.context == "WATCH" && video != null && c.id in pinned) {
+            if (chat != null) data(stopChat)
+            else data(startChat)
+            chat?.takeIf { it.id == c.id && it.video == video.id && it.room.isNotBlank() && user != null }?.let {
+                add(Offer.to(Address.NET,Group.FEED,chatMessage,binding.copy(session=user,content=video.id),it.room))
+            }
+        }
+        if (nav.context.startsWith("CHANNEL:")) owner.channel?.id?.takeIf { it.matches(Regex("UC[a-zA-Z0-9_-]{22}")) }?.let {
+            data(if (it in options.blocked) unblockChannel else blockChannel)
+        }
         if (user != null && nav.context.startsWith("CHANNEL:")) {
             val id = owner.channel?.id
             if (id != null) {
@@ -447,10 +663,20 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
                 if (append && homeSource(c)) {
                     appendHome(c, revision, dispatch)
                 } else {
-                    val page = pageRequest(PageRequest(request, cursor, refresh), dispatch)
+                    val home = if (preloadShorts && !append && request.kind == ContextKind.SHORTS)
+                        collections[roots["HOME"]]?.let { root ->
+                            (if (useSuggestions(root)) suggestions?.rows.orEmpty() else root.rows)
+                                .filter { it.channelId !in options.blocked }.take(50)
+                        }.orEmpty() else emptyList()
+                    val page = pageRequest(PageRequest(request, cursor, refresh, home), dispatch)
                     if (collections[c.id] !== c || c.revision != revision) return@async Rejected("Загрузка заменена", cancelled = true)
                     applyPage(c, page, append, cursor)
-                    if (!append) previewDiscussion(c)
+                    if (!append) {
+                        previewDiscussion(c)
+                        warmSections(c)
+                        warmTopic(c)
+                    }
+                    resolveTitles(c)
                 }
                 Accepted()
             } catch (_: CancellationException) {
@@ -578,6 +804,8 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
             title = new.title.ifEmpty { previous.title }, channelId = new.channelId ?: previous.channelId,
             channelName = new.channelName.ifEmpty { previous.channelName }, thumbnail = new.thumbnail ?: previous.thumbnail,
             channelAvatar = new.channelAvatar ?: previous.channelAvatar, likes = new.likes ?: previous.likes,
+            live = new.live || previous.live,podcast = new.podcast || previous.podcast,
+            originalTitle = new.originalTitle.ifBlank { previous.originalTitle },
             durationText = new.durationText.ifBlank { previous.durationText },
             countText = new.countText.ifBlank { previous.countText }, published = new.published.ifBlank { previous.published },
         )
@@ -634,6 +862,9 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
 
     private fun drop(id: Long) {
         val c = collections.remove(id) ?: return
+        c.warm?.cancel()
+        c.titles?.cancel()
+        if (chat?.id == id) closeChat()
         c.authorJob?.cancel()
         c.ahead?.cancel()
         browse.forget(id)
@@ -666,6 +897,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
     }
 
     private fun onNavigation(next: Navigation) {
+        if (next.context != "WATCH" || chat?.id != browse.watch) closeChat()
         collections.values.filter { it.retention == Retention.SESSION && it.shorts &&
             it.id !in pinned && it.id != browse.shortView && !browse.retainsShort(it.id) }
             .map { it.id }.forEach(::drop)
@@ -680,7 +912,12 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
             }
         }
         val c = current(next.context)
-        if (c != null) previewDiscussion(c)
+        if (c != null) {
+            previewDiscussion(c)
+            if (c.state == LoadState.READY) resolveTitles(c)
+        }
+        collections[roots["HOME"]]?.warm?.cancel()
+        base(next.context)?.let { warmSections(it); warmTopic(it) }
         val child = c?.takeIf { it.id == browse.comments }?.let { parent ->
             parent.commentInfo?.let { info ->
                 collections[parent.commentsId] ?: create(info.request, Retention.CHILD, parent.id, parent.id)
@@ -806,6 +1043,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         c.load?.cancel()
         c.load = null
         c.state = LoadState.IDLE
+        if (chat?.id == id) closeChat()
         c.current = row
         rememberMetadata(row)
         c.request = RequestContext(ContextKind.WATCH, contentId = row.id, occurrence = row.occurrence)
@@ -825,6 +1063,17 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         if (binding?.scope != control.navigationSnapshot().scope || binding.collection != source.id)
             return Rejected("Представление изменилось")
         return when (action) {
+            startChat -> {
+                val video = c.current?.takeIf { binding.content == it.id } ?: return Rejected("Эфир недоступен")
+                openChat(c,video.id)
+                Accepted()
+            }
+            stopChat -> { closeChat(); publish(); Accepted() }
+            blockChannel,unblockChannel -> {
+                val id = base(control.navigationSnapshot().context)?.channel?.id ?: return Rejected("Канал недоступен")
+                val next = if (action == blockChannel) options.blocked + id else options.blocked - id
+                storeOptions(options.copy(blocked=next),message.dispatch)
+            }
             Action.CHANNEL_INFO -> {
                 val author = focusedAuthor(c)?.takeIf { it == command.offer.contentId && c.focused == binding.content }
                     ?: return Rejected("Автор изменился", cancelled = true)

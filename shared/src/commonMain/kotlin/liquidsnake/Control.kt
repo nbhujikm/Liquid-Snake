@@ -306,7 +306,7 @@ class Control(private val scope: CoroutineScope) : Executor {
             Action.OPEN_NOTIFICATIONS -> value == null && command.provider == address &&
                 navigation.atRoot && navigation.root == "HOME" && command.offer.binding?.scope == navigation.scope &&
                 push("NOTIFICATIONS", "NOTIFICATIONS")
-            Action.OPEN_CHANNEL, Action.SELECT_SECTION, Action.OPEN_COMMENTS, Action.CLOSE_COMMENTS ->
+            homeSection, Action.OPEN_CHANNEL, Action.SELECT_SECTION, Action.OPEN_COMMENTS, Action.CLOSE_COMMENTS ->
                 return browse.activate(action, command.offer)
             else -> false
         }

@@ -50,6 +50,11 @@ interface Storage {
 
 class PersistentStorage(private val backend: Storage) : Block {
     override val address = Address.PERSISTENT_STORAGE
+    suspend fun readOptions(request: Message<Unit>): String? =
+        backend.read("liquid-snake.${request.from}.options")
+    suspend fun writeOptions(request: Message<String>) =
+        backend.write("liquid-snake.${request.from}.options",request.body)
+
     suspend fun read(request: Message<Unit>): String? =
         backend.read("liquid-snake.${request.from}")
 

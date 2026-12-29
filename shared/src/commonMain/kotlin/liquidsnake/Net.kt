@@ -57,6 +57,7 @@ data class ContentRow(
     val images: List<String> = emptyList(),
     val likes: Long? = null,
     val durationText: String = "",
+    val live:Boolean = false, val podcast:Boolean = false, val originalTitle:String = "",
 )
 
 data class Section(val id: String, val label: String, val request: RequestContext, val shorts: Boolean = false)
@@ -83,7 +84,8 @@ interface NetworkTransport {
     fun release() {}
 }
 
-data class PageRequest(val context: RequestContext, val cursor: Cursor? = null, val refresh: Boolean = false)
+data class PageRequest(val context: RequestContext, val cursor: Cursor? = null, val refresh: Boolean = false,
+                       val home:List<ContentRow> = emptyList())
 
 class Net(
     private val scope: CoroutineScope,
@@ -96,6 +98,8 @@ class Net(
     internal var accountSession = NetworkSession(1)
         private set
     private val libraries = mutableMapOf<ContextKind,AccountFeed>()
+    private val reader = accountAdapter as? AccountReader
+    private val parser = parsingDispatcher
     private val newLibrary = { (accountAdapter as? AccountReader)?.let { AccountFeed(it,parsingDispatcher) } }
     private val account = accountAdapter?.let { adapter ->
         Account(adapter) { signedIn ->
@@ -133,7 +137,7 @@ class Net(
         if (body.action in writes) {
             val binding = body.command.offer.binding
             val video = binding?.content ?: return Rejected("Нет ролика")
-            val channel = if (body.action == subscribe || body.action == unsubscribe)
+            val channel = if (body.action == subscribe || body.action == unsubscribe || body.action == chatMessage)
                 body.command.offer.contentId.orEmpty() else ""
             val input = (body.input as? Input.Text)?.value.orEmpty().trim()
             return account.write(AccountWrite(body.action,video,channel,input)) {
@@ -176,15 +180,41 @@ class Net(
         transport.release()
     }
 
+    internal suspend fun live(message:Message<ChatQuery>): ChatBatch {
+        val q = message.body
+        val owner = accountSession
+        if (message.from != Address.FEED || !owner.authenticated || q.epoch != owner.id || !videoId.matches(q.video))
+            throw ProviderFailure("Войдите в Google для чтения чата.")
+        val result = reader?.chat(q,parser) ?: throw ProviderFailure("Чат недоступен.")
+        if (owner != accountSession) throw CancellationException("Account changed")
+        return result
+    }
+
+    internal suspend fun titles(message:Message<List<String>>): Map<String,String> {
+        val owner = accountSession
+        if (message.from != Address.FEED || !owner.authenticated || reader == null) return emptyMap()
+        val ids = message.body.filter(videoId::matches).distinct().take(50)
+        if (ids.isEmpty()) return emptyMap()
+        val response = reader.library("videos",ids.joinToString(","),"")
+        if (owner != accountSession || response.status != 200) return emptyMap()
+        return kotlinx.coroutines.withContext(parser) {
+            kotlinx.serialization.json.Json.parseToJsonElement(response.body).at("items").array().mapNotNull { item ->
+                val id = item.at("id").string()?.takeIf { it in ids } ?: return@mapNotNull null
+                item.at("snippet","title").string()?.takeIf(String::isNotBlank)?.let { id to it }
+            }.toMap()
+        }
+    }
+
     suspend fun page(message: Message<PageRequest>): Page {
         val (context, cursor) = message.body
-        return fetch(context, cursor, message.dispatch.link, message.body.refresh)
+        return fetch(context, cursor, message.dispatch.link, message.body.refresh, message.body.home)
     }
 
     suspend fun query(query: String): Page = fetch(RequestContext(ContextKind.SEARCH, query = query))
     suspend fun collection(context: RequestContext, cursor: Cursor? = null): Page = fetch(context, cursor)
 
-    private suspend fun fetch(context: RequestContext, cursor: Cursor? = null, trace: TraceLink? = null, refresh: Boolean = false): Page {
+    private suspend fun fetch(context: RequestContext, cursor: Cursor? = null, trace: TraceLink? = null, refresh: Boolean = false,
+                              home:List<ContentRow> = emptyList()): Page {
         if (accountSession.authenticated && context.kind in setOf(ContextKind.HOME,ContextKind.SUBSCRIPTIONS)) {
             val owner = accountSession
             if (accountView.value.result == AccountResult.NO_CHANNEL)
@@ -209,13 +239,21 @@ class Net(
         val shorts = context.kind == ContextKind.SHORTS || context.kind == ContextKind.SHORT_LIBRARY
         val ranking = if (shorts && owner.authenticated) libraries[ContextKind.HOME] else null
         val job = scope.async(trace ?: kotlin.coroutines.EmptyCoroutineContext) {
-            val first = source.page(context,cursor,operationSession)
-            if (ranking == null) return@async first
+            val rootClips = context.kind == ContextKind.SHORTS && cursor == null
+            val fromHome = if (rootClips) home.filter { it.kind == ContentKind.SHORT } else emptyList()
+            var missing:ProviderFailure? = null
+            val first = try { source.page(context,cursor,operationSession) }
+            catch (failure:ProviderFailure) {
+                if (!rootClips || home.isEmpty()) throw failure
+                missing = failure
+                Page(emptyList(),null)
+            }
+            if (ranking == null && (!rootClips || home.isEmpty())) return@async first
             if (owner != accountSession) throw CancellationException("Account changed")
             // The root resolver normally yields one seed. Rank it with the first
             // continuation, leaving the original continuation usable on a transient error.
             val more = first.continuation
-            val batch = if (cursor == null && context.kind == ContextKind.SHORTS && first.rows.size == 1 && more != null) {
+            val batch = if (ranking != null && rootClips && first.rows.size == 1 && more != null) {
                 try {
                     val next = source.page(context,more,operationSession)
                     first.copy(rows=first.rows+next.rows,continuation=next.continuation?.takeUnless { it == more })
@@ -224,15 +262,18 @@ class Net(
             } else first
             if (owner != accountSession) throw CancellationException("Account changed")
             fun valid() = owner == accountSession && operationSession == session
-            val profile = requireNotNull(account)
-            val seed = if (context.kind == ContextKind.SHORTS && cursor == null)
-                ranking.recommendationSeed(profile,::valid) else null
+            val seed = if (!rootClips) null else
+                ranking?.recommendationSeed(requireNotNull(account),::valid)
+                    ?: home.firstOrNull { it.kind == ContentKind.VIDEO && videoId.matches(it.id) &&
+                        (owner.authenticated || first.rows.isEmpty()) }?.id
             val related = if (seed == null) emptyList() else try {
                 source.page(RequestContext(ContextKind.WATCH,contentId=seed),null,operationSession)
                     .rows.filter { it.kind == ContentKind.SHORT && it.id != seed }.take(12)
             } catch (_: ProviderFailure) { emptyList() }
             if (!valid()) throw CancellationException("Account changed")
-            ranking.shorts(batch.copy(rows=related+batch.rows),profile,::valid)
+            val mixed = batch.copy(rows=(fromHome+related+batch.rows).distinctBy { it.id })
+            if (mixed.rows.isEmpty()) missing?.let { throw it }
+            if (ranking == null) mixed else ranking.shorts(mixed,requireNotNull(account),::valid)
         }
         operations += job
         try {

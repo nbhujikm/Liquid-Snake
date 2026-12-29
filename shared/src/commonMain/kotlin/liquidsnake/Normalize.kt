@@ -4,7 +4,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
-private fun JsonElement?.array(): List<JsonElement> = (this as? JsonArray).orEmpty()
+internal fun JsonElement?.array(): List<JsonElement> = (this as? JsonArray).orEmpty()
 private fun JsonElement?.field(name: String): String? = at(name).string()
 private fun JsonElement?.label(): String = string() ?: at("simpleText").string() ?: at("content").string()
     ?: at("runs").array().joinToString("") { it.field("text").orEmpty() }
@@ -60,6 +60,7 @@ private fun row(node: JsonObject): ContentRow? {
             owner.label(), video.at("thumbnail").image(),
             video.at("channelThumbnailSupportedRenderers", "channelThumbnailWithLinkRenderer", "thumbnail").image(),
             video.at("navigationEndpoint", "watchEndpoint").occurrence(),
+            live = video.objects().any { it.field("style") in setOf("BADGE_STYLE_TYPE_LIVE_NOW","LIVE") },
             published = video.at("publishedTimeText").label(),
             countText = video.oneOf("shortViewCountText","viewCountText").label(),
             durationText = video.at("lengthText").label().ifBlank {
@@ -85,6 +86,7 @@ private fun row(node: JsonObject): ContentRow? {
     val thumbnail = lockup.at("contentImage", "thumbnailViewModel", "image").image() ?: collectionImage.at("image").image()
     if (lockId != null && playlistTypes.any(lockType::contains)) {
         return ContentRow(lockId, ContentKind.PLAYLIST, meta.at("title").label(), thumbnail = thumbnail,
+            podcast = "PODCAST" in lockType || "SHOW" in lockType,
             playlist = playlistLaunch(tap.at("watchEndpoint"), lockId),
             countText = collectionImage.at("overlays").objects().firstNotNullOfOrNull {
                 it.at("thumbnailBadgeViewModel", "text")?.label()
@@ -103,6 +105,7 @@ private fun row(node: JsonObject): ContentRow? {
             meta.at("title").label(), avatar.objects().firstNotNullOfOrNull { it.at("browseEndpoint").field("browseId") },
             author, thumbnail, (avatar.at("decoratedAvatarViewModel", "avatar") ?: avatar).at("avatarViewModel", "image").image(),
             tap.oneOf("watchEndpoint", "reelWatchEndpoint").occurrence(),
+            live=lockup.objects().any { it.field("style") in setOf("BADGE_STYLE_TYPE_LIVE_NOW","LIVE") },
             countText=stats.getOrNull(0).orEmpty(),published=stats.getOrNull(1).orEmpty(),durationText=duration)
     }
     val short = node.oneOf("shortsLockupViewModel", "reelItemRenderer")
@@ -363,6 +366,8 @@ private fun watchPage(watch: JsonElement?, context: RequestContext, page: Page):
             button.field("likeCount")?.toLongOrNull()?.takeIf { it >= 0 }
         },
         text = description, countText = info.at("viewCount", "videoViewCountRenderer", "viewCount").label(),
+        live = info.at("viewCount","videoViewCountRenderer","isLive").string()=="true" ||
+            watch.at("conversationBar","liveChatRenderer").let { it != null && it.at("isReplay").string()!="true" },
         published = info.at("dateText").label())
     val section = primary.mapNotNull { it.at("itemSectionRenderer") }
         .firstOrNull { it.field("sectionIdentifier") == "comment-item-section" }

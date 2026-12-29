@@ -20,7 +20,7 @@ internal val subscribe = Address.NET.action("SUBSCRIBE")
 internal val unsubscribe = Address.NET.action("UNSUBSCRIBE")
 internal val saveVideo = Address.NET.action("SAVE_VIDEO")
 internal val postComment = Address.NET.action("COMMENT")
-internal val writes = setOf(rateVideo,subscribe,unsubscribe,saveVideo,postComment)
+internal val writes = setOf(rateVideo,subscribe,unsubscribe,saveVideo,postComment,chatMessage)
 internal data class AccountWrite(val action: Action, val video: String, val channel: String, val value: String)
 internal interface AccountWriter {
     val supportsWrites: Boolean
@@ -32,7 +32,7 @@ data class AccountView(val connected: Boolean = false, val busy: Boolean = false
                        val ratings: Map<String,String> = emptyMap(), val subscriptions: Set<String> = emptySet(),
                        val removedChannels: Set<String> = emptySet(), val likesDelta: Map<String,Int> = emptyMap(),
                        val newComments: Map<String,Int> = emptyMap(),
-                       val epoch: Long = 1, val posted: Long = 0, val saved: Set<String> = emptySet())
+                       val chatSent:Long = 0, val epoch: Long = 1, val posted: Long = 0, val saved: Set<String> = emptySet())
 internal val signIn = Address.NET.action("SIGN_IN")
 internal val signOut = Address.NET.action("SIGN_OUT")
 
@@ -105,6 +105,7 @@ internal class Account(private val adapter: AccountAdapter, private val changeSe
             rateVideo -> value in setOf("like","dislike","none")
             subscribe, unsubscribe -> request.channel.matches(Regex("UC[a-zA-Z0-9_-]{22}"))
             saveVideo -> value.matches(Regex("PL[a-zA-Z0-9_-]{10,80}"))
+            chatMessage -> value.isNotBlank() && value.length <= 200 && request.channel.isNotBlank()
             postComment -> value.isNotBlank() && value.length <= 10000
             else -> false
         }
@@ -139,6 +140,7 @@ internal class Account(private val adapter: AccountAdapter, private val changeSe
                     removedChannels = prior.removedChannels - request.channel)
                 unsubscribe -> prior.copy(subscriptions = prior.subscriptions - request.channel,
                     removedChannels = prior.removedChannels + request.channel)
+                chatMessage -> prior.copy(chatSent = prior.chatSent+1)
                 postComment -> prior.copy(posted = prior.posted + 1, newComments = prior.newComments +
                     (request.video to ((prior.newComments[request.video] ?: 0) + 1)))
                 else -> prior.copy(saved = prior.saved + request.video)

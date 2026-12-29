@@ -69,6 +69,7 @@ internal class AccountFeed(private val reader: AccountReader, private val parsin
             info.at("thumbnails",it,"url").string()?.takeIf { url -> url.startsWith("https://") }
         }
         val row = ContentRow(id,ContentKind.VIDEO,title,author,info.at("channelTitle").string().orEmpty(),thumb,
+            originalTitle=title,live=info.at("liveBroadcastContent").string()=="live",
             channelAvatar=avatars[author],published=info.at("publishedAt").string().orEmpty(),
             countText=item.at("statistics","viewCount").string().orEmpty(),
             durationText=duration(item.at("contentDetails","duration").string()),
@@ -183,7 +184,7 @@ internal class AccountFeed(private val reader: AccountReader, private val parsin
             val extra = details[clip.id]
             val info = extra?.row
             val row = if (info == null) clip else clip.copy(
-                title=clip.title.ifBlank { info.title }, channelId=clip.channelId ?: info.channelId,
+                originalTitle=info.title,title=clip.title.ifBlank { info.title }, channelId=clip.channelId ?: info.channelId,
                 channelName=clip.channelName.ifBlank { info.channelName }, thumbnail=clip.thumbnail ?: info.thumbnail,
                 likes=info.likes ?: clip.likes, countText=info.countText.ifBlank { clip.countText })
             Video(row,extra?.category.orEmpty())
