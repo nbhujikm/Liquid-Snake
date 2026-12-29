@@ -192,8 +192,10 @@ final class ShortsPanelUITests: XCTestCase {
         XCTAssertFalse(title.exists)
 
         app.swipeUp()
-        let collapsed = app.buttons["home.topics.collapsed"]
-        XCTAssertTrue(collapsed.waitForExistence(timeout:8))
+        let homeSection = app.buttons["home.primary"]
+        XCTAssertTrue(homeSection.waitForExistence(timeout:8))
+        XCTAssertGreaterThan(homeSection.frame.midY,bell.frame.midY)
+        let pinnedY = homeSection.frame.midY
         bell.tap()
         XCTAssertTrue(back.waitForExistence(timeout:8))
         let edge = app.coordinate(withNormalizedOffset:CGVector(dx:0.015,dy:0.46))
@@ -203,7 +205,8 @@ final class ShortsPanelUITests: XCTestCase {
         let far = app.coordinate(withNormalizedOffset:CGVector(dx:0.78,dy:0.46))
         edge.press(forDuration:0.08,thenDragTo:far)
         XCTAssertTrue(bell.waitForExistence(timeout:8))
-        XCTAssertTrue(collapsed.waitForExistence(timeout:5))
+        XCTAssertTrue(homeSection.waitForExistence(timeout:5))
+        XCTAssertEqual(homeSection.frame.midY,pinnedY,accuracy:3)
         XCTAssertFalse(back.exists)
 
         bell.tap()

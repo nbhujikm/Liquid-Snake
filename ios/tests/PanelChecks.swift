@@ -38,26 +38,22 @@ struct PanelChecks {
 
     static func checkHomeBar() {
         for width:CGFloat in [320,375,393,440] {
-            for title:CGFloat in [156,172,320] {
-                let home = HomeBarLayout(width:width,title:title,progress:0)
-                let child = HomeBarLayout(width:width,title:title,progress:1)
-                precondition(home.offset + home.button/2 == home.available/2)
-                precondition(home.bellOpacity == 1 && home.titleOpacity == 0 && home.backOpacity == 0)
-                precondition(child.offset == 0 && child.trailingWidth == child.title)
-                precondition(child.titleOpacity == 1 && child.backOpacity == 1 && child.topicOpacity == 0)
-                for measured in [home.topics, CGFloat(106), home.button] {
-                    precondition(child.leadingWidth(measured) == child.button)
-                    for step in 0...120 {
-                        let p = CGFloat(step)/120
-                        let bar = HomeBarLayout(width:width,title:title,progress:p)
-                        let leading = bar.leadingWidth(measured)
-                        let rightStart = bar.available/2 + bar.offset - bar.trailingWidth/2
-                        precondition(rightStart - leading >= 7.99)
-                        precondition(rightStart + bar.trailingWidth <= bar.available + 0.01)
-                        precondition(leading >= 44 && bar.trailingWidth >= 44)
-                        precondition(bar.topicOpacity + bar.backOpacity > 0)
-                        precondition(bar.bellOpacity + bar.titleOpacity > 0)
+            for banner in [true,false] {
+                for reduced in [true,false] {
+                    let top:CGFloat = 59
+                    let start = ChannelHeaderLayout(width:width,top:top,hasBanner:banner,scroll:0,reduced:reduced)
+                    precondition(start.side == 100 && start.center.x == 68 && start.center.y == start.cover+68)
+                    var last = start
+                    for step in 1...400 {
+                        let layout = ChannelHeaderLayout(width:width,top:top,hasBanner:banner,scroll:CGFloat(step),reduced:reduced)
+                        precondition(layout.side <= last.side && layout.side >= 36)
+                        precondition(layout.center.x >= last.center.x && layout.center.x <= width/2)
+                        precondition(layout.center.y >= top+27 && layout.gap <= last.gap)
+                        precondition(layout.center.y+layout.side/2 <= top+54+layout.gap)
+                        last = layout
                     }
+                    precondition(last.center == CGPoint(x:width/2,y:top+27))
+                    precondition(last.side == 36 && last.gap == 0)
                 }
             }
         }
@@ -130,6 +126,9 @@ struct PanelChecks {
             let g = panel.layout
             precondition(panel.compactReady && !panel.tabsReady && g.content == 1)
             precondition(g.width == 248 && g.height == 48 && g.y == 138)
+            // Moving subscriptions to the top leaves four equally spaced items.
+            precondition(abs(g.tabPosition(1,count:4,key:"SHORTS")+166) < 0.001)
+            precondition(abs(g.tabPosition(3,count:4,key:"SEARCH")-166) < 0.001)
             precondition(abs(g.tabPosition(1,count:5,key:"SHORTS")+166) < 0.001)
             precondition(abs(g.tabPosition(4,count:5,key:"SEARCH")-166) < 0.001)
         }

@@ -76,11 +76,16 @@ final class InteractionWindow: UIWindow {
         }
     }
 
-    private func freezeScrolls(for touch: UITouch) {
+    func freezeForBackGesture() {
+        guard let first else { return }
+        freezeScrolls(for:first,includingActive:true)
+    }
+
+    private func freezeScrolls(for touch: UITouch,includingActive:Bool = false) {
         var view = touch.view
         while let item = view {
             if let pan = (item as? UIScrollView)?.panGestureRecognizer,
-               pan.isEnabled && pan.state == .possible {
+               pan.isEnabled && (includingActive || pan.state == .possible) {
                 pan.isEnabled = false
                 blockedPans.append(pan)
             }
@@ -124,6 +129,20 @@ enum RCMotion {
 }
 
 extension View {
+    // One system corner policy for cards, thumbnails and presentation surfaces.
+    @ViewBuilder func snakeCorners(_ enabled:Bool = true) -> some View {
+        if !enabled { self }
+        else if #available(iOS 26.0,*) {
+            self.clipShape(ConcentricRectangle(uniformTopCorners:.concentric(minimum:16),
+                                               uniformBottomCorners:.concentric(minimum:16)))
+        } else { self.clipShape(RoundedRectangle(cornerRadius:16,style:.continuous)) }
+    }
+    @ViewBuilder func cardGlass() -> some View {
+        if #available(iOS 26.0,*) {
+            self.controlGlass(ConcentricRectangle(uniformTopCorners:.concentric(minimum:16),
+                                                   uniformBottomCorners:.concentric(minimum:16)))
+        } else { self.controlGlass(RoundedRectangle(cornerRadius:16,style:.continuous)) }
+    }
     @ViewBuilder func controlGlass<S:Shape>(_ shape:S) -> some View {
 #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
@@ -155,7 +174,7 @@ struct RCButton: ButtonStyle {
         switch surface {
         case .circle: label.controlGlass(Circle())
         case .capsule: label.controlGlass(Capsule())
-        case .card: label.controlGlass(RoundedRectangle(cornerRadius:19,style:.continuous))
+        case .card: label.cardGlass()
         case .shared: label
         }
     }
@@ -163,32 +182,20 @@ struct RCButton: ButtonStyle {
 
 #endif
 
-// Widths are measured inside the 16 pt margins. Both surfaces use one
-// fraction so an interrupted pop can reverse without recreating either one.
-struct HomeBarLayout {
-    let button: CGFloat = 46
-    let available, topics, title, fraction: CGFloat
-
-    init(width:CGFloat, title:CGFloat, progress:CGFloat) {
-        let inner = max(0,width-32)
-        available = inner
-        topics = max(button,min(inner*0.76,inner-button-10))
-        self.title = max(button,min(title,inner-2*(button+8)))
-        fraction = min(1,max(0,progress))
+// The full and pinned headers share one avatar. Its centre tracks the row
+// until the row reaches the navigation buttons, then moves to the safe area.
+struct ChannelHeaderLayout {
+    let cover,progress,side,gap:CGFloat
+    let center:CGPoint
+    init(width:CGFloat,top:CGFloat,hasBanner:Bool,scroll:CGFloat,reduced:Bool) {
+        cover = hasBanner ? max(top+68,width*0.56) : top+56
+        let move = panelEase((scroll-cover+top+20)/78)
+        let p:CGFloat = reduced ? (move > 0.5 ? 1 : 0) : move
+        progress = p
+        side = 100-64*p
+        gap = max(0,cover+136-scroll-top-54)
+        center = CGPoint(x:68+(width/2-68)*p,y:max(top+27,(cover+68-scroll)*(1-p)+(top+27)*p))
     }
-
-    func leadingWidth(_ measured:CGFloat) -> CGFloat {
-        button+(max(button,min(measured,topics))-button)*(1-fraction)
-    }
-    func leadingHeight(_ measured:CGFloat) -> CGFloat {
-        button+(measured-button)*(1-fraction)
-    }
-    var trailingWidth: CGFloat { button+(title-button)*fraction }
-    var offset: CGFloat { (available-button)/2*(1-fraction) }
-    var topicOpacity: CGFloat { max(0,1-2.5*fraction) }
-    var backOpacity: CGFloat { min(1,max(0,2.5*fraction-0.55)) }
-    var bellOpacity: CGFloat { max(0,1-2*fraction) }
-    var titleOpacity: CGFloat { min(1,max(0,2.5*fraction-0.7)) }
 }
 
 private struct PanelSpring {
@@ -362,10 +369,12 @@ struct PanelLayout: Equatable {
     var edgeTravel: CGFloat = 0
 
     func tabPosition(_ index: Int, count: Int, key: String) -> CGFloat {
-        let x = (CGFloat(index)-CGFloat(count-1)/2)*72.8
+        let pitch = 364 / CGFloat(max(count,1))
+        let x = (CGFloat(index)-CGFloat(count-1)/2)*pitch
         let travel = edgeTravel*(1-alignment)
-        if key == "SHORTS" { return (x-72.8*shift*(1-alignment)-travel)*edgeScale }
-        if key == "SEARCH" { return (x+travel)*edgeScale }
+        let move = shift*(1-alignment)
+        if key == "SHORTS" { return (x-(145.6+x)*move-travel)*edgeScale }
+        if key == "SEARCH" { return (x+(145.6-x)*move+travel)*edgeScale }
         if key == "HOME" { return (x-12*(1-home))*edgeScale }
         return (x-18*blur)*edgeScale
     }
