@@ -55,6 +55,8 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         var load: Deferred<Outcome>? = null
         var retryAppend = false
         var retryRefresh = false
+        var prepared: Page? = null
+        var preparing: Job? = null
         var topicRevision = 0L
         var revision = 0L
         var sections = emptyList<Section>()
@@ -301,6 +303,8 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         closeChat()
         titles.clear()
         collections.values.forEach { it.titles?.cancel() }
+        inboxPoll?.cancel()
+        inboxScope = null
         epoch = net.accountSession.id
         restoring?.cancel()
         saving?.cancel()
@@ -386,13 +390,81 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         catch (_: Exception) { supervisor.record(Address.FEED, "Не удалось восстановить рекомендации") }
     }
 
+    private var foreground = true
+    private var inboxPoll:Job? = null
+    private var inboxScope:Long? = null
+
+    private fun updateInbox(nav:Navigation) {
+        val box = current()?.takeIf { foreground && preloadShorts && nav.context == "NOTIFICATIONS" }
+        if (box != null && inboxScope == nav.scope && inboxPoll?.isActive == true) return
+        inboxPoll?.cancel()
+        inboxScope = null
+        if (box == null) return
+        inboxScope = nav.scope
+        inboxPoll = scope.launch {
+            while (foreground && current() === box && control.navigationSnapshot().scope == nav.scope) {
+                if (box.state != LoadState.LOADING) load(box,refresh=true).join()
+                kotlinx.coroutines.delay(300_000)
+            }
+        }
+    }
+
+    private var backgroundSince:kotlin.time.TimeMark? = null
+
+    private fun resumeFeeds() {
+        val home = collections[roots["HOME"]] ?: return
+        topicRevision++
+        val targets = listOfNotNull(home,collections[roots["SHORTS"]],collections[roots["SUBSCRIPTIONS"]]) +
+            home.children.values.mapNotNull { collections[it] }
+        for (target in targets.distinctBy { it.id }) {
+            if (target.id in pinned || target.state == LoadState.LOADING || collections[target.id] !== target ||
+                (inboxScope != null && target === current())) continue
+            target.prepared = null
+            val chain = suggestions?.takeIf { useSuggestions(target) }
+            load(chain ?: target,append=chain != null,speculative=true,refresh=true)
+        }
+    }
+
+    override fun lifecycle(visible:Boolean) {
+        if (visible == foreground) return
+        foreground = visible
+        updateInbox(control.navigationSnapshot())
+        if (visible) {
+            val minutes = backgroundSince?.elapsedNow()?.inWholeMinutes ?: 0
+            backgroundSince = null
+            if (preloadShorts && minutes >= 15) resumeFeeds()
+            current()?.let(::prepareNext)
+        } else {
+            backgroundSince = kotlin.time.TimeSource.Monotonic.markNow()
+            collections.values.forEach { it.preparing?.cancel() }
+        }
+    }
+
+    private fun prepareNext(c:Collection) {
+        val cursor = c.cursor ?: return
+        if (!preloadShorts || !foreground || c.state != LoadState.READY || current() !== c ||
+            c.request.kind !in setOf(ContextKind.HOME,ContextKind.HOME_TAB) ||
+            c.prepared != null || c.preparing?.isActive == true) return
+        val revision = c.revision
+        c.preparing = scope.launch {
+            try {
+                val page = pageRequest(PageRequest(c.request,cursor),Dispatch())
+                if (foreground && (c.revision == revision || c.preparing === coroutineContext[Job]) &&
+                    collections[c.id] === c && c.cursor == cursor &&
+                    page.rows.isNotEmpty()) c.prepared = page
+            } catch (e:CancellationException) { throw e }
+              catch (_:Exception) { /* The next explicit request retries this cursor. */ }
+        }
+    }
+
     override suspend fun dispose() {
+        inboxPoll?.cancelAndJoin()
         closeChat()
         restoring?.cancel()
         restoring?.join()
         warming?.cancelAndJoin()
         saving?.join()
-        val tasks = collections.values.flatMap { listOfNotNull(it.load, it.authorJob, it.ahead,it.warm,it.titles) }
+        val tasks = collections.values.flatMap { listOfNotNull(it.preparing,it.load, it.authorJob, it.ahead,it.warm,it.titles) }
         tasks.forEach { it.cancel() }
         tasks.forEach { it.join() }
         collections.clear()
@@ -473,7 +545,10 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
 
     fun items(id:Long):List<ContentRow> {
         val c = collections[id] ?: return emptyList()
-        val list = rawItems(id)
+        val base = rawItems(id)
+        val list = if (c.state == LoadState.LOADING && c.retryRefresh && c.prepared != null &&
+            (c.request.kind != ContextKind.HOME || selected(c) == "all"))
+            (c.prepared!!.rows + base).distinctBy { it.id }.snapshotList() else base
         val visible = if (options.blocked.isEmpty() || c.request.kind in setOf(ContextKind.CHANNEL,ContextKind.CHANNEL_TAB))
             list else list.filter { it.channelId !in options.blocked || it.id == c.focused }
         return if (options.original) visible.map(::displayed) else visible
@@ -587,9 +662,14 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         for (section in menu(owner)) {
             if (section.id != selected(owner)) route(Action.SELECT_SECTION, section.id, binding.copy(collection = owner.id))
         }
+        if (preloadShorts && c.state == LoadState.LOADING && c.retryAppend && !c.retryRefresh &&
+            c.request.kind in setOf(ContextKind.HOME,ContextKind.HOME_TAB,ContextKind.SUBSCRIPTIONS))
+            data(Action.REFRESH)
         if (c.state != LoadState.LOADING && !initializing(c)) {
             val source = suggestions?.takeIf { useSuggestions(c) }
-            if (source?.state == LoadState.ERROR) {
+            if (preloadShorts && source?.state == LoadState.LOADING && source.retryAppend && !source.retryRefresh)
+                data(Action.REFRESH)
+            else if (source?.state == LoadState.ERROR) {
                 add(Offer.to(address, Group.FEED, Action.RETRY, binding.copy(collection = source.id)))
             } else if (source?.state != LoadState.LOADING && c.state == LoadState.ERROR) data(Action.RETRY)
             else if (source?.state != LoadState.LOADING && c.request.kind != ContextKind.SEARCH && !(c.shorts && c.id in pinned)) data(Action.REFRESH)
@@ -659,7 +739,13 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
     }
 
     private fun load(c: Collection, append: Boolean = false, dispatch: Dispatch = Dispatch(), speculative: Boolean = false, refresh: Boolean = false): Deferred<Outcome> {
-        c.load?.let { if (c.state == LoadState.LOADING && c.retryAppend == append) return it }
+        c.load?.let { if (c.state == LoadState.LOADING && c.retryAppend == append && (!refresh || c.retryRefresh)) return it }
+        val pending = c.preparing.takeIf { append && !refresh }
+        if (pending == null) {
+            c.preparing?.cancel()
+            c.preparing = null
+        }
+        if (!refresh && !append) c.prepared = null
         val cursor = if (append) c.cursor else null
         c.load?.cancel()
         val revision = ++c.revision
@@ -670,7 +756,14 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         c.error = null
         val task = scope.async(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
-                if (append && homeSource(c)) {
+                pending?.join()
+                if (collections[c.id] !== c || c.revision != revision)
+                    return@async Rejected("Загрузка заменена", cancelled = true)
+                val cached = c.prepared
+                if (append && cached != null && !refresh) {
+                    applyPage(c,cached,true,cursor)
+                    resolveTitles(c)
+                } else if (append && homeSource(c)) {
                     val before = if (refresh) c.rows.mapTo(mutableSetOf()) { it.id } else emptySet()
                     appendHome(c, revision, dispatch)
                     if (refresh) {
@@ -720,6 +813,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
             } finally {
                 if (collections[c.id] === c && c.revision == revision) {
                     c.load = null
+                    prepareNext(c)
                     if (c.state == LoadState.LOADING) c.state = if (c.rows.isEmpty()) LoadState.IDLE else LoadState.READY
                     publish()
                 }
@@ -757,6 +851,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
     }
 
     private fun applyPage(c: Collection, page: Page, append: Boolean, cursor: Cursor?) {
+        c.prepared = null
         require(page.continuation == null || page.continuation.context == c.request)
         metadataRevision++
         if (!append) {
@@ -882,6 +977,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
 
     private fun drop(id: Long) {
         val c = collections.remove(id) ?: return
+        c.preparing?.cancel()
         c.warm?.cancel()
         c.titles?.cancel()
         if (chat?.id == id) closeChat()
@@ -945,6 +1041,8 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
             }
         }
         publish()
+        updateInbox(next)
+        c?.let(::prepareNext)
         val target = child ?: c?.takeIf { next.modal == null } ?: return
         if (target.state == LoadState.IDLE || target.state == LoadState.LOADING)
             control.trackNavigation(next.revision, load(target, target.retryAppend))
