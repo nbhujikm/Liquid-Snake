@@ -40,7 +40,7 @@ workflows:
         - pattern: experiment/ios-sabr
           include: true
     when:
-      condition: not event or event.before == "b4c4a0dec27c2df995528eba2f2a3b46756a1e3a"
+      condition: not event or event.before == "c0691f42645657be9b00474d7695fff6508cd8ec"
     name: Liquid Snake iOS Authorized Player
     instance_type: mac_mini_m2
     max_build_duration: 40
@@ -83,7 +83,7 @@ workflows:
         - pattern: experiment/ios-sabr
           include: true
     when:
-      condition: not event or event.before == "b4c4a0dec27c2df995528eba2f2a3b46756a1e3a"
+      condition: not event or event.before == "c0691f42645657be9b00474d7695fff6508cd8ec"
     name: Liquid Snake SABR offline simulator
     instance_type: mac_mini_m2
     max_build_duration: 30

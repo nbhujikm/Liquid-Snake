@@ -53,6 +53,40 @@ final class ShortsPanelUITests: XCTestCase {
     }
 
     @MainActor
+    func testDemoWatchDiscussionSlidesBackToSameVideo() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-home-pages"]
+        app.launch()
+        let settings = app.buttons["tab.SETTINGS"]
+        XCTAssertTrue(settings.waitForExistence(timeout:25))
+        settings.tap()
+        let demo = app.buttons["settings.emulator"]
+        XCTAssertTrue(demo.waitForExistence(timeout:8))
+        if !demo.isHittable { app.swipeUp() }
+        demo.tap()
+        let video = app.buttons.matching(NSPredicate(format:"label CONTAINS %@", "Над облаками")).firstMatch
+        XCTAssertTrue(video.waitForExistence(timeout:14))
+        video.tap()
+        let comments = app.buttons["watch.comments"]
+        XCTAssertTrue(comments.waitForExistence(timeout:14))
+        if !comments.isHittable { app.swipeUp() }
+        comments.tap()
+        let close = app.buttons["reader.close"]
+        XCTAssertTrue(close.waitForExistence(timeout:10))
+        XCTAssertGreaterThan(close.frame.midY,app.frame.height*0.20)
+        let capture = XCTAttachment(screenshot:XCUIScreen.main.screenshot())
+        capture.name = "Watch-comments"
+        capture.lifetime = .keepAlways
+        add(capture)
+        close.tap()
+        XCTAssertTrue(comments.waitForExistence(timeout:8))
+        XCTAssertTrue(comments.isHittable)
+        XCTAssertFalse(close.exists)
+        XCTAssertTrue(app.buttons["watch.description"].exists)
+    }
+
+    @MainActor
     func testShortPauseAndStablePlayerPreferences() {
         continueAfterFailure = false
         let app = XCUIApplication()

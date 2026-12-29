@@ -448,6 +448,7 @@ private struct RootTabStrip: UIViewRepresentable {
 
     final class Coordinator: NSObject, UITabBarDelegate {
         var keys: [String] = []
+        var items: [UITabBarItem] = []
         var choose: ((String) -> Void)?
 
         func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
@@ -456,45 +457,47 @@ private struct RootTabStrip: UIViewRepresentable {
         }
     }
 
-    final class Host: UIView {
-        let bar = UITabBar()
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            bar.frame = bounds
-        }
-    }
     func makeCoordinator() -> Coordinator { Coordinator() }
-    func makeUIView(context: Context) -> Host {
-        let host = Host()
-        host.bar.delegate = context.coordinator
-        host.addSubview(host.bar)
-        return host
+    // Let UIKit size the actual floating bar. Forcing it into a UIView's
+    // bounds makes the system choose the compact 48 pt appearance.
+    func makeUIView(context:Context) -> UITabBar {
+        let view = UITabBar()
+        view.delegate = context.coordinator
+        return view
     }
-
-    func updateUIView(_ host: Host, context: Context) {
+    func updateUIView(_ view:UITabBar,context:Context) {
         let coordinator = context.coordinator
-        // Keep the items and identifiers stable. SwiftUI owns the outer view.
-        let view = host.bar
-        view.isHidden = !visible
         view.isUserInteractionEnabled = interactive
         view.accessibilityElementsHidden = !interactive
         coordinator.choose = interactive ? select : nil
         if roots != coordinator.keys {
             coordinator.keys = roots
-            view.items = roots.enumerated().map { index, key in
+            coordinator.items = roots.enumerated().map { index, key in
                 let item = UITabBarItem(title:labels[key] ?? key,
                     image:UIImage(systemName:symbols[key] ?? "square.grid.2x2"),tag:index)
                 item.accessibilityIdentifier = "tab." + key
                 return item
             }
         }
-        if let index = roots.firstIndex(of:selected), view.selectedItem?.tag != index {
-            view.selectedItem = view.items?[index]
+        // A hidden UITabBar can still vend its items to VoiceOver. Detach
+        // the items together, keeping their identity in the coordinator.
+        guard visible else {
+            if view.items?.isEmpty == false { view.setItems([],animated:false) }
+            return
+        }
+        if view.items?.first !== coordinator.items.first || view.items?.count != coordinator.items.count {
+            UIView.performWithoutAnimation {
+                view.setItems(coordinator.items,animated:false)
+                if let index = roots.firstIndex(of:selected) { view.selectedItem = coordinator.items[index] }
+                view.layoutIfNeeded()
+            }
+        } else if let index = roots.firstIndex(of:selected), view.selectedItem?.tag != index {
+            view.selectedItem = coordinator.items[index]
         }
     }
 
-    static func dismantleUIView(_ host: Host, coordinator: Coordinator) {
-        host.bar.delegate = nil
+    static func dismantleUIView(_ view:UITabBar, coordinator: Coordinator) {
+        view.delegate = nil
         coordinator.choose = nil
     }
 }
@@ -1140,14 +1143,33 @@ private final class FeedMetrics {
 }
 
 private struct OutputPicker: UIViewRepresentable {
+    @SwiftUI.Binding var presenting:Bool
+    final class Coordinator:NSObject, AVRoutePickerViewDelegate {
+        let presenting:SwiftUI.Binding<Bool>
+        init(_ presenting:SwiftUI.Binding<Bool>) { self.presenting = presenting }
+        func routePickerViewWillBeginPresentingRoutes(_ routePickerView: AVRoutePickerView) {
+            presenting.wrappedValue = true
+        }
+        func routePickerViewDidEndPresentingRoutes(_ routePickerView: AVRoutePickerView) {
+            presenting.wrappedValue = false
+        }
+    }
+    func makeCoordinator() -> Coordinator { Coordinator($presenting) }
     func makeUIView(context:Context) -> AVRoutePickerView {
         let picker = AVRoutePickerView()
+        picker.delegate = context.coordinator
         picker.tintColor = .white
         picker.activeTintColor = .systemBlue
         picker.prioritizesVideoDevices = true
         return picker
     }
     func updateUIView(_ view:AVRoutePickerView,context:Context) {}
+    static func dismantleUIView(_ view:AVRoutePickerView,coordinator:Coordinator) {
+        view.delegate = nil
+        if coordinator.presenting.wrappedValue {
+            DispatchQueue.main.async { coordinator.presenting.wrappedValue = false }
+        }
+    }
 }
 
 private struct SavePlaylist: SwiftUI.View {
@@ -1159,7 +1181,7 @@ private struct SavePlaylist: SwiftUI.View {
                 Text("Сохранить в плейлист").font(.title2.bold())
                 TextField("ID вашего плейлиста (PL…)",text:$playlist)
                     .textInputAutocapitalization(.never).disableAutocorrection(true).textFieldStyle(.roundedBorder)
-                Text("Google запросит отдельное разрешение на запись для этого действия.").font(.footnote)
+                Text("Если доступа для записи ещё нет, Google попросит разрешение.").font(.footnote)
                 HStack {
                     Button("Отмена") { model.playlistVideo = nil }
                     Spacer()
@@ -1242,9 +1264,67 @@ private struct PlayerAnchor: PreferenceKey {
     }
 }
 
+// One surface changes its bounds from the visible gear to the menu. Only the
+// user can close it. Player updates never replace its navigation hierarchy.
+private struct PlayerWindow: SwiftUI.View {
+    @ObservedObject var model:Presentation
+    @SwiftUI.Binding var open:Bool
+    let anchor:CGRect
+    let size:CGSize
+    let disabled:Bool
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    private func close() { open = false }
+    var body:some SwiftUI.View {
+        let w = min(350,max(44,size.width-24))
+        let h = min(504,max(44,size.height-24))
+        let x = min(size.width-w/2-12,max(w/2+12,anchor.maxX-w/2))
+        let y = min(size.height-h/2-12,max(h/2+12,anchor.minY+h/2))
+        let shape = RoundedRectangle(cornerRadius:open ? 28 : 22,style:.continuous)
+        ZStack(alignment:.topLeading) {
+            if open {
+                Color.clear.contentShape(Rectangle()).onTapGesture { close() }
+                    .accessibilityHidden(true)
+            }
+            ZStack(alignment:.topTrailing) {
+                if open {
+                    PlayerSettings(model:model,close:close)
+                        .frame(width:w,height:h)
+                        .transition(.opacity)
+                        .accessibilityAddTraits(.isModal)
+                        .accessibilityAction(.escape) { close() }
+                } else {
+                    Button { open = true } label: {
+                        Image(systemName:"gearshape.fill").font(.system(size:18,weight:.medium))
+                            .foregroundColor(.white).frame(width:44,height:44).contentShape(Circle())
+                    }
+                    .buttonStyle(RCButton(.shared))
+                    .accessibilityLabel("Настройки плеера")
+                    .accessibilityIdentifier("player.settings")
+                    .disabled(disabled)
+                    .transition(.opacity)
+                }
+            }
+            .frame(width:open ? w : 44,height:open ? h : 44,alignment:.topTrailing)
+            .clipShape(shape)
+            .controlGlass(shape)
+            .contentShape(shape)
+            .environment(\.colorScheme,.dark)
+            .position(x:open ? x : anchor.midX,y:open ? y : anchor.midY)
+        }
+        .frame(width:size.width,height:size.height)
+        .animation(reduced ? nil : RCMotion.control(0.30),value:open)
+    }
+}
+
+private extension SwiftUI.View {
+    @ViewBuilder func settingsBackground() -> some SwiftUI.View {
+        if #available(iOS 16.0,*) { scrollContentBackground(.hidden) } else { self }
+    }
+}
+
 private struct PlayerSettings: SwiftUI.View {
     @ObservedObject var model:Presentation
-    @Environment(\.dismiss) private var dismiss
+    let close: () -> Void
     @State private var changed = false
     private func option(_ page:ApplePage, _ title:String, _ item:AppleItem, _ text:String, _ checked:Bool) -> some SwiftUI.View {
         Button {
@@ -1287,8 +1367,8 @@ private struct PlayerSettings: SwiftUI.View {
                         option(page,"Картинка в картинке",pip,"",false)
                     }
                 }
-            }.navigationTitle("Настройки плеера").navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement:.confirmationAction) { Button("Закрыть") { dismiss() } } }
+            }.settingsBackground().navigationTitle("Настройки плеера").navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement:.confirmationAction) { Button("Закрыть",action:close) } }
         }.navigationViewStyle(.stack)
             .onChange(of:model.page?.viewedKey) { _ in changed = true }
     }
@@ -1334,7 +1414,7 @@ private struct PlayerPreference: SwiftUI.View {
             } else {
                 Text("Для этого ролика параметр сейчас недоступен.").foregroundColor(.secondary)
             }
-        }.navigationTitle(title)
+        }.settingsBackground().navigationTitle(title)
             .onChange(of:model.page?.viewedKey) { _ in changed = true }
     }
 }
@@ -1544,14 +1624,16 @@ private struct HomeBar: SwiftUI.View, Animatable {
         ZStack {
             ZStack(alignment:.leading) {
                 topicContent(layout)
-                Button { model.perform(back) } label: {
-                    Image(systemName:"chevron.backward").font(.system(size:18,weight:.semibold))
-                        .frame(width:layout.button,height:layout.button).contentShape(Circle())
+                if inNotifications, let back {
+                    Button { model.perform(back) } label: {
+                        Image(systemName:"chevron.backward").font(.system(size:18,weight:.semibold))
+                            .frame(width:layout.button,height:layout.button).contentShape(Circle())
+                    }
+                    .buttonStyle(RCButton(.shared))
+                    .opacity(Double(layout.backOpacity))
+                    .accessibilityLabel("Назад").accessibilityIdentifier("notifications.back")
+                    .transition(.identity)
                 }
-                .buttonStyle(RCButton(.shared))
-                .opacity(Double(layout.backOpacity))
-                .allowsHitTesting(back != nil).accessibilityHidden(back == nil)
-                .accessibilityLabel("Назад").accessibilityIdentifier("notifications.back")
             }
             .clipShape(surface).contentShape(surface).controlGlass(surface)
             .opacity(hasTopics ? 1 : Double(layout.fraction))
@@ -1559,21 +1641,24 @@ private struct HomeBar: SwiftUI.View, Animatable {
             .frame(maxWidth:.infinity,alignment:.leading)
 
             ZStack {
-                Button { model.perform(bell) } label: {
-                    Image(systemName:"bell").font(.system(size:19,weight:.medium))
-                        .frame(width:layout.button,height:layout.button).contentShape(Circle())
+                if !inNotifications, let bell {
+                    Button { model.perform(bell) } label: {
+                        Image(systemName:"bell").font(.system(size:19,weight:.medium))
+                            .frame(width:layout.button,height:layout.button).contentShape(Circle())
+                    }
+                    .buttonStyle(RCButton(.shared))
+                    .opacity(Double(layout.bellOpacity))
+                    .accessibilityLabel("Уведомления").accessibilityIdentifier("home.notifications")
+                    .transition(.identity)
+                } else if inNotifications {
+                    Text("Уведомления").font(.headline).lineLimit(1).minimumScaleFactor(0.65)
+                        .frame(width:max(1,layout.title-20))
+                        .scaleEffect(0.82+0.18*layout.fraction)
+                        .opacity(Double(layout.titleOpacity))
+                        .allowsHitTesting(false)
+                        .accessibilityAddTraits(.isHeader).accessibilityIdentifier("notifications.title")
+                        .transition(.identity)
                 }
-                .buttonStyle(RCButton(.shared))
-                .opacity(Double(layout.bellOpacity))
-                .allowsHitTesting(bell != nil).accessibilityHidden(bell == nil)
-                .accessibilityLabel("Уведомления").accessibilityIdentifier("home.notifications")
-
-                Text("Уведомления").font(.headline).lineLimit(1).minimumScaleFactor(0.65)
-                    .frame(width:max(1,layout.title-20))
-                    .scaleEffect(0.82+0.18*layout.fraction)
-                    .opacity(Double(layout.titleOpacity))
-                    .allowsHitTesting(false).accessibilityHidden(!inNotifications)
-                    .accessibilityAddTraits(.isHeader).accessibilityIdentifier("notifications.title")
             }
             .frame(width:layout.trailingWidth,height:layout.button)
             .clipShape(Capsule()).controlGlass(Capsule())
@@ -1709,6 +1794,50 @@ private struct ShareSheet: UIViewControllerRepresentable {
         UIActivityViewController(activityItems:[url],applicationActivities:nil)
     }
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
+}
+
+// Keep the complete discussion mounted while it leaves the screen. Sending
+// CLOSE_COMMENTS earlier would replace the text during the slide.
+private struct WatchDiscussion: SwiftUI.View {
+    @ObservedObject var model: Presentation
+    let close: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var leaving = false
+    @GestureState private var pull:CGFloat = 0
+
+    private func dismiss() {
+        guard !leaving else { return }
+        if reduced { close(); return }
+        withAnimation(.easeIn(duration:0.24)) { leaving = true }
+    }
+    var body:some SwiftUI.View {
+        GeometryReader { geo in
+            VStack(spacing:0) {
+                Capsule().fill(.secondary).frame(width:36,height:4)
+                    .frame(maxWidth:.infinity).frame(height:26)
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance:4,coordinateSpace:.global)
+                        .updating($pull) { value,drag,_ in drag = max(0,value.translation.height) }
+                        .onEnded { value in
+                            if value.translation.height > 64 || value.predictedEndTranslation.height > 140 { dismiss() }
+                        })
+                    .accessibilityHidden(true)
+                ReaderSheet(panel:.comments,model:model,embeddedClose:dismiss)
+            }
+            .frame(width:geo.size.width,height:geo.size.height)
+            .background(Color(uiColor:.systemBackground))
+            .compositingGroup()
+            .offset(y:leaving ? geo.size.height : min(pull,geo.size.height))
+            .allowsHitTesting(!leaving)
+            .accessibilityIdentifier("watch.discussion")
+            .task(id:leaving) {
+                guard leaving else { return }
+                do { try await Task.sleep(nanoseconds:240_000_000) } catch { return }
+                guard !Task.isCancelled else { return }
+                close()
+            }
+        }.clipped()
+    }
 }
 
 private struct ReaderSheet: SwiftUI.View {
@@ -2037,6 +2166,7 @@ private struct MainUI: SwiftUI.View {
     @State private var edgeScope: String?
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @State private var playerOptions = false
+    @State private var choosingOutput = false
     @State private var controlsHidden = false
     @State private var locked = false
     @GestureState private var touching = false
@@ -2149,6 +2279,7 @@ private struct MainUI: SwiftUI.View {
                 }.frame(maxWidth:.infinity,maxHeight:.infinity)
             }
         }
+        .accessibilityHidden(playerOptions)
         .environmentObject(scrub)
         .onReceive(ControlHold.shared.$active.removeDuplicates()) { held in
             // A card replacement can cancel the timeline's drag. The window
@@ -2181,18 +2312,10 @@ private struct MainUI: SwiftUI.View {
         }
         .overlayPreferenceValue(PlayerAnchor.self) { anchor in
             GeometryReader { proxy in
-                let target = anchor.map { proxy[$0] } ?? CGRect(x:proxy.size.width-60,y:0,width:44,height:44)
-                Color.clear.frame(width:44,height:44)
-                    .allowsHitTesting(false)
-                    .popover(isPresented:$playerOptions,attachmentAnchor:.rect(.bounds),arrowEdge:.top) {
-                        if #available(iOS 16.4,*) {
-                            PlayerSettings(model:model)
-                                .frame(width:min(350,max(248,proxy.size.width-44)),
-                                       height:min(512,max(210,proxy.size.height-112)))
-                                .presentationCompactAdaptation(.popover)
-                        } else { PlayerSettings(model:model) }
-                    }
-                    .position(x:target.midX,y:target.midY)
+                if anchor != nil || playerOptions {
+                    let target = anchor.map { proxy[$0] } ?? CGRect(x:proxy.size.width-60,y:0,width:44,height:44)
+                    PlayerWindow(model:model,open:$playerOptions,anchor:target,size:proxy.size,disabled:scrub.busy)
+                }
             }
         }
         .onChange(of:playerOptions) { if !$0 { controlsHidden = false } }
@@ -2257,7 +2380,7 @@ private struct MainUI: SwiftUI.View {
         let clip = short && (!page.viewedKey.isEmpty || page.playingShort)
         let full = (fullscreen || wide) && page.watch && !watchComments
         let mini = !page.watch && !short && page.action("EXPAND") != nil
-        let canHide = !playerOptions && shown && !mini && page.action("PAUSE") != nil && !page.buffering && !voiceOver
+        let canHide = !playerOptions && !choosingOutput && shown && !mini && page.action("PAUSE") != nil && !page.buffering && !voiceOver
         let visible = !canHide || !controlsHidden || page.paused || page.buffering
         let panelMetrics = PanelMetrics(availableWidth:size.width)
         let panelTop = panelMetrics.baseline + (expanded
@@ -2321,14 +2444,12 @@ private struct MainUI: SwiftUI.View {
                         feed(page,size.width,top:top,bottom:bottom)
                             .allowsHitTesting(!watchComments).accessibilityHidden(watchComments)
                         if watchComments {
-                            ReaderSheet(panel:.comments,model:model,embeddedClose:{
-                                withAnimation(motion) { watchComments = false }
+                            WatchDiscussion(model:model) {
+                                watchComments = false
                                 closeReader()
-                            })
-                            .frame(maxWidth:.infinity,maxHeight:.infinity)
-                            .background(Color(uiColor:.systemBackground))
-                            .transition(.move(edge:.bottom))
-                            .accessibilityIdentifier("watch.discussion")
+                            }
+                            .zIndex(1)
+                            .transition(.asymmetric(insertion:.move(edge:.bottom),removal:.identity))
                         }
                     }.clipped()
                 }
@@ -2437,6 +2558,7 @@ private struct MainUI: SwiftUI.View {
         .task(id:canHide && visible && !scrub.busy && !touching && slide == 0 && !expanded ? page.activeKey : "") {
             guard canHide, visible, !scrub.busy, !touching, slide == 0, !expanded, !page.activeKey.isEmpty else { return }
             do { try await Task.sleep(nanoseconds:4_000_000_000) } catch { return }
+            guard !Task.isCancelled, !playerOptions, !choosingOutput else { return }
             withAnimation(motion) { controlsHidden = true }
         }
     }
@@ -2698,11 +2820,9 @@ private struct MainUI: SwiftUI.View {
         }.padding(.horizontal,12).padding(.vertical,3)
     }
     private var settingsButton: some SwiftUI.View {
-        Glyph(name:"gearshape.fill",title:"Настройки плеера") {
-            controlsHidden = false
-            playerOptions = true
-        }.accessibilityIdentifier("player.settings")
+        Color.clear.frame(width:44,height:44)
             .anchorPreference(key:PlayerAnchor.self,value:.bounds) { $0 }
+            .allowsHitTesting(false).accessibilityHidden(true)
     }
     private func shortHeader(_ page: ApplePage) -> some SwiftUI.View {
         HStack {
@@ -2712,7 +2832,7 @@ private struct MainUI: SwiftUI.View {
             }
             VStack(alignment:.leading,spacing:0) {
                 Text("Shorts").font(.title3.bold())
-                if page.signedIn { Text("Публичные · подборка Liquid Snake").font(.caption2).lineLimit(1) }
+                if page.signedIn && page.shortRoot { Text("Из подписок").font(.caption2).lineLimit(1) }
             }.padding(.horizontal,15).frame(height:44).controlGlass(Capsule())
             Spacer()
             if page.modal { Glyph(name:"info.circle",title:"Описание Shorts") { panel = .shortDetails } }
@@ -2765,7 +2885,7 @@ private struct MainUI: SwiftUI.View {
                             Glyph(name:"lock",title:"Блокировать касания") { locked = true }
                         }
                         if !model.emulating {
-                            OutputPicker().frame(width:44,height:44).controlGlass(Circle())
+                            OutputPicker(presenting:$choosingOutput).frame(width:44,height:44).controlGlass(Circle())
                         }
                         settingsButton
                         Glyph(name:fullscreen || wide ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
@@ -3036,7 +3156,7 @@ private struct MainUI: SwiftUI.View {
         if block.shorts {
             VStack(alignment:.leading,spacing:10) {
                 let shelf = key + "/" + block.id
-                Text(page.publicShelf ? (page.signedIn ? "Shorts · Подборка Liquid Snake" : "Shorts · Публичная подборка") : "Shorts")
+                Text(page.publicShelf ? (page.signedIn ? "Shorts · Из подписок" : "Shorts · Публичная подборка") : "Shorts")
                     .font(.title3.bold()).padding(.horizontal,18)
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal,showsIndicators:false) {
@@ -3112,16 +3232,20 @@ private struct MainUI: SwiftUI.View {
                 }
                 Divider().padding(.horizontal,12)
                 Button { openComments(page) } label: {
-                    HStack {
-                        Text("Комментарии").font(.subheadline.bold())
-                        Text(page.commentCount).font(.subheadline).foregroundColor(.secondary)
-                        Spacer()
-                        Image(systemName:"chevron.up.chevron.down").font(.caption)
-                    }.frame(minHeight:48).padding(.horizontal,14)
-                }.buttonStyle(RCButton()).accessibilityIdentifier("watch.comments")
-                if !page.commentPreview.isEmpty {
-                    Text(page.commentPreview).lineLimit(3).font(.subheadline).padding(.horizontal,12)
-                }
+                    VStack(alignment:.leading,spacing:7) {
+                        HStack {
+                            Text("Комментарии").font(.subheadline.bold())
+                            Text(page.commentCount).font(.subheadline).foregroundColor(.secondary)
+                            Spacer()
+                            Image(systemName:"chevron.up.chevron.down").font(.caption)
+                        }
+                        if !page.commentPreview.isEmpty {
+                            Text(page.commentPreview).lineLimit(2).font(.subheadline).multilineTextAlignment(.leading)
+                        }
+                    }.padding(.vertical,11).padding(.horizontal,14)
+                        .frame(maxWidth:.infinity,minHeight:48,alignment:.leading)
+                        .contentShape(Rectangle())
+                }.buttonStyle(RCButton(.card)).accessibilityIdentifier("watch.comments")
             }
             if !page.rows.isEmpty { Text("По теме видео").font(.headline).padding(.top,4) }
         }.padding(.horizontal,16).padding(.vertical,12)

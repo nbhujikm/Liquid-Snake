@@ -36,4 +36,14 @@ assert not re.search(r"HttpsReply\((400|503),\s*\"\"", bridge)
 assert not re.search(r"host\.reply\(.*status:\s*(400|503)", host)
 for name in ("AppHost", "GuestPolicy", "NativeMovie", "PilotPlayback", "PlaybackWire", "LocalHLS", "Sabr", "Screen", "Diagnostics"):
     assert "Bearer " not in (app / (name + ".swift")).read_text(encoding="utf-8"), name
+assert "func makeUIView(context:Context) -> UITabBar" in screen
+assert "bar.frame = bounds" not in screen
+assert "routePickerViewWillBeginPresentingRoutes" in screen and "routePickerViewDidEndPresentingRoutes" in screen
+assert "let canHide = !playerOptions && !choosingOutput" in screen
+assert "PlayerWindow(model:model" in screen and ".popover(isPresented:$playerOptions" not in screen
+assert "WatchDiscussion(model:model)" in screen
+google = (app / "GoogleAccount.swift").read_text(encoding="utf-8")
+assert "select_account consent" not in google and "existingAccess(for:channelID)" in google
+assert google.index("existingAccess(for:channelID)") < google.index("try await authorize(verifier")
+assert "channel == channelID" in google and "kSecAttrAccessibleWhenUnlockedThisDeviceOnly" in google
 print("SABR source boundaries passed")
