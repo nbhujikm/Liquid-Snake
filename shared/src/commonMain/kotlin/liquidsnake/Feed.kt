@@ -54,6 +54,8 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         var error: String? = null
         var load: Deferred<Outcome>? = null
         var retryAppend = false
+        var retryRefresh = false
+        var topicRevision = 0L
         var revision = 0L
         var sections = emptyList<Section>()
         var defaultSection: String? = null
@@ -220,6 +222,8 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
             .mapNotNull { it.channelId }.filter { it !in options.blocked }.distinct().take(3).toList()
     }
 
+    private var topicRevision = 0L
+
     private fun warmTopic(root:Collection) {
         if (!preloadShorts || root.request.kind != ContextKind.HOME || current() !== root) return
         val key = selected(root)
@@ -247,7 +251,12 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
                     create(tab.request,Retention.CHILD,id,id,tab.shorts).id
                 }
                 val section = collections[child] ?: continue
-                if (section.state != LoadState.READY) load(section,speculative=true).join()
+                val revision = topicRevision
+                val stale = section.topicRevision != revision
+                if (section.state != LoadState.READY || stale) {
+                    val result = load(section,speculative=true,refresh=stale).await()
+                    if (result is Accepted) section.topicRevision = revision
+                }
             }
         }
     }
@@ -398,7 +407,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
 
     override suspend fun recover() {
         val collection = collections[lastLoadFailure]
-        if (collection?.state == LoadState.ERROR) load(collection, collection.retryAppend).await()
+        if (collection?.state == LoadState.ERROR) load(collection, collection.retryAppend,refresh=collection.retryRefresh).await()
     }
 
     private fun create(request: RequestContext, retention: Retention, parent: Long? = null,
@@ -657,18 +666,29 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         val request = c.request
         c.state = LoadState.LOADING
         c.retryAppend = append
+        c.retryRefresh = refresh
         c.error = null
         val task = scope.async(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
                 if (append && homeSource(c)) {
+                    val before = if (refresh) c.rows.mapTo(mutableSetOf()) { it.id } else emptySet()
                     appendHome(c, revision, dispatch)
+                    if (refresh) {
+                        c.rows = c.rows.sortedBy { it.id in before }.snapshotList()
+                        metadataRevision++
+                    }
                 } else {
                     val home = if (preloadShorts && !append && request.kind == ContextKind.SHORTS)
                         collections[roots["HOME"]]?.let { root ->
                             (if (useSuggestions(root)) suggestions?.rows.orEmpty() else root.rows)
                                 .filter { it.channelId !in options.blocked }.take(50)
                         }.orEmpty() else emptyList()
-                    val page = pageRequest(PageRequest(request, cursor, refresh, home), dispatch)
+                    val previous = if (refresh) c.rows.mapTo(mutableSetOf()) { it.id } else emptySet()
+                    val page = pageRequest(PageRequest(request,cursor,refresh,home,previous,
+                        if (refresh) c.cursor else null), dispatch)
+                    if (refresh && previous.isNotEmpty() && page.rows.isEmpty() &&
+                        request.kind in setOf(ContextKind.HOME,ContextKind.HOME_TAB,ContextKind.SHORTS,ContextKind.CHANNEL_TAB))
+                        throw ProviderFailure("Нет свежих данных. Сохранена предыдущая лента.")
                     if (collections[c.id] !== c || c.revision != revision) return@async Rejected("Загрузка заменена", cancelled = true)
                     applyPage(c, page, append, cursor)
                     if (!append) {
@@ -685,11 +705,11 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
                 if (collections[c.id] !== c || c.revision != revision) return@async Rejected("Загрузка заменена", cancelled = true)
                 val message = if (error is ProviderFailure) error.message.orEmpty() else "Ошибка соединения с YouTube"
                 if (speculative && current() !== c) {
-                    c.state = LoadState.IDLE
+                    c.state = if (c.rows.isEmpty()) LoadState.IDLE else LoadState.READY
                     return@async Rejected(message, retryable = true)
                 }
                 c.state = LoadState.ERROR
-                if (!append && request.kind == ContextKind.HOME) homeNudge = (error as? ProviderFailure)?.homeNudge == true
+                if (!append && request.kind == ContextKind.HOME && !useSuggestions(c)) homeNudge = (error as? ProviderFailure)?.homeNudge == true
                 c.error = message
                 lastLoadFailure = c.id
                 supervisor.record(Address.FEED, message, request.contentId)
@@ -1084,9 +1104,30 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
                 val info = collections[id] ?: return Rejected("Канал недоступен")
                 load(info, dispatch = message.dispatch).await()
             }
-            Action.REFRESH -> load(c, dispatch = message.dispatch, refresh = true).await()
+            Action.REFRESH -> {
+                val home = collections[roots["HOME"]]
+                val related = preloadShorts && c.request.kind in setOf(ContextKind.HOME,ContextKind.HOME_TAB,
+                    ContextKind.SUBSCRIPTIONS,ContextKind.SHORTS)
+                if (related) topicRevision++
+                fun reload(target:Collection, background:Boolean):Deferred<Outcome> {
+                    val chain = suggestions?.takeIf { useSuggestions(target) }
+                    return load(chain ?: target,append=chain != null,dispatch=message.dispatch,
+                        speculative=background,refresh=true)
+                }
+                val primary = reload(c,false)
+                if (related && home != null) {
+                    val siblings = (listOfNotNull(home,collections[roots["SHORTS"]]) +
+                        home.children.values.mapNotNull { collections[it] }).distinctBy { it.id }
+                    for (other in siblings) {
+                        if (other === c || other.id in pinned || other.state == LoadState.LOADING ||
+                            collections[other.id] !== other) continue
+                        reload(other,true)
+                    }
+                }
+                primary.await()
+            }
             Action.LOAD_MORE -> load(source, append = true, dispatch = message.dispatch).await()
-            Action.RETRY -> load(source, source.retryAppend, message.dispatch).await()
+            Action.RETRY -> load(source, source.retryAppend, message.dispatch,refresh=source.retryRefresh).await()
             Action.MORE_COMMENTS, Action.RETRY_COMMENTS -> {
                 val child = collections[c.commentsId] ?: return Rejected("Комментарии закрыты")
                 load(child, action == Action.MORE_COMMENTS || child.retryAppend, message.dispatch).await()

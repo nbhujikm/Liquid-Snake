@@ -99,7 +99,11 @@ internal class AccountFeed(private val reader: AccountReader, private val parsin
             if (follows.isEmpty()) emptyList()
             else read("channels",follows.joinToString(",")).items.mapNotNull { channel ->
                 channel.at("contentDetails","relatedPlaylists","uploads").string()?.let { Uploads(it,"") }
-            }.distinct().take(5)
+            }.distinct().let { channels ->
+                // Keep the remaining creators ahead of older pages of the first five.
+                queue.addAll(channels.drop(5).filter { it !in seen && it !in queue })
+                channels.take(5)
+            }
         } else queue.take(5).also { queue.subList(0,it.size).clear() }
         val ids = linkedSetOf<String>()
         for (req in requests) {

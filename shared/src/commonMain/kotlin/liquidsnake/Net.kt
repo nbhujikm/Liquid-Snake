@@ -85,7 +85,8 @@ interface NetworkTransport {
 }
 
 data class PageRequest(val context: RequestContext, val cursor: Cursor? = null, val refresh: Boolean = false,
-                       val home:List<ContentRow> = emptyList())
+                       val home:List<ContentRow> = emptyList(),
+                       val previous:Set<String> = emptySet(), val resume:Cursor? = null)
 
 class Net(
     private val scope: CoroutineScope,
@@ -207,14 +208,33 @@ class Net(
 
     suspend fun page(message: Message<PageRequest>): Page {
         val (context, cursor) = message.body
-        return fetch(context, cursor, message.dispatch.link, message.body.refresh, message.body.home)
+        val query = message.body
+        val first = fetch(context,cursor,message.dispatch.link,query.refresh,query.home,query)
+        if (!query.refresh || query.previous.isEmpty() ||
+            context.kind !in setOf(ContextKind.HOME,ContextKind.HOME_TAB,ContextKind.SHORTS) ||
+            (accountSession.authenticated && context.kind == ContextKind.HOME)) return first
+        val next = first.continuation
+        if (next != null && next.context == context && first.rows.none { it.id !in query.previous }) {
+            val more = fetch(context,next,message.dispatch.link)
+            return first.copy(rows=(more.rows+first.rows).distinctBy { it.id }
+                .sortedBy { it.id in query.previous }, continuation=more.continuation?.takeUnless { it == next })
+        }
+        if (context.kind == ContextKind.HOME && next == null && first.rows.none { it.id !in query.previous }) {
+            val seed = first.rows.lastOrNull { it.kind == ContentKind.VIDEO && videoId.matches(it.id) }
+            if (seed != null) {
+                val related = fetch(RequestContext(ContextKind.WATCH,contentId=seed.id),trace=message.dispatch.link)
+                val extra = related.rows.filter { it.id !in query.previous && it.kind in setOf(ContentKind.VIDEO,ContentKind.SHORT) }
+                return first.copy(rows=(extra+first.rows).distinctBy { it.id })
+            }
+        }
+        return first.copy(rows=first.rows.sortedBy { it.id in query.previous })
     }
 
     suspend fun query(query: String): Page = fetch(RequestContext(ContextKind.SEARCH, query = query))
     suspend fun collection(context: RequestContext, cursor: Cursor? = null): Page = fetch(context, cursor)
 
     private suspend fun fetch(context: RequestContext, cursor: Cursor? = null, trace: TraceLink? = null, refresh: Boolean = false,
-                              home:List<ContentRow> = emptyList()): Page {
+                              home:List<ContentRow> = emptyList(), query:PageRequest? = null): Page {
         if (accountSession.authenticated && context.kind in setOf(ContextKind.HOME,ContextKind.SUBSCRIPTIONS)) {
             val owner = accountSession
             if (accountView.value.result == AccountResult.NO_CHANNEL)
@@ -224,9 +244,26 @@ class Net(
             val stage = if (context.kind == ContextKind.HOME) Stage.PERSONAL_HOME else Stage.SUBSCRIPTIONS
             trace?.emit(address,stage,ResultKind.STARTED)
             try {
-                val page = personalized.page(context,cursor,requireNotNull(account)) { owner == accountSession }
+                val profile = requireNotNull(account)
+                var source = personalized
+                var page = source.page(context,cursor,profile) { owner == accountSession }
+                if (refresh && query != null && query.previous.isNotEmpty()) {
+                    if (context.kind == ContextKind.HOME && page.rows.none { it.id !in query.previous }) {
+                        val old = libraries[context.kind]
+                        val resume = query.resume?.takeIf { it.context == context && old != null }
+                        val next = resume ?: page.continuation
+                        if (next != null) {
+                            if (resume != null) source = requireNotNull(old)
+                            val more = source.page(context,next,profile) { owner == accountSession }
+                            page = more.copy(rows=(more.rows+page.rows).distinctBy { it.id })
+                        }
+                    }
+                    if (page.rows.isEmpty()) throw ProviderFailure("Нет свежих данных. Сохранена предыдущая лента.")
+                    if (context.kind == ContextKind.HOME)
+                        page = page.copy(rows=page.rows.sortedBy { it.id in query.previous })
+                }
                 if (owner != accountSession) throw CancellationException("Account changed")
-                if (refresh) libraries[context.kind] = personalized
+                if (refresh) libraries[context.kind] = source
                 trace?.emit(address,stage,ResultKind.OK,Measurement(processed=page.rows.size.toLong()))
                 return page
             } catch (e: Exception) {
