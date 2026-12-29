@@ -44,7 +44,12 @@ workflows:
             IOS_SDK_MAJOR=27 GITHUB_RUN_NUMBER="${BITRISE_BUILD_NUMBER:?}" bash ios/package.sh
             files=(build/ios/*.ipa)
             test "${#files[@]}" -eq 1
-            cp "${files[0]}" "${BITRISE_DEPLOY_DIR:?}/"
+            # Publish as a generic archive. Unsigned IPAs have no provisioning profile.
+            ipa="${files[0]}"
+            archive="${BITRISE_DEPLOY_DIR:?}/$(basename "$ipa").zip"
+            /usr/bin/zip -0 -j "$archive" "$ipa"
+            unzip -tq "$archive"
+            unzip -p "$archive" | cmp - "$ipa"
     - deploy-to-bitrise-io@2:
         is_always_run: false
         inputs:
