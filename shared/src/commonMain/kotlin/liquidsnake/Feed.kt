@@ -406,8 +406,22 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         if (box == null) return
         inboxScope = nav.scope
         inboxPoll = scope.launch {
-            while (foreground && current() === box && control.navigationSnapshot().scope == nav.scope) {
-                if (box.state != LoadState.LOADING) load(box,refresh=true).join()
+            fun visible() = foreground && current() === box && control.navigationSnapshot().scope == nav.scope
+            var continuing = false
+            while (visible()) {
+                if (!continuing) {
+                    val initial = box.load ?: load(box,refresh=true)
+                    initial.join()
+                }
+                // Publish each batch. Do not poll older uploads after the last
+                // creator or continue walking the list once the inbox is hidden.
+                for (batch in 1..6) {
+                    if (!visible() || box.state != LoadState.READY || box.cursor == null || !net.hasMoreCreators) break
+                    val revision = box.revision
+                    load(box,append=true).join()
+                    if (box.revision != revision + 1) break
+                }
+                continuing = box.state == LoadState.READY && box.cursor != null && net.hasMoreCreators
                 kotlinx.coroutines.delay(300_000)
             }
         }

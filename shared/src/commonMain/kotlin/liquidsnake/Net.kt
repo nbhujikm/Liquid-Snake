@@ -161,6 +161,7 @@ class Net(
     private var control: Control? = null
     private var journal: DiagnosticJournal? = null
     private var restore: kotlinx.coroutines.Job? = null
+    internal val hasMoreCreators get() = libraries[ContextKind.SUBSCRIPTIONS]?.hasMoreCreators == true
     internal val subscriptionChannels get() = libraries[ContextKind.SUBSCRIPTIONS]?.completeFollows
     internal val writeSession get() = accountSession.id.takeIf { account?.writable == true }
     internal val accountView = account?.snapshots ?: MutableStateFlow(AccountView())
@@ -335,7 +336,7 @@ class Net(
                     trace?.emit(address,stage,ResultKind.OK,Measurement(processed=more.rows.size.toLong()))
                     return more
                 }
-                var page = source.page(context,cursor,profile,start,if (refresh && inbox) 10 else 5) { owner == accountSession }
+                var page = source.page(context,cursor,profile,start,if (inbox && (refresh || cursor != null)) 10 else 5) { owner == accountSession }
                 val nextStart = source.nextStart
                 val previous = if (refresh) query?.previous.orEmpty() else recent.toSet()
                 if (cursor == null && previous.isNotEmpty()) {

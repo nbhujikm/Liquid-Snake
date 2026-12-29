@@ -510,6 +510,22 @@ class AppleBrowseTest {
         } finally { d.shutdown(); Dispatchers.resetMain() }
     }
 
+    @Test fun inboxWalksCreatorsBeyondFirstSubscriptionPage() = runBlocking {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val d = Device().apply { configured = true; restored = true; channels = 54 }
+        try {
+            withTimeout(10000) {
+                d.host.start()
+                val home = d.until { it.context == "HOME" && it.signedIn && !it.loading && it.rows.isNotEmpty() }
+                d.click(home,"OPEN_NOTIFICATIONS")
+                val news = d.until { it.context == "NOTIFICATIONS" && it.rows.size == 54 && !it.loading }
+                assertEquals((1..54).toSet(),news.rows.map { it.key.drop(1).toInt() }.toSet())
+                assertTrue(news.rows.zipWithNext().all { (a,b) -> a.published >= b.published })
+                assertTrue(d.writes.isEmpty())
+            }
+        } finally { d.shutdown() }
+    }
+
     @Test fun notificationsRefreshOnEntryAndResume() = runBlocking {
         Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
         val d = Device().apply { configured = true; restored = true }

@@ -33,6 +33,7 @@ internal class AccountFeed(private val reader: AccountReader, private val parsin
     private val catalog = mutableMapOf<String,Video>()
     private var interests: List<Video>? = null
     private var subscriptions: String? = null
+    val hasMoreCreators get() = subscriptions != null || pending.any { it.token.isEmpty() }
     var nextStart = 0
         private set
     var completeFollows: Set<String>? = null
@@ -130,7 +131,8 @@ internal class AccountFeed(private val reader: AccountReader, private val parsin
         // Avoid stalling on a window of inactive channels. Keep the burst
         // bounded and consume responses in request order, not completion order.
         while (ids.isEmpty() && queue.isNotEmpty() && requests.size < limit * 3) {
-            val window = queue.take(limit)
+            val window = if (queue.first().token.isEmpty()) queue.takeWhile { it.token.isEmpty() }.take(limit)
+                else queue.take(limit)
             queue.subList(0,window.size).clear()
             requests.addAll(window)
             for (group in window.chunked(3)) {
