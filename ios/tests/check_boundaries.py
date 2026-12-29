@@ -10,6 +10,13 @@ log = (app / "Diagnostics.swift").read_text(encoding="utf-8")
 bridge = pathlib.Path("ios/bridge/AppleHost.kt").read_text(encoding="utf-8")
 movie = (app / "NativeMovie.swift").read_text(encoding="utf-8")
 
+demo = (app / "InterfaceEmulator.swift").read_text(encoding="utf-8")
+assert "app/InterfaceEmulator.swift;" in project
+assert demo.count("AppleHost(") == 1 and "private let screen = Screen()" in demo
+assert "host?.close()" in demo and "timer?.invalidate()" in demo
+for forbidden in ("URLSession", "UserDefaults", "NativeMovie(", "AVPlayer(", "AppleLibraryServices",
+                  "AppleWriteServices", "AppleAccountServices", "GoogleAccount(", "GuestVault.", "FileManager"):
+    assert forbidden not in demo, forbidden
 for name, source in (("Screen", screen), ("Diagnostics", log)):
     for forbidden in ("AVPlayer(", "URLSession(", "AppleHost(", "NativeMovie(",
                       "PlayerAdapter", "GuestVault.", "GoogleAccount(", "import AVFoundation"):

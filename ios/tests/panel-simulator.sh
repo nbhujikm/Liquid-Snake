@@ -15,6 +15,7 @@ case "$(uname -m)" in
 esac
 task="$(echo "$target" | sed 's/^i/I/')"
 repo="$PWD"
+revision="$(git rev-parse HEAD)"
 export FRAMEWORK_DIR="$PWD/shared/build/bin/$target/debugFramework"
 cd "$work"
 if ! ruby -rxcodeproj -e 'exit'; then
@@ -101,5 +102,5 @@ recorder=$!
 xcodebuild test -project LiquidSnake.xcodeproj -scheme Panel -configuration Release \
     -sdk iphonesimulator -destination "platform=iOS Simulator,id=$device" \
     -derivedDataPath "$work/DerivedData" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/Panel.xcresult" \
-    ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES
+    SOURCE_REVISION="$revision" ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES
 test -x "$sim_app/LiquidSnake"
