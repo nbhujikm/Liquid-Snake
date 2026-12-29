@@ -5,7 +5,12 @@ test "$(git rev-parse origin/core)" = e95de29873c3ce09188df27d02afaa46464e9962
 candidate=5302adc010e1c50ededa51e2c3a9485c686ea0b5
 git merge-base --is-ancestor origin/core "$candidate"
 git merge-base --is-ancestor "$candidate" HEAD
-git diff --exit-code origin/core HEAD -- AGENTS.md ACCEPTANCE.md tools/check-core.sh gradle gradlew gradlew.bat gradle.properties
+# The only approved change to AGENTS.md is the final-report section in §9.
+report=5b10220234e0e0456fd5fa1bcf2721f6641bb590
+git merge-base --is-ancestor "$report" HEAD
+git diff --exit-code origin/core "$report^" -- AGENTS.md
+git diff --exit-code "$report" HEAD -- AGENTS.md
+git diff --exit-code origin/core HEAD -- ACCEPTANCE.md tools/check-core.sh gradle gradlew gradlew.bat gradle.properties
 git diff --stat origin/core "$candidate" -- shared
 git diff --exit-code "$candidate" HEAD -- shared
 git diff --exit-code HEAD -- shared AGENTS.md ACCEPTANCE.md tools/check-core.sh
