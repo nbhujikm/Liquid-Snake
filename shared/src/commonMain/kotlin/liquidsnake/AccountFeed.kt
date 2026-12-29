@@ -1,5 +1,9 @@
 package liquidsnake
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -134,6 +138,113 @@ internal class AccountFeed(private val reader: AccountReader, private val parsin
                 add(row)
             }
         }
+    }
+
+    // Each provider cursor stays paired with its channel. Copy the queue for
+    // every attempt so cancellation and retries cannot advance a different page.
+    private data class ChannelBatch(val creator: Channel, val cursor: Cursor)
+    private data class ShortPosition(
+        val nextSubscriptions: String?,
+        val channels: List<ChannelBatch>,
+        val seen: Set<Cursor>,
+        val next: Cursor?
+    )
+    private var position: ShortPosition? = null
+    private val channelId = Regex("UC[a-zA-Z0-9_-]{22}")
+
+    suspend fun subscribedShorts(
+        context: RequestContext, cursor: Cursor?, account: Account,
+        load: suspend (RequestContext, Cursor?) -> Page, valid: () -> Boolean
+    ): Page {
+        require(context.kind == ContextKind.SHORTS)
+        val prior = position
+        if (cursor != null && (cursor.context != context || prior?.next != cursor))
+            throw ProviderFailure("Подборка Shorts обновилась. Откройте её снова.")
+        val start = prior.takeIf { cursor != null }
+        val pending = start?.channels.orEmpty().toMutableList()
+        val seen = start?.seen.orEmpty().toMutableSet()
+        val followed = linkedSetOf<String>()
+        val clips = linkedMapOf<String,ContentRow>()
+        var token = start?.nextSubscriptions
+        var needChannels = cursor == null || token != null
+        var failure: ProviderFailure? = null
+        fun checkOwner() {
+            if (!valid()) throw CancellationException("Сессия заменена")
+        }
+        fun collect(creator: Channel, page: Page) {
+            if (creator.id in account.snapshots.value.removedChannels) return
+            for (row in page.rows) {
+                if (row.kind != ContentKind.SHORT || row.channelId != null && row.channelId != creator.id) continue
+                if (row.id !in clips) clips[row.id] = row.copy(
+                    channelId=creator.id, channelName=row.channelName.ifBlank { creator.name },
+                    channelAvatar=row.channelAvatar ?: creator.avatar)
+            }
+            page.continuation?.takeIf { it !in seen && pending.none { p -> p.cursor == it } }
+                ?.let { pending.add(ChannelBatch(creator,it)) }
+        }
+        // Bound work even for accounts with no Shorts. The adapter reads five
+        // subscriptions per page. Only two public channel lookups run at once.
+        var attempts = 0
+        while (clips.isEmpty() && (needChannels || pending.isNotEmpty()) && attempts++ < 3) {
+            checkOwner()
+            if (needChannels) {
+                val subscriptions = read("subscriptions",token=token.orEmpty())
+                checkOwner()
+                val ids = subscriptions.items.mapNotNull { it.at("snippet","resourceId","channelId").string() }
+                    .filter { channelId.matches(it) && followed.add(it) &&
+                        it !in account.snapshots.value.removedChannels }
+                if (token != null) seen.add(Cursor(context,token,Endpoint.BROWSE))
+                token = subscriptions.next?.takeUnless { Cursor(context,it,Endpoint.BROWSE) in seen }
+                needChannels = token != null
+                for (group in ids.chunked(2)) {
+                    checkOwner()
+                    val pages = coroutineScope {
+                        group.map { id -> async {
+                            try {
+                                val home = load(RequestContext(ContextKind.CHANNEL,channelId=id),null)
+                                checkOwner()
+                                val creator = home.channel?.takeIf { it.id == id } ?: return@async null
+                                val tab = home.sections.firstOrNull { it.id == "shorts" && it.request.channelId == id }
+                                val page = when {
+                                    tab == null -> Page(home.rows.filter { it.kind == ContentKind.SHORT })
+                                    tab.request.kind == ContextKind.CHANNEL -> home
+                                    else -> load(tab.request,null)
+                                }
+                                creator to page
+                            } catch (e: ProviderFailure) { failure = e; null }
+                        } }.awaitAll()
+                    }
+                    checkOwner()
+                    pages.filterNotNull().forEach { (creator,page) -> collect(creator,page) }
+                }
+            } else {
+                val batch = pending.take(3)
+                pending.subList(0,batch.size).clear()
+                for ((creator,continuation) in batch) {
+                    if (!seen.add(continuation) || creator.id in account.snapshots.value.removedChannels) continue
+                    val page = load(continuation.context,continuation)
+                    checkOwner()
+                    collect(creator,page)
+                }
+            }
+        }
+        checkOwner()
+        val next = (token ?: pending.firstOrNull()?.cursor?.value)?.let { Cursor(context,it,Endpoint.BROWSE) }
+        if (clips.isEmpty() && failure != null) throw requireNotNull(failure)
+        if (clips.isEmpty() && next == null && cursor == null)
+            throw ProviderFailure("В подписках нет доступных Shorts. Обновите подборку позже.")
+        if (interests == null && clips.isNotEmpty()) {
+            val liked = optional("likes").mapNotNull(::video)
+            checkOwner()
+            interests = liked
+        }
+        account.include(followed,emptyMap())
+        val ranked = shorts(Page(clips.values.toList(),next),account,valid)
+        currentCoroutineContext().ensureActive()
+        checkOwner()
+        if (prior !== position) throw CancellationException("Страница заменена")
+        position = ShortPosition(token,pending,seen,next)
+        return ranked.copy(rows=ranked.rows.filter { it.channelId !in account.snapshots.value.removedChannels })
     }
 
     // Preserve the provider's Short classification, sequence metadata and opaque cursor.
