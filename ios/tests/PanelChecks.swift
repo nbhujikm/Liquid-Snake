@@ -187,6 +187,12 @@ struct PanelChecks {
             let join = exit.map { m.playerFrame($0,overSystemBar:true) }.filter { $0.contact > 0 }
             precondition(join.contains { $0.contact == 1 && $0.opacity > 0 })
             precondition(join.last?.opacity == 0)
+            for dome in join where dome.opacity > 0 {
+                precondition(dome.opacity == 1)
+                if dome.contact == 1 {
+                    precondition(abs(dome.centerY + dome.height / 2 + m.glassHeight / 2 - 1) < 0.01)
+                }
+            }
         }
         // Leave at the first usable frame of disclosure, before settling.
         _ = advance(to:.compact)

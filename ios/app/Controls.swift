@@ -308,7 +308,7 @@ struct PanelMetrics {
         let height = min(exposed,h)+contact*(max(0,gap)+1)
         // Keep the crown round and let the footprint recede with the dome.
         return PlayerGlass(width:min(w,height*2),height:height,centerY:top+height/2,
-                           contact:contact,opacity:panelEase(exposed/14))
+                           contact:contact,opacity:exposed > 0 ? 1 : 0)
     }
 
     func handOpacity(_ g: PanelLayout) -> CGFloat {
@@ -611,7 +611,16 @@ struct PanelMotion {
         guard display === link else { return }
         let now = display.targetTimestamp
         let interval = now - (last == 0 ? display.timestamp : last)
-        motion.tick(CGFloat(interval > 0 ? interval : display.duration))
+        // Catch up after a delayed display callback without publishing the
+        // intermediate frames to SwiftUI or stretching a tab change in time.
+        var remaining = min(0.25,interval > 0 ? interval : display.duration)
+        var next = motion
+        while remaining > 0 && next.running {
+            let part = min(remaining,1.0/60)
+            next.tick(CGFloat(part))
+            remaining -= part
+        }
+        motion = next
         last = now
         synchronize()
     }

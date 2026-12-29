@@ -22,6 +22,12 @@ for name, source in (("Screen", screen), ("Diagnostics", log)):
                       "PlayerAdapter", "GuestVault.", "GoogleAccount(", "import AVFoundation"):
         assert forbidden not in source, (name, forbidden)
 assert screen.count("ShortsPanel(") == screen.count("PanelDriver()") == 1
+assert "transitionSurface" not in screen and "ShortsGlass(enabled:" not in screen
+assert "frame.centerY+(extra-lift)/2" in screen
+assert "LoadingGlass(side:mini" in screen and "page.commentPreview" in screen
+start = movie[movie.index("private func start(_ ticket:"):]
+assert start.index("languagePolicy(av)") < start.index("av.replaceCurrentItem(with:item)")
+assert "audioQueue.async" in movie and "guard !manualAudio" in movie
 assert screen.count("ui.attach(") == screen.count("ui.detach(") == 1
 assert "model.record(" not in screen
 assert host.count("NativeMovie()") == movie.count("AVPlayer(playerItem:") == 1

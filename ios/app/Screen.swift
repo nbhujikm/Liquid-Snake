@@ -161,6 +161,22 @@ private final class Presentation: ObservableObject {
         else { perform(page.action("NET.SUBSCRIBE")) }
     }
     @Published var playlistVideo:String?
+    private(set) var playlistCommand:AppleItem?
+
+    func cardAction(_ name:String,row:AppleCard,on source:ApplePage) {
+        guard let current = page, current.scopeKey == source.scopeKey, current.accountEpoch == source.accountEpoch else { return }
+        if emulating { problem = "Демо-режим. Действия с аккаунтом отключены."; return }
+        guard current.signedIn else { signInNeeded = true; return }
+        guard let command = current.action(name,row.key), let offered = source.action(name,row.key),
+              command.sameCommand(other:offered),
+              let live = current.rows.first(where:{ $0.key == row.key }) else { return }
+        if name == "NET.SAVE_VIDEO" {
+            playlistCommand = command
+            playlistVideo = row.key
+        } else {
+            perform(command,text:live.rating == "like" ? "none" : "like")
+        }
+    }
     @Published var placement = ShortsPlacement.saved
     @Published var page: ApplePage?
     // Keep the existing scroll view mounted while WATCH is presented.
@@ -227,7 +243,7 @@ private final class Presentation: ObservableObject {
             problem = "Для этого ролика действие пока недоступно."
             return
         }
-        if name == "SAVE_VIDEO" && value.isEmpty { playlistVideo = current.viewedKey; return }
+        if name == "SAVE_VIDEO" && value.isEmpty { playlistCommand = action; playlistVideo = current.viewedKey; return }
         perform(action,text:value)
     }
     func perform(_ item: AppleItem?, text: String = "", seconds: Double = 0) {
@@ -247,7 +263,7 @@ private final class Presentation: ObservableObject {
 
 private extension ApplePage {
     func action(_ name: String, _ target: String? = nil) -> AppleItem? {
-        items.first { $0.action == name && (target == nil || $0.target == target) }
+        lookup(name:name,target:target)
     }
     var roots: [String] {
         guard !modal else { return [] }
@@ -287,6 +303,16 @@ private struct MovieSlot: UIViewRepresentable {
     let movie: UIView
     func makeUIView(context: Context) -> UIView { movie }
     func updateUIView(_ view: UIView, context: Context) {}
+}
+
+private struct LoadingGlass: SwiftUI.View {
+    var side:CGFloat = 48
+    var body: some SwiftUI.View {
+        ProgressView().progressViewStyle(.circular).tint(.primary)
+            .frame(width:side,height:side)
+            .controlGlass(Circle()).allowsHitTesting(false)
+            .accessibilityLabel("Загрузка")
+    }
 }
 
 private struct Glyph: SwiftUI.View {
@@ -372,6 +398,7 @@ private struct Timeline: SwiftUI.View {
     let duration: Double
     let compact: Bool
     var trackHeight: CGFloat = 22
+    var buffered:Double = 0
     let seek: ((Double) -> Void)?
     @State private var drag: Double?
     private func release() {
@@ -385,15 +412,19 @@ private struct Timeline: SwiftUI.View {
             : String(format:"%d:%02d",s/60,s%60)
     }
     var body: some SwiftUI.View {
-        VStack(alignment:.leading,spacing:0) {
+        ZStack(alignment:.bottomLeading) {
             if !compact {
                 Text(time(value)+" / "+time(duration)).font(.caption.bold().monospacedDigit())
                     .padding(.horizontal,9).frame(height:26).controlGlass(Capsule()).padding(.leading,12)
+                    .padding(.bottom,21).allowsHitTesting(false)
             }
             GeometryReader { proxy in
                 let width = max(proxy.size.width,1)
                 ZStack(alignment:.leading) {
                     Capsule().fill(Color.secondary.opacity(0.28))
+                    if !compact && buffered > 0 {
+                        Capsule().fill(Color.white.opacity(0.35)).frame(width:width * CGFloat(min(1,buffered / max(duration,0.001))))
+                    }
                     let filled = width * CGFloat(value / max(duration,0.001))
                     Capsule().fill(compact ? Color.primary : Color.red).frame(width:filled)
                     if !compact {
@@ -403,7 +434,8 @@ private struct Timeline: SwiftUI.View {
                     }
                 }
                 .frame(height:drag != nil ? 7 : compact ? 3 : 4)
-                .frame(maxHeight:.infinity)
+                .padding(.bottom,compact ? 0 : 5)
+                .frame(maxHeight:.infinity,alignment:compact ? .center : .bottom)
                 .contentShape(Rectangle())
                 .highPriorityGesture(DragGesture(minimumDistance:0)
                     .updating($tracking) { _,active,_ in active = true }
@@ -474,8 +506,8 @@ private struct RootTabStrip: UIViewRepresentable {
     }
     func updateUIView(_ view:UITabBar,context:Context) {
         let coordinator = context.coordinator
-        view.isUserInteractionEnabled = interactive
-        view.accessibilityElementsHidden = !interactive
+        if view.isUserInteractionEnabled != interactive { view.isUserInteractionEnabled = interactive }
+        if view.accessibilityElementsHidden == interactive { view.accessibilityElementsHidden = !interactive }
         coordinator.choose = interactive ? select : nil
         if roots != coordinator.keys {
             coordinator.keys = roots
@@ -488,7 +520,7 @@ private struct RootTabStrip: UIViewRepresentable {
         }
         // Keep one stable item tree. Removing the selected item while UIKit's
         // lens is moving leaves its snapshot visible for a later display pass.
-        view.isHidden = !visible
+        if view.isHidden == visible { view.isHidden = !visible }
         if view.items?.first !== coordinator.items.first || view.items?.count != coordinator.items.count {
             UIView.performWithoutAnimation { view.setItems(coordinator.items,animated:false) }
         }
@@ -517,17 +549,46 @@ private extension PanelMetrics {
     }
 }
 
-// Attach the material to the same view that receives the touch. Keep its
-// identity across the compact and raised positions, including interrupted drags.
+private struct PanelGlassShape: Shape {
+    let contact: CGFloat
+    let corner: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        guard contact > 0 else { return RoundedRectangle(cornerRadius:corner,style:.continuous).path(in:rect) }
+        let k: CGFloat = 0.55228475
+        let rx = rect.width/2
+        let ry = rect.height/2
+        let side = rect.midY + contact*ry
+        let slope = k*ry*(1-contact)
+        let flare = 0.55*rx*contact
+        var path = Path()
+        path.move(to:CGPoint(x:rect.midX,y:rect.minY))
+        path.addCurve(to:CGPoint(x:rect.maxX,y:side),
+                      control1:CGPoint(x:rect.midX+k*rx,y:rect.minY),
+                      control2:CGPoint(x:rect.maxX-flare,y:side-slope))
+        path.addCurve(to:CGPoint(x:rect.midX,y:rect.maxY),
+                      control1:CGPoint(x:rect.maxX,y:side+slope),
+                      control2:CGPoint(x:rect.midX+k*rx,y:rect.maxY))
+        path.addCurve(to:CGPoint(x:rect.minX,y:side),
+                      control1:CGPoint(x:rect.midX-k*rx,y:rect.maxY),
+                      control2:CGPoint(x:rect.minX,y:side+slope))
+        path.addCurve(to:CGPoint(x:rect.midX,y:rect.minY),
+                      control1:CGPoint(x:rect.minX+flare,y:side-slope),
+                      control2:CGPoint(x:rect.midX-k*rx,y:rect.minY))
+        path.closeSubpath()
+        return path
+    }
+}
+
+// Keep a single native lens attached to each control throughout a split.
+// Only the controls' contents fade. The lens itself follows the spring.
 private struct ShortsGlass: ViewModifier {
-    let enabled:Bool
     let opaque:Bool
     var corner:CGFloat = 1000
-
+    var contact:CGFloat = 0
     @ViewBuilder func body(content:Content) -> some SwiftUI.View {
-        let shape = RoundedRectangle(cornerRadius:corner,style:.continuous)
-        if !enabled { content }
-        else if opaque { content.background(Color(uiColor:.secondarySystemBackground),in:shape) }
+        let shape = PanelGlassShape(contact:contact,corner:corner)
+        if opaque { content.background(Color(uiColor:.secondarySystemBackground),in:shape) }
         else { content.controlGlass(shape) }
     }
 }
@@ -552,6 +613,7 @@ private struct ShortsPanel: SwiftUI.View {
     let page: ApplePage
     let model: Presentation
     let width: CGFloat
+    let roots: [String]
     let backProgress: CGFloat
     let availableHeight: CGFloat
     let safeBottom: CGFloat
@@ -609,44 +671,11 @@ private struct ShortsPanel: SwiftUI.View {
         else { model.perform(current.action("SELECT_ROOT",key)) }
     }
 
-    // During the split the three footprints can overlap. Fill their union
-    // once, behind every glyph. A second live lens would refract the labels.
-    @ViewBuilder private func transitionSurface(_ g:PanelLayout) -> some SwiftUI.View {
-        let frame = metrics.playerFrame(g,overSystemBar:systemTabs)
-        let side = metrics.compactHeight+(metrics.glassHeight-metrics.compactHeight)*panelEase((2*g.radius-48)/12)
-        let edge = (g.right+g.radius)*metrics.scale(for:g)
-        let span = max(side,(2*g.radius+g.reach)*metrics.scale(for:g))
-        let gap = -frame.centerY-(metrics.glassHeight+frame.height)/2
-        if !systemTabs && driver.motion.running {
-            let boundsHeight = metrics.rise*2+metrics.glassHeight
-            let path = Path { path in
-                let mid = boundsHeight/2
-                path.addRoundedRect(in:CGRect(x:width/2-edge,y:mid-side/2,width:span,height:side),
-                                    cornerSize:CGSize(width:side/2,height:side/2))
-                path.addEllipse(in:CGRect(x:width/2+edge-side,y:mid-side/2,width:side,height:side))
-                if g.width > 0 && lift == 0 {
-                    path.addRoundedRect(in:CGRect(x:(width-frame.width)/2,y:mid+frame.centerY-frame.height/2,
-                                                  width:frame.width,height:frame.height),
-                                        cornerSize:CGSize(width:frame.height/2,height:frame.height/2))
-                }
-            }
-            if opaque || contrast == .increased {
-                path.fill(Color(uiColor:.secondarySystemBackground)).frame(width:width,height:boundsHeight)
-            } else {
-                path.fill(.regularMaterial).frame(width:width,height:boundsHeight)
-            }
-        } else if systemTabs && g.width > 0 && gap > 0 && (!page.shortRoot || g.content == 0) {
-            // Never draw a second crown into the actual UITabBar.
-            Capsule().fill(.regularMaterial).frame(width:frame.width,height:frame.height)
-                .offset(y:frame.centerY).opacity(Double(panelEase(gap/7)))
-        }
-    }
-
     @ViewBuilder private func tab(_ index: Int, _ g: PanelLayout) -> some SwiftUI.View {
         let scale = metrics.scale(for:g)
-        let key = page.roots[index]
+        let key = roots[index]
         let left = key == "SHORTS", right = key == "SEARCH"
-        let position = g.tabPosition(index,count:page.roots.count,key:key)
+        let position = g.tabPosition(index,count:roots.count,key:key)
         let inset = (metrics.compactHeight-48*scale)*g.shift*(1-g.alignment)/2
         let x = position*scale + (left ? inset : right ? -inset : 0)
         let compact = g.shift > 0.45
@@ -673,7 +702,7 @@ private struct ShortsPanel: SwiftUI.View {
         if left || right {
             Button { select(key) } label: { glyph }
                 .buttonStyle(RCButton(.shared))
-                .modifier(ShortsGlass(enabled:!driver.motion.running,opaque:opaque || contrast == .increased))
+                .modifier(ShortsGlass(opaque:opaque || contrast == .increased))
                 .accessibilityLabel(Text(compact && left ? "Shorts, раскрыть навигацию" : title))
                 .accessibilityAddTraits(active ? .isSelected : [])
                 .accessibilityIdentifier(left ? "shorts.sections" : "shorts.search")
@@ -690,36 +719,18 @@ private struct ShortsPanel: SwiftUI.View {
         }
     }
 
-    @ViewBuilder private func compactTabs(_ g:PanelLayout) -> some SwiftUI.View {
-        // Both side buttons must lie inside the actual bounds of the glass container.
-        // An offset from a centred 54 pt stack draws the controls outside its hit area.
-        let buttons = ZStack(alignment:.topLeading) {
-            ForEach(page.roots.indices,id:\.self) { i in tab(i,g) }
-        }.frame(width:width,height:metrics.glassHeight)
-#if compiler(>=6.2)
-        if #available(iOS 26.0,*) {
-            GlassEffectContainer(spacing:8*scale) { buttons }
-        } else { buttons }
-#else
-        buttons
-#endif
-    }
-
     private func tabs(_ g: PanelLayout) -> some SwiftUI.View {
         let interactive = systemTabs && !scrub.busy && !typing && !absorbing
         return ZStack {
             // Keep UIKit and its selection lens mounted through the swipe.
             // Only the visible, settled controls may receive touches.
-            RootTabStrip(roots:page.roots,selected:page.root,visible:systemTabs,interactive:interactive,select:select)
+            RootTabStrip(roots:roots,selected:page.root,visible:systemTabs,interactive:interactive,select:select)
                 .frame(width:metrics.tabWidth,height:metrics.tabHeight)
                 .offset(y:metrics.tabOffset)
                 .opacity(systemTabs ? 1 : 0)
                 .animation(nil,value:systemTabs)
                 .allowsHitTesting(interactive)
                 .accessibilityHidden(!interactive)
-            if !systemTabs {
-                compactTabs(g).transition(.identity)
-            }
         }
         .frame(width:width,height:metrics.glassHeight)
         .background(GeometryReader { proxy in
@@ -848,6 +859,7 @@ private struct ShortsPanel: SwiftUI.View {
         let extra = p*(safeBottom+metrics.baseline-frame.centerY-frame.height/2)
         let h = frame.height+lift+extra
         let corner = max(20,frame.height/2-6*p)
+        let ready = g.content > 0.95 && page.shortRoot && !typing
         return VStack(spacing:0) {
             if travel.intermediate && lift > 0 {
                 ClipActions(page:page,model:model,comments:comments,share:share,inline:true,pitch:44)
@@ -855,7 +867,9 @@ private struct ShortsPanel: SwiftUI.View {
                     .opacity(Double(revealed*(1-p))).allowsHitTesting(revealed == 1 && p == 0 && contact == nil)
                     .accessibilityHidden(revealed != 1 || p > 0)
             }
-            accessory(w,frame.height)
+            if page.shortRoot && g.content > 0 {
+                accessory(w,frame.height).transition(.identity)
+            }
             if p > 0 {
                 Text("Описание").font(.headline)
                     .frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,16).padding(.vertical,8)
@@ -879,12 +893,14 @@ private struct ShortsPanel: SwiftUI.View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius:corner,style:.continuous))
-        .modifier(ShortsGlass(enabled:systemTabs || !driver.motion.running,opaque:opaque || contrast == .increased,corner:corner))
+        .opacity(page.shortRoot ? Double(g.content) : 0)
+        .modifier(ShortsGlass(opaque:opaque || contrast == .increased,corner:corner,contact:frame.contact))
+        .allowsHitTesting(ready).accessibilityHidden(!ready)
         .accessibilityAction(.escape) { settle(0) }
         .accessibilityAction(named:Text(lift > 0 ? "Закрыть описание" : "Раскрыть описание")) {
             settle(lift > 0 ? 0 : travel.limit)
         }
-        .offset(y:(extra-lift)/2)
+        .offset(y:frame.centerY+(extra-lift)/2)
         .onChange(of:draggingPanel) { active in
             if !active && contact != nil {
                 if vertical == true { settle(travel.target(origin,velocity:0)) }
@@ -916,22 +932,36 @@ private struct ShortsPanel: SwiftUI.View {
         }
     }
 
+    private func capsules(_ g:PanelLayout) -> some SwiftUI.View {
+        ZStack {
+            if g.width > 0 && (!systemTabs || g.y < 138) && metrics.playerFrame(g,overSystemBar:systemTabs).opacity > 0 {
+                player(g).transition(.identity)
+            }
+            if !systemTabs {
+                ZStack(alignment:.topLeading) {
+                    ForEach(roots.indices,id:\.self) { i in tab(i,g) }
+                }.frame(width:width,height:metrics.glassHeight).transition(.identity)
+            }
+        }.frame(width:width,height:metrics.glassHeight+2*metrics.rise)
+    }
+
+    @ViewBuilder private func joinedGlass(_ g:PanelLayout) -> some SwiftUI.View {
+#if compiler(>=6.2)
+        if #available(iOS 26.0,*) {
+            GlassEffectContainer(spacing:6*scale) { capsules(g) }
+        } else { capsules(g) }
+#else
+        capsules(g)
+#endif
+    }
+
     var body: some SwiftUI.View {
         let g = driver.motion.layout
         let hand = metrics.handOpacity(g)
-        let ready = g.content > 0.95 && page.shortRoot && !typing
         ZStack {
-            if !systemTabs || g.width > 0 {
-                transitionSurface(g).allowsHitTesting(false).accessibilityHidden(true).transition(.identity)
-            }
             tabs(g).animation(nil,value:systemTabs)
                 .allowsHitTesting(!typing && !absorbing).accessibilityHidden(typing || absorbing)
-            if page.shortRoot && g.content > 0 {
-                player(g)
-                    .opacity(Double(g.content)).blur(radius:4*g.blur*(1-g.content))
-                    .offset(y:metrics.playerY(g))
-                    .allowsHitTesting(ready).accessibilityHidden(!ready)
-            }
+            joinedGlass(g)
             if hand > 0 {
                 Text("✋").font(.system(size:24.5*scale))
                     .rotationEffect(.radians(Double(g.angle)),anchor:UnitPoint(x:0.5,y:0.8))
@@ -974,58 +1004,128 @@ private struct FeedCard: SwiftUI.View {
     private var play: AppleItem? {
         page.action(row.kind == "PLAYLIST" ? "PLAY_PLAYLIST" : "PLAY",row.key)
     }
-    var body: some SwiftUI.View {
-        let channel = page.action("OPEN_CHANNEL",row.channelKey)
-        let info = [row.author,CardText.detail(row.subtitle)].filter { !$0.isEmpty }.joined(separator:" · ")
-        VStack(alignment:.leading,spacing:0) {
-            if play != nil || row.kind == "SHORT" || row.kind == "VIDEO" {
-                GeometryReader { source in
-                    Button {
-                        if row.kind != "SHORT" {
-                            model.tappedVideo = VideoOrigin(key:row.key,image:row.imageURL,rect:source.frame(in:.named("display")))
-                        }
-                        model.perform(play)
-                    } label: {
-                        ZStack(alignment:.bottomTrailing) {
-                            Artwork(demoKey:row.key,source:row.imageURL)
-                            if row.kind == "PLAYLIST" {
-                                Label("Плейлист",systemImage:"rectangle.stack.fill").font(.caption.bold())
-                                    .padding(7).controlGlass(Capsule()).padding(8)
-                            } else if play != nil {
-                                Image(systemName:"play.fill").font(.caption.bold())
-                                    .frame(width:32,height:32).controlGlass(Circle()).padding(10)
-                            }
-                        }
-                        .frame(width:width,height:width * (narrow ? 16.0/9.0 : 9.0/16.0))
-                        .clipShape(RoundedRectangle(cornerRadius:narrow ? 14 : 0,style:.continuous))
-                    }.disabled(play == nil).buttonStyle(RCButton(.shared)).accessibilityLabel(Text(row.title.isEmpty ? "Воспроизвести" : row.title))
-                }.frame(width:width,height:width * (narrow ? 16.0/9.0 : 9.0/16.0))
-            }
-            HStack(alignment:.top,spacing:10) {
-                if !narrow && (!row.author.isEmpty || channel != nil) {
-                    Button { model.perform(channel) } label: {
-                        Artwork(source:row.avatarURL,avatar:true,fallback:row.author)
-                            .frame(width:36,height:36).clipShape(Circle()).frame(width:44,height:44)
-                    }.disabled(channel == nil).buttonStyle(RCButton(.circle))
-                        .accessibilityLabel(Text("Канал " + row.author))
+    private var channel:AppleItem? { page.action("OPEN_CHANNEL",row.channelKey) }
+    private var home:Bool { page.context == "HOME" || page.context == "SUBSCRIPTIONS" }
+    private var details:String { CardText.detail(row.subtitle) }
+
+    private var overflow: some SwiftUI.View {
+        Menu {
+            if let play { Button("Воспроизвести") { model.perform(play) } }
+            if let channel { Button("Открыть канал") { model.perform(channel) } }
+        } label: {
+            Image(systemName:"ellipsis").frame(width:44,height:44).contentShape(Rectangle())
+        }.accessibilityLabel("Действия с видео")
+    }
+
+    private func preview(_ w:CGFloat,_ h:CGFloat) -> some SwiftUI.View {
+        GeometryReader { proxy in
+            Button {
+                if row.kind != "SHORT" {
+                    model.tappedVideo = VideoOrigin(key:row.key,image:row.imageURL,rect:proxy.frame(in:.named("display")))
                 }
-                VStack(alignment:.leading,spacing:4) {
-                    if !row.title.isEmpty {
-                        Text(row.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                model.perform(play)
+            } label: {
+                ZStack(alignment:.bottomTrailing) {
+                    Artwork(demoKey:row.key,source:row.imageURL)
+                    if narrow {
+                        LinearGradient(colors:[.clear,.black.opacity(0.82)],startPoint:.center,endPoint:.bottom)
+                        Text(row.title).font(.subheadline.bold()).foregroundColor(.white).lineLimit(2)
+                            .multilineTextAlignment(.leading).frame(maxWidth:.infinity,alignment:.leading).padding(9)
+                    } else if row.kind == "PLAYLIST" || !row.durationText.isEmpty {
+                        Text(row.kind == "PLAYLIST" ? "Плейлист" : row.durationText)
+                            .font(.caption.bold().monospacedDigit()).foregroundColor(.white)
+                            .padding(.horizontal,6).padding(.vertical,3)
+                            .background(.black.opacity(0.72),in:RoundedRectangle(cornerRadius:6))
+                            .padding(7)
                     }
-                    if !info.isEmpty { Text(info).font(.caption).foregroundColor(.secondary).lineLimit(2) }
-                    if !row.bodyText.isEmpty { Text(row.bodyText).font(.body).fixedSize(horizontal:false,vertical:true) }
-                }.frame(maxWidth:.infinity, alignment:.leading).padding(.vertical,5)
-                if narrow || play != nil || channel != nil {
-                    Menu {
-                        if let play { Button("Воспроизвести") { model.perform(play) } }
-                        if let channel { Button("Открыть канал") { model.perform(channel) } }
-                    } label: {
-                        Image(systemName:"ellipsis").frame(width:44,height:44)
-                    }.accessibilityLabel(narrow ? "Действия с Shorts" : "Действия с видео")
+                }.frame(width:w,height:h).clipped().contentShape(Rectangle())
+            }.buttonStyle(.plain).disabled(play == nil)
+                .accessibilityLabel(Text(row.title.isEmpty ? "Воспроизвести" : row.title))
+        }.frame(width:w,height:h)
+    }
+
+    private var author: some SwiftUI.View {
+        Button { model.perform(channel) } label: {
+            HStack(spacing:8) {
+                Artwork(source:row.avatarURL,avatar:true,fallback:row.author)
+                    .frame(width:32,height:32).clipShape(Circle())
+                VStack(alignment:.leading,spacing:2) {
+                    if !row.author.isEmpty { Text(row.author).lineLimit(1) }
+                    if !details.isEmpty { Text(details).font(.caption).lineLimit(1).minimumScaleFactor(0.75) }
+                }.font(.subheadline).foregroundColor(.secondary)
+            }.frame(maxWidth:.infinity,minHeight:44,alignment:.leading).contentShape(Rectangle())
+        }.buttonStyle(.plain).disabled(channel == nil)
+    }
+
+    private var tools: some SwiftUI.View {
+        HStack(spacing:0) {
+            if page.action("NET.RATE_VIDEO",row.key) != nil || !page.signedIn {
+                Button { model.cardAction("NET.RATE_VIDEO",row:row,on:page) } label: {
+                    Image(systemName:row.rating == "like" ? "hand.thumbsup.fill" : "hand.thumbsup")
+                        .frame(width:44,height:44)
+                }.accessibilityLabel(row.rating == "like" ? "Убрать оценку" : "Нравится")
+            }
+            if let comments = page.action("PLAY_COMMENTS",row.key) {
+                Button { model.perform(comments) } label: {
+                    Image(systemName:"bubble.left").frame(width:44,height:44)
+                }.accessibilityLabel("Комментарии")
+            }
+            if page.action("NET.SAVE_VIDEO",row.key) != nil || !page.signedIn {
+                Button { model.cardAction("NET.SAVE_VIDEO",row:row,on:page) } label: {
+                    Image(systemName:row.saved ? "bookmark.fill" : "bookmark").frame(width:44,height:44)
+                }.accessibilityLabel("Сохранить в плейлист")
+            }
+            overflow
+        }.font(.system(size:17,weight:.medium)).buttonStyle(RCButton(.shared))
+            .controlGlass(Capsule()).fixedSize()
+    }
+
+    var body: some SwiftUI.View {
+        if narrow {
+            preview(width,width*1.54)
+                .overlay(alignment:.topTrailing) { overflow.foregroundColor(.white).shadow(radius:2) }
+                .clipShape(RoundedRectangle(cornerRadius:9,style:.continuous))
+        } else if page.context.hasPrefix("CHANNEL:") && row.kind == "VIDEO" {
+            let w = width*0.40
+            HStack(alignment:.top,spacing:9) {
+                preview(w,w*9/16).clipShape(RoundedRectangle(cornerRadius:9,style:.continuous))
+                Button { model.perform(play) } label: {
+                    VStack(alignment:.leading,spacing:5) {
+                        Text(row.title).font(.subheadline.weight(.semibold)).lineLimit(3)
+                        if !details.isEmpty { Text(details).font(.caption).foregroundColor(.secondary).lineLimit(2) }
+                    }.multilineTextAlignment(.leading).frame(maxWidth:.infinity,alignment:.leading)
+                }.buttonStyle(.plain).disabled(play == nil)
+                overflow
+            }.padding(.leading,14).padding(.vertical,6)
+        } else {
+            VStack(alignment:.leading,spacing:0) {
+                if play != nil || !row.imageURL.isEmpty {
+                    preview(width,width*9/16)
                 }
-            }.padding(.horizontal,narrow ? 0 : 14).padding(.vertical,5)
-            if !narrow { Color.clear.frame(height:10).accessibilityHidden(true) }
+                if home && row.kind == "VIDEO" {
+                    Button { model.perform(play) } label: {
+                        Text(row.title).font(.headline).lineLimit(2).multilineTextAlignment(.leading)
+                            .frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
+                    }.buttonStyle(.plain).disabled(play == nil).padding(.horizontal,14).padding(.top,10)
+                    HStack(spacing:4) { author; tools }
+                        .padding(.leading,14).padding(.trailing,8).padding(.vertical,8)
+                } else {
+                    HStack(alignment:.top,spacing:9) {
+                        Button { model.perform(channel) } label: {
+                            Artwork(source:row.avatarURL,avatar:true,fallback:row.author)
+                                .frame(width:34,height:34).clipShape(Circle()).frame(width:44,height:44)
+                        }.buttonStyle(.plain).disabled(channel == nil).accessibilityLabel("Канал "+row.author)
+                        VStack(alignment:.leading,spacing:4) {
+                            Text(row.title).font(.subheadline.bold()).lineLimit(2)
+                            Text([row.author,details].filter { !$0.isEmpty }.joined(separator:" · "))
+                                .font(.caption).foregroundColor(.secondary).lineLimit(2)
+                            if !row.bodyText.isEmpty { Text(row.bodyText).font(.body).fixedSize(horizontal:false,vertical:true) }
+                        }.frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,4)
+                        if play != nil || channel != nil { overflow }
+                    }.padding(.leading,8).padding(.vertical,8)
+                }
+            }.background(home ? Color.primary.opacity(0.065) : .clear)
+                .padding(.bottom,home ? 14 : 8)
         }
     }
 }
@@ -1121,13 +1221,13 @@ private struct SavePlaylist: SwiftUI.View {
                     Button("Отмена") { model.playlistVideo = nil }
                     Spacer()
                     Button("Продолжить") {
-                        let id = page.viewedKey
+                        guard let command = model.playlistCommand else { return }
                         let value = playlist
                         model.playlistVideo = nil
                         Task { @MainActor in
                             try? await Task.sleep(nanoseconds:400_000_000)
-                            guard let current = model.page, current.viewedKey == id, current.scopeKey == page.scopeKey else { return }
-                            model.perform(current.action("NET.SAVE_VIDEO"),text:value)
+                            guard let current = model.page, current.scopeKey == page.scopeKey, current.accountEpoch == page.accountEpoch else { return }
+                            model.perform(command,text:value)
                         }
                     }.disabled(!playlist.hasPrefix("PL"))
                 }
@@ -1143,6 +1243,8 @@ private struct ClipActions: SwiftUI.View {
     var inline = false
     var covered:CGFloat = 0
     var pitch:CGFloat = 52
+    var compactWatch = false
+    var wideWatch = false
     private func icon(_ symbol:String, _ count:String = "") -> some SwiftUI.View {
         VStack(spacing:1) {
             Image(systemName:symbol).font(.system(size:18,weight:.semibold))
@@ -1158,18 +1260,23 @@ private struct ClipActions: SwiftUI.View {
             .accessibilityIdentifier((page.watch ? "watch.action." : "shorts.")+id)
     }
     @ViewBuilder private var actions: some SwiftUI.View {
-        action(page.rating == "like" ? "hand.thumbsup.fill" : "hand.thumbsup","Нравится","like",page.likeCount) {
+        action(page.rating == "like" ? "hand.thumbsup.fill" : "hand.thumbsup","Нравится","like",compactWatch ? "" : page.likeCount) {
             model.social("RATE_VIDEO",on:page,value:page.rating == "like" ? "none" : "like")
         }
         action(page.rating == "dislike" ? "hand.thumbsdown.fill" : "hand.thumbsdown","Не нравится","dislike") {
             model.social("RATE_VIDEO",on:page,value:page.rating == "dislike" ? "none" : "dislike")
         }
-        action("bubble.right","Комментарии","comments",page.commentCount,comments)
+        if !compactWatch { action("bubble.right","Комментарии","comments",page.commentCount,comments) }
+        if wideWatch {
+            action(page.savedVideo ? "bookmark.fill" : "bookmark","Сохранить в плейлист","save") {
+                model.social("SAVE_VIDEO",on:page)
+            }
+        }
         if inline && !page.watch {
             action(page.subscribed ? "checkmark" : "plus",page.subscribed ? "Вы подписаны" : "Подписаться","subscribe") {
                 model.subscription(page)
             }
-        } else { action("square.and.arrow.up","Поделиться","share","",share) }
+        } else { action(compactWatch ? "arrowshape.turn.up.right" : "square.and.arrow.up","Поделиться","share","",share) }
         Menu {
             Button(page.savedVideo ? "Сохранить в другой плейлист" : "Сохранить в плейлист") {
                 model.social("SAVE_VIDEO",on:page)
@@ -1255,7 +1362,7 @@ private struct PublicationList: SwiftUI.View {
                     .foregroundColor(.secondary).accessibilityIdentifier("notifications.unavailable")
             } else {
                 Text("Новые видео из подписок YouTube").font(.caption).foregroundColor(.secondary)
-                if page.loading && page.rows.isEmpty { ProgressView() }
+                if page.loading && page.rows.isEmpty { LoadingGlass() }
                 if !page.loading && page.rows.isEmpty && page.message.isEmpty {
                     Text("В подписках пока нет публикаций").foregroundColor(.secondary)
                 }
@@ -1383,6 +1490,7 @@ private struct PlayerSettings: UIViewRepresentable {
         if let auto = page.action(page.shorts ? "MEDIA.AUTO_SHORT" : "AUTOPLAY") {
             result.append(option(auto,"Автопереход","",auto.checked))
         }
+        if page.watch && page.canMinimize, let stop = page.action("STOP") { result.append(option(stop,"Остановить","",false)) }
         if let pip = page.action("MEDIA.SYSTEM_PIP") { result.append(option(pip,"Картинка в картинке","",false)) }
         return result
     }
@@ -1486,7 +1594,7 @@ private struct Preferences: SwiftUI.View {
                 if model.emulating {
                     Text("Вход в Google отключён в демо-режиме.")
                 } else if page.accountState == "BUSY" {
-                    ProgressView("Проверка аккаунта")
+                    ProgressView("Проверка аккаунта").padding(12).controlGlass(Capsule())
                 } else if let login = page.action("NET.SIGN_IN") {
                     Text(accountMessage).foregroundColor(.secondary)
                     Button(page.signedIn ? "Сменить аккаунт" : "Войти через Google") { model.perform(login) }
@@ -1857,7 +1965,7 @@ private struct ReaderSheet: SwiftUI.View {
                                 Text(card.title).font(.headline)
                                 Text([card.author,CardText.detail(card.subtitle)].filter { !$0.isEmpty }.joined(separator:" · "))
                                     .font(.subheadline).foregroundColor(.secondary)
-                                if card.bodyText.isEmpty && page.loading { ProgressView() }
+                                if card.bodyText.isEmpty && page.loading { LoadingGlass() }
                                 else {
                                     Text(card.bodyText.isEmpty ? "Описание отсутствует" : card.bodyText)
                                         .textSelection(.enabled).lineSpacing(3)
@@ -1874,7 +1982,7 @@ private struct ReaderSheet: SwiftUI.View {
                                     }
                                 }
                             }
-                            if page.detailsLoading { ProgressView().frame(maxWidth:.infinity) }
+                            if page.detailsLoading { LoadingGlass().frame(maxWidth:.infinity) }
                             else {
                                 Text(page.shortDescription.isEmpty ? "У этого Shorts нет описания" : page.shortDescription)
                                     .textSelection(.enabled).lineSpacing(3)
@@ -1883,7 +1991,7 @@ private struct ReaderSheet: SwiftUI.View {
                             if page.commentsOpen {
                                 comments(page)
                             } else if page.detailsLoading || page.action("OPEN_COMMENTS") != nil {
-                                ProgressView().frame(maxWidth:.infinity)
+                                LoadingGlass().frame(maxWidth:.infinity)
                             } else {
                                 Text("Комментарии к этому видео недоступны").foregroundColor(.secondary)
                             }
@@ -1924,7 +2032,7 @@ private struct ReaderSheet: SwiftUI.View {
                 }
             }
         }
-        if page.commentsLoading { ProgressView().frame(maxWidth:.infinity) }
+        if page.commentsLoading { LoadingGlass().frame(maxWidth:.infinity) }
         else if !page.commentsError.isEmpty { Text(page.commentsError).foregroundColor(.secondary) }
         else if page.comments.isEmpty { Text("Пока нет комментариев").foregroundColor(.secondary) }
         if let more = page.action("MORE_COMMENTS") ?? page.action("RETRY_COMMENTS") {
@@ -2134,6 +2242,7 @@ private struct MainUI: SwiftUI.View {
     @State private var translation: CGFloat = 0
     @State private var edgeScope: String?
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @State private var relatedOpen = false
     @State private var playerOptions = false
     @State private var choosingOutput = false
     @State private var controlsHidden = false
@@ -2201,7 +2310,9 @@ private struct MainUI: SwiftUI.View {
                     }
                     .onChange(of:page.pathKeys.first) { _ in topicsOpen = true }
                     .onChange(of:page.scopeKey) { key in
+                        relatedOpen = false
                         guard let page = model.page, page.scopeKey == key else { return }
+                        model.playlistVideo = nil
                         if page.root != "SHORTS" { expanded = false }
                         absorbing = false
                         panel = nil
@@ -2217,6 +2328,7 @@ private struct MainUI: SwiftUI.View {
                         if !message.isEmpty { withAnimation(motion) { translation = 0 } }
                     }
                     .onChange(of:page.viewedKey) { id in
+                        relatedOpen = false
                         descriptionExpanded = false
                         if watchComments && id != readingVideo { watchComments = false; readingVideo = "" }
                         model.playlistVideo = nil
@@ -2226,6 +2338,13 @@ private struct MainUI: SwiftUI.View {
                         if panel == .details || panel == .share || panel == .shortDetails || (panel == .comments && id != readingVideo) {
                             panel = nil
                         }
+                    }
+                    .onChange(of:page.commentOwner) { owner in
+                        guard !owner.isEmpty, let current = model.page, current.watch, current.commentsOpen,
+                              current.viewedKey == owner else { return }
+                        readingVideo = owner
+                        fullscreen = false
+                        withAnimation(motion) { watchComments = true }
                     }
                     .onChange(of:page.action("OPEN_COMMENTS") != nil) { available in
                         if available && (panel == .comments || watchComments) { requestComments() }
@@ -2244,7 +2363,7 @@ private struct MainUI: SwiftUI.View {
 
             } else {
                 VStack(spacing:15) {
-                    if model.problem.isEmpty { ProgressView() } else { Text(model.problem) }
+                    if model.problem.isEmpty { LoadingGlass() } else { Text(model.problem) }
                 }.frame(maxWidth:.infinity,maxHeight:.infinity)
             }
         }
@@ -2273,7 +2392,7 @@ private struct MainUI: SwiftUI.View {
             Button("Закрыть",role:.cancel) {}
         } message: { Text("Для оценок, подписки и сохранения войдите в Google в разделе «Настройки».") }
         .sheet(isPresented:SwiftUI.Binding(get:{ model.playlistVideo != nil },set:{ if !$0 { model.playlistVideo = nil } })) {
-            if let page = model.page, model.playlistVideo == page.viewedKey { SavePlaylist(page:page,model:model) }
+            if let page = model.page, model.playlistVideo != nil { SavePlaylist(page:page,model:model) }
         }
         .onReceive(model.logs.$next) { next in
             if let next, panel == nil && logSheet == nil { logSheet = next }
@@ -2340,7 +2459,7 @@ private struct MainUI: SwiftUI.View {
         let clip = short && (!page.viewedKey.isEmpty || page.playingShort)
         let full = (fullscreen || wide) && page.watch && !watchComments
         let mini = !page.watch && !short && page.action("EXPAND") != nil
-        let canHide = !playerOptions && !choosingOutput && shown && !mini && page.action("PAUSE") != nil && !page.buffering && !voiceOver
+        let canHide = !playerOptions && !choosingOutput && !relatedOpen && shown && !mini && page.action("PAUSE") != nil && !page.buffering && !voiceOver
         let visible = !canHide || !controlsHidden || page.paused || page.buffering
         let panelMetrics = PanelMetrics(availableWidth:size.width)
         let panelTop = panelMetrics.baseline + (expanded
@@ -2354,9 +2473,8 @@ private struct MainUI: SwiftUI.View {
         let progress: CGFloat = page.watch && page.canMinimize && !full && !reduceMotion
             ? min(1,translation/max(180,size.height*0.42)) : 0
         let fraction: CGFloat = mini ? 1 : progress
-        let topGap: CGFloat = page.watch && !full ? 10 : 0
         let regularWidth = size.width
-        let available = max(0,size.height-top-topGap)
+        let available = max(0,size.height-top)
         let regularHeight = min(watchComments ? available*0.47 : available,regularWidth*9/16)
         let width = regularWidth + fraction*(miniWidth-regularWidth)
         let height: CGFloat = clip || full ? size.height : !mini && !page.watch ? 0
@@ -2365,8 +2483,8 @@ private struct MainUI: SwiftUI.View {
         let travel = CGSize(width:max(0,size.width-miniWidth-24),
                             height:max(0,size.height-miniWidth/ratio-top-bottom-(underDock ? 64 : 0)-24))
         let origin = CGPoint(x:12+pocket.x*travel.width,y:top+12+pocket.y*travel.height)
-        let playerTop: CGFloat = clip || full ? 0 : top+topGap+fraction*(origin.y-top-topGap)
-        let target = CGRect(x:0,y:top+topGap,width:regularWidth,height:regularHeight)
+        let playerTop: CGFloat = clip || full ? 0 : top+fraction*(origin.y-top)
+        let target = CGRect(x:0,y:top,width:regularWidth,height:regularHeight)
         let source = page.watch && !reduceMotion ? (tapped ?? model.tappedVideo) : nil
         let fallbackBar = CGRect(x:widthInset(size.width),y:size.height-bottom-64,
                                  width:size.width-2*widthInset(size.width),height:64)
@@ -2477,7 +2595,7 @@ private struct MainUI: SwiftUI.View {
                     Spacer(minLength:0)
                     if !clip {
                         if page.loading || page.buffering || (page.rows.isEmpty && page.message.isEmpty && model.problem.isEmpty && page.action("RETRY") == nil) {
-                            ProgressView().tint(.white)
+                            LoadingGlass()
                         } else { footer(page) }
                         Spacer(minLength:0)
                     }
@@ -2488,7 +2606,7 @@ private struct MainUI: SwiftUI.View {
                 .shadow(color:.black.opacity(0.65),radius:2,y:1)
             }
             if let base = short ? page : underneath, !full && !base.roots.isEmpty {
-                ShortsPanel(page:base,model:model,width:size.width,
+                ShortsPanel(page:base,model:model,width:size.width,roots:base.roots,
                             backProgress:edgeScope == page.scopeKey && page.pathKeys.count == 2 ? translation/max(1,size.width) : 0,
                             availableHeight:size.height,safeBottom:bottom,
                             comments:{ openComments(page) },share:{ panel = .share },
@@ -2511,6 +2629,7 @@ private struct MainUI: SwiftUI.View {
         }
         .animation(motion,value:typing)
         .onChange(of:canHide) { if !$0 { controlsHidden = false } }
+        .onChange(of:full) { if !$0 { relatedOpen = false } }
         .onChange(of:page.paused) { if $0 { locked = false; controlsHidden = false } }
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.didBecomeActiveNotification)) { _ in
             if page.paused { locked = false; controlsHidden = false }
@@ -2518,7 +2637,7 @@ private struct MainUI: SwiftUI.View {
         .task(id:canHide && visible && !scrub.busy && !touching && slide == 0 && !expanded ? page.activeKey : "") {
             guard canHide, visible, !scrub.busy, !touching, slide == 0, !expanded, !page.activeKey.isEmpty else { return }
             do { try await Task.sleep(nanoseconds:4_000_000_000) } catch { return }
-            guard !Task.isCancelled, !playerOptions, !choosingOutput else { return }
+            guard !Task.isCancelled, !playerOptions, !choosingOutput, !relatedOpen else { return }
             withAnimation(motion) { controlsHidden = true }
         }
     }
@@ -2777,7 +2896,7 @@ private struct MainUI: SwiftUI.View {
             }
             Text(page.channelName).font(.headline).lineLimit(1)
             Spacer()
-            if page.buffering || page.loading { ProgressView().padding(.horizontal) }
+            if page.buffering || page.loading { LoadingGlass(side:40).padding(.horizontal) }
         }.padding(.horizontal,12).padding(.vertical,3)
     }
     private var settingsButton: some SwiftUI.View {
@@ -2800,7 +2919,7 @@ private struct MainUI: SwiftUI.View {
         }.padding(.horizontal,16).frame(height:46)
     }
     private func timeline(_ page: ApplePage) -> some SwiftUI.View {
-        Timeline(clock:model.clock,duration:page.duration,compact:false,
+        Timeline(clock:model.clock,duration:page.duration,compact:false,buffered:Double(page.playerMenu.bufferedMs)/1000,
                  seek:page.action("SEEK").map { command in { value in model.perform(command,seconds:value) } })
     }
     private func mediaButton(_ item: AppleItem, compact: Bool = false) -> some SwiftUI.View {
@@ -2814,78 +2933,148 @@ private struct MainUI: SwiftUI.View {
         }.buttonStyle(RCButton(.circle)).accessibilityLabel(Text(labels[item.action] ?? item.action))
     }
 
-    // All actions use the current CONTROL snapshot. The presentation never talks to WebKit.
+    private func screenSizeButton(_ wide:Bool) -> some SwiftUI.View {
+        Glyph(name:fullscreen || wide ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+              title:fullscreen || wide ? "Свернуть" : "На весь экран") {
+            if wide {
+                fullscreen = false
+                model.returnToPortrait?()
+            } else { withAnimation(motion) { fullscreen.toggle() } }
+        }
+    }
+
+    private func watchTop(_ page:ApplePage,wide:Bool) -> some SwiftUI.View {
+        HStack(spacing:5) {
+            if let back = page.action("BACK") {
+                Glyph(name:"chevron.down",title:page.canMinimize ? "Свернуть в мини-плеер" : "Назад") {
+                    if page.canMinimize { minimize(page) }
+                    else { fullscreen = false; model.perform(back) }
+                }
+            }
+            if wide, let card = page.current {
+                VStack(alignment:.leading,spacing:3) {
+                    Text(card.title).font(.headline).lineLimit(1)
+                    Text(card.author).font(.caption).foregroundColor(.secondary).lineLimit(1)
+                }
+            }
+            Spacer(minLength:0)
+            if fullscreen || wide { Glyph(name:"lock",title:"Блокировать касания") { locked = true } }
+            if let auto = page.action("AUTOPLAY") {
+                Button { model.perform(auto) } label: {
+                    Image(systemName:auto.checked ? "play.circle.fill" : "pause.circle")
+                        .font(.title3).frame(width:46,height:36)
+                }.buttonStyle(RCButton()).accessibilityLabel("Автовоспроизведение")
+                    .accessibilityValue(auto.checked ? "Вкл." : "Выкл.")
+            }
+            if !model.emulating {
+                OutputPicker(presenting:$choosingOutput).frame(width:44,height:44).controlGlass(Circle())
+            }
+            let captions = page.action("MEDIA.CAPTIONS")
+            Button {
+                let target = page.playerMenu.subtitles.isEmpty ? page.playerMenu.captionTracks.first ?? "" : ""
+                model.perform(captions,text:target)
+            } label: {
+                Image(systemName:page.playerMenu.subtitles.isEmpty ? "captions.bubble" : "captions.bubble.fill")
+                    .font(.headline).frame(width:44,height:44)
+            }.buttonStyle(RCButton(.circle)).disabled(captions == nil || page.playerMenu.captionTracks.isEmpty)
+                .accessibilityLabel("Субтитры")
+            settingsButton
+        }
+    }
+
+    private func relatedOverlay(_ page:ApplePage) -> some SwiftUI.View {
+        GeometryReader { size in
+            let width = max(160,min(size.size.width*0.41,(size.size.height-120)*16/9))
+            VStack(alignment:.leading,spacing:10) {
+                HStack {
+                    Text("Ещё видео").font(.headline)
+                    Spacer()
+                    Glyph(name:"xmark",title:"Закрыть") { relatedOpen = false }
+                }
+                ScrollView(.horizontal,showsIndicators:false) {
+                    LazyHStack(alignment:.top,spacing:16) {
+                        ForEach(page.rows.filter { $0.kind == "VIDEO" },id:\.key) { row in
+                            FeedCard(row:row,page:page,model:model,width:width)
+                        }
+                    }
+                }
+            }.padding(.horizontal,12).padding(.vertical,6)
+        }.background(.black).transition(.move(edge:.bottom))
+    }
+
     private func movieControls(_ page: ApplePage, short: Bool, mini: Bool, wide: Bool, miniRect:CGRect) -> some SwiftUI.View {
         let center = page.action("RETRY_PLAYBACK") ?? page.action("RESUME") ?? page.action("PAUSE")
-        let corner = page.playerItems.filter { !["STOP","PREVIOUS","NEXT","RESUME","PAUSE","RETRY_PLAYBACK"].contains($0.action) }
+        let full = page.watch && (fullscreen || wide) && !watchComments
         return ZStack {
+            if page.watch && !mini {
+                LinearGradient(colors:[.black.opacity(0.46),.clear,.black.opacity(0.40)],
+                               startPoint:.top,endPoint:.bottom).allowsHitTesting(false)
+            }
             VStack(spacing:0) {
-                HStack(spacing:6) {
-                    if page.watch && !mini, let back = page.action("BACK") {
-                        Glyph(name:"chevron.down",title:page.canMinimize ? "Свернуть в мини-плеер" : "Назад") {
-                            if page.canMinimize { minimize(page) }
-                            else { fullscreen = false; model.perform(back) }
-                        }
-                    } else if !short, let close = page.action("STOP") {
-                        mediaButton(close,compact:true)
-                    }
-                    Spacer(minLength:0)
-                    ForEach(corner,id:\.action) { item in
-                        if item.action == "EXPAND" {
+                if page.watch && !mini {
+                    watchTop(page,wide:wide).padding(.horizontal,8).padding(.top,5)
+                        .allowsHitTesting(!scrub.busy)
+                } else if mini {
+                    HStack {
+                        if let close = page.action("STOP") { mediaButton(close,compact:true) }
+                        Spacer()
+                        if page.action("EXPAND") != nil {
                             Glyph(name:"arrow.up.left.and.arrow.down.right",title:"Развернуть") {
                                 expandMini(page,from:miniRect)
                             }
-                        } else { mediaButton(item,compact:true) }
-                    }
-                    if page.watch && !mini, page.canMinimize, let stop = page.action("STOP") {
-                        mediaButton(stop,compact:true)
-                    }
-                    if !mini && !short {
-                        if fullscreen || wide {
-                            Glyph(name:"lock",title:"Блокировать касания") { locked = true }
                         }
-                        if !model.emulating {
-                            OutputPicker(presenting:$choosingOutput).frame(width:44,height:44).controlGlass(Circle())
-                        }
-                        settingsButton
-                        Glyph(name:fullscreen || wide ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
-                              title:fullscreen || wide ? "Свернуть" : "На весь экран") {
-                            if wide {
-                                fullscreen = false
-                                model.returnToPortrait?()
-                            } else { withAnimation(motion) { fullscreen.toggle() } }
-                        }
-                    }
-                }.allowsHitTesting(!scrub.busy)
+                    }.padding(.horizontal,6)
+                } else if short, let restore = page.action("RESTORE") {
+                    HStack { Spacer(); mediaButton(restore,compact:true) }.padding(.horizontal,10)
+                }
                 Spacer(minLength:0)
-                if (!short || page.modal) && page.duration > 0 {
-                    if mini || short {
-                        Timeline(clock:model.clock,duration:page.duration,compact:true,
-                                 seek:page.action("SEEK").map { item in { t in model.perform(item,seconds:t) } })
-                            .padding(.horizontal,9).padding(.vertical,2).controlGlass(Capsule())
-                    } else {
-                        timeline(page).padding(.horizontal,-10).padding(.bottom,-28)
+                if !mini && !short && page.watch {
+                    ZStack(alignment:.bottomTrailing) {
+                        if page.duration > 0 { timeline(page) }
+                        screenSizeButton(wide).padding(.trailing,8).padding(.bottom,12)
+                    }.frame(maxWidth:.infinity,alignment:.trailing)
+                    if full {
+                        HStack(spacing:10) {
+                            ClipActions(page:page,model:model,comments:{ openComments(page) },share:{ panel = .share },
+                                        inline:true,pitch:44,wideWatch:wide).fixedSize().controlGlass(Capsule())
+                            Spacer(minLength:0)
+                            if let next = page.rows.first(where:{ $0.kind == "VIDEO" }) {
+                                Button { withAnimation(motion) { relatedOpen = true } } label: {
+                                    HStack(spacing:6) {
+                                        if wide { Text("Другие видео").font(.subheadline.bold()) }
+                                        Artwork(demoKey:next.key,source:next.imageURL)
+                                            .frame(width:48,height:28).clipShape(RoundedRectangle(cornerRadius:7))
+                                    }.padding(.horizontal,10).frame(height:44)
+                                }.buttonStyle(RCButton()).accessibilityLabel("Другие видео")
+                            }
+                        }.padding(.horizontal,10).padding(.bottom,6)
                     }
+                } else if (mini || page.modal) && page.duration > 0 {
+                    Timeline(clock:model.clock,duration:page.duration,compact:true,
+                             seek:page.action("SEEK").map { item in { t in model.perform(item,seconds:t) } })
+                        .padding(.horizontal,9).padding(.vertical,2).controlGlass(Capsule()).padding(.horizontal,7)
                 }
             }
-            .padding(mini ? 7 : 10)
             HStack(spacing:mini ? 12 : 26) {
                 if !short, let previous = page.action("PREVIOUS") { mediaButton(previous,compact:true) }
+                else if !short && !mini { Image(systemName:"backward.end.fill").frame(width:44,height:44).controlGlass(Circle()).opacity(0.46).allowsHitTesting(false).accessibilityHidden(true) }
                 else { Color.clear.frame(width:44,height:44).allowsHitTesting(false).accessibilityHidden(true) }
                 ZStack {
                     if page.buffering {
-                        ProgressView().tint(.white).accessibilityIdentifier("player.loading")
+                        LoadingGlass(side:mini ? 40 : 56).accessibilityIdentifier("player.loading")
                     } else if let center, !short || center.action != "PAUSE" {
                         mediaButton(center,compact:mini).accessibilityIdentifier("player."+center.action)
                     }
                 }.frame(width:mini ? 44 : 64,height:mini ? 44 : 64)
                 if !short, let next = page.action("NEXT") { mediaButton(next,compact:true) }
+                else if !short && !mini { Image(systemName:"forward.end.fill").frame(width:44,height:44).controlGlass(Circle()).opacity(0.46).allowsHitTesting(false).accessibilityHidden(true) }
                 else { Color.clear.frame(width:44,height:44).allowsHitTesting(false).accessibilityHidden(true) }
             }.allowsHitTesting(!scrub.busy)
             if let cancel = page.action("MEDIA.CANCEL_NEXT"), page.countdown > 0 {
                 Button("Следующее через "+String(page.countdown)+" с · Отмена") { model.perform(cancel) }
                     .padding().controlGlass(Capsule())
             }
+            if relatedOpen && full { relatedOverlay(page).zIndex(2) }
         }
         .foregroundColor(.white)
         .environment(\.colorScheme,.dark)
@@ -2967,9 +3156,6 @@ private struct MainUI: SwiftUI.View {
                         FeedPlaceholder(width:width).transition(.opacity)
                     }
                     if !page.channelName.isEmpty && !page.watch { channelHeader(page,width) }
-                    if page.signedIn && page.context == "HOME" {
-                        Text("Моя подборка Liquid Snake").font(.headline).padding(.horizontal,18).padding(.vertical,10)
-                    }
                     if page.fromLastVideo {
                         Text("По последнему видео").font(.headline).padding(.horizontal,18).padding(.vertical,12)
                     }
@@ -3065,31 +3251,26 @@ private struct MainUI: SwiftUI.View {
     }
 
     private func channelHeader(_ page:ApplePage,_ width:CGFloat) -> some SwiftUI.View {
-        VStack(alignment:.leading,spacing:10) {
-            if !page.channelBanner.isEmpty {
-                Artwork(source:page.channelBanner).frame(width:max(1,width-32),height:width*0.18)
-                    .clipShape(RoundedRectangle(cornerRadius:12))
-            }
-            HStack {
-                Artwork(source:page.channelImage,avatar:true,fallback:page.channelName)
-                    .frame(width:68,height:68).clipShape(Circle())
-                VStack(alignment:.leading,spacing:3) {
-                    Text(page.channelName).font(.title2.bold())
-                    if !page.channelHandle.isEmpty { Text(page.channelHandle).font(.subheadline) }
-                    if !page.channelStats.isEmpty { Text(page.channelStats).font(.caption).foregroundColor(.secondary) }
-                }
-            }
+        VStack(spacing:8) {
+            Artwork(source:page.channelImage,avatar:true,fallback:page.channelName)
+                .frame(width:76,height:76).clipShape(Circle())
+            Text(page.channelName).font(.title2.bold()).multilineTextAlignment(.center)
+            Text([page.channelHandle,page.channelStats].filter { !$0.isEmpty }.joined(separator:"  "))
+                .font(.subheadline).foregroundColor(.secondary).multilineTextAlignment(.center)
             if !page.channelText.isEmpty {
-                DisclosureGroup("Описание канала") {
+                DisclosureGroup {
                     Text(page.channelText).font(.subheadline).textSelection(.enabled)
-                        .frame(maxWidth:.infinity,alignment:.leading)
+                } label: {
+                    Text(page.channelText).font(.caption).lineLimit(1)
                 }
             }
             if !page.signedIn || page.action("NET.SUBSCRIBE") != nil || page.action("NET.UNSUBSCRIBE") != nil {
-                Button(page.subscribed ? "Вы подписаны" : "Подписаться") { model.subscription(page) }
-                    .buttonStyle(.borderedProminent).accessibilityHint(page.subscribed ? "Отписаться" : "")
+                Button { model.subscription(page) } label: {
+                    Text(page.subscribed ? "Вы подписаны" : "Подписаться").font(.subheadline.bold())
+                        .frame(maxWidth:.infinity,minHeight:44)
+                }.buttonStyle(RCButton()).accessibilityHint(page.subscribed ? "Отписаться" : "")
             }
-        }.padding(16)
+        }.frame(maxWidth:.infinity).padding(14)
     }
 
     private func channelGrid(_ page: ApplePage, _ width: CGFloat, _ key:String) -> some SwiftUI.View {
@@ -3112,7 +3293,14 @@ private struct MainUI: SwiftUI.View {
     }
 
     @ViewBuilder private func blockContent(_ block: FeedBlock, _ page: ApplePage, _ width: CGFloat, _ key:String) -> some SwiftUI.View {
-        if block.shorts {
+        if block.shorts && (page.context == "HOME" || page.context == "SUBSCRIPTIONS") {
+            let cell = (width-4)/2
+            LazyVGrid(columns:Array(repeating:GridItem(.fixed(cell),spacing:4),count:2),spacing:4) {
+                ForEach(block.cards,id:\.key) { row in
+                    card(row,page,cell,narrow:true)
+                }
+            }.padding(.bottom,14)
+        } else if block.shorts {
             VStack(alignment:.leading,spacing:10) {
                 let shelf = key + "/" + block.id
                 Text(page.publicShelf ? (page.signedIn ? "Shorts · Для вас" : "Shorts · Публичная подборка") : "Shorts")
@@ -3144,68 +3332,78 @@ private struct MainUI: SwiftUI.View {
     }
 
     private func watchDetails(_ page: ApplePage) -> some SwiftUI.View {
-        VStack(alignment:.leading,spacing:8) {
+        VStack(alignment:.leading,spacing:9) {
             if let card = page.current {
+                let channel = page.action("OPEN_CHANNEL",card.channelKey)
                 Button { withAnimation(motion) { descriptionExpanded.toggle() } } label: {
-                    VStack(alignment:.leading,spacing:5) {
-                        Text(card.title).font(.headline).multilineTextAlignment(.leading).lineLimit(descriptionExpanded ? nil : 2)
+                    VStack(alignment:.leading,spacing:6) {
+                        Text(card.title).font(.system(.headline,design:.default)).lineLimit(descriptionExpanded ? nil : 2)
                         HStack(spacing:6) {
-                            if !card.subtitle.isEmpty { Text(CardText.detail(card.subtitle)).foregroundColor(.secondary).lineLimit(1) }
-                            Text(descriptionExpanded ? "свернуть" : "ещё").fontWeight(.semibold)
-                            Image(systemName:descriptionExpanded ? "chevron.up" : "chevron.down").imageScale(.small)
-                        }.font(.subheadline)
-                    }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
-                    .padding(.vertical,4)
+                            Text(card.author).fontWeight(.semibold).lineLimit(1)
+                            Text(CardText.detail(card.subtitle)).foregroundColor(.secondary).lineLimit(1)
+                            if let likes = Int64(page.likeCount) {
+                                Text(likes.formatted(.number.notation(.compactName).locale(Locale(identifier:"ru_RU")))+" отметок")
+                                    .foregroundColor(.secondary).lineLimit(1)
+                            }
+                            Spacer(minLength:0)
+                            Text(descriptionExpanded ? "свернуть" : "ещё").fontWeight(.bold).fixedSize()
+                        }.font(.caption)
+                    }.multilineTextAlignment(.leading).frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
                 }.buttonStyle(RCButton(.shared)).accessibilityIdentifier("watch.description")
                     .accessibilityHint(descriptionExpanded ? "Свернуть описание" : "Показать описание")
                 if descriptionExpanded {
                     Text(card.bodyText.isEmpty ? (page.detailsLoading ? "Загрузка…" : "Описание отсутствует") : card.bodyText)
                         .textSelection(.enabled).lineSpacing(3)
-                        .frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,12)
+                        .frame(maxWidth:.infinity,alignment:.leading)
                         .accessibilityIdentifier("watch.description.body")
                 }
-                HStack(spacing:10) {
-                    let channel = page.action("OPEN_CHANNEL",card.channelKey)
+                HStack(spacing:5) {
                     Button { model.perform(channel) } label: {
-                        HStack(spacing:9) {
-                            Artwork(source:card.avatarURL,avatar:true,fallback:card.author)
-                                .frame(width:36,height:36).clipShape(Circle())
-                            Text(card.author).font(.subheadline.bold()).lineLimit(1)
-                        }.frame(minHeight:44).contentShape(Rectangle())
-                    }.buttonStyle(RCButton(.shared)).disabled(channel == nil)
-                    Spacer(minLength:0)
+                        Artwork(source:card.avatarURL,avatar:true,fallback:card.author)
+                            .frame(width:32,height:32).clipShape(Circle()).frame(width:44,height:44)
+                    }.buttonStyle(.plain).disabled(channel == nil)
+                        .accessibilityLabel("Канал "+card.author).accessibilityIdentifier("watch.author")
                     if !card.channelKey.isEmpty && (!page.signedIn || page.action("NET.SUBSCRIBE") != nil || page.action("NET.UNSUBSCRIBE") != nil) {
                         Button { model.subscription(page) } label: {
-                            Text(page.subscribed ? "Вы подписаны" : "Подписаться")
-                                .font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.75)
-                                .padding(.horizontal,13).frame(height:44)
+                            if page.subscribed {
+                                HStack(spacing:4) {
+                                    Image(systemName:"checkmark")
+                                    Image(systemName:"chevron.down").font(.caption2)
+                                }.frame(width:53,height:44)
+                            } else {
+                                Text("Подписаться").font(.footnote.bold()).lineLimit(1).minimumScaleFactor(0.65)
+                                    .padding(.horizontal,8).frame(minWidth:44,minHeight:44)
+                            }
                         }.buttonStyle(RCButton()).accessibilityIdentifier("watch.subscribe")
+                            .accessibilityLabel(page.subscribed ? "Вы подписаны" : "Подписаться")
                             .accessibilityHint(page.subscribed ? "Отписаться" : "")
                     }
+                    Spacer(minLength:0)
+                    ClipActions(page:page,model:model,comments:{ openComments(page) },share:{ panel = .share },
+                                inline:true,pitch:44,compactWatch:true)
+                        .fixedSize().controlGlass(Capsule())
                 }
             }
             if !page.viewedKey.isEmpty {
-                if page.current != nil {
-                    ClipActions(page:page,model:model,comments:{ openComments(page) },share:{ panel = .share },inline:true,pitch:44).controlGlass(Capsule())
-                }
                 Button { openComments(page) } label: {
                     VStack(alignment:.leading,spacing:7) {
-                        HStack {
+                        HStack(spacing:5) {
                             Text("Комментарии").font(.subheadline.bold())
                             Text(page.commentCount).font(.subheadline).foregroundColor(.secondary)
-                            Spacer()
-                            Image(systemName:"chevron.up.chevron.down").font(.caption)
                         }
                         if !page.commentPreview.isEmpty {
-                            Text(page.commentPreview).lineLimit(2).font(.subheadline).multilineTextAlignment(.leading)
+                            HStack(alignment:.top,spacing:8) {
+                                Artwork(source:page.commentAvatar,avatar:true,fallback:page.commentAuthor)
+                                    .frame(width:24,height:24).clipShape(Circle())
+                                Text(page.commentPreview).lineLimit(2).font(.subheadline).multilineTextAlignment(.leading)
+                            }
                         }
-                    }.padding(.vertical,11).padding(.horizontal,14)
+                    }.padding(.vertical,11).padding(.horizontal,12)
                         .frame(maxWidth:.infinity,minHeight:48,alignment:.leading)
                         .contentShape(Rectangle())
                 }.buttonStyle(RCButton(.card)).accessibilityIdentifier("watch.comments")
             }
-
-        }.padding(.horizontal,16).padding(.vertical,12)
+        }.padding(.horizontal,11).padding(.vertical,12)
     }
 
     private func shortActions(_ page:ApplePage) -> some SwiftUI.View {
@@ -3215,7 +3413,7 @@ private struct MainUI: SwiftUI.View {
 
     private func footer(_ page: ApplePage) -> some SwiftUI.View {
         VStack(spacing:12) {
-            if page.loading && !page.rows.isEmpty { ProgressView() }
+            if page.loading && !page.rows.isEmpty { LoadingGlass() }
             if !page.loading && page.rows.isEmpty && !page.watch && page.message.isEmpty && model.problem.isEmpty && page.context != "SEARCH" {
                 Text(page.signedIn && page.context == "SUBSCRIPTIONS" ? "В подписках пока нет доступных публикаций" : "Пока нет видео")
                     .font(.headline).foregroundColor(.secondary)
