@@ -59,6 +59,7 @@ data class Action(val name: String) {
         val MORE_COMMENTS = Action("MORE_COMMENTS")
         val RETRY_COMMENTS = Action("RETRY_COMMENTS")
         val PLAY = Action("PLAY")
+        val PLAY_COMMENTS = Action("PLAY_COMMENTS")
         val PLAY_PLAYLIST = Action("PLAY_PLAYLIST")
         val START_SHORTS = Action("START_SHORTS")
         val EXPAND = Action("EXPAND")

@@ -16,9 +16,20 @@ internal class BrowseNavigation(private val control: Control) {
     var shortView: Long? = null
         private set
 
+    private var requestedDiscussion: Long? = null
+
+    fun requestDiscussion(owner: Long) { requestedDiscussion = owner }
+
+    fun resolveDiscussion(owner: Long, available: Boolean) {
+        if (requestedDiscussion != owner || watch != owner) return
+        requestedDiscussion = null
+        if (available && control.navigationSnapshot().context == Modal.WATCH.name) comments = owner
+    }
+
     fun channel(route: String) = channels[route]
     fun selected(id: Long) = selections[id]
     fun forget(id: Long) {
+        if (requestedDiscussion == id) requestedDiscussion = null
         selections.remove(id)
         closeComments(id)
     }
@@ -32,6 +43,7 @@ internal class BrowseNavigation(private val control: Control) {
     }
 
     fun moved(next: Navigation) {
+        if (next.context != Modal.WATCH.name) requestedDiscussion = null
         if (next.context == Modal.SHORT_VIEW.name) {
             shortParents.values.firstOrNull { it.first == next.scope }?.let { shortView = it.second }
         }

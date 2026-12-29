@@ -49,6 +49,17 @@ internal class AccountFeed(private val reader: AccountReader, private val parsin
         }
     }
 
+    private fun duration(text: String?): String {
+        val match = text?.let { Regex("PT(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)S)?").matchEntire(it) } ?: return ""
+        val (hours,minutes,seconds) = match.destructured
+        val h = hours.toIntOrNull() ?: 0
+        val m = minutes.toIntOrNull() ?: 0
+        val s = seconds.toIntOrNull() ?: 0
+        if (h == 0 && m == 0 && s == 0) return ""
+        val prefix = if (h == 0) m.toString() else "$h:" + m.toString().padStart(2,'0')
+        return prefix + ":" + s.toString().padStart(2,'0')
+    }
+
     private fun video(item: JsonElement): Video? {
         val id = item.at("id").string()?.takeIf(videoId::matches) ?: return null
         val info = item.at("snippet")
@@ -60,6 +71,7 @@ internal class AccountFeed(private val reader: AccountReader, private val parsin
         val row = ContentRow(id,ContentKind.VIDEO,title,author,info.at("channelTitle").string().orEmpty(),thumb,
             channelAvatar=avatars[author],published=info.at("publishedAt").string().orEmpty(),
             countText=item.at("statistics","viewCount").string().orEmpty(),
+            durationText=duration(item.at("contentDetails","duration").string()),
             likes=item.at("statistics","likeCount").string()?.toLongOrNull())
         return Video(row,info.at("categoryId").string().orEmpty())
     }

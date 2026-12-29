@@ -226,6 +226,42 @@ class CoreContractsTest {
     }
 
     @Test
+    fun homeDiscussionAndInlinePreviewShareOnlyTheSelectedVideosPage() = runTest {
+        for (action in listOf(Action.PLAY_COMMENTS,Action.PLAY)) {
+            val net = TestNetwork().apply {
+                home = CompletableDeferred(HttpsReply(200,"""{"contents":{"richGridRenderer":{"contents":[
+                    {"videoRenderer":{"videoId":"$video","title":{"simpleText":"Nature"},"lengthText":{"simpleText":"1:47"}}}
+                ]}}}"""))
+                watch = CompletableDeferred(HttpsReply(200,ownerResponse().replace(short,video)))
+            }
+            val host = host(net)
+            try {
+                val ui = host.app.ui
+                runCurrent()
+                assertEquals("1:47",ui.collections.value.collection?.rows?.first()?.durationText)
+                val launch = command(ui,action,video)
+                assertIs<Accepted>(ui.activate(launch))
+                runCurrent()
+                assertEquals("First comment",ui.collections.value.commentPreview?.text)
+                if (action == Action.PLAY) {
+                    assertNull(ui.collections.value.comments)
+                    val count = net.watchRequests
+                    assertIs<Accepted>(ui.activate(command(ui,Action.OPEN_COMMENTS)))
+                    runCurrent()
+                    assertEquals(count,net.watchRequests)
+                }
+                assertEquals(video,ui.collections.value.comments?.request?.contentId)
+                assertIs<Accepted>(ui.activate(command(ui,Action.CLOSE_COMMENTS)))
+                assertIs<Accepted>(ui.activate(command(ui,Action.BACK)))
+                runCurrent()
+                assertNull(ui.collections.value.comments)
+                assertNull(ui.collections.value.commentPreview)
+                assertIs<Rejected>(ui.activate(launch))
+            } finally { host.app.close() }
+        }
+    }
+
+    @Test
     fun homeRefreshesDuringPlaybackWithoutWaitingForNavigation() = runTest {
         val network = TestNetwork()
         val host = host(network)

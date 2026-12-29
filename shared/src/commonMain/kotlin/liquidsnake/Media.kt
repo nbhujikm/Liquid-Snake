@@ -443,7 +443,11 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
         if (shorts && (nav.modal == null || nav.context == Modal.SHORT_VIEW.name)) select(Action.START_SHORTS)
         for (row in if (shorts) page.rows.take(1) else page.rows) {
             when (row.kind) {
-                ContentKind.VIDEO, ContentKind.SHORT -> select(Action.PLAY, row.id)
+                ContentKind.VIDEO, ContentKind.SHORT -> {
+                    select(Action.PLAY, row.id)
+                    if (row.kind == ContentKind.VIDEO && nav.context in setOf("HOME","SUBSCRIPTIONS"))
+                        select(Action.PLAY_COMMENTS,row.id)
+                }
                 ContentKind.PLAYLIST -> if (supportsPlaylist && row.playlist != null) select(Action.PLAY_PLAYLIST, row.id)
                 else -> Unit
             }
@@ -514,6 +518,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
                 else -> feed.temporary(RequestContext(ContextKind.WATCH, contentId = item.id,
                     occurrence = item.occurrence), if (fromWatch) page.parent ?: page.id else page.id, item, dispatch)
             }
+            if (offer.action == Action.PLAY_COMMENTS) control.browse.requestDiscussion(id)
             Launch(item, if (short) PlayKind.SHORT else PlayKind.VIDEO, id,
                 control.navigationSnapshot().scope, playlist, fromWatch = fromWatch)
         }
@@ -913,7 +918,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
         val (action, value, command) = message.body
         val dispatch = message.dispatch
         if (!control.accepts(message, address)) return Rejected("Команда плеера устарела")
-        if (action == Action.PLAY || action == Action.PLAY_PLAYLIST || action == Action.START_SHORTS)
+        if (action == Action.PLAY || action == Action.PLAY_COMMENTS || action == Action.PLAY_PLAYLIST || action == Action.START_SHORTS)
             return select(command, dispatch)
         val session = active
         val starting = pending

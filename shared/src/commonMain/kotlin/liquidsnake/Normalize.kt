@@ -59,7 +59,14 @@ private fun row(node: JsonObject): ContentRow? {
         return ContentRow(id, ContentKind.VIDEO, video.at("title").label(), owner.authorId(),
             owner.label(), video.at("thumbnail").image(),
             video.at("channelThumbnailSupportedRenderers", "channelThumbnailWithLinkRenderer", "thumbnail").image(),
-            video.at("navigationEndpoint", "watchEndpoint").occurrence())
+            video.at("navigationEndpoint", "watchEndpoint").occurrence(),
+            published = video.at("publishedTimeText").label(),
+            countText = video.oneOf("shortViewCountText","viewCountText").label(),
+            durationText = video.at("lengthText").label().ifBlank {
+                video.at("thumbnailOverlays").objects().firstNotNullOfOrNull {
+                    it.at("thumbnailOverlayTimeStatusRenderer","text")?.label()
+                }.orEmpty()
+            })
     }
     val playlist = node.oneOf("playlistRenderer", "gridPlaylistRenderer", "compactPlaylistRenderer")
     playlist.field("playlistId")?.let { id ->
@@ -87,10 +94,16 @@ private fun row(node: JsonObject): ContentRow? {
         val avatar = meta.at("image")
         val author = meta.at("metadata", "contentMetadataViewModel", "metadataRows").array().firstOrNull()
             .at("metadataParts").array().firstOrNull().at("text").label()
+        val stats = meta.at("metadata","contentMetadataViewModel","metadataRows").array().getOrNull(1)
+            .at("metadataParts").array().map { it.at("text").label() }
+        val duration = lockup.at("contentImage","thumbnailViewModel","overlays").objects().firstNotNullOfOrNull {
+            it.at("thumbnailBadgeViewModel","text")?.label()?.takeIf { label -> ':' in label }
+        }.orEmpty()
         return ContentRow(lockId, if ("SHORT" in lockType) ContentKind.SHORT else ContentKind.VIDEO,
             meta.at("title").label(), avatar.objects().firstNotNullOfOrNull { it.at("browseEndpoint").field("browseId") },
             author, thumbnail, (avatar.at("decoratedAvatarViewModel", "avatar") ?: avatar).at("avatarViewModel", "image").image(),
-            tap.oneOf("watchEndpoint", "reelWatchEndpoint").occurrence())
+            tap.oneOf("watchEndpoint", "reelWatchEndpoint").occurrence(),
+            countText=stats.getOrNull(0).orEmpty(),published=stats.getOrNull(1).orEmpty(),durationText=duration)
     }
     val short = node.oneOf("shortsLockupViewModel", "reelItemRenderer")
     val reel = short.at("onTap", "innertubeCommand", "reelWatchEndpoint")

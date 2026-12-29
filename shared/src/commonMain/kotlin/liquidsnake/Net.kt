@@ -56,6 +56,7 @@ data class ContentRow(
     val countText: String = "",
     val images: List<String> = emptyList(),
     val likes: Long? = null,
+    val durationText: String = "",
 )
 
 data class Section(val id: String, val label: String, val request: RequestContext, val shorts: Boolean = false)
@@ -132,7 +133,8 @@ class Net(
         if (body.action in writes) {
             val binding = body.command.offer.binding
             val video = binding?.content ?: return Rejected("Нет ролика")
-            val channel = body.command.offer.contentId.orEmpty()
+            val channel = if (body.action == subscribe || body.action == unsubscribe)
+                body.command.offer.contentId.orEmpty() else ""
             val input = (body.input as? Input.Text)?.value.orEmpty().trim()
             return account.write(AccountWrite(body.action,video,channel,input)) {
                 binding.session == writeSession && control?.accepts(message,address) == true

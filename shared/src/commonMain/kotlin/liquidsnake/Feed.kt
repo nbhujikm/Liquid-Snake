@@ -395,6 +395,14 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         val visibleRows = if (c.shorts) listOfNotNull(rows.find { it.id == c.focused } ?: rows.firstOrNull()) else rows
         val video = if (c.shorts) visibleRows.firstOrNull() else c.current?.let(::decorate)
         val user = net.writeSession
+        if (user != null && nav.context in setOf("HOME","SUBSCRIPTIONS")) {
+            for (row in visibleRows) {
+                if (row.kind != ContentKind.VIDEO || !videoId.matches(row.id)) continue
+                val card = binding.copy(content = row.id,session = user)
+                add(Offer.to(Address.NET,Group.FEED,rateVideo,card,row.id))
+                add(Offer.to(Address.NET,Group.FEED,saveVideo,card,row.id))
+            }
+        }
         if (user != null && video != null && c.id in pinned && videoId.matches(video.id) &&
             nav.context in setOf("SHORTS","SHORT_VIEW","WATCH")) {
             val target = binding.copy(content = video.id, session = user)
@@ -442,6 +450,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
                     val page = pageRequest(PageRequest(request, cursor, refresh), dispatch)
                     if (collections[c.id] !== c || c.revision != revision) return@async Rejected("Загрузка заменена", cancelled = true)
                     applyPage(c, page, append, cursor)
+                    if (!append) previewDiscussion(c)
                 }
                 Accepted()
             } catch (_: CancellationException) {
@@ -569,6 +578,8 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
             title = new.title.ifEmpty { previous.title }, channelId = new.channelId ?: previous.channelId,
             channelName = new.channelName.ifEmpty { previous.channelName }, thumbnail = new.thumbnail ?: previous.thumbnail,
             channelAvatar = new.channelAvatar ?: previous.channelAvatar, likes = new.likes ?: previous.likes,
+            durationText = new.durationText.ifBlank { previous.durationText },
+            countText = new.countText.ifBlank { previous.countText }, published = new.published.ifBlank { previous.published },
         )
 
     fun replace(query: String, page: Page) {
@@ -642,6 +653,18 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         catalog.keys.retainAll(retained)
     }
 
+    // The preview and the opened discussion share one child, one cursor and one load.
+    private fun previewDiscussion(parent: Collection) {
+        if (parent.request.kind != ContextKind.WATCH || parent.id !in pinned || parent.id != browse.watch ||
+            parent.state != LoadState.READY || control.navigationSnapshot().context != Modal.WATCH.name) return
+        val info = parent.commentInfo?.takeIf { it.request.contentId == parent.request.contentId }
+        browse.resolveDiscussion(parent.id,info != null)
+        if (info == null || parent.commentsId != null) return
+        val child = create(info.request,Retention.CHILD,parent.id,parent.id)
+        parent.commentsId = child.id
+        load(child)
+    }
+
     private fun onNavigation(next: Navigation) {
         collections.values.filter { it.retention == Retention.SESSION && it.shorts &&
             it.id !in pinned && it.id != browse.shortView && !browse.retainsShort(it.id) }
@@ -657,6 +680,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
             }
         }
         val c = current(next.context)
+        if (c != null) previewDiscussion(c)
         val child = c?.takeIf { it.id == browse.comments }?.let { parent ->
             parent.commentInfo?.let { info ->
                 collections[parent.commentsId] ?: create(info.request, Retention.CHILD, parent.id, parent.id)
@@ -707,6 +731,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
             c.authorJob = id?.let { loadShortDetails(c, it) }
             c.ahead = id?.let { prefetchShorts(c, it) }
         }
+        collections[browse.watch]?.let(::previewDiscussion)
         publish()
     }
 

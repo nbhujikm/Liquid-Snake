@@ -37,7 +37,7 @@ internal val diagnosticGroup = Address.SUPERVISOR.group("DIAGNOSTICS")
 private val owners = setOf("CONTROL","MEDIA","NET","SEARCH","FEED","SETTINGS","SUPERVISOR","UI","PERSISTENT_STORAGE")
 private val actions = setOf("PLAY","PLAY_PLAYLIST","NEXT","PREVIOUS","START_SHORTS","RETRY_PLAYBACK",
     "QUERY","LOAD_MORE","RETRY","REFRESH","SELECT_ROOT","BACK","SEEK","STOP","PAUSE","RESUME","RESTORE",
-    "EXPAND","SELECT_SECTION","OPEN_CHANNEL","OPEN_COMMENTS","CLOSE_COMMENTS","MORE_COMMENTS","RETRY_COMMENTS",
+    "EXPAND","SELECT_SECTION","OPEN_CHANNEL","OPEN_COMMENTS","PLAY_COMMENTS","CLOSE_COMMENTS","MORE_COMMENTS","RETRY_COMMENTS",
     "AUTOPLAY","PIP_ENABLED",signIn.name,signOut.name,exportTrace.name,clearTrace.name,detailedTrace.name)
 
 internal class TraceContext(val trace: Long, val operation: Long, val parent: Long? = null)
