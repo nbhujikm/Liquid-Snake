@@ -13,6 +13,8 @@ class AppleBrowseTest {
         var firstPage = "1"
         var channels = 0
         var inactive = 0
+        var discover = false
+        var noSubscriptions = false
         var disk = mutableMapOf<String,String>()
         var failMore = false
         var reelSeeds = 0
@@ -53,7 +55,7 @@ class AppleBrowseTest {
                 "chat" -> """{"nextPageToken":"page2","pollingIntervalMillis":9000,"items":[
                     {"id":"m","authorDetails":{"displayName":"User"},"snippet":{"displayMessage":"Hello"}},
                     {"id":"m","snippet":{"displayMessage":"Duplicate"}}]}"""
-                "subscriptions" -> """{"items":[{"snippet":{"resourceId":{"channelId":"$creator"}}}]}"""
+                "subscriptions" -> if (noSubscriptions) """{"items":[]}""" else """{"items":[{"snippet":{"resourceId":{"channelId":"$creator"}}}]}"""
                 "channels" -> {
                     assertEquals(creator,ids)
                     """{"items":[{"contentDetails":{"relatedPlaylists":{"uploads":"UU$profile"}}}]}"""
@@ -160,6 +162,17 @@ class AppleBrowseTest {
                         {"videoSecondaryInfoRenderer":{"owner":{"videoOwnerRenderer":{"navigationEndpoint":{
                             "browseEndpoint":{"browseId":"$creator"}},"title":{"simpleText":"Author"}}}}}
                     ]}},"secondaryResults":{"secondaryResults":{"results":[]}}}}}"""
+                discover && "/v1/next?" in url && ("LLLLLLLLLLL" in body || "A1000000002" in body) -> {
+                    val suggested = if ("LLLLLLLLLLL" in body) "RRRRRRRRRRR" else "NNNNNNNNNNN"
+                    """{"contents":{"twoColumnWatchNextResults":{"secondaryResults":{"secondaryResults":{"results":[
+                        {"compactVideoRenderer":{"videoId":"$suggested","title":{"simpleText":"Related"},
+                         "shortBylineText":{"runs":[{"text":"Other","navigationEndpoint":{"browseEndpoint":{"browseId":"$creator"}}}]}}},
+                        {"reelItemRenderer":{"videoId":"XXXXXXXXXXX"}}
+                    ]}}}}}"""
+                }
+                restored && "/v1/next?" in url && ("A100000000" in body || "B100000000" in body ||
+                    "A200000000" in body || "B200000000" in body || "V00000" in body) ->
+                    """{"contents":{"twoColumnWatchNextResults":{"secondaryResults":{"secondaryResults":{"results":[]}}}}}"""
                 "/v1/next?" in url && ("VVVVVVVVVVV" in body || "LLLLLLLLLLL" in body) ->
                     """{"contents":{"twoColumnWatchNextResults":{"secondaryResults":{"secondaryResults":{"results":[]}}}}}"""
                 "FEsubscriptions" in body -> { subscriptions = ticket; return }
@@ -184,6 +197,12 @@ class AppleBrowseTest {
                         {"compactVideoRenderer":{"videoId":"EEEEEEEEEEE","title":{"simpleText":"More"}}}
                     ]}}}}}"""
                 }
+                discover && "FEwhat_to_watch" in body -> """{"contents":{"richGridRenderer":{"contents":[
+                    {"videoRenderer":{"videoId":"PPPPPPPPPPP","title":{"simpleText":"Live from outside"},
+                     "ownerText":{"runs":[{"text":"Other","navigationEndpoint":{"browseEndpoint":{"browseId":"$creator"}}}]},
+                     "badges":[{"metadataBadgeRenderer":{"style":"BADGE_STYLE_TYPE_LIVE_NOW"}}]}},
+                    {"compactVideoRenderer":{"videoId":"RRRRRRRRRRR","title":{"simpleText":"Repeated"}}}
+                ]}}}"""
                 "FEwhat_to_watch" in body && ++homes > 1 && anonymous -> { pendingHome = ticket; return }
                 "FEwhat_to_watch" in body && (homes > 1 || restored) -> """{"contents":{"richGridRenderer":{"contents":[
                     {"videoRenderer":{"videoId":"DDDDDDDDDDD","title":{"simpleText":"Home only"}}}
@@ -357,6 +376,48 @@ class AppleBrowseTest {
                 assertTrue(d.writes.isEmpty())
             }
         } finally { d.shutdown(); Dispatchers.resetMain() }
+    }
+
+    @Test fun discoveryCombinesPublicAndRelatedWithoutPollutingSubscriptionScreens() = runBlocking {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val d = Device().apply { configured = true; restored = true; discover = true }
+        try {
+            withTimeout(10000) {
+                d.host.start()
+                val home = d.until { it.context == "HOME" && it.signedIn && !it.loading && it.rows.isNotEmpty() }
+                val ids = home.rows.map { it.key }
+                assertTrue(ids.containsAll(listOf("PPPPPPPPPPP","RRRRRRRRRRR","NNNNNNNNNNN","A1000000002")))
+                assertEquals(ids.distinct(),ids)
+                d.click(home,"SELECT_SECTION","ls-live")
+                val live = d.until { it.sections.any { s -> s.key == "ls-live" && s.selected } }
+                assertTrue(live.rows.any { it.key == "PPPPPPPPPPP" })
+                d.click(live,"SELECT_SECTION","all")
+                d.click(d.until { it.sections.any { s -> s.key == "all" && s.selected } },"OPEN_NOTIFICATIONS")
+                val inbox = d.until { it.context == "NOTIFICATIONS" && !it.loading && it.rows.isNotEmpty() }
+                assertTrue(inbox.rows.all { it.key.startsWith("A") })
+                d.click(inbox,"BACK")
+                d.click(d.until { it.context == "HOME" },"SELECT_ROOT","SUBSCRIPTIONS")
+                val subs = d.until { it.context == "SUBSCRIPTIONS" && !it.loading && it.rows.isNotEmpty() }
+                assertTrue(subs.rows.all { it.key.startsWith("A") })
+                d.click(subs,"SELECT_ROOT","SHORTS")
+                val clips = d.until { it.context == "SHORTS" && !it.loading && it.rows.isNotEmpty() }
+                assertTrue(clips.rows.any { it.key == "XXXXXXXXXXX" })
+                assertTrue(d.writes.isEmpty())
+            }
+        } finally { d.shutdown() }
+    }
+
+    @Test fun emptySubscriptionsStillGetHomeSuggestions() = runBlocking {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val d = Device().apply { configured = true; restored = true; discover = true; noSubscriptions = true }
+        try {
+            withTimeout(10000) {
+                d.host.start()
+                val home = d.until { it.context == "HOME" && it.signedIn && !it.loading && it.items.any { i -> i.action == "REFRESH" } }
+                assertTrue(home.rows.any { it.key == "PPPPPPPPPPP" })
+                assertTrue(d.writes.isEmpty())
+            }
+        } finally { d.shutdown() }
     }
 
     @Test fun sameProviderDataRotatesAfterRelaunchAndKeepsOtherAccountIndependent() = runBlocking {
