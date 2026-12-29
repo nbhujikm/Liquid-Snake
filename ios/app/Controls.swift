@@ -185,6 +185,14 @@ struct RCButton: ButtonStyle {
 // The full and pinned headers share one avatar. Its centre tracks the row
 // until the row reaches the navigation buttons, then moves to the safe area.
 struct ChannelHeaderLayout {
+    // Normalise the resting offset to zero. Stop invalidating the header
+    // beyond its docking point, even when scrolling through a long channel.
+    static func offset(y:CGFloat,inset:CGFloat,width:CGFloat,top:CGFloat) -> CGFloat {
+        let value = y + inset
+        guard value.isFinite else { return 0 }
+        return min(max(top+68,width*0.56)+136-top-54,value)
+    }
+
     let cover,progress,side,gap:CGFloat
     let center:CGPoint
     init(width:CGFloat,top:CGFloat,hasBanner:Bool,scroll:CGFloat,reduced:Bool) {

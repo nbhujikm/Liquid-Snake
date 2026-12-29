@@ -53,6 +53,43 @@ final class ShortsPanelUITests: XCTestCase {
     }
 
     @MainActor
+    func testChannelTabsDockBelowToolbarAfterLongScroll() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-home-pages"]
+        app.launch()
+        let settings = app.buttons["tab.SETTINGS"]
+        XCTAssertTrue(settings.waitForExistence(timeout:25))
+        settings.tap()
+        let demo = app.buttons["settings.emulator"]
+        XCTAssertTrue(demo.waitForExistence(timeout:8))
+        if !demo.isHittable { app.swipeUp() }
+        demo.tap()
+        let author = app.buttons.matching(NSPredicate(format:"label CONTAINS %@", "Демо-студия")).firstMatch
+        XCTAssertTrue(author.waitForExistence(timeout:14))
+        author.tap()
+        let back = app.buttons["hierarchy.back"]
+        let videos = app.buttons["Видео"].firstMatch
+        let avatar = app.descendants(matching:.any)["channel.avatar"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout:8))
+        XCTAssertTrue(videos.waitForExistence(timeout:8))
+        XCTAssertTrue(avatar.waitForExistence(timeout:8))
+        let expanded = videos.frame.midY
+        XCTAssertGreaterThan(expanded,back.frame.maxY+100)
+        app.swipeUp()
+        XCTAssertEqual(avatar.frame.midX,app.frame.midX,accuracy:3)
+        XCTAssertEqual(avatar.frame.midY,back.frame.midY,accuracy:3)
+        XCTAssertEqual(videos.frame.midY,back.frame.midY+51,accuracy:3)
+        app.swipeUp()
+        XCTAssertEqual(videos.frame.midY,back.frame.midY+51,accuracy:3)
+        for _ in 0..<5 {
+            if abs(videos.frame.midY-expanded) < 3 { break }
+            app.swipeDown()
+        }
+        XCTAssertEqual(videos.frame.midY,expanded,accuracy:3)
+    }
+
+    @MainActor
     func testDemoWatchDiscussionSlidesBackToSameVideo() {
         continueAfterFailure = false
         let app = XCUIApplication()

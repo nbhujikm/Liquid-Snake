@@ -43,6 +43,21 @@ struct PanelChecks {
                     let top:CGFloat = 59
                     let start = ChannelHeaderLayout(width:width,top:top,hasBanner:banner,scroll:0,reduced:reduced)
                     precondition(start.side == 100 && start.center.x == 68 && start.center.y == start.cover+68)
+                    // Replay a pull, a scroll well past the cover and a return.
+                    // Insets vary with the device and the surrounding scroll container.
+                    for inset:CGFloat in [0,47,59,102] {
+                        func scrolled(_ y:CGFloat) -> ChannelHeaderLayout {
+                            let distance = ChannelHeaderLayout.offset(y:y-inset,inset:inset,width:width,top:top)
+                            return ChannelHeaderLayout(width:width,top:top,hasBanner:banner,scroll:distance,reduced:reduced)
+                        }
+                        precondition(scrolled(-24).gap == start.gap+24)
+                        precondition(scrolled(40).gap < start.gap)
+                        let compact = scrolled(810)
+                        precondition(compact.gap == 0 && compact.progress == 1 && compact.side == 36)
+                        precondition(compact.center == CGPoint(x:width/2,y:top+27))
+                        precondition(scrolled(4100).center == compact.center)
+                        precondition(scrolled(0).center == start.center && scrolled(0).gap == start.gap)
+                    }
                     var last = start
                     for step in 1...400 {
                         let layout = ChannelHeaderLayout(width:width,top:top,hasBanner:banner,scroll:CGFloat(step),reduced:reduced)

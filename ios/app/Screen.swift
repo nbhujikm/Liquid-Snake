@@ -1992,60 +1992,98 @@ private struct BrowseChrome:ViewModifier {
         ChannelHeaderLayout(width:width,top:top,hasBanner:!page.channelBanner.isEmpty,scroll:scroll,reduced:reduced)
     }
     private var progress:CGFloat { layout.progress }
-    func body(content:Content) -> some SwiftUI.View {
-        content.onPreferenceChange(FeedTop.self) { y in
-            let next = min(layout.cover+180,max(-100,-y))
-            if next != scroll { scroll = next }
+    // Observe the vertical scroll view itself. Lazy rows and horizontal topic
+    // lists are not reliable references for the offset of this viewport.
+    @ViewBuilder func body(content:Content) -> some SwiftUI.View {
+        if channel {
+            if #available(iOS 18.0,*) {
+                content.onScrollGeometryChange(for:CGFloat.self) { geometry in
+                    ChannelHeaderLayout.offset(y:geometry.contentOffset.y,inset:geometry.contentInsets.top,width:width,top:top)
+                } action: { _, offset in
+                    scroll = offset
+                }
+                .overlay(alignment:.top) { bar }
+            } else {
+                content.onPreferenceChange(FeedTop.self) { scroll = -$0 }
+                    .overlay(alignment:.top) { bar }
+            }
+        } else if home || page.context == "NOTIFICATIONS" {
+            // A fixed safe-area bar contributes its own inset and lets iOS
+            // cover both rows with a single native scroll edge.
+            if #available(iOS 26.0,*) {
+                content.scrollEdgeEffectStyle(.hard,for:.top)
+                    .safeAreaBar(edge:.top,spacing:0) { bar }
+            } else {
+                content.safeAreaInset(edge:.top,spacing:0) {
+                    bar.background(.regularMaterial)
+                }
+            }
+        } else {
+            content
         }
-        .overlay(alignment:.top) {
-            if home || channel || page.context == "NOTIFICATIONS" {
-                VStack(spacing:0) {
-                    ZStack {
-                        if home {
-                            HStack(spacing:9) {
-                                SnakeMark()
-                                Text("Liquid Snake").font(.title3.bold())
-                                Spacer()
-                                if let bell = page.action("OPEN_NOTIFICATIONS") {
-                                    Glyph(name:"bell",title:"Уведомления") { model.perform(bell) }
-                                        .matchedGeometryEffect(id:"primaryControl",in:headerSpace,properties:.position)
-                                        .accessibilityIdentifier("home.notifications")
-                                }
-                            }
-                        } else {
-                            HStack {
-                                if let back = page.action("BACK") {
-                                    Glyph(name:"chevron.backward",title:"Назад") { model.perform(back) }
-                                        .transition(.opacity).accessibilityIdentifier(channel ? "hierarchy.back" : "notifications.back")
-                                }
-                                Spacer()
-                                if channel { ChannelActions(page:page,model:model,compact:progress > 0.8,width:width) }
-                            }
-                            if !channel { Text("Уведомления").font(.headline).accessibilityIdentifier("notifications.title") }
+    }
+
+    @ViewBuilder private var channelBackdrop:some SwiftUI.View {
+        if #available(iOS 26.0,*) {
+            Color.clear.glassEffect(.regular,in:Rectangle())
+        } else {
+            Rectangle().fill(.regularMaterial)
+        }
+    }
+
+    private var bar:some SwiftUI.View {
+        VStack(spacing:0) {
+            ZStack {
+                if home {
+                    HStack(spacing:9) {
+                        SnakeMark()
+                        Text("Liquid Snake").font(.title3.bold())
+                        Spacer()
+                        if let bell = page.action("OPEN_NOTIFICATIONS") {
+                            Glyph(name:"bell",title:"Уведомления") { model.perform(bell) }
+                                .matchedGeometryEffect(id:"primaryControl",in:headerSpace,properties:.position)
+                                .accessibilityIdentifier("home.notifications")
                         }
-                    }.frame(height:54).padding(.horizontal,16)
-                    if home { BrowseChips(page:page,model:model).matchedGeometryEffect(id:"topicStrip",in:headerSpace,properties:.position) }
-                    if channel && !page.sections.isEmpty {
-                        Color.clear.frame(height:layout.gap).allowsHitTesting(false)
-                        BrowseChips(page:page,model:model)
-                            .background { Rectangle().fill(.ultraThinMaterial).opacity(Double(1-progress)) }
                     }
-                }
-                .padding(.top,top)
-                .background {
-                    Rectangle().fill(.regularMaterial)
-                        .opacity(channel ? Double(progress) : Double(RCMotion.ease(scroll/32)))
-                        .allowsHitTesting(false)
-                }
-                .overlay(alignment:.topLeading) {
-                    if channel && !page.channelName.isEmpty {
-                        let side = layout.side
-                        Artwork(source:page.channelImage,avatar:true,fallback:page.channelName)
-                            .frame(width:side,height:side).snakeCorners()
-                            .position(layout.center)
-                            .allowsHitTesting(false)
+                } else {
+                    HStack {
+                        if let back = page.action("BACK") {
+                            Glyph(name:"chevron.backward",title:"Назад") { model.perform(back) }
+                                .transition(.opacity).accessibilityIdentifier(channel ? "hierarchy.back" : "notifications.back")
+                        }
+                        Spacer()
+                        if channel { ChannelActions(page:page,model:model,compact:progress > 0.8,width:width) }
                     }
+                    if !channel { Text("Уведомления").font(.headline).accessibilityIdentifier("notifications.title") }
                 }
+            }.frame(height:54).padding(.horizontal,16)
+            if home { BrowseChips(page:page,model:model).matchedGeometryEffect(id:"topicStrip",in:headerSpace,properties:.position) }
+            if channel && !page.sections.isEmpty {
+                Color.clear.frame(height:layout.gap).allowsHitTesting(false).accessibilityHidden(true)
+                BrowseChips(page:page,model:model)
+                    .background { Rectangle().fill(.ultraThinMaterial).opacity(Double(1-progress)) }
+            }
+        }
+        .padding(.top,top)
+        .frame(maxWidth:.infinity)
+        .background(alignment:.top) {
+            if channel {
+                channelBackdrop
+                    .frame(height:top+54+(page.sections.isEmpty ? 0 : 48))
+                    .opacity(Double(progress))
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .overlay(alignment:.topLeading) {
+            if channel && !page.channelName.isEmpty {
+                Artwork(source:page.channelImage,avatar:true,fallback:page.channelName)
+                    .frame(width:layout.side,height:layout.side).snakeCorners()
+                    .offset(x:layout.center.x-layout.side/2,y:layout.center.y-layout.side/2)
+                    .allowsHitTesting(false)
+                    .accessibilityElement(children:.ignore)
+                    .accessibilityLabel("Аватар канала "+page.channelName)
+                    .accessibilityIdentifier("channel.avatar")
             }
         }
     }
@@ -2981,7 +3019,6 @@ private struct MainUI: SwiftUI.View {
                 Spacer(minLength:0)
             }.padding(.top,top).padding(.bottom,bottom)
         }.frame(width:size.width,height:size.height)
-            .modifier(BrowseChrome(page:page,model:model,width:size.width,top:top,headerSpace:headerSpace))
     }
 
     private func edgeBlur(top:CGFloat, bottom:CGFloat) -> some SwiftUI.View {
@@ -3407,11 +3444,10 @@ private struct MainUI: SwiftUI.View {
             ScrollView {
                 LazyVStack(alignment:.leading,spacing:0) {
                     PublicationList(page:page,model:model,width:width)
-                }.padding(.top,top+62).padding(.bottom,bottom+96)
-                    .background(GeometryReader { geo in
-                        Color.clear.preference(key:FeedTop.self,value:geo.frame(in:.named("inbox")).minY)
-                    })
-            }.coordinateSpace(name:"inbox").id(page.accountEpoch)
+                }.padding(.top,8).padding(.bottom,bottom+96)
+            }
+            .modifier(BrowseChrome(page:page,model:model,width:width,top:top,headerSpace:headerSpace))
+            .id(page.accountEpoch)
         } else if page.context == "SETTINGS" {
             Preferences(page:page,model:model,top:top,bottom:bottom)
         } else {
@@ -3474,6 +3510,8 @@ private struct MainUI: SwiftUI.View {
                     if page.watch { watchDetails(page) }
                     else if page.context.hasPrefix("CHANNEL:") {
                         channelHeader(page,width,top)
+                    } else if page.context == "HOME" || page.context == "SUBSCRIPTIONS" {
+                        Color.clear.frame(height:2).accessibilityHidden(true)
                     } else {
                         Color.clear.frame(height:top+(page.context == "SEARCH" ? 66 : 104)).accessibilityHidden(true)
                     }
@@ -3506,11 +3544,16 @@ private struct MainUI: SwiftUI.View {
                     }
                     Color.clear.frame(height:bottom+(page.roots.isEmpty ? 12 : 68)).accessibilityHidden(true)
                 }
-                .background(GeometryReader { geo in
-                    Color.clear.preference(key:FeedTop.self,value:geo.frame(in:.named(scrollKey)).minY)
-                })
+                .background {
+                    if #unavailable(iOS 18.0) {
+                        GeometryReader { geo in
+                            Color.clear.preference(key:FeedTop.self,value:geo.frame(in:.named(scrollKey)).minY)
+                        }
+                    }
+                }
                 .animation(reduceMotion ? nil : .easeOut(duration:0.16),value:page.loading && page.rows.isEmpty)
             }
+            .modifier(BrowseChrome(page:page,model:model,width:width,top:top,headerSpace:headerSpace))
             .frame(width:width)
             .coordinateSpace(name:scrollKey)
             .modifier(FeedInteraction(locked:edgeScope != nil,allowsRefresh:!page.watch && page.context != "SEARCH",refresh:page.action("REFRESH"),model:model))
