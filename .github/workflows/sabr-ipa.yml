@@ -10,7 +10,7 @@ jobs:
   ipa:
     # The experimental branch is not the default branch. Request one SDK in the push commit.
     if: contains(github.event.head_commit.message, '[ipa-27]') || contains(github.event.head_commit.message, '[ipa-26]')
-    runs-on: ${{ contains(github.event.head_commit.message, '[ipa-27]') && 'xcode-27' || 'macos-26' }}
+    runs-on: ${{ contains(github.event.head_commit.message, '[ipa-27]') && 'xcode-27' || 'macos-26-intel' }}
     timeout-minutes: 40
     env:
       IOS_SDK_MAJOR: ${{ contains(github.event.head_commit.message, '[ipa-27]') && '27' || '26' }}
