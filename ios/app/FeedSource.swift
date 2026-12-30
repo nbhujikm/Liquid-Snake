@@ -147,7 +147,13 @@ import UIKit
         item.nav.dismiss(animated:true) { item.done(message) }
     }
 
-    func guestCookiesMissing(_ reply:@escaping (Bool)->Void) {
+    func guestHomeUnavailable(_ reply:@escaping (Bool)->Void) {
+        let route = GuestFeedRoute(shorts:false,lastVideo:GuestVault.lastVideo())
+        guestUnavailable(route,reply)
+    }
+
+    private func guestUnavailable(_ route:GuestFeedRoute,_ reply:@escaping (Bool)->Void) {
+        guard route == .home else { reply(route == .search); return }
         guestStore.httpCookieStore.getAllCookies { cookies in
             reply(GuestPolicy.select(cookies,for:URL(string:"https://www.youtube.com/")!).isEmpty)
         }
@@ -160,16 +166,20 @@ import UIKit
         let task = Task { @MainActor [weak self] in
             guard let self, !Task.isCancelled else { return }
             let feedType: PersonalFeedFetcher.FeedType = shorts ? .shorts : .home
-            let result = await nativeFetcher.fetchVideoIDs(for:feedType,authStore:session(),guestStore:guestStore)
+            let route = GuestFeedRoute(shorts:shorts,lastVideo:GuestVault.lastVideo())
+            // Keep web login available for both feeds. Guest Shorts use NET's public
+            // resolve_url / reel_item_watch route, which can bootstrap its own cookies.
+            let result = await nativeFetcher.fetchVideoIDs(for:feedType,authStore:session(),
+                                                           guestStore:route == .home ? guestStore : nil)
             guard !Task.isCancelled else { return }
-            var noGuestCookies = false
+            var unavailable = false
             if !result.loggedIn && result.ids.isEmpty && result.error.isEmpty {
-                noGuestCookies = await withCheckedContinuation { continuation in
-                    guestCookiesMissing { continuation.resume(returning:$0) }
+                unavailable = await withCheckedContinuation { continuation in
+                    guestUnavailable(route) { continuation.resume(returning:$0) }
                 }
             }
             guard !Task.isCancelled, let run = runs.removeValue(forKey:ticket) else { return }
-            run.reply(result.ids,result.error,result.loggedIn,noGuestCookies)
+            run.reply(result.ids,result.error,result.loggedIn,unavailable)
         }
         runs[ticket] = (task,done)
     }

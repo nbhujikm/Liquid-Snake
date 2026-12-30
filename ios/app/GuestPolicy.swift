@@ -14,6 +14,17 @@ enum OAuthRegistration {
     }
 }
 
+/// Only applies when the web profile has no session of its own.
+enum GuestFeedRoute {
+    case search, home, publicShorts
+
+    init(shorts: Bool, lastVideo: @autoclosure () -> String?) {
+        if shorts { self = .publicShorts }
+        else if lastVideo() == nil { self = .search }
+        else { self = .home }
+    }
+}
+
 /// Same guest-only allowlist as the Android host. No login cookies or redirects.
 enum GuestPolicy {
     private static let allowed: Set<String> = [

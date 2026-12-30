@@ -24,6 +24,10 @@ struct GuestChecks {
         }
         let home = URL(string:"https://www.youtube.com/")!
         let browse = URL(string:"https://www.youtube.com/youtubei/v1/browse")!
+        precondition(GuestFeedRoute(shorts:false,lastVideo:nil) == .search)
+        precondition(GuestFeedRoute(shorts:false,lastVideo:"AAAAAAAAAAA") == .home)
+        precondition(GuestFeedRoute(shorts:true,lastVideo:nil) == .publicShorts)
+        precondition(GuestFeedRoute(shorts:true,lastVideo:"AAAAAAAAAAA") == .publicShorts)
         func cookie(_ name:String, _ domain:String = ".youtube.com", _ path:String = "/") -> HTTPCookie {
             HTTPCookie(properties:[.name:name,.domain:domain,.path:path,.value:"fixture",.secure:"TRUE"])!
         }

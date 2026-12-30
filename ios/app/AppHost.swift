@@ -57,7 +57,7 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLo
     func editSource(ticket:Int32, shorts:Bool, operation:String, draft:String) {
         sources.edit(ticket,operation,draft,over:screen) { [weak self] message in
             if operation == "clear", message.isEmpty {
-                self?.sources.guestCookiesMissing { [weak self] missing in
+                self?.sources.guestHomeUnavailable { [weak self] missing in
                     self?.host.sourceLoggedOut(ticket:ticket,noGuestCookies:missing)
                 }
                 return
@@ -66,9 +66,9 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLo
         }
     }
     func requestVideoIds(ticket:Int32, shorts:Bool, pageToken:String) {
-        sources.load(ticket,shorts) { [weak self] ids,message,loggedIn,noGuestCookies in
+        sources.load(ticket,shorts) { [weak self] ids,message,loggedIn,guestUnavailable in
             if !loggedIn && ids.isEmpty && message.isEmpty {
-                self?.host.sourceLoggedOut(ticket:ticket,noGuestCookies:noGuestCookies)
+                self?.host.sourceLoggedOut(ticket:ticket,noGuestCookies:guestUnavailable)
                 return
             }
             self?.host.videoIdsReply(ticket:ticket,videoIds:ids,nextPageToken:"",failure:message)

@@ -46,7 +46,11 @@ class AppleBrowseTest {
         override fun requestVideoIds(ticket:Int,shorts:Boolean,pageToken:String) {
             check(connected || sharedWebSession)
             idCalls.add(shorts to pageToken)
-            if (expired) { host.sourceLoggedOut(ticket,noGuestCookies); return }
+            if (expired) {
+                // The public Shorts resolver can start with an empty guest jar.
+                host.sourceLoggedOut(ticket, !shorts && noGuestCookies)
+                return
+            }
             when {
                 shorts -> {
                     reelSeeds++
@@ -286,6 +290,7 @@ class AppleBrowseTest {
             expired = true
             noGuestCookies = true
             idList = listOf("AAAAAAAAAAA","AAAAAAAAAAA")
+            shortList = listOf("WWWWWWWWWWW")
         }
         try {
             withTimeout(10000) {
@@ -302,7 +307,7 @@ class AppleBrowseTest {
                 val source = settings.items.single { it.action == "NET.HOME_SOURCE" }
                 assertEquals("https://youtube.com",source.sourceValue)
                 d.click(settings,source.action,text="login\n"+source.sourceValue)
-                val ready = d.until { it.context == "SETTINGS" && it.upNext?.key == "SSSSSSSSSSS" }
+                val ready = d.until { it.context == "SETTINGS" && it.upNext?.key == "WWWWWWWWWWW" }
                 assertEquals(1,d.logins)
                 d.click(ready,"SELECT_ROOT","HOME")
                 val updated = d.until { it.context == "HOME" && !it.loading && it.rows.isNotEmpty() }
@@ -324,14 +329,41 @@ class AppleBrowseTest {
         } finally { d.shutdown() }
     }
 
-    @Test fun guestWithCookiesKeepsBrowseWhenWebSourceHasNoIds() = runBlocking {
+    @Test fun guestCanOpenPublicShortsWhileHomeStillSuggestsSearch() = runBlocking {
         Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
-        val d = Device().apply { sharedWebSession = true; expired = true }
+        val d = Device().apply { sharedWebSession = true; expired = true; noGuestCookies = true }
+        try {
+            withTimeout(10000) {
+                d.host.start()
+                val home = d.until { it.context == "HOME" && it.suggestSearch && it.upNext?.key == "SSSSSSSSSSS" }
+                assertTrue(home.rows.isEmpty() && home.message.isEmpty() && !home.signedIn)
+                assertEquals(0,d.homes)
+                assertEquals(0,d.loads)
+                assertEquals("SSSSSSSSSSS", d.prepared.receive())
+                d.click(home,"SELECT_ROOT","SHORTS")
+                val (_,video) = d.presented.receive()
+                assertEquals("SSSSSSSSSSS", video)
+                assertEquals("TTTTTTTTTTT", d.prepared.receive())
+                assertEquals(1,d.reelSeeds)
+                assertTrue(d.reads.isEmpty() && d.logins == 0)
+            }
+        } finally { d.shutdown() }
+    }
+
+    @Test fun guestWithHistoryKeepsBrowseWhenWebSourceHasNoIds() = runBlocking {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val d = Device().apply {
+            sharedWebSession = true
+            expired = true
+            disk["A/liquid-snake.FEED"] = "AAAAAAAAAAA"
+        }
         try {
             withTimeout(10000) {
                 d.host.start()
                 val home = d.until { it.context == "HOME" && !it.loading && it.upNext != null }
                 assertFalse(home.suggestSearch)
+                assertTrue(home.fromLastVideo)
+                assertEquals(listOf("CCCCCCCCCCC","EEEEEEEEEEE"),home.rows.map { it.key })
                 assertEquals(1,d.homes)
                 assertTrue(d.idCalls.any { !it.first } && d.idCalls.any { it.first })
                 assertTrue(d.reads.isEmpty() && !home.signedIn)
