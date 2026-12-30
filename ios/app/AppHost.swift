@@ -49,11 +49,36 @@ private final class LogFiles: DiagnosticDisk {
 }
 
 @main
-final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLogServices, AppleAccountServices, AppleLibraryServices, AppleWriteServices, WKHTTPCookieStoreObserver {
+final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLogServices, AppleAccountServices, AppleLibraryServices, AppleVideoIdProvider, AppleSourceSettings, AppleWriteServices, WKHTTPCookieStoreObserver {
     private let google = GoogleAccount()
+    private let sources = FeedSource()
+    func sourceConfiguration(shorts:Bool) -> String { sources.configuration(shorts) }
+    func editSource(ticket:Int32, shorts:Bool, operation:String, draft:String) {
+        sources.edit(ticket,shorts,operation,draft,over:screen) { [weak self] message in
+            self?.host.videoIdsReply(ticket:ticket,videoIds:[],nextPageToken:"",failure:message)
+        }
+    }
+    func requestVideoIds(ticket:Int32, shorts:Bool, pageToken:String) {
+        sources.load(ticket,shorts) { [weak self] ids,message,loggedIn in
+            if !loggedIn {
+                self?.host.sourceLoggedOut(ticket:ticket)
+                return
+            }
+            self?.host.videoIdsReply(ticket:ticket,videoIds:ids,nextPageToken:"",failure:message)
+        }
+    }
+    func cancelVideoIds(ticket:Int32) { sources.cancel(ticket) }
     var configured: Bool { google.configured }
     func accountRequest(ticket:Int32, operation:String) {
+        let switching = google.signedIn
         google.run(ticket,operation) { [weak self] result,status,token in
+            if (operation == "SIGN_OUT" && result == "GUEST") ||
+                (operation == "SIGN_IN" && (result == "CHANNEL" || result == "NO_CHANNEL") && switching) {
+                self?.sources.clearSession { [weak self] in
+                    self?.host.accountReply(ticket:ticket,outcome:result,status:status,tokenEndpoint:token)
+                }
+                return
+            }
             self?.host.accountReply(ticket:ticket,outcome:result,status:status,tokenEndpoint:token)
         }
     }
@@ -156,6 +181,7 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLo
         emulator?.foreground(false)
         screen.setBackground(true)
         host.foreground(active:false)
+        sources.stop()
     }
     fileprivate func enterForeground() {
         guard background else { return }
@@ -167,6 +193,7 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLo
     func applicationWillTerminate(_ application: UIApplication) {
         emulator?.close()
         emulator = nil
+        sources.stop()
         guest.httpCookieStore.remove(self)
         host.close()
     }
@@ -180,12 +207,10 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLo
         return URLSession(configuration:config,delegate:RedirectGuard(),delegateQueue:nil)
     }()
     func read(key: String) -> String? {
-        if key == "liquid-snake.NET.options" { return google.feedRotation }
         return key == "liquid-snake.FEED" ? GuestVault.lastVideo() : UserDefaults.standard.string(forKey:key)
     }
     func save(key: String, value: String) {
-        if key == "liquid-snake.NET.options" { google.feedRotation = value }
-        else if key == "liquid-snake.FEED" { GuestVault.saveVideo(value) }
+        if key == "liquid-snake.FEED" { GuestVault.saveVideo(value) }
         else { UserDefaults.standard.set(value,forKey:key) }
     }
     func cancel(ticket: Int32) { tasks.removeValue(forKey:ticket)?.cancel() }

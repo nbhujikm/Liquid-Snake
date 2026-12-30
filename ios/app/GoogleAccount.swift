@@ -10,28 +10,11 @@ import UIKit
     private var callback: String { scheme + ":/oauth2redirect" }
     var configured: Bool { !client.isEmpty }
     private var channelID: String?
-    // Only a local namespace crosses into AppHost. Neither the Google
-    // channel identifier nor account credentials enter the shared module.
-    private static let rotationKey = "liquid-snake.NET.options"
-    private var rotationOwner: String? {
-        guard let channelID, !channelID.isEmpty else { return nil }
-        return Data(SHA256.hash(data:Data((client + "/" + channelID).utf8))).base64EncodedString()
-    }
-    var feedRotation: String? {
-        get {
-            guard let owner = rotationOwner,
-                  let saved = UserDefaults.standard.dictionary(forKey:Self.rotationKey),
-                  saved["owner"] as? String == owner else { return nil }
-            return saved["value"] as? String
-        }
-        set {
-            guard let owner = rotationOwner, let newValue else {
-                UserDefaults.standard.removeObject(forKey:Self.rotationKey)
-                return
-            }
-            UserDefaults.standard.set(["owner":owner,"value":newValue],forKey:Self.rotationKey)
-        }
-    }
+    var signedIn: Bool { readBearer != nil }
+    private var readUntil = Date.distantPast
+    private var renewal: Task<String,Error>?
+    private var libraryEpoch = 0
+    private var readRevoked = false
     private var readBearer: String?
     private struct WriteAccess: Codable {
         let channel: String
@@ -60,15 +43,48 @@ import UIKit
 
     func cancelLibrary(_ ticket:Int32) { reading.removeValue(forKey:ticket)?.cancel() }
 
-    private func replaceLibrary(_ bearer:String?) {
+    private func replaceLibrary(_ bearer:String?, lifetime:Double = 0) {
+        libraryEpoch += 1
+        renewal?.cancel()
+        renewal = nil
         reading.values.forEach { $0.cancel() }
         reading.removeAll()
+        readRevoked = false
         readBearer = bearer
+        readUntil = Date().addingTimeInterval(max(0,lifetime-90))
+    }
+
+    // One renewal per identity, shared by metadata, subscriptions and chat.
+    private func readCredential(rejected:String? = nil) async throws -> String {
+        guard !readRevoked, let bearer = readBearer else { throw Failure(outcome:"EXPIRED",status:401) }
+        if let renewal { return try await renewal.value }
+        if readUntil > Date(), rejected != bearer { return bearer }
+        let epoch = libraryEpoch
+        let task = Task<String,Error> { @MainActor [self] in
+            guard let refresh = try await KeychainToken.read(client) else {
+                throw Failure(outcome:"EXPIRED",status:401)
+            }
+            let tokens = try await exchange(["client_id":client,"refresh_token":refresh,"grant_type":"refresh_token"])
+            try Task.checkCancellation()
+            guard epoch == libraryEpoch, let token = tokens["access_token"] as? String else { throw CancellationError() }
+            if let updated = tokens["refresh_token"] as? String, !updated.isEmpty, updated != refresh {
+                try await KeychainToken.replace(updated,account:client)
+            }
+            try Task.checkCancellation()
+            guard epoch == libraryEpoch else { throw CancellationError() }
+            readBearer = token
+            readUntil = Date().addingTimeInterval(max(0,lifetime(tokens)-90))
+            return token
+        }
+        renewal = task
+        defer { if libraryEpoch == epoch { renewal = nil } }
+        return try await task.value
     }
 
     func library(_ ticket:Int32, _ operation:String, _ ids:String, _ token:String,
                  result:@escaping (Int32,String) -> Void) {
-        guard let credential = readBearer else { result(401,""); return }
+        guard signedIn else { result(401,""); return }
+        let epoch = libraryEpoch
         let method: String
         var args: [String:String]
         switch operation {
@@ -95,10 +111,6 @@ import UIKit
             method = "videos"
             args = ["id":ids,"part":"snippet,statistics,contentDetails",
                     "fields":"items(id,snippet(title,channelTitle,channelId,categoryId,liveBroadcastContent,publishedAt,thumbnails),statistics(viewCount,likeCount),contentDetails/duration)"]
-        case "likes":
-            method = "videos"
-            args = ["myRating":"like","part":"snippet","maxResults":"25",
-                    "fields":"items(id,snippet(title,channelId,categoryId))"]
         case "ratings":
             method = "videos/getRating"
             args = ["id":ids,"fields":"items(videoId,rating)"]
@@ -108,18 +120,31 @@ import UIKit
         var target = URLComponents(string:"https://www.googleapis.com/youtube/v3/" + method)
         target?.queryItems = args.map { URLQueryItem(name:$0.key,value:$0.value) }
         guard let url = target?.url else { result(400,""); return }
-        var request = URLRequest(url:url)
-        request.setValue("Bearer " + credential,forHTTPHeaderField:"Authorization")
         reading[ticket] = Task { [weak self] in
             guard let self else { return }
             defer { self.reading.removeValue(forKey:ticket) }
             do {
-                let (data,response) = try await self.api.data(for:request)
-                guard !Task.isCancelled, self.readBearer == credential else { return }
-                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                result(Int32(status),String(decoding:data,as:UTF8.self))
+                var credential = try await self.readCredential()
+                for attempt in 0...1 {
+                    guard !Task.isCancelled, self.libraryEpoch == epoch else { return }
+                    var request = URLRequest(url:url)
+                    request.setValue("Bearer " + credential,forHTTPHeaderField:"Authorization")
+                    let (data,response) = try await self.api.data(for:request)
+                    guard !Task.isCancelled, self.libraryEpoch == epoch else { return }
+                    let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                    if status == 401 && attempt == 0 {
+                        credential = try await self.readCredential(rejected:credential)
+                        continue
+                    }
+                    result(Int32(status),String(decoding:data,as:UTF8.self))
+                    return
+                }
             } catch {
-                if !Task.isCancelled { result(0,"") }
+                guard !Task.isCancelled, self.libraryEpoch == epoch else { return }
+                let failure = error as? Failure
+                if failure?.outcome == "EXPIRED" { self.readRevoked = true }
+                let status = failure?.outcome == "EXPIRED" ? 401 : (failure?.status ?? 0)
+                result(Int32(status),"")
             }
         }
     }
@@ -209,7 +234,7 @@ import UIKit
                       "code_challenge_method":"S256"]
         // Only an explicit account selection asks for the chooser. Google
         // asks for the separate write scope when it has not been granted.
-        if !writing { values["prompt"] = "select_account" }
+        if !writing && signedIn { values["prompt"] = "select_account" }
         url.queryItems = values.map { URLQueryItem(name:$0.key,value:$0.value) }
         guard let endpoint = url.url, let parent = InteractionWindow.current else { throw Failure(outcome:"FAILED") }
         let id = ticket
@@ -222,7 +247,7 @@ import UIKit
                     self.finishBrowser(url,error)
                 }
             }
-            session.prefersEphemeralWebBrowserSession = !writing
+            session.prefersEphemeralWebBrowserSession = false
             session.presentationContextProvider = self
             browser = session
             if !session.start() { finishBrowser(nil,Failure(outcome:"FAILED")) }
@@ -238,9 +263,34 @@ import UIKit
         return code
     }
 
+    private func lifetime(_ tokens:[String:Any]) -> Double {
+        (tokens["expires_in"] as? NSNumber)?.doubleValue ??
+            (tokens["expires_in"] as? String).flatMap { Double($0) } ?? 0
+    }
+
+    private func exchange(_ fields:[String:String]) async throws -> [String:Any] {
+        var request = URLRequest(url:URL(string:"https://oauth2.googleapis.com/token")!)
+        request.httpMethod = "POST"
+        request.setValue("application/x-www-form-urlencoded",forHTTPHeaderField:"Content-Type")
+        var body = URLComponents()
+        body.queryItems = fields.map { URLQueryItem(name:$0.key,value:$0.value) }
+        request.httpBody = body.percentEncodedQuery?.replacingOccurrences(of:"+",with:"%2B").data(using:.utf8)
+        let (data,response) = try await api.data(for:request)
+        try Task.checkCancellation()
+        guard let http = response as? HTTPURLResponse else { throw Failure(outcome:"NETWORK") }
+        let tokens = try? JSONSerialization.jsonObject(with:data) as? [String:Any]
+        guard http.statusCode == 200, let tokens, let bearer = tokens["access_token"] as? String,
+              !bearer.isEmpty else {
+            let expired = tokens?["error"] as? String == "invalid_grant"
+            throw Failure(outcome:expired ? "EXPIRED" : "DENIED",status:http.statusCode,tokenEndpoint:true)
+        }
+        return tokens
+    }
+
     private func perform(_ action:String, _ write:Write?) async throws -> Failure {
         let account = write.flatMap { _ in channelID.map(writeKey) } ?? client
         if action == "SIGN_OUT" {
+            renewal?.cancel()
             if let channelID {
                 try await rememberAccess(nil,account:writeKey(channelID))
                 try await KeychainToken.replace(nil,account:writeKey(channelID))
@@ -248,7 +298,7 @@ import UIKit
             writeAccess = nil
             try await KeychainToken.replace(nil,account:client)
             replaceLibrary(nil)
-            feedRotation = nil
+            UserDefaults.standard.removeObject(forKey:"liquid-snake.NET.options")
             channelID = nil
             return Failure(outcome:"GUEST")
         }
@@ -289,22 +339,13 @@ import UIKit
         default: throw Failure(outcome:"FAILED")
         }
         try Task.checkCancellation()
-        var request = URLRequest(url:URL(string:"https://oauth2.googleapis.com/token")!)
-        request.httpMethod = "POST"
-        request.setValue("application/x-www-form-urlencoded",forHTTPHeaderField:"Content-Type")
-        var body = URLComponents()
-        body.queryItems = fields.map { URLQueryItem(name:$0.key,value:$0.value) }
-        request.httpBody = body.percentEncodedQuery?.replacingOccurrences(of:"+",with:"%2B").data(using:.utf8)
-        let (data,response) = try await api.data(for:request)
-        try Task.checkCancellation()
-        guard let http = response as? HTTPURLResponse else { throw Failure(outcome:"NETWORK") }
-        let tokens = try? JSONSerialization.jsonObject(with:data) as? [String:Any]
-        guard http.statusCode == 200, let bearer = tokens?["access_token"] as? String,
-              !bearer.isEmpty else {
-            let expired = tokens?["error"] as? String == "invalid_grant"
-            if expired && existing != nil { try await KeychainToken.replace(nil,account:account) }
-            throw Failure(outcome:expired ? "EXPIRED" : "DENIED",status:http.statusCode,tokenEndpoint:true)
+        let response: [String:Any]
+        do { response = try await exchange(fields) }
+        catch let error as Failure {
+            if error.outcome == "EXPIRED" && existing != nil { try await KeychainToken.replace(nil,account:account) }
+            throw error
         }
+        guard let bearer = response["access_token"] as? String else { throw Failure(outcome:"DENIED") }
         var check = URLRequest(url:URL(string:"https://www.googleapis.com/youtube/v3/channels?part=id&mine=true&maxResults=1")!)
         check.setValue("Bearer " + bearer,forHTTPHeaderField:"Authorization")
         let (payload,answer) = try await api.data(for:check)
@@ -320,7 +361,7 @@ import UIKit
         }
         let channel = items.first?["id"] as? String
         if let write {
-            let granted = (tokens?["scope"] as? String)?.components(separatedBy:" ").contains(Self.writeScope)
+            let granted = (response["scope"] as? String)?.components(separatedBy:" ").contains(Self.writeScope)
             // A refresh response may omit an unchanged scope. Only a verified
             // write grant for this exact client and YouTube channel lives here.
             guard let channel, channel == channelID, account == writeKey(channel),
@@ -331,11 +372,10 @@ import UIKit
             // The grant belongs to this channel even if the original video
             // has changed while the consent dialog was on screen. Never apply
             // the original action unless its exact binding is still current.
-            let ttl = (tokens?["expires_in"] as? NSNumber)?.doubleValue ??
-                (tokens?["expires_in"] as? String).flatMap { Double($0) } ?? 0
+            let ttl = lifetime(response)
             let access = WriteAccess(channel:channel,bearer:bearer,until:Date().addingTimeInterval(max(0,ttl-90)))
             writeAccess = access
-            if let renewal = tokens?["refresh_token"] as? String, !renewal.isEmpty {
+            if let renewal = response["refresh_token"] as? String, !renewal.isEmpty {
                 if renewal != existing { try await KeychainToken.replace(renewal,account:account) }
                 if existing == nil { try await rememberAccess(nil,account:account) }
             } else if existing == nil && access.usable(for:channel) {
@@ -345,15 +385,15 @@ import UIKit
             guard write.valid() else { throw CancellationError() }
             return try await submit(write,bearer:bearer)
         }
-        guard let refresh = (tokens?["refresh_token"] as? String) ?? existing, !refresh.isEmpty
+        guard let refresh = (response["refresh_token"] as? String) ?? existing, !refresh.isEmpty
             else { throw Failure(outcome:"DENIED",tokenEndpoint:true) }
+        renewal?.cancel()
         if refresh != existing { try await KeychainToken.replace(refresh,account:account) }
         try Task.checkCancellation()
         writeAccess = nil
-        replaceLibrary(bearer)
+        replaceLibrary(bearer,lifetime:lifetime(response))
         channelID = channel
-        let storedOwner = UserDefaults.standard.dictionary(forKey:Self.rotationKey)?["owner"] as? String
-        if storedOwner != rotationOwner { feedRotation = nil }
+        UserDefaults.standard.removeObject(forKey:"liquid-snake.NET.options")
         return Failure(outcome:items.isEmpty ? "NO_CHANNEL" : "CHANNEL",status:reply.statusCode)
     }
 

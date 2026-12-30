@@ -57,7 +57,6 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         var retryRefresh = false
         var prepared: Page? = null
         var preparing: Job? = null
-        var topicRevision = 0L
         var revision = 0L
         var sections = emptyList<Section>()
         var defaultSection: String? = null
@@ -216,56 +215,6 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         return if (name.isEmpty() || name == row.title) row else row.copy(title=name)
     }
 
-    // Topic pages reuse the same bounded channel cache as OPEN_CHANNEL. A change
-    // of tab stops the sequence. Any already shared page still belongs to its channel.
-    private fun Collection.topicChannels():List<String> {
-        val seed = if (useSuggestions(this)) suggestions?.rows.orEmpty() else rows
-        val authors = (seed + collections[roots["SUBSCRIPTIONS"]]?.rows.orEmpty()).asSequence()
-            .mapNotNull { it.channelId }.filter { it !in options.blocked }.distinct().toList()
-        val follows = net.accountView.value.subscriptions
-        val discovery = authors.firstOrNull { it !in follows }
-        return (listOfNotNull(discovery) + authors).distinct().take(3)
-    }
-
-    private var topicRevision = 0L
-
-    private fun warmTopic(root:Collection) {
-        if (!preloadShorts || root.request.kind != ContextKind.HOME || current() !== root) return
-        val key = selected(root)
-        val slugs = when (key) {
-            "ls-posts" -> setOf("posts","community")
-            "ls-podcasts" -> setOf("shows","podcasts")
-            "ls-live" -> setOf("streams")
-            "ls-mixes" -> setOf("playlists")
-            else -> return
-        }
-        root.warm?.cancel()
-        root.warm = scope.launch {
-            fun valid() = current() === root && selected(root) == key
-            for (author in root.topicChannels()) {
-                if (!valid()) break
-                val id = channels.remove(author) ?: create(RequestContext(ContextKind.CHANNEL,channelId=author),Retention.CACHE).id
-                channels[author] = id
-                trimChannels()
-                val info = collections[id] ?: continue
-                if (info.state != LoadState.READY) load(info,speculative=true).join()
-                if (!valid() || collections[id] !== info) break
-                val tab = info.sections.firstOrNull { it.request.section in slugs } ?: continue
-                if (tab.request == info.request) continue
-                val child = info.children.getOrPut(tab.id) {
-                    create(tab.request,Retention.CHILD,id,id,tab.shorts).id
-                }
-                val section = collections[child] ?: continue
-                val revision = topicRevision
-                val stale = section.topicRevision != revision
-                if (section.state != LoadState.READY || stale) {
-                    val result = load(section,speculative=true,refresh=stale).await()
-                    if (result is Accepted) section.topicRevision = revision
-                }
-            }
-        }
-    }
-
     private fun warmSections(c:Collection) {
         if (!preloadShorts || c.request.kind != ContextKind.CHANNEL || c.state != LoadState.READY ||
             c.warm?.isActive == true || base(control.navigationSnapshot().context) !== c) return
@@ -295,6 +244,23 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         control = links.require(Address.CONTROL)
         supervisor = links.require(Address.SUPERVISOR)
         links.observe(control.navigationChanges) { onNavigation(it.next) }
+        links.observe(net.sourceChanges) { change ->
+            val root = collections[roots[change.feed.name]]
+            if (root != null && root.id !in pinned && net.accountSession.authenticated) {
+                root.prepared = null
+                if (change.cleared) {
+                    // Clearing a session must not immediately contact the site again.
+                    root.revision++
+                    root.load?.cancel()
+                    root.load = null
+                    root.preparing?.cancel()
+                    root.preparing = null
+                    root.error = null
+                    applyPage(root,Page(emptyList()),false,null)
+                    publish()
+                } else load(root,refresh=true,replaceSource=true)
+            }
+        }
         links.observe(net.commandOffers) {
             if (roots.isNotEmpty()) {
                 if (epoch != net.accountSession.id) switchAccount() else publish()
@@ -431,10 +397,12 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
 
     private fun resumeFeeds() {
         val home = collections[roots["HOME"]] ?: return
-        topicRevision++
         val targets = listOfNotNull(home,collections[roots["SHORTS"]],collections[roots["SUBSCRIPTIONS"]]) +
             home.children.values.mapNotNull { collections[it] }
         for (target in targets.distinctBy { it.id }) {
+            // A foreground transition alone must not create a web source run.
+            if (net.hasSourceSettings && net.accountSession.authenticated &&
+                target.request.kind != ContextKind.SUBSCRIPTIONS) continue
             if (target.id in pinned || target.state == LoadState.LOADING || collections[target.id] !== target ||
                 (inboxScope != null && target === current())) continue
             target.prepared = null
@@ -522,19 +490,13 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
             Section("clips","Shorts",root.request,true))
     }
 
-    private fun publicClips(root: Collection): List<ContentRow> {
-        if (!preloadShorts || root.request.kind != ContextKind.HOME) return emptyList()
-        val main = if (useSuggestions(root)) suggestions?.rows.orEmpty() else root.rows
-        if (main.none { it.kind == ContentKind.VIDEO } || main.count { it.kind == ContentKind.SHORT } >= 4) return emptyList()
-        val ids = main.mapTo(mutableSetOf()) { it.id }
-        return collections[roots["SHORTS"]]?.rows.orEmpty().filter { it.kind == ContentKind.SHORT && it.id !in ids }
-    }
-
     private fun selected(root: Collection): String? =
         browse.selected(root.id)?.takeIf { key -> menu(root).any { it.id == key } } ?: root.defaultSection ?: menu(root).firstOrNull()?.id
 
     private fun current(context: String = control.navigationSnapshot().context): Collection? {
         val root = base(context) ?: return null
+        if (context == "HOME" && net.subscriptionFallback && selected(root) == "all")
+            return collections[roots["SUBSCRIPTIONS"]]
         return collections[root.children[selected(root)]] ?: root
     }
 
@@ -566,7 +528,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         val base = rawItems(id)
         val list = if (c.state == LoadState.LOADING && c.retryRefresh && c.prepared != null &&
             (c.request.kind != ContextKind.HOME || selected(c) == "all"))
-            (c.prepared!!.rows + base).distinctBy { it.id }.snapshotList() else base
+            c.prepared!!.rows.snapshotList() else base
         val visible = if (options.blocked.isEmpty() || c.request.kind in setOf(ContextKind.CHANNEL,ContextKind.CHANNEL_TAB))
             list else list.filter { it.channelId !in options.blocked || it.id == c.focused }
         return if (options.original) visible.map(::displayed) else visible
@@ -576,22 +538,14 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         val c = collections[id] ?: return emptyList()
         if (c.request.kind == ContextKind.HOME) {
             val rows = if (useSuggestions(c)) requireNotNull(suggestions).rows else c.rows
-            val clips = publicClips(c)
             val filter = selected(c)
             if (filter?.startsWith("ls-") == true) {
-                val sources = c.topicChannels()
-                val extra = collections[roots["SUBSCRIPTIONS"]]?.rows.orEmpty() +
-                    collections.values.filter { it.request.kind in setOf(ContextKind.CHANNEL,ContextKind.CHANNEL_TAB) &&
-                        it.request.channelId in sources }.flatMap { source ->
-                        if (source.request.section in setOf("podcasts","shows")) source.rows.map { it.copy(podcast=true) }
-                        else source.rows
-                    }
-                return (rows+extra).topic(filter).distinctBy { it.id }
+                return rows.topic(filter)
             }
             return when (selected(c).takeIf { c.sections.isEmpty() }) {
                 "videos" -> rows.filter { it.kind == ContentKind.VIDEO }
-                "clips" -> rows.filter { it.kind == ContentKind.SHORT } + clips
-                else -> if (clips.isEmpty()) rows else rows.take(2) + clips + rows.drop(2)
+                "clips" -> rows.filter { it.kind == ContentKind.SHORT }
+                else -> rows
             }.snapshotList()
         }
         // Recommendations belong to the Watch response, even when Browse
@@ -655,7 +609,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         view.value = FeedView(c?.let { toView(it, root ?: it) }, c?.current?.let(::decorate)?.let(::displayed),
             comments?.let { toView(it, it) }, comments?.count ?: c?.commentInfo?.count, shortIndex,
             c?.takeIf { shortIndex != null }?.let { items(it.id).size } ?: 0, c?.detailsLoading == true, c?.shortDescription.orEmpty(),
-            info?.channel?.takeIf { it.id == author }, info?.state ?: LoadState.IDLE, info?.error, preview, epoch, root?.let(::publicClips)?.isNotEmpty() == true,
+            info?.channel?.takeIf { it.id == author }, info?.state ?: LoadState.IDLE, info?.error, preview, epoch, false,
             replay?.takeIf { nav.context == "HOME" && root != null && selected(root) == "all" },
             collections[c?.commentsId]?.rows?.firstOrNull(),
             chat != null,chat?.lines.orEmpty(),chat?.error.orEmpty(),root?.channel?.id in options.blocked)
@@ -756,8 +710,9 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         }
     }
 
-    private fun load(c: Collection, append: Boolean = false, dispatch: Dispatch = Dispatch(), speculative: Boolean = false, refresh: Boolean = false): Deferred<Outcome> {
-        c.load?.let { if (c.state == LoadState.LOADING && c.retryAppend == append && (!refresh || c.retryRefresh)) return it }
+    private fun load(c: Collection, append: Boolean = false, dispatch: Dispatch = Dispatch(), speculative: Boolean = false, refresh: Boolean = false,
+                     replaceSource:Boolean = false): Deferred<Outcome> {
+        if (!replaceSource) c.load?.let { if (c.state == LoadState.LOADING && c.retryAppend == append && (!refresh || c.retryRefresh)) return it }
         val pending = c.preparing.takeIf { append && !refresh }
         if (pending == null) {
             c.preparing?.cancel()
@@ -782,21 +737,16 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
                     applyPage(c,cached,true,cursor)
                     resolveTitles(c)
                 } else if (append && homeSource(c)) {
-                    val before = if (refresh) c.rows.mapTo(mutableSetOf()) { it.id } else emptySet()
                     appendHome(c, revision, dispatch)
-                    if (refresh) {
-                        c.rows = c.rows.sortedBy { it.id in before }.snapshotList()
-                        metadataRevision++
-                    }
                 } else {
-                    val home = if (preloadShorts && !append && request.kind == ContextKind.SHORTS)
-                        collections[roots["HOME"]]?.let { root ->
-                            (if (useSuggestions(root)) suggestions?.rows.orEmpty() else root.rows)
-                                .filter { it.channelId !in options.blocked }.take(50)
-                        }.orEmpty() else emptyList()
-                    val previous = if (refresh) c.rows.mapTo(mutableSetOf()) { it.id } else emptySet()
-                    val page = pageRequest(PageRequest(request,cursor,refresh,home,previous,
-                        if (refresh) c.cursor else null), dispatch)
+                    val previous = if (refresh && !replaceSource) c.rows.mapTo(mutableSetOf()) { it.id } else emptySet()
+                    val page = pageRequest(PageRequest(request,cursor,refresh,previous), dispatch)
+                    if (refresh && previous.isNotEmpty() && page.rows.isEmpty() && net.accountSession.authenticated &&
+                        request.kind in setOf(ContextKind.HOME,ContextKind.HOME_TAB,ContextKind.SHORTS)) {
+                        c.prepared = null
+                        c.state = LoadState.READY
+                        return@async Accepted()
+                    }
                     if (refresh && previous.isNotEmpty() && page.rows.isEmpty() &&
                         request.kind in setOf(ContextKind.HOME,ContextKind.HOME_TAB,ContextKind.SHORTS,ContextKind.CHANNEL_TAB))
                         throw ProviderFailure("Нет свежих данных. Сохранена предыдущая лента.")
@@ -805,7 +755,6 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
                     if (!append) {
                         previewDiscussion(c)
                         warmSections(c)
-                        warmTopic(c)
                     }
                     resolveTitles(c)
                 }
@@ -904,7 +853,8 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
             if (!append) previous.values.asSequence().filter {
                 (follows == null || it.channelId in follows) && it.id !in result
             }.take(200).forEach { result[it.id] = it }
-            c.rows = result.values.sortedByDescending { it.published }.snapshotList()
+            c.rows = result.values.filter { follows == null || it.channelId in follows }
+                .sortedByDescending { it.published }.snapshotList()
         } else c.rows = result.values.snapshotList()
         if (c.request.kind == ContextKind.HOME) {
             homeNudge = false
@@ -1059,7 +1009,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
             if (c.state == LoadState.READY) resolveTitles(c)
         }
         collections[roots["HOME"]]?.warm?.cancel()
-        base(next.context)?.let { warmSections(it); warmTopic(it) }
+        base(next.context)?.let { warmSections(it) }
         val child = c?.takeIf { it.id == browse.comments }?.let { parent ->
             parent.commentInfo?.let { info ->
                 collections[parent.commentsId] ?: create(info.request, Retention.CHILD, parent.id, parent.id)
@@ -1232,14 +1182,17 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
                 val home = collections[roots["HOME"]]
                 val related = preloadShorts && c.request.kind in setOf(ContextKind.HOME,ContextKind.HOME_TAB,
                     ContextKind.SUBSCRIPTIONS,ContextKind.SHORTS)
-                if (related) topicRevision++
                 fun reload(target:Collection, background:Boolean):Deferred<Outcome> {
                     val chain = suggestions?.takeIf { useSuggestions(target) }
                     return load(chain ?: target,append=chain != null,dispatch=message.dispatch,
                         speculative=background,refresh=true)
                 }
                 val primary = reload(c,false)
-                if (related && home != null) {
+                val nav = control.navigationSnapshot()
+                if (nav.context == "NOTIFICATIONS") {
+                    inboxScope = null
+                    updateInbox(nav)
+                } else if (related && home != null) {
                     val siblings = (listOfNotNull(home,collections[roots["SHORTS"]]) +
                         home.children.values.mapNotNull { collections[it] }).distinctBy { it.id }
                     for (other in siblings) {

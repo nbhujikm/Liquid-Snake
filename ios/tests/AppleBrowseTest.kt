@@ -9,7 +9,7 @@ import liquidsnake.*
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppleBrowseTest {
-    private class Device(val anonymous: Boolean = false) : AppleServices, AppleDisplay, WebSurface, Mount, AppleLogServices, AppleLogDisplay, AppleAccountServices, AppleWriteServices, AppleLibraryServices {
+    private class Device(val anonymous: Boolean = false) : AppleServices, AppleDisplay, WebSurface, Mount, AppleLogServices, AppleLogDisplay, AppleAccountServices, AppleWriteServices, AppleLibraryServices, AppleVideoIdProvider, AppleSourceSettings {
         var firstPage = "1"
         var channels = 0
         var inactive = 0
@@ -17,6 +17,48 @@ class AppleBrowseTest {
         var noSubscriptions = false
         var disk = mutableMapOf<String,String>()
         var failMore = false
+        var connected = false
+        var holdBrowse = false
+        var browseMore = 0
+        val browseHolds = Channel<Int>(Channel.UNLIMITED)
+        var expired = false
+        var logins = 0
+        var idList:List<String>? = null
+        var shortList = listOf("SSSSSSSSSSS")
+        val idCalls = mutableListOf<Pair<Boolean,String>>()
+        val batches = mutableListOf<List<String>>()
+        var config = ""
+        override fun sourceConfiguration(shorts:Boolean) = config
+        override fun editSource(ticket:Int,shorts:Boolean,operation:String,draft:String) {
+            if (operation == "login") { logins++; expired = false }
+            if (operation == "clear") config += "-session-cleared" else config = draft
+            host.videoIdsReply(ticket,emptyList(),"","")
+        }
+        override fun requestVideoIds(ticket:Int,shorts:Boolean,pageToken:String) {
+            check(connected)
+            idCalls.add(shorts to pageToken)
+            if (expired) { host.sourceLoggedOut(ticket); return }
+            when {
+                shorts -> {
+                    reelSeeds++
+                    host.videoIdsReply(ticket,shortList,"","")
+                }
+                pageToken.isNotEmpty() -> {
+                    assertEquals("homePage2",pageToken)
+                    browseMore++
+                    host.videoIdsReply(ticket,listOf("${profile}2000000002","${profile}2000000001"),"",
+                        if (failMore) "Page unavailable" else "")
+                }
+                holdBrowse -> browseHolds.trySend(ticket)
+                else -> firstBrowse(ticket)
+            }
+        }
+        override fun cancelVideoIds(ticket:Int) { cancelled.add(ticket) }
+        fun firstBrowse(ticket:Int) {
+            val ids = idList ?: if (discover) listOf("PPPPPPPPPPP","RRRRRRRRRRR")
+                else listOf("${profile}1000000002","${profile}1000000001")
+            host.videoIdsReply(ticket,ids,if (discover || idList != null) "" else "homePage2","")
+        }
         var reelSeeds = 0
         var clipPages = 0
         var profile = "A"
@@ -28,6 +70,7 @@ class AppleBrowseTest {
         override fun cancelLibrary(ticket: Int) { cancelled += ticket }
         override fun libraryRequest(ticket: Int, operation: String, ids: String, token: String) {
             reads += "$profile/$operation/$token"
+            if (operation == "videos") batches.add(ids.split(","))
             if (pausedReads && operation == "subscriptions") { holds.trySend(ticket); return }
             val creator = "UC" + profile.repeat(22)
             if (channels > 0 && operation in setOf("subscriptions","channels","uploads","videos")) {
@@ -41,7 +84,7 @@ class AppleBrowseTest {
                     "uploads" -> if (ids.drop(2).toInt() <= inactive) emptyList()
                         else listOf("""{"contentDetails":{"videoId":"V${ids.takeLast(10)}"}}""")
                     else -> ids.split(",").map { id ->
-                        val day = id.drop(1).toInt().coerceAtMost(28).toString().padStart(2,'0')
+                        val day = (id.drop(1).toIntOrNull() ?: 1).coerceAtMost(28).toString().padStart(2,'0')
                         """{"id":"$id","snippet":{"title":"$id","channelId":"UC${id.drop(1).padStart(22,'0')}","publishedAt":"2026-12-${day}T12:00:00Z"}}"""
                     }
                 }
@@ -69,7 +112,7 @@ class AppleBrowseTest {
                         {"contentDetails":{"videoId":"$profile${page}000000002"}}]$next}"""
                 }
                 "videos" -> """{"items":[""" + ids.split(",").mapIndexed { index,id ->
-                    """{"id":"$id","contentDetails":{"duration":"PT1H8M3S"},"snippet":{"channelId":"$creator","title":"$id","categoryId":"$index",
+                    """{"id":"$id","contentDetails":{"duration":"${when(id) { "SSSSSSSSSSS", "PPPPPPPPPPP" -> "PT22S"; "TTTTTTTTTTT" -> "PT3M"; else -> "PT1H8M3S" }}"},"snippet":{"channelId":"$creator","title":"$id","categoryId":"$index","liveBroadcastContent":"${if (id=="PPPPPPPPPPP") "live" else "none"}",
                          "publishedAt":"2026-12-0${5-index}T12:00:00Z"}}"""
                 }.joinToString() + "]}"
                 "ratings" -> """{"items":[]}"""
@@ -88,6 +131,7 @@ class AppleBrowseTest {
         var signInResult = AccountResult.CHANNEL
         override fun accountRequest(ticket: Int, operation: String) {
             val result = if (operation == "SIGN_IN" || operation == "RESTORE" && restored) signInResult else AccountResult.GUEST
+            if (result != AccountResult.CANCELLED) connected = result == AccountResult.CHANNEL
             host.accountReply(ticket,result.name,if (result == AccountResult.CHANNEL) 200 else 0,false)
         }
         override fun cancelAccount(ticket: Int) {}
@@ -162,14 +206,6 @@ class AppleBrowseTest {
                         {"videoSecondaryInfoRenderer":{"owner":{"videoOwnerRenderer":{"navigationEndpoint":{
                             "browseEndpoint":{"browseId":"$creator"}},"title":{"simpleText":"Author"}}}}}
                     ]}},"secondaryResults":{"secondaryResults":{"results":[]}}}}}"""
-                discover && "/v1/next?" in url && ("LLLLLLLLLLL" in body || "A1000000002" in body) -> {
-                    val suggested = if ("LLLLLLLLLLL" in body) "RRRRRRRRRRR" else "NNNNNNNNNNN"
-                    """{"contents":{"twoColumnWatchNextResults":{"secondaryResults":{"secondaryResults":{"results":[
-                        {"compactVideoRenderer":{"videoId":"$suggested","title":{"simpleText":"Related"},
-                         "shortBylineText":{"runs":[{"text":"Other","navigationEndpoint":{"browseEndpoint":{"browseId":"$creator"}}}]}}},
-                        {"reelItemRenderer":{"videoId":"XXXXXXXXXXX"}}
-                    ]}}}}}"""
-                }
                 restored && "/v1/next?" in url && ("A100000000" in body || "B100000000" in body ||
                     "A200000000" in body || "B200000000" in body || "V00000" in body) ->
                     """{"contents":{"twoColumnWatchNextResults":{"secondaryResults":{"secondaryResults":{"results":[]}}}}}"""
@@ -197,12 +233,7 @@ class AppleBrowseTest {
                         {"compactVideoRenderer":{"videoId":"EEEEEEEEEEE","title":{"simpleText":"More"}}}
                     ]}}}}}"""
                 }
-                discover && "FEwhat_to_watch" in body -> """{"contents":{"richGridRenderer":{"contents":[
-                    {"videoRenderer":{"videoId":"PPPPPPPPPPP","title":{"simpleText":"Live from outside"},
-                     "ownerText":{"runs":[{"text":"Other","navigationEndpoint":{"browseEndpoint":{"browseId":"$creator"}}}]},
-                     "badges":[{"metadataBadgeRenderer":{"style":"BADGE_STYLE_TYPE_LIVE_NOW"}}]}},
-                    {"compactVideoRenderer":{"videoId":"RRRRRRRRRRR","title":{"simpleText":"Repeated"}}}
-                ]}}}"""
+                connected && "FEwhat_to_watch" in body -> error("Unexpected guest fallback")
                 "FEwhat_to_watch" in body && ++homes > 1 && anonymous -> { pendingHome = ticket; return }
                 "FEwhat_to_watch" in body && (homes > 1 || restored) -> """{"contents":{"richGridRenderer":{"contents":[
                     {"videoRenderer":{"videoId":"DDDDDDDDDDD","title":{"simpleText":"Home only"}}}
@@ -378,7 +409,102 @@ class AppleBrowseTest {
         } finally { d.shutdown(); Dispatchers.resetMain() }
     }
 
-    @Test fun discoveryCombinesPublicAndRelatedWithoutPollutingSubscriptionScreens() = runBlocking {
+    @Test fun expiredOnLaunchUsesSubscriptionsAfterLaterAndResetsOnNextLaunch() = runBlocking {
+        repeat(2) { round ->
+            Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+            val d = Device().apply { configured = true; restored = true; expired = true; discover = true }
+            try {
+                withTimeout(10000) {
+                    d.host.start()
+                    val prompt = d.until { p -> p.homeExpired && p.shortsExpired && !p.loading &&
+                        p.items.any { it.action == "NET.SOURCE_LATER" } }
+                    assertTrue(prompt.rows.isEmpty())
+                    if (round == 0) {
+                        d.click(prompt,"NET.SOURCE_LATER",prompt.items.single { it.action == "NET.SOURCE_LATER" }.target)
+                        val fallback = d.until { it.usingSubscriptions && it.context == "HOME" && !it.loading && it.rows.isNotEmpty() }
+                        assertTrue(fallback.rows.all { it.key.startsWith("A") })
+                        assertTrue(fallback.items.none { it.action == "NET.SOURCE_LOGIN" })
+                        d.click(fallback,"REFRESH")
+                        d.until { it.loading }
+                        val again = d.until { !it.loading && it.usingSubscriptions }
+                        assertTrue(again.items.none { it.action == "NET.SOURCE_LATER" })
+                        d.click(again,"SELECT_ROOT","SHORTS")
+                        val clips = d.until { it.context == "SHORTS" && !it.loading }
+                        assertTrue(clips.rows.isEmpty())
+                        assertEquals(0,d.logins)
+                    } else {
+                        d.click(prompt,"NET.SOURCE_LOGIN",prompt.items.single { it.action == "NET.SOURCE_LOGIN" }.target)
+                        val active = d.until { !it.homeExpired && !it.loading && it.rows.firstOrNull()?.key == "PPPPPPPPPPP" }
+                        assertFalse(active.usingSubscriptions)
+                        assertEquals(1,d.logins)
+                    }
+                    assertTrue(d.writes.isEmpty())
+                }
+            } finally { d.shutdown() }
+        }
+    }
+
+    @Test fun refreshDetectsExpiredSourceAndNeverReplacesItWithTrends() = runBlocking {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val d = Device().apply { configured = true; restored = true; discover = true }
+        try {
+            withTimeout(10000) {
+                d.host.start()
+                val list = d.until { it.context == "HOME" && it.signedIn && it.rows.size == 2 && !it.loading }
+                d.expired = true
+                d.click(list,"REFRESH")
+                val warning = d.until { p -> p.homeExpired && !p.loading && p.items.any { it.action == "NET.SOURCE_LOGIN" } }
+                assertEquals(list.rows.map { it.key },warning.rows.map { it.key })
+                d.click(warning,"NET.SOURCE_LATER",warning.items.single { it.action == "NET.SOURCE_LATER" }.target)
+                d.until { it.usingSubscriptions && it.rows.firstOrNull()?.key == "A1000000001" }
+                assertTrue(d.writes.isEmpty())
+            }
+        } finally { d.shutdown() }
+    }
+
+    @Test fun orderedIdsAreBatchedWithoutFallbackAndSettingsRespectControl() = runBlocking {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val ids = (1..101).map { "V"+it.toString().padStart(10,'0') }.reversed()
+        val d = Device().apply {
+            configured = true; restored = true
+            idList = listOf(ids.first(),"bad") + ids
+            shortList = listOf("SSSSSSSSSSS","PPPPPPPPPPP","TTTTTTTTTTT","SSSSSSSSSSS","LLLLLLLLLLL")
+        }
+        try {
+            withTimeout(10000) {
+                d.host.start()
+                val home = d.until { it.signedIn && it.rows.size == 101 && !it.loading }
+                assertEquals(ids,home.rows.map { it.key })
+                assertEquals(ids.chunked(50),d.batches.filter { it.first().startsWith("V") })
+                assertTrue(home.items.none { it.action == "NET.HOME_SOURCE" })
+                d.idList = emptyList()
+                d.click(home,"REFRESH")
+                d.until { it.loading }
+                val kept = d.until { it.signedIn && !it.loading }
+                assertEquals(ids,kept.rows.map { it.key })
+                d.click(kept,"SELECT_ROOT","SHORTS")
+                val shorts = d.until { it.context == "SHORTS" && !it.loading && it.rows.isNotEmpty() }
+                assertEquals(listOf("SSSSSSSSSSS","TTTTTTTTTTT"),shorts.rows.map { it.key })
+                assertTrue(shorts.rows.all { it.kind == "SHORT" })
+                d.click(shorts,"SELECT_ROOT","SETTINGS")
+                val settings = d.until { it.items.any { i -> i.action == "NET.HOME_SOURCE" } }
+                assertTrue(settings.items.any { it.action == "NET.SHORTS_SOURCE" })
+                d.click(settings,"NET.HOME_SOURCE",text="save\nconfig")
+                val saved = d.until { it.items.any { i -> i.action == "NET.HOME_SOURCE" && i.sourceValue == "config" } }
+                val calls = d.idCalls.size
+                d.click(saved,"NET.HOME_SOURCE",text="clear\n")
+                val cleared = d.until { it.items.any { i -> i.action == "NET.HOME_SOURCE" && i.sourceValue == "config-session-cleared" } }
+                assertEquals(calls,d.idCalls.size)
+                d.click(cleared,"SELECT_ROOT","HOME")
+                val empty = d.until { it.context == "HOME" && !it.loading && it.rows.isEmpty() }
+                d.click(empty,"SELECT_ROOT","SUBSCRIPTIONS")
+                d.until { it.context == "SUBSCRIPTIONS" && !it.loading && it.rows.isNotEmpty() }
+                assertTrue(d.writes.isEmpty())
+            }
+        } finally { d.shutdown() }
+    }
+
+    @Test fun homeAndShortsUseOnlyProviderRowsWithoutPollutingSubscriptionScreens() = runBlocking {
         Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
         val d = Device().apply { configured = true; restored = true; discover = true }
         try {
@@ -386,7 +512,7 @@ class AppleBrowseTest {
                 d.host.start()
                 val home = d.until { it.context == "HOME" && it.signedIn && !it.loading && it.rows.isNotEmpty() }
                 val ids = home.rows.map { it.key }
-                assertTrue(ids.containsAll(listOf("PPPPPPPPPPP","RRRRRRRRRRR","NNNNNNNNNNN","A1000000002")))
+                assertEquals(listOf("PPPPPPPPPPP","RRRRRRRRRRR"),ids)
                 assertEquals(ids.distinct(),ids)
                 d.click(home,"SELECT_SECTION","ls-live")
                 val live = d.until { it.sections.any { s -> s.key == "ls-live" && s.selected } }
@@ -401,7 +527,9 @@ class AppleBrowseTest {
                 assertTrue(subs.rows.all { it.key.startsWith("A") })
                 d.click(subs,"SELECT_ROOT","SHORTS")
                 val clips = d.until { it.context == "SHORTS" && !it.loading && it.rows.isNotEmpty() }
-                assertTrue(clips.rows.any { it.key == "XXXXXXXXXXX" })
+                assertEquals("SSSSSSSSSSS",clips.rows.first().key)
+                assertTrue(clips.rows.none { it.key == "XXXXXXXXXXX" })
+                assertTrue(d.reads.none { "/likes/" in it })
                 assertTrue(d.writes.isEmpty())
             }
         } finally { d.shutdown() }
@@ -420,73 +548,20 @@ class AppleBrowseTest {
         } finally { d.shutdown() }
     }
 
-    @Test fun sameProviderDataRotatesAfterRelaunchAndKeepsOtherAccountIndependent() = runBlocking {
-        val store = mutableMapOf<String,String>()
-        suspend fun launch(name:String):List<String> {
+    @Test fun relaunchedHomeKeepsProviderOrderWithoutLocalHistory() = runBlocking {
+        val disk = mutableMapOf("A/liquid-snake.NET.options" to "2,PPPPPPPPPPP")
+        repeat(2) {
             Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
-            val d = Device().apply { configured = true; restored = true; channels = 4; disk = store; profile = name }
-            try {
-                d.host.start()
-                return withTimeout(10000) {
-                    d.until { it.context == "HOME" && it.signedIn && !it.loading && it.rows.size == 4 }.rows.map { it.key }
-                }
-            } finally { d.shutdown() }
-        }
-        val first = launch("A")
-        val again = launch("A")
-        assertEquals(first.toSet(),again.toSet())
-        assertTrue(first.first() != again.first())
-        assertEquals(first,launch("B"))
-    }
-
-    @Test fun inactiveCreatorsAndSecondSubscriptionPageDoNotTrapRotation() = runBlocking {
-        suspend fun firstKeys(count:Int,skip:Int,empty:Int):Set<Int> {
-            Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
-            val d = Device().apply {
-                configured = true; restored = true; channels = count; inactive = empty
-                disk["A/liquid-snake.NET.options"] = skip.toString()
-            }
+            val d = Device().apply { configured = true; restored = true; discover = true; this.disk = disk }
             try {
                 d.host.start()
                 val home = withTimeout(10000) {
                     d.until { it.context == "HOME" && it.signedIn && !it.loading && it.rows.isNotEmpty() }
                 }
-                if (skip == 50) assertTrue("A/subscriptions/page-two" in d.reads)
-                return home.rows.map { it.key.drop(1).toInt() }.toSet()
+                assertEquals(listOf("PPPPPPPPPPP","RRRRRRRRRRR"),home.rows.map { it.key })
+                assertEquals("2,PPPPPPPPPPP",disk["A/liquid-snake.NET.options"])
             } finally { d.shutdown() }
         }
-        assertEquals((6..10).toSet(),firstKeys(12,0,5))
-        assertEquals((51..55).toSet(),firstKeys(60,50,0))
-    }
-
-    @Test fun unchangedUploadsRotateAcrossRefreshesAndInboxFindsOtherCreators() = runBlocking {
-        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
-        val d = Device().apply { configured = true; restored = true; channels = 12 }
-        try {
-            withTimeout(10000) {
-                d.host.start()
-                var home = d.until { it.context == "HOME" && it.signedIn && !it.loading && it.rows.size == 5 }
-                val original = home.rows.map { it.key }
-                d.click(home,"OPEN_NOTIFICATIONS")
-                d.until { it.context == "NOTIFICATIONS" && it.loading }
-                val news = d.until { it.context == "NOTIFICATIONS" && !it.loading }
-                val inbox = news.rows.map { it.key }
-                assertTrue(inbox.containsAll(original) && inbox.any { it !in original })
-                assertEquals(inbox.distinct().sortedDescending(),inbox)
-                d.click(news,"BACK")
-                home = d.until { it.context == "HOME" && !it.loading }
-                val batches = mutableListOf(original.toSet())
-                repeat(2) {
-                    d.click(home,"REFRESH")
-                    d.until { it.context == "HOME" && it.loading }
-                    home = d.until { it.context == "HOME" && !it.loading }
-                    batches.add(home.rows.map { it.key }.toSet())
-                }
-                assertEquals(3,batches.distinct().size)
-                assertEquals(12,batches.flatten().distinct().size)
-                assertTrue(d.writes.isEmpty())
-            }
-        } finally { d.shutdown() }
     }
 
     @Test fun preparedRowsAppearBeforeRefreshResponse() = runBlocking {
@@ -496,14 +571,14 @@ class AppleBrowseTest {
             withTimeout(10000) {
                 d.host.start()
                 val home = d.until { it.context == "HOME" && it.signedIn && it.rows.isNotEmpty() && !it.loading }
-                while ("A/uploads/moreA" !in d.reads) yield()
+                while (d.browseMore == 0) yield()
                 kotlinx.coroutines.delay(150)
-                d.pausedReads = true
+                d.holdBrowse = true
                 d.click(home,"REFRESH")
-                val ticket = d.holds.receive()
+                val ticket = d.browseHolds.receive()
                 d.until { it.loading && it.rows.firstOrNull()?.key == "A2000000002" }
-                d.pausedReads = false
-                d.libraryRequest(ticket,"subscriptions","","")
+                d.holdBrowse = false
+                d.firstBrowse(ticket)
                 d.until { !it.loading && it.rows.firstOrNull()?.key == "A2000000002" }
                 assertTrue(d.writes.isEmpty())
             }
@@ -521,9 +596,31 @@ class AppleBrowseTest {
                 val news = d.until { it.context == "NOTIFICATIONS" && it.rows.size == 54 && !it.loading }
                 assertEquals((1..54).toSet(),news.rows.map { it.key.drop(1).toInt() }.toSet())
                 assertTrue(news.rows.zipWithNext().all { (a,b) -> a.published >= b.published })
+                val pages = d.reads.count { it == "A/subscriptions/page-two" }
+                assertTrue(pages > 0)
+                d.channels = 55
+                d.click(news,"REFRESH")
+                val updated = d.until { it.context == "NOTIFICATIONS" && it.rows.size == 55 && !it.loading }
+                assertEquals(pages + 1,d.reads.count { it == "A/subscriptions/page-two" })
+                assertEquals(55,updated.rows.distinctBy { it.key }.size)
                 assertTrue(d.writes.isEmpty())
             }
         } finally { d.shutdown() }
+    }
+
+    @Test fun inboxSkipsInactiveCreatorsAndStopsAfterLastChannel() = runBlocking {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val d = Device().apply { configured = true; restored = true; channels = 54; inactive = 52 }
+        try {
+            withTimeout(10000) {
+                d.host.start()
+                val home = d.until { it.context == "HOME" && it.signedIn && !it.loading && it.rows.isNotEmpty() }
+                d.click(home,"OPEN_NOTIFICATIONS")
+                val news = d.until { it.context == "NOTIFICATIONS" && it.rows.size == 2 && !it.loading }
+                assertEquals(setOf("V0000000053","V0000000054"),news.rows.map { it.key }.toSet())
+                assertTrue(news.items.none { it.action == "LOAD_MORE" })
+            }
+        } finally { d.shutdown(); Dispatchers.resetMain() }
     }
 
     @Test fun notificationsRefreshOnEntryAndResume() = runBlocking {
@@ -561,8 +658,8 @@ class AppleBrowseTest {
                 d.reports.clear()
                 d.click(failed,"RETRY")
                 val updated = d.until { !it.loading && it.rows.firstOrNull()?.key?.startsWith("A2") == true }
-                assertEquals(4,updated.rows.filter { it.kind == "VIDEO" }.distinctBy { it.key }.size)
-                assertEquals(3,d.reads.count { it == "A/uploads/moreA" })
+                assertEquals(listOf("A2000000002","A2000000001"),updated.rows.map { it.key })
+                assertEquals(3,d.browseMore)
                 assertTrue(d.writes.isEmpty())
             }
         } finally { d.shutdown(); Dispatchers.resetMain() }
@@ -606,7 +703,7 @@ class AppleBrowseTest {
                     val next = d.until { it.context == "HOME" && it.rows.count { row -> row.kind == "VIDEO" } == 4 }
                     assertEquals(listOf("1000000002","1000000001","2000000002","2000000001").map { profile + it },
                         next.rows.filter { it.kind == "VIDEO" }.map { it.key })
-                    assertEquals(1,d.reads.count { it == "$profile/uploads/more$profile" })
+                    assertEquals(0,d.reads.count { it == "$profile/uploads/more$profile" })
                     d.click(next,"OPEN_NOTIFICATIONS")
                     val news = d.until { it.context == "NOTIFICATIONS" && it.rows.firstOrNull()?.key == profile + "1000000001" }
                     assertTrue(news.items.any { it.action == "PLAY" })
@@ -616,7 +713,7 @@ class AppleBrowseTest {
                     d.click(sub,"LOAD_MORE")
                     val more = d.until { it.context == "SUBSCRIPTIONS" && it.rows.size == 4 }
                     assertTrue(more.rows.all { it.key.startsWith(profile) })
-                    assertEquals(2,d.reads.count { it == "$profile/uploads/more$profile" })
+                    assertEquals(1,d.reads.count { it == "$profile/uploads/more$profile" })
                     d.click(more,"SELECT_ROOT","SETTINGS")
                     return d.until { it.context == "SETTINGS" && it.items.any { i -> i.action == "NET.SIGN_IN" } }
                 }
@@ -942,11 +1039,11 @@ class AppleBrowseTest {
                 }
                 val home = d.until { p -> p.atRoot && p.context == "HOME" && !p.loading &&
                     p.items.count { it.action == "PLAY" } == (if (anonymous) 2 else 1) + p.rows.count { it.kind == "SHORT" } &&
-                    p.rows.any { it.kind == "VIDEO" } && p.publicShelf }
+                    p.rows.any { it.kind == "VIDEO" } && !p.publicShelf }
                 assertEquals(listOf("CCCCCCCCCCC","EEEEEEEEEEE"),watch.rows.map { it.key })
                 assertEquals(anonymous,home.fromLastVideo)
                 val ordinary = home.rows.filter { it.kind == "VIDEO" }
-                assertEquals(1,home.rows.count { it.kind == "SHORT" && it.key == "SSSSSSSSSSS" })
+                assertEquals(0,home.rows.count { it.kind == "SHORT" })
                 if (anonymous) assertEquals(watch.rows.map { it.key },ordinary.map { it.key })
                 else assertEquals(listOf("Home only"),ordinary.map { it.title })
                 assertEquals(video, home.activeKey)

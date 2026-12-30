@@ -11,6 +11,16 @@ interface AppleServices {
     fun cancel(ticket: Int)
 }
 
+/** Reply once through AppleHost.videoIdsReply. No OAuth data crosses this API. */
+interface AppleVideoIdProvider {
+    fun requestVideoIds(ticket:Int, shorts:Boolean, pageToken:String)
+    fun cancelVideoIds(ticket:Int)
+}
+interface AppleSourceSettings {
+    fun sourceConfiguration(shorts:Boolean):String
+    fun editSource(ticket:Int, shorts:Boolean, operation:String, draft:String)
+}
+
 interface AppleLibraryServices {
     fun libraryRequest(ticket: Int, operation: String, ids: String, token: String)
     fun cancelLibrary(ticket: Int)
@@ -54,6 +64,7 @@ class AppleItem internal constructor(internal val command: Command, settings: Se
     val action = command.offer.action.name
     val group = command.offer.group.name
     val target = command.offer.contentId.orEmpty()
+    val sourceValue = if (command.offer.action in sourceActions) (settings[command] as? Input.Text)?.value.orEmpty() else ""
     val checked = (settings[command] as? Input.Toggle)?.enabled == true
 }
 
@@ -92,6 +103,9 @@ class ApplePage internal constructor(nav: ControlSnapshot, feed: FeedView, media
     val publicShelf = feed.publicShelf
     val accountState = if (account.busy) "BUSY" else account.result.name
     val signedIn = account.connected
+    val homeExpired = VideoFeed.HOME in account.expiredFeeds
+    val shortsExpired = VideoFeed.SHORTS in account.expiredFeeds
+    val usingSubscriptions = account.deferredSource && account.expiredFeeds.isNotEmpty()
     val items = nav.commands.map { AppleItem(it, settings) }
     private val firstCommand = items.asReversed().associateBy { it.action }
     private val targeted = items.asReversed().associateBy { it.action to it.target }
@@ -322,6 +336,46 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
         pendingLibrary[ticket]?.complete(HttpsReply(status,json))
     }
 
+    private data class IdReply(val value: VideoIdPage, val failure:String)
+    private val pendingIds = mutableMapOf<Int,CompletableDeferred<IdReply>>()
+    fun sourceLoggedOut(ticket:Int) {
+        pendingIds[ticket]?.complete(IdReply(VideoIdPage(emptyList(),loggedIn=false),""))
+    }
+    fun videoIdsReply(ticket:Int,videoIds:List<String>,nextPageToken:String,failure:String) {
+        val waiter = pendingIds[ticket] ?: return
+        waiter.complete(IdReply(VideoIdPage(videoIds.toList(),nextPageToken.takeIf { it.isNotBlank() }),failure))
+    }
+    private fun idProvider():VideoIdProvider? {
+        val provider = services as? AppleVideoIdProvider ?: return null
+        suspend fun request(timeout:Long, start:(Int)->Unit):IdReply {
+            val ticket = ++counter
+            val wait = CompletableDeferred<IdReply>()
+            pendingIds[ticket] = wait
+            try {
+                start(ticket)
+                return withTimeoutOrNull(timeout) { wait.await() }
+                    ?: IdReply(VideoIdPage(emptyList()),"Источник не ответил вовремя")
+            } finally {
+                pendingIds.remove(ticket)
+                provider.cancelVideoIds(ticket)
+            }
+        }
+        val ids = VideoIdProvider { feed, token ->
+            val reply = request(35000) { provider.requestVideoIds(it,feed == VideoFeed.SHORTS,token.orEmpty()) }
+            if (reply.failure.isNotEmpty()) throw ProviderFailure(reply.failure)
+            reply.value
+        }
+        val settings = services as? AppleSourceSettings ?: return ids
+        return object : VideoIdProvider by ids, SourceSettings {
+            override fun configuration(feed:VideoFeed) = settings.sourceConfiguration(feed == VideoFeed.SHORTS)
+            override suspend fun configure(feed:VideoFeed,operation:String,draft:String):Outcome {
+                val reply = request(if (operation == "login") 300000 else 35000) {
+                    settings.editSource(it,feed == VideoFeed.SHORTS,operation,draft)
+                }
+                return if (reply.failure.isEmpty()) Accepted() else Rejected(reply.failure)
+            }
+        }
+    }
     private val pendingAccounts = mutableMapOf<Int,CompletableDeferred<AccountReply>>()
     private fun accountAdapter(): AccountAdapter? {
         val backend = services as? AppleAccountServices ?: return null
@@ -461,7 +515,7 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
                     rememberLastVideo = true, preloadShorts = true,
                     diagnosticDisk = (services as? AppleLogServices)?.diagnosticDisk,
                     traceEnvironment = (services as? AppleLogServices)?.traceEnvironment,
-                    accountAdapter = accountAdapter())
+                    accountAdapter = accountAdapter(),videoIdProvider = idProvider())
                 app = instance
                 val ui = instance.ui
                 if (display is AppleLogDisplay) launch { ui.traces?.collect(display::diagnostics) }
@@ -499,7 +553,7 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
         val input = when (item.command.offer.action) {
             exportTrace -> text.takeIf { it.isNotEmpty() }?.let(Input::Text)
             detailedTrace,originalTitles,clearBlocked -> Input.Toggle(!item.checked)
-            Action.QUERY, in writes, backgroundModeAction, sleepAction, in playbackActions -> Input.Text(text)
+            Action.QUERY, in sourceActions, in writes, backgroundModeAction, sleepAction, in playbackActions -> Input.Text(text)
             originalAudioAction -> Input.Toggle(!ui.playback.value.config.originalAudio)
             autoShortAction -> Input.Toggle(!ui.playback.value.config.autoShort)
             Action.SEEK -> Input.Position((seconds * 1000).toLong())

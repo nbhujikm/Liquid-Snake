@@ -37,6 +37,7 @@
                 200000000000000000000011,
                 200000000000000000000012,
                 200000000000000000000013,
+                200000000000000000000045,
                 200000000000000000000014,
                 100000000000000000000004,
             );
@@ -112,12 +113,14 @@
         200000000000000000000011 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/AppHost.swift; sourceTree = "<group>"; };
         200000000000000000000012 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/Diagnostics.swift; sourceTree = "<group>"; };
         200000000000000000000013 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/GoogleAccount.swift; sourceTree = "<group>"; };
+        200000000000000000000045 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/FeedSource.swift; sourceTree = "<group>"; };
         200000000000000000000014 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/InterfaceEmulator.swift; sourceTree = "<group>"; };
         300000000000000000000009 = {isa = PBXBuildFile; fileRef = 200000000000000000000009; };
         300000000000000000000010 = {isa = PBXBuildFile; fileRef = 200000000000000000000010; };
         300000000000000000000011 = {isa = PBXBuildFile; fileRef = 200000000000000000000011; };
         300000000000000000000012 = {isa = PBXBuildFile; fileRef = 200000000000000000000012; };
         300000000000000000000013 = {isa = PBXBuildFile; fileRef = 200000000000000000000013; };
+        300000000000000000000045 = {isa = PBXBuildFile; fileRef = 200000000000000000000045; };
         300000000000000000000014 = {isa = PBXBuildFile; fileRef = 200000000000000000000014; };
         200000000000000000000004 = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = build/Assets.xcassets; sourceTree = "<group>"; };
         200000000000000000000005 = {isa = PBXFileReference; explicitFileType = wrapper.application; path = LiquidSnake.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -134,7 +137,7 @@
         400000000000000000000001 = {
             isa = PBXSourcesBuildPhase;
             buildActionMask = 2147483647;
-            files = (300000000000000000000001, 300000000000000000000002, 300000000000000000000006, 300000000000000000000007, 300000000000000000000008, 300000000000000000000009, 300000000000000000000010, 300000000000000000000011, 300000000000000000000012, 300000000000000000000013, 300000000000000000000014);
+            files = (300000000000000000000001, 300000000000000000000002, 300000000000000000000006, 300000000000000000000007, 300000000000000000000008, 300000000000000000000009, 300000000000000000000010, 300000000000000000000011, 300000000000000000000012, 300000000000000000000013, 300000000000000000000045, 300000000000000000000014);
             runOnlyForDeploymentPostprocessing = 0;
         };
         400000000000000000000002 = {

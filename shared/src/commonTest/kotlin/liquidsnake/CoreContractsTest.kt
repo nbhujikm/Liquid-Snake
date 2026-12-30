@@ -18,7 +18,38 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalCoroutinesApi::class)
 class CoreContractsTest {
     @Test
-    fun shortsPreferLikedTopicsOverSubscriptionMembership() = runTest {
+    fun metadataReadsOnlyProviderVideoIdsInBatchesAndKeepsMissingRows() = runTest {
+        val calls = mutableListOf<Pair<String,List<String>>>()
+        val source = object : AccountAdapter, AccountReader {
+            override suspend fun perform(action: AccountAction) = AccountReply(AccountResult.CHANNEL)
+            override suspend fun library(operation: String, ids: String, token: String): HttpsReply {
+                val group = ids.split(",")
+                calls.add(operation to group)
+                val items = when (operation) {
+                    "ratings" -> ""
+                    "videos" -> group.reversed().filterNot { it.endsWith("09") }.joinToString(",") {
+                        """{"id":"$it","snippet":{"title":"title-$it","channelId":"A"}}"""
+                    }
+                    else -> error(operation)
+                }
+                return HttpsReply(200,"""{"items":[$items]}""")
+            }
+        }
+        val account = Account(source) {}
+        assertIs<Accepted>(account.run(AccountAction.SIGN_IN,null))
+        val feed = AccountFeed(source,StandardTestDispatcher(testScheduler))
+        val ids = (1..51).map { it.toString().padStart(11,'0') }
+        val rows = ids.map { ContentRow(it,ContentKind.VIDEO) } + ContentRow(ids.first(),ContentKind.PLAYLIST)
+        val result = feed.metadata(Page(rows),account) { true }
+        assertEquals(ids.chunked(50).flatMap { listOf("videos" to it,"ratings" to it) },calls)
+        assertEquals(rows.map { it.id },result.rows.map { it.id })
+        assertEquals(rows.last(),result.rows.last())
+        assertEquals(rows[8],result.rows[8])
+        assertEquals("title-" + ids.last(),result.rows[50].title)
+    }
+
+    @Test
+    fun shortsKeepProviderOrderDespiteLikedTopics() = runTest {
         val source = object : AccountAdapter, AccountReader {
             override suspend fun perform(action: AccountAction) = AccountReply(AccountResult.CHANNEL)
             override suspend fun library(operation: String, ids: String, token: String): HttpsReply {
@@ -36,13 +67,13 @@ class CoreContractsTest {
         val account = Account(source) {}
         assertIs<Accepted>(account.run(AccountAction.SIGN_IN,null))
         account.include(setOf("A"),emptyMap())
-        assertEquals("LLLLLLLLLLL",feed.recommendationSeed(account) { true })
+        account.include(emptySet(),mapOf("BBBBBBBBBBB" to "like"))
         val clips = listOf("AAAAAAAAAAA","BBBBBBBBBBB").map { ContentRow(it,ContentKind.SHORT) }
-        assertEquals(clips.reversed().map { it.id },feed.shorts(Page(clips),account) { true }.rows.map { it.id })
+        assertEquals(clips.map { it.id },feed.metadata(Page(clips),account) { true }.rows.map { it.id })
     }
 
     @Test
-    fun rankedShortsUseTheActiveProfileAndKeepProviderContinuations() = runTest {
+    fun shortsKeepProviderOrderAndContinuationAcrossAccounts() = runTest {
         val a = "UC" + "A".repeat(22)
         val b = "UC" + "B".repeat(22)
         val source = object : AccountAdapter, AccountReader {
@@ -55,17 +86,17 @@ class CoreContractsTest {
         val context = RequestContext(ContextKind.SHORTS)
         val rows = listOf(ContentRow("AAAAAAAAAAA",ContentKind.SHORT,channelId=a),
             ContentRow("BBBBBBBBBBB",ContentKind.SHORT,channelId=b,occurrence=Occurrence(params="second")))
-        val page = Page(rows + rows[0],Cursor(context,"page2",Endpoint.REEL_SEQUENCE))
+        val page = Page(rows,Cursor(context,"page2",Endpoint.REEL_SEQUENCE))
         assertIs<Accepted>(account.run(AccountAction.SIGN_IN,null))
         account.include(setOf(b),emptyMap())
-        val first = feed.shorts(page,account) { true }
-        assertEquals(rows.reversed(),first.rows)
+        val first = feed.metadata(page,account) { true }
+        assertEquals(rows,first.rows)
         assertEquals(page.continuation,first.continuation)
         assertIs<Accepted>(account.run(AccountAction.SIGN_IN,null))
         account.include(setOf(a),emptyMap())
-        val second = feed.shorts(page,account) { true }
+        val second = feed.metadata(page,account) { true }
         assertEquals(rows,second.rows)
-        val stale = runCatching { feed.shorts(page,account) { false } }.exceptionOrNull()
+        val stale = runCatching { feed.metadata(page,account) { false } }.exceptionOrNull()
         assertIs<kotlinx.coroutines.CancellationException>(stale)
         assertEquals(setOf(a),account.snapshots.value.subscriptions)
         assertIs<Accepted>(account.run(AccountAction.SIGN_OUT,null))

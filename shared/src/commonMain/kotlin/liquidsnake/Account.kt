@@ -29,6 +29,7 @@ internal interface AccountWriter {
 
 data class AccountView(val connected: Boolean = false, val busy: Boolean = false,
                        val result: AccountResult = AccountResult.GUEST,
+                       val expiredFeeds: Set<VideoFeed> = emptySet(), val deferredSource:Boolean = false,
                        val ratings: Map<String,String> = emptyMap(), val subscriptions: Set<String> = emptySet(),
                        val removedChannels: Set<String> = emptySet(), val likesDelta: Map<String,Int> = emptyMap(),
                        val newComments: Map<String,Int> = emptyMap(),
@@ -44,12 +45,36 @@ internal class Account(private val adapter: AccountAdapter, private val changeSe
     val commands = offers.updates
     private var generation = 0L
 
+    // Session-local only. A fresh Application starts with alerts enabled.
+    private var deferred = false
+    private var presentingSource = false
+    fun readExpired() {
+        val prior = view.value
+        if (prior.connected && !prior.busy && prior.result != AccountResult.EXPIRED)
+            publish(prior.copy(result=AccountResult.EXPIRED))
+    }
+    fun sourceStatus(feed: VideoFeed, expired:Boolean) {
+        val prior = view.value
+        val feeds = if (expired) prior.expiredFeeds + feed else prior.expiredFeeds - feed
+        if (feeds != prior.expiredFeeds) publish(prior.copy(expiredFeeds=feeds,deferredSource=deferred))
+    }
+    fun sourcePrompt(later:Boolean, presenting:Boolean) {
+        if (later) deferred = true
+        presentingSource = presenting
+        publish(view.value.copy(deferredSource=deferred))
+    }
     private fun publish(next: AccountView) {
         view.value = next
         offers.publish { nav ->
-            if (nav.context != "SETTINGS" || next.busy) emptyList() else buildList {
+            if (next.busy) emptyList() else buildList {
                 val binding = Binding(owner=Address.NET,scope=nav.scope,session=generation)
                 val group = Address.NET.group("ACCOUNT")
+                val expired = next.expiredFeeds.firstOrNull()
+                if (expired != null && next.connected && !next.deferredSource && !presentingSource) {
+                    add(Offer.to(Address.NET,group,sourceLogin,binding,expired.name))
+                    add(Offer.to(Address.NET,group,sourceLater,binding,expired.name))
+                }
+                if (nav.context != "SETTINGS") return@buildList
                 add(Offer.to(Address.NET,group,signIn,binding))
                 if (next.connected || next.result !in listOf(AccountResult.GUEST,AccountResult.CANCELLED))
                     add(Offer.to(Address.NET,group,signOut,binding))

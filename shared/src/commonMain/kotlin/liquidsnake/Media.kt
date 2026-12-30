@@ -487,6 +487,9 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
             if (loaded is Rejected) return@async loaded
             if (intent != serial || next.revision != control.navigationSnapshot().revision)
                 return@async Rejected("Выбор изменился")
+            val collection = feed.collection(id)
+            if (next.context == "SHORTS" && collection?.state == LoadState.READY && collection.rows.isEmpty())
+                return@async Accepted()
             val command = control.snapshot().commands.firstOrNull {
                 it.offer.action == Action.START_SHORTS && it.offer.binding?.collection == id
             } ?: return@async Rejected("Shorts недоступны")
