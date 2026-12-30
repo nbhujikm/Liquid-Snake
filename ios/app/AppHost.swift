@@ -49,32 +49,32 @@ private final class LogFiles: DiagnosticDisk {
 }
 
 @main
-final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLogServices, AppleAccountServices, AppleLibraryServices, AppleVideoIdProvider, AppleSourceSettings, AppleWriteServices, WKHTTPCookieStoreObserver {
+final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLogServices, AppleAccountServices, AppleLibraryServices, AppleWebFeedServices, AppleSourceSettings, AppleWriteServices, WKHTTPCookieStoreObserver {
     private let google = GoogleAccount()
-    private lazy var sources = FeedSource(guestStore:guest)
+    private lazy var sources = FeedSource()
     var sharedWebSession: Bool { true }
     func sourceConfiguration(shorts:Bool) -> String { sources.address }
     func editSource(ticket:Int32, shorts:Bool, operation:String, draft:String) {
         sources.edit(ticket,operation,draft,over:screen) { [weak self] message in
             if operation == "clear", message.isEmpty {
-                self?.sources.guestHomeUnavailable { [weak self] missing in
-                    self?.host.sourceLoggedOut(ticket:ticket,noGuestCookies:missing)
-                }
+                self?.host.sourceLoggedOut(ticket:ticket,noGuestCookies:GuestVault.lastVideo() == nil)
                 return
             }
             self?.host.videoIdsReply(ticket:ticket,videoIds:[],nextPageToken:"",failure:message)
         }
     }
-    func requestVideoIds(ticket:Int32, shorts:Bool, pageToken:String) {
-        sources.load(ticket,shorts) { [weak self] ids,message,loggedIn,guestUnavailable in
-            if !loggedIn && ids.isEmpty && message.isEmpty {
-                self?.host.sourceLoggedOut(ticket:ticket,noGuestCookies:guestUnavailable)
-                return
-            }
-            self?.host.videoIdsReply(ticket:ticket,videoIds:ids,nextPageToken:"",failure:message)
+    func requestWebProfile(ticket:Int32) {
+#if SABR_UI_TEST && targetEnvironment(simulator)
+        host.webProfileReply(ticket:ticket,signedIn:false,
+                             hasHistory:ProcessInfo.processInfo.arguments.contains("-home-pages"),failure:"")
+#else
+        sources.inspectProfile(ticket) { [weak self] error,signedIn in
+            self?.host.webProfileReply(ticket:ticket,signedIn:signedIn,
+                                       hasHistory:GuestVault.lastVideo() != nil,failure:error)
         }
+#endif
     }
-    func cancelVideoIds(ticket:Int32) { sources.cancel(ticket) }
+    func cancelWebProfile(ticket:Int32) { sources.cancel(ticket) }
     var configured: Bool { google.configured }
     func accountRequest(ticket:Int32, operation:String) {
         let switching = google.signedIn
@@ -221,7 +221,13 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLo
         else { UserDefaults.standard.set(value,forKey:key) }
     }
     func cancel(ticket: Int32) { tasks.removeValue(forKey:ticket)?.cancel() }
+    func fetchWebFeed(ticket:Int32, url:String, headers:[String:String], body:String?) {
+        fetch(ticket:ticket,url:url,headers:headers,body:body,web:true)
+    }
     func fetch(ticket: Int32, url: String, headers: [String:String], body: String?) {
+        fetch(ticket:ticket,url:url,headers:headers,body:body,web:false)
+    }
+    private func fetch(ticket:Int32,url:String,headers:[String:String],body:String?,web:Bool) {
 #if SABR_UI_TEST && targetEnvironment(simulator)
         simulatorResponse(host,ticket:ticket,url:url,body:body)
 #else
@@ -243,11 +249,15 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLo
             request.httpMethod = "POST"
             request.httpBody = Data(payload.utf8)
         }
-        let jar = guest.httpCookieStore
+        let profile = web ? sources.session() : guest
+        let jar = profile.httpCookieStore
         tasks[ticket] = Task { @MainActor [weak self] in
             guard let self = self else { return }
             do {
-                if !media {
+                if web {
+                    request = try await self.sources.nativeFetcher.prepare(request,in:profile)
+                    try self.sources.validate(profile)
+                } else if !media {
                     let all: [HTTPCookie] = await withCheckedContinuation { continuation in
                         jar.getAllCookies { continuation.resume(returning:$0) }
                     }
@@ -260,11 +270,14 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLo
                     try await self.session.data(for:next)
                 }
                 try Task.checkCancellation()
+                if web { try self.sources.validate(profile) }
                 guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-                let updates = media ? [] : GuestPolicy.responseCookies(http)
+                let updates = web ? self.sources.nativeFetcher.updates(http) :
+                    (media ? [] : GuestPolicy.responseCookies(http))
                 if !updates.isEmpty {
                     for cookie in updates {
                         try Task.checkCancellation()
+                        if web { try self.sources.validate(profile) }
                         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
                             if cookie.value.isEmpty || (cookie.expiresDate.map { $0 <= Date() } ?? false) {
                                 jar.delete(cookie) { continuation.resume() }
@@ -273,7 +286,7 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLo
                             }
                         }
                     }
-                    self.cookiesDidChange(in:jar)
+                    if !web { self.cookiesDidChange(in:jar) }
                 }
                 guard !Task.isCancelled, self.tasks.removeValue(forKey:ticket) != nil else { return }
                 let declared = http.value(forHTTPHeaderField:"Content-Length").flatMap { Int64($0) }

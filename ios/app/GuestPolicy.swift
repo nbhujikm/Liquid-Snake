@@ -14,14 +14,14 @@ enum OAuthRegistration {
     }
 }
 
-/// Only applies when the web profile has no session of its own.
-enum GuestFeedRoute {
-    case search, home, publicShorts
-
-    init(shorts: Bool, lastVideo: @autoclosure () -> String?) {
-        if shorts { self = .publicShorts }
-        else if lastVideo() == nil { self = .search }
-        else { self = .home }
+enum WebFeedPolicy {
+    static func allows(_ url:URL,method:String?) -> Bool {
+        guard GuestPolicy.accepts(url) else { return false }
+        if method == "GET" { return url.path == "/" && url.query == nil }
+        return method == "POST" && [
+            "/youtubei/v1/browse", "/youtubei/v1/navigation/resolve_url",
+            "/youtubei/v1/reel/reel_item_watch", "/youtubei/v1/reel/reel_watch_sequence"
+        ].contains(url.path)
     }
 }
 

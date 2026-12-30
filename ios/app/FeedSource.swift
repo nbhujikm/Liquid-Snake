@@ -6,9 +6,8 @@ import UIKit
 @MainActor final class FeedSource: NSObject, WKNavigationDelegate {
     let address = "https://youtube.com"
     private static let signInURL = URL(string:"https://www.youtube.com/signin?next=%2F")!
-    private let guestStore: WKWebsiteDataStore
-    private let nativeFetcher = PersonalFeedFetcher()
-    private typealias Reply = ([String], String, Bool, Bool) -> Void
+    let nativeFetcher = PersonalFeedFetcher()
+    private typealias Reply = (String,Bool) -> Void
     private var runs = [Int32:(task:Task<Void,Never>, reply:Reply)]()
     private var login: (ticket:Int32, nav:UINavigationController, done:(String)->Void)?
     private var loginCheck: Task<Void,Never>?
@@ -17,12 +16,7 @@ import UIKit
     private let profileKey = "feedSource.profile"
     private var clearing = false
 
-    init(guestStore: WKWebsiteDataStore) {
-        self.guestStore = guestStore
-        super.init()
-    }
-
-    private func session() -> WKWebsiteDataStore {
+    func session() -> WKWebsiteDataStore {
         if let store { return store }
         let data: WKWebsiteDataStore
         if #available(iOS 17.0,*) {
@@ -32,6 +26,10 @@ import UIKit
         } else { data = .default() }
         store = data
         return data
+    }
+
+    func validate(_ profile:WKWebsiteDataStore) throws {
+        guard !clearing, store === profile else { throw URLError(.cancelled) }
     }
 
     func edit(_ ticket:Int32,_ operation:String,_ site:String,
@@ -147,39 +145,15 @@ import UIKit
         item.nav.dismiss(animated:true) { item.done(message) }
     }
 
-    func guestHomeUnavailable(_ reply:@escaping (Bool)->Void) {
-        let route = GuestFeedRoute(shorts:false,lastVideo:GuestVault.lastVideo())
-        guestUnavailable(route,reply)
-    }
-
-    private func guestUnavailable(_ route:GuestFeedRoute,_ reply:@escaping (Bool)->Void) {
-        guard route == .home else { reply(route == .search); return }
-        guestStore.httpCookieStore.getAllCookies { cookies in
-            reply(GuestPolicy.select(cookies,for:URL(string:"https://www.youtube.com/")!).isEmpty)
-        }
-    }
-
-    func load(_ ticket:Int32,_ shorts:Bool,done:@escaping ([String],String,Bool,Bool)->Void) {
+    func inspectProfile(_ ticket:Int32,done:@escaping (String,Bool)->Void) {
         guard !clearing, UIApplication.shared.applicationState != .background else {
-            done([],"Загрузка источника прервана.",false,false); return
+            done("Загрузка источника прервана.",false); return
         }
         let task = Task { @MainActor [weak self] in
             guard let self, !Task.isCancelled else { return }
-            let feedType: PersonalFeedFetcher.FeedType = shorts ? .shorts : .home
-            let route = GuestFeedRoute(shorts:shorts,lastVideo:GuestVault.lastVideo())
-            // Keep web login available for both feeds. Guest Shorts use NET's public
-            // resolve_url / reel_item_watch route, which can bootstrap its own cookies.
-            let result = await nativeFetcher.fetchVideoIDs(for:feedType,authStore:session(),
-                                                           guestStore:route == .home ? guestStore : nil)
-            guard !Task.isCancelled else { return }
-            var unavailable = false
-            if !result.loggedIn && result.ids.isEmpty && result.error.isEmpty {
-                unavailable = await withCheckedContinuation { continuation in
-                    guestUnavailable(route) { continuation.resume(returning:$0) }
-                }
-            }
+            let signedIn = await nativeFetcher.hasSession(in:session())
             guard !Task.isCancelled, let run = runs.removeValue(forKey:ticket) else { return }
-            run.reply(result.ids,result.error,result.loggedIn,unavailable)
+            run.reply("",signedIn)
         }
         runs[ticket] = (task,done)
     }
@@ -194,7 +168,7 @@ import UIKit
         runs.removeAll()
         for run in active.values {
             run.task.cancel()
-            run.reply([],"Загрузка источника прервана.",false,false)
+            run.reply("Загрузка источника прервана.",false)
         }
     }
     func clearSession(_ done:@escaping ()->Void = {}) {

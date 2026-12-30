@@ -16,9 +16,16 @@ internal val shortSourceAction = Address.NET.action("SHORTS_SOURCE")
 internal val sourceActions = setOf(homeSourceAction,shortSourceAction)
 internal data class SourceChange(val feed: VideoFeed, val cleared:Boolean = false, val noGuestCookies:Boolean = false)
 internal data class SourceEdit(val outcome:Outcome, val noGuestCookies:Boolean = false)
+internal data class WebProfile(val signedIn:Boolean, val hasHistory:Boolean)
+internal interface WebFeeds {
+    val transport: NetworkTransport
+    suspend fun profile(): WebProfile
+}
 internal interface SourceSettings {
     /** One web login for both feeds, with a separate guest store available before OAuth. */
     val sharedWebSession: Boolean get() = false
+    // NET owns the YouTube request, typed rows, sections and continuation chain.
+    val webFeeds: WebFeeds? get() = null
     fun configuration(feed: VideoFeed): String
     suspend fun configure(feed: VideoFeed, operation: String, draft: String): SourceEdit
 }

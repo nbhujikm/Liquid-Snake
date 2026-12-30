@@ -32,11 +32,12 @@ data class RequestContext(
     val initialToken: String? = null,
     val endpoint: Endpoint? = null,
     val occurrence: Occurrence? = null,
+    val webProfile: Long? = null,
 )
 
 enum class Endpoint { SEARCH, BROWSE, NEXT, RESOLVE, REEL_ITEM, REEL_SEQUENCE }
 
-data class Cursor(val context: RequestContext, val value: String, val endpoint: Endpoint)
+data class Cursor(val context: RequestContext, val value: String, val endpoint: Endpoint, val webProfile: Long? = null)
 data class PlaylistLaunch(val id: String, val videoId: String, val index: Int) {
     fun watchItem() = ContentRow(videoId, ContentKind.VIDEO, occurrence = Occurrence(playlistId = id, index = index))
 }
@@ -102,6 +103,8 @@ class Net(
     private var subscriptions: AccountFeed? = null
     private val sourceSettings = videoIdProvider as? SourceSettings
     internal val sharedWebSession = sourceSettings?.sharedWebSession == true
+    internal val youtubeFeeds = sourceSettings?.webFeeds != null
+    private var webSource: YouTubeSource? = null
     override val settingActions = when {
         sourceSettings == null -> emptySet()
         sharedWebSession -> setOf(homeSourceAction)
@@ -117,7 +120,10 @@ class Net(
     private var editing = false
     private var webRevision = 0L
     private fun webChanged(targets: Collection<VideoFeed>, cleared: Boolean = false, noGuestCookies: Boolean = false) {
-        if (sharedWebSession) webRevision++
+        if (sharedWebSession) {
+            webRevision++
+            webSource = null
+        }
         val feeds = if (sharedWebSession || cleared) VideoFeed.entries else targets
         feeds.forEach { account?.sourceStatus(it,false) }
         feeds.forEach { changed.publish(SourceChange(it,cleared,noGuestCookies)) }
@@ -164,6 +170,7 @@ class Net(
     }
     private val account = accountAdapter?.let { adapter ->
         Account(adapter) { signedIn ->
+            webSource = null
             accountSession = NetworkSession(accountSession.id + 1, signedIn)
             subscriptions = if (signedIn) newLibrary() else null
         }
@@ -248,6 +255,7 @@ class Net(
     fun resetSession(): NetworkSession {
         session = NetworkSession(session.id + 1)
         source.reset()
+        webSource = null
         operations.forEach { it.cancel() }
         operations.clear()
         return session
@@ -258,6 +266,7 @@ class Net(
         val pending = operations.toList()
         resetSession()
         pending.forEach { it.join() }
+        sourceSettings?.webFeeds?.transport?.release()
         transport.release()
     }
 
@@ -292,7 +301,8 @@ class Net(
         val first = fetch(context,cursor,message.dispatch.link,query.refresh)
         val next = first.continuation
         if (query.refresh && cursor == null && next != null && next.context == context &&
-            context.kind in setOf(ContextKind.HOME,ContextKind.HOME_TAB,ContextKind.SHORTS) &&
+            (context.kind in setOf(ContextKind.HOME,ContextKind.HOME_TAB,ContextKind.SHORTS) ||
+                youtubeFeeds && context.kind == ContextKind.WATCH) &&
             query.previous.isNotEmpty() && first.rows.isNotEmpty() && first.rows.all { it.id in query.previous }) {
             val more = fetch(context,next,message.dispatch.link)
             if (more.rows.isNotEmpty()) return first.copy(rows=more.rows,
@@ -328,13 +338,49 @@ class Net(
         val guestFeed = sharedWebSession && !owner.authenticated && cursor == null &&
             context.kind in setOf(ContextKind.HOME, ContextKind.SHORTS)
         val revision = webRevision
-        val external = guestFeed || owner.authenticated && context.kind in setOf(
+        val web = sourceSettings?.webFeeds?.takeIf {
+            context.kind in setOf(ContextKind.HOME, ContextKind.HOME_TAB, ContextKind.SHORTS, ContextKind.SHORT_LIBRARY)
+        }
+        val external = web != null || guestFeed || owner.authenticated && context.kind in setOf(
             ContextKind.HOME, ContextKind.HOME_TAB, ContextKind.SHORTS, ContextKind.SHORT_LIBRARY)
         val job = scope.async(trace ?: kotlin.coroutines.EmptyCoroutineContext) {
             if (!external) return@async source.page(context,cursor,operationSession)
             require(cursor == null || cursor.context == context)
             val target = if (context.kind == ContextKind.SHORTS || context.kind == ContextKind.SHORT_LIBRARY)
                 VideoFeed.SHORTS else VideoFeed.HOME
+            if (web != null) {
+                val profile = web.profile()
+                if (owner != accountSession || operationSession != session || revision != webRevision)
+                    throw CancellationException("Feed session changed")
+                if (owner.authenticated && target == VideoFeed.HOME) {
+                    account?.sourceStatus(target,!profile.signedIn)
+                    if (!profile.signedIn) return@async Page(emptyList())
+                }
+                // Never replay a signed-in continuation or topic in the guest jar, or vice versa.
+                val binding = revision.takeIf { profile.signedIn }
+                if (cursor != null && cursor.webProfile != binding ||
+                    context.kind == ContextKind.HOME_TAB && context.webProfile != binding)
+                    throw ProviderFailure("Сессия YouTube изменилась. Обновите ленту.")
+                if (!profile.signedIn && target == VideoFeed.HOME && !profile.hasHistory)
+                    return@async Page(emptyList(),suggestSearch=true)
+                val client = if (profile.signedIn) webSource ?: YouTubeSource(web.transport,parser) { session }
+                    .also { webSource = it } else source
+                val page = try {
+                    client.page(context,cursor,operationSession)
+                } catch (error:ProviderFailure) {
+                    // YouTube's guest history prompt is an empty HOME, not a failed request.
+                    if (error.homeNudge && !profile.signedIn && context.kind == ContextKind.HOME)
+                        Page(emptyList())
+                    else throw error
+                }
+                return@async page.copy(
+                    continuation = page.continuation?.copy(webProfile=binding),
+                    sections = page.sections.map {
+                        if (it.request.kind == ContextKind.HOME_TAB)
+                            it.copy(request=it.request.copy(webProfile=binding))
+                        else it
+                    })
+            }
             if (subscriptionFallback && (target == VideoFeed.HOME || target in accountView.value.expiredFeeds)) return@async Page(emptyList())
             val response = videoIdProvider?.load(target,cursor?.value) ?: VideoIdPage(emptyList())
             fun valid() = owner == accountSession && operationSession == session && revision == webRevision

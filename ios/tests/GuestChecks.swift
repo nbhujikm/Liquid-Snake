@@ -24,10 +24,16 @@ struct GuestChecks {
         }
         let home = URL(string:"https://www.youtube.com/")!
         let browse = URL(string:"https://www.youtube.com/youtubei/v1/browse")!
-        precondition(GuestFeedRoute(shorts:false,lastVideo:nil) == .search)
-        precondition(GuestFeedRoute(shorts:false,lastVideo:"AAAAAAAAAAA") == .home)
-        precondition(GuestFeedRoute(shorts:true,lastVideo:nil) == .publicShorts)
-        precondition(GuestFeedRoute(shorts:true,lastVideo:"AAAAAAAAAAA") == .publicShorts)
+        precondition(WebFeedPolicy.allows(home,method:"GET"))
+        precondition(WebFeedPolicy.allows(browse,method:"POST"))
+        precondition(!WebFeedPolicy.allows(browse,method:"GET"))
+        for path in ["navigation/resolve_url","reel/reel_item_watch","reel/reel_watch_sequence"] {
+            precondition(WebFeedPolicy.allows(URL(string:"https://www.youtube.com/youtubei/v1/"+path)!,method:"POST"))
+        }
+        for target in ["https://www.youtube.com/youtubei/v1/player","https://www.youtube.com/youtubei/v1/search",
+                       "https://www.youtube.com.invalid/youtubei/v1/browse","http://www.youtube.com/youtubei/v1/browse"] {
+            precondition(!WebFeedPolicy.allows(URL(string:target)!,method:"POST"))
+        }
         func cookie(_ name:String, _ domain:String = ".youtube.com", _ path:String = "/") -> HTTPCookie {
             HTTPCookie(properties:[.name:name,.domain:domain,.path:path,.value:"fixture",.secure:"TRUE"])!
         }

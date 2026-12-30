@@ -55,11 +55,15 @@ private fun playlistLaunch(endpoint: JsonElement?, playlistId: String): Playlist
 private fun row(node: JsonObject): ContentRow? {
     val video = node.oneOf("videoRenderer", "compactVideoRenderer", "gridVideoRenderer")
     video.field("videoId")?.let { id ->
+        val shortEndpoint = video.at("navigationEndpoint","reelWatchEndpoint")
+        val isShort = shortEndpoint != null || video.at("thumbnailOverlays").objects().any {
+            it.at("thumbnailOverlayTimeStatusRenderer").field("style") == "SHORTS"
+        }
         val owner = video.oneOf("ownerText", "shortBylineText", "longBylineText")
-        return ContentRow(id, ContentKind.VIDEO, video.at("title").label(), owner.authorId(),
+        return ContentRow(id, if (isShort) ContentKind.SHORT else ContentKind.VIDEO, video.at("title").label(), owner.authorId(),
             owner.label(), video.at("thumbnail").image(),
             video.at("channelThumbnailSupportedRenderers", "channelThumbnailWithLinkRenderer", "thumbnail").image(),
-            video.at("navigationEndpoint", "watchEndpoint").occurrence(),
+            (shortEndpoint ?: video.at("navigationEndpoint", "watchEndpoint")).occurrence(),
             live = video.objects().any { it.field("style") in setOf("BADGE_STYLE_TYPE_LIVE_NOW","LIVE") },
             published = video.at("publishedTimeText").label(),
             countText = video.oneOf("shortViewCountText","viewCountText").label(),
@@ -101,16 +105,17 @@ private fun row(node: JsonObject): ContentRow? {
         val duration = lockup.at("contentImage","thumbnailViewModel","overlays").objects().firstNotNullOfOrNull {
             it.at("thumbnailBadgeViewModel","text")?.label()?.takeIf { label -> ':' in label }
         }.orEmpty()
-        return ContentRow(lockId, if ("SHORT" in lockType) ContentKind.SHORT else ContentKind.VIDEO,
+        return ContentRow(lockId, if ("SHORT" in lockType || tap.at("reelWatchEndpoint") != null) ContentKind.SHORT else ContentKind.VIDEO,
             meta.at("title").label(), avatar.objects().firstNotNullOfOrNull { it.at("browseEndpoint").field("browseId") },
             author, thumbnail, (avatar.at("decoratedAvatarViewModel", "avatar") ?: avatar).at("avatarViewModel", "image").image(),
             tap.oneOf("watchEndpoint", "reelWatchEndpoint").occurrence(),
             live=lockup.objects().any { it.field("style") in setOf("BADGE_STYLE_TYPE_LIVE_NOW","LIVE") },
             countText=stats.getOrNull(0).orEmpty(),published=stats.getOrNull(1).orEmpty(),durationText=duration)
     }
-    val short = node.oneOf("shortsLockupViewModel", "reelItemRenderer")
+    val short = node.oneOf("shortsLockupViewModel", "reelItemRenderer", "shortsLockupViewModelV2")
     val reel = short.at("onTap", "innertubeCommand", "reelWatchEndpoint")
         ?: short.at("navigationEndpoint", "reelWatchEndpoint")
+        ?: short.at("rendererContext", "commandContext", "onTap", "innertubeCommand", "reelWatchEndpoint")
     val shortId = reel.field("videoId") ?: short.field("videoId")
     if (shortId != null) {
         return ContentRow(shortId, ContentKind.SHORT, (short.at("overlayMetadata", "primaryText") ?: short.at("headline")).label(),
@@ -233,7 +238,7 @@ internal fun normalize(response: JsonObject, context: RequestContext, endpoint: 
     val chosen = tabs.array().mapNotNull { it.at("tabRenderer") }.firstOrNull { it.field("selected") == "true" }
     val raw = when {
         reel -> response["entries"] as? JsonArray ?: invalid()
-        continuation -> JsonArray(commands(response).filter {
+        continuation || context.kind == ContextKind.HOME_TAB && contents == null -> JsonArray(commands(response).filter {
             it.at("appendContinuationItemsAction", "continuationItems") is JsonArray ||
                 it.at("reloadContinuationItemsCommand", "continuationItems") is JsonArray
         }.ifEmpty { invalid() })
@@ -272,7 +277,7 @@ internal fun normalize(response: JsonObject, context: RequestContext, endpoint: 
     if (continuation) return page
     return when (context.kind) {
         ContextKind.HOME -> {
-            val sections = homeSections(contents)
+            val sections = homeSections(response)
             page.copy(sections = sections, defaultSection = sections.firstOrNull()?.id)
         }
         ContextKind.CHANNEL -> channelPage(response, context, page, tabs, chosen)
@@ -295,9 +300,13 @@ private fun homeSections(contents: JsonElement?): List<Section> {
         if (chip == selected) return@mapNotNull null
         val label = (chip.at("text") ?: chip.at("title")).label().trim().takeIf { it.isNotEmpty() } ?: return@mapNotNull null
         val action = chip.at("navigationEndpoint") ?: chip.at("tapCommand","innertubeCommand")
-        val browse = action.at("browseEndpoint")
+            ?: chip.at("rendererContext","commandContext","onTap","innertubeCommand")
+        val actions = listOfNotNull(action) + action.at("commandExecutorCommand","commands").array()
+        val browse = actions.firstNotNullOfOrNull { it.at("browseEndpoint") }
         val params = browse.field("params")?.takeIf { browse.field("browseId") == "FEwhat_to_watch" && it.isNotBlank() }
-        val token = cursor(action, home, Endpoint.BROWSE)?.takeIf { it.endpoint == Endpoint.BROWSE }?.value
+        val token = actions.firstNotNullOfOrNull {
+            cursor(it, home, Endpoint.BROWSE)?.takeIf { value -> value.endpoint == Endpoint.BROWSE }?.value
+        }
         if (params == null && token == null) return@mapNotNull null
         val key = "topic:$label"
         Section(key, label, RequestContext(ContextKind.HOME_TAB, section = key, params = params, initialToken = token))

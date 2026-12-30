@@ -16,6 +16,11 @@ interface AppleVideoIdProvider {
     fun requestVideoIds(ticket:Int, shorts:Boolean, pageToken:String)
     fun cancelVideoIds(ticket:Int)
 }
+interface AppleWebFeedServices {
+    fun requestWebProfile(ticket:Int)
+    fun cancelWebProfile(ticket:Int)
+    fun fetchWebFeed(ticket:Int,url:String,headers:Map<String,String>,body:String?)
+}
 interface AppleSourceSettings {
     val sharedWebSession: Boolean
     fun sourceConfiguration(shorts:Boolean):String
@@ -297,7 +302,8 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
     private var counter = 0
     private class Response(val reply: HttpsReply, val metrics: Measurement)
     private val requests = mutableMapOf<Int, CompletableDeferred<Response>>()
-    private val network = object : NetworkTransport {
+    private val network = transport(null)
+    private fun transport(web: AppleWebFeedServices?) = object : NetworkTransport {
         override suspend fun request(url: String, headers: Map<String, String>, body: String?): HttpsReply =
             withContext(Dispatchers.Main.immediate) {
                 val id = ++counter
@@ -311,7 +317,8 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
                 requests[id] = wait
                 trace?.emit(Address.NET,step,ResultKind.STARTED,Measurement(request=id))
                 try {
-                    services.fetch(id, url, headers, body)
+                    if (web == null) services.fetch(id, url, headers, body)
+                    else web.fetchWebFeed(id, url, headers, body)
                     val response = wait.await()
                     trace?.emit(Address.NET,step,if (response.reply.status in 200..299) ResultKind.OK else ResultKind.FAILED,
                         response.metrics)
@@ -338,8 +345,11 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
         pendingLibrary[ticket]?.complete(HttpsReply(status,json))
     }
 
-    private data class IdReply(val value: VideoIdPage, val failure:String)
+    private data class IdReply(val value: VideoIdPage, val failure:String, val profile:WebProfile? = null)
     private val pendingIds = mutableMapOf<Int,CompletableDeferred<IdReply>>()
+    fun webProfileReply(ticket:Int,signedIn:Boolean,hasHistory:Boolean,failure:String) {
+        pendingIds[ticket]?.complete(IdReply(VideoIdPage(emptyList()),failure,WebProfile(signedIn,hasHistory)))
+    }
     fun sourceLoggedOut(ticket:Int, noGuestCookies:Boolean = false) {
         pendingIds[ticket]?.complete(IdReply(VideoIdPage(emptyList(),loggedIn=false,noGuestCookies=noGuestCookies),""))
     }
@@ -348,7 +358,9 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
         waiter.complete(IdReply(VideoIdPage(videoIds.toList(),nextPageToken.takeIf { it.isNotBlank() }),failure))
     }
     private fun idProvider():VideoIdProvider? {
-        val provider = services as? AppleVideoIdProvider ?: return null
+        val web = services as? AppleWebFeedServices
+        val provider = services as? AppleVideoIdProvider
+        if (web == null && provider == null) return null
         suspend fun request(timeout:Long, start:(Int)->Unit):IdReply {
             val ticket = ++counter
             val wait = CompletableDeferred<IdReply>()
@@ -359,17 +371,29 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
                     ?: IdReply(VideoIdPage(emptyList()),"Источник не ответил вовремя")
             } finally {
                 pendingIds.remove(ticket)
-                provider.cancelVideoIds(ticket)
+                if (web != null) web.cancelWebProfile(ticket) else provider?.cancelVideoIds(ticket)
             }
         }
         val ids = VideoIdProvider { feed, token ->
-            val reply = request(35000) { provider.requestVideoIds(it,feed == VideoFeed.SHORTS,token.orEmpty()) }
+            val reply = request(35000) {
+                requireNotNull(provider).requestVideoIds(it,feed == VideoFeed.SHORTS,token.orEmpty())
+            }
             if (reply.failure.isNotEmpty()) throw ProviderFailure(reply.failure)
             reply.value
         }
         val settings = services as? AppleSourceSettings ?: return ids
         return object : VideoIdProvider by ids, SourceSettings {
             override val sharedWebSession = settings.sharedWebSession
+            override val webFeeds = web?.let { service ->
+                object : WebFeeds {
+                    override val transport = this@AppleHost.transport(service)
+                    override suspend fun profile(): WebProfile {
+                        val reply = request(35000,service::requestWebProfile)
+                        if (reply.failure.isNotEmpty()) throw ProviderFailure(reply.failure)
+                        return requireNotNull(reply.profile)
+                    }
+                }
+            }
             override fun configuration(feed:VideoFeed) = settings.sourceConfiguration(feed == VideoFeed.SHORTS)
             override suspend fun configure(feed:VideoFeed,operation:String,draft:String):SourceEdit {
                 val reply = request(if (operation == "login") 300000 else 35000) {

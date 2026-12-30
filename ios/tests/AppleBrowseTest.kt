@@ -9,7 +9,7 @@ import liquidsnake.*
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppleBrowseTest {
-    private class Device(val anonymous: Boolean = false) : AppleServices, AppleDisplay, WebSurface, Mount, AppleLogServices, AppleLogDisplay, AppleAccountServices, AppleWriteServices, AppleLibraryServices, AppleVideoIdProvider, AppleSourceSettings {
+    private open class Device(val anonymous: Boolean = false) : AppleServices, AppleDisplay, WebSurface, Mount, AppleLogServices, AppleLogDisplay, AppleAccountServices, AppleWriteServices, AppleLibraryServices, AppleVideoIdProvider, AppleSourceSettings {
         var firstPage = "1"
         var channels = 0
         var inactive = 0
@@ -284,6 +284,118 @@ class AppleBrowseTest {
         }
     }
 
+    private class WebDevice : Device(), AppleWebFeedServices {
+        var webLogin = true
+        var refreshes = 0
+        var guestWatchRequests = 0
+        val webReels = mutableListOf<String>()
+        init { sharedWebSession = true }
+        override fun fetch(ticket:Int,url:String,headers:Map<String,String>,body:String?) {
+            check("topic-token" !in body.orEmpty())
+            if (!webLogin && "/v1/next?" in url && "AAAAAAAAAAA" in body.orEmpty() && ++guestWatchRequests > 1) {
+                host.reply(ticket,200,"""{"contents":{"twoColumnWatchNextResults":{"secondaryResults":{"secondaryResults":{
+                    "results":[{"compactVideoRenderer":{"videoId":"DDDDDDDDDDD","title":{"simpleText":"New"}}}]}}}}}""")
+            } else super.fetch(ticket,url,headers,body)
+        }
+        override fun requestWebProfile(ticket:Int) = host.webProfileReply(ticket,webLogin,read("liquid-snake.FEED") != null,"")
+        override fun cancelWebProfile(ticket:Int) = cancelVideoIds(ticket)
+        override fun fetchWebFeed(ticket:Int,url:String,headers:Map<String,String>,body:String?) {
+            check(webLogin && "Authorization" !in headers && "Cookie" !in headers)
+            if ("/reel/" in url || "/navigation/" in url) webReels += url.substringAfterLast('/').substringBefore('?')
+            if (!url.contains("/v1/browse?")) return super.fetch(ticket,url,headers,body)
+            check(body != null && "FEshorts" !in body)
+            if ("topic-token" in body) {
+                host.reply(ticket,200,"""{"onResponseReceivedActions":[{"reloadContinuationItemsCommand":{
+                    "continuationItems":[{"videoRenderer":{"videoId":"ZZZZZZZZZZZ","title":{"simpleText":"Topic"}}}]}}]}""")
+                return
+            }
+            check("FEwhat_to_watch" in body)
+            val id = if (++refreshes == 1) "AAAAAAAAAAA" else "BBBBBBBBBBB"
+            val shorts = (1..5).joinToString { n ->
+                val reel = """{"reelWatchEndpoint":{"videoId":"short00000$n"}}"""
+                val card = when (n) {
+                    1 -> """{"videoRenderer":{"videoId":"short00000$n","navigationEndpoint":$reel}}"""
+                    2 -> """{"lockupViewModel":{"contentId":"short00000$n","rendererContext":{
+                        "commandContext":{"onTap":{"innertubeCommand":$reel}}}}}"""
+                    3 -> """{"shortsLockupViewModelV2":{"rendererContext":{"commandContext":{"onTap":{"innertubeCommand":$reel}}}}}"""
+                    else -> """{"shortsLockupViewModel":{"onTap":{"innertubeCommand":$reel}}}"""
+                }
+                """{"richItemRenderer":{"content":$card}}"""
+            }
+            host.reply(ticket,200,"""{"contents":{"richGridRenderer":{
+                "header":{"feedFilterChipBarRenderer":{"contents":[{"chipViewModel":{
+                    "title":"Topic","tapCommand":{"innertubeCommand":{"commandExecutorCommand":{
+                    "commands":[{"continuationCommand":{"token":"topic-token"}}]}}}}}]}},
+                "contents":[{"videoRenderer":{"videoId":"$id","title":{"simpleText":"Home"}}},$shorts]}}}""")
+        }
+    }
+
+    @Test fun webShortsTabOpensAndAdvancesWithoutUsingHomeOrChannelCards() = runBlocking {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val d = WebDevice()
+        try {
+            withTimeout(10000) {
+                d.host.start()
+                val home = d.until { it.context == "HOME" && it.upNext != null }
+                d.click(home,"SELECT_ROOT","SHORTS")
+                val (token,first) = d.presented.receive()
+                assertEquals("SSSSSSSSSSS",first)
+                d.host.receive(token,first,1,0.5,20.0,-1,0)
+                val playing = d.until { it.context == "SHORTS" && it.playingShort && it.items.any { i -> i.action == "NEXT" } }
+                assertEquals(listOf("resolve_url","reel_item_watch","reel_watch_sequence"),d.webReels)
+                d.click(playing,"NEXT")
+                assertEquals("TTTTTTTTTTT",d.presented.receive().second)
+                assertTrue(d.idCalls.isEmpty())
+            }
+        } finally { d.shutdown() }
+    }
+
+    @Test fun guestRefreshReplacesWatchRowsWhenYouTubeHomeStillAsksForHistory() = runBlocking {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val d = WebDevice().apply {
+            webLogin = false
+            disk["A/liquid-snake.FEED"] = "AAAAAAAAAAA"
+            homeNudge = true
+        }
+        try {
+            withTimeout(10000) {
+                d.host.start()
+                val home = d.until { it.context == "HOME" && it.fromLastVideo && !it.loading }
+                assertEquals(listOf("CCCCCCCCCCC","EEEEEEEEEEE"),home.rows.map { it.key })
+                assertEquals(listOf("all"),home.sections.map { it.key })
+                d.click(home,"REFRESH")
+                val fresh = d.until { !it.loading && it.rows.singleOrNull()?.key == "DDDDDDDDDDD" }
+                assertTrue(fresh.fromLastVideo && !fresh.suggestSearch)
+                assertEquals(2,d.guestWatchRequests)
+                assertEquals(2,d.homes)
+                assertTrue(d.webReels.isEmpty() && d.idCalls.isEmpty())
+            }
+        } finally { d.shutdown() }
+    }
+
+    @Test fun webHomePreservesShortsAndLoadsRealTopicsAndRefreshes() = runBlocking {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val d = WebDevice()
+        try {
+            withTimeout(10000) {
+                d.host.start()
+                val home = d.until { it.context == "HOME" && !it.loading && it.rows.firstOrNull()?.key == "AAAAAAAAAAA" && it.upNext != null }
+                assertEquals(listOf("all","topic:Topic"),home.sections.map { it.key })
+                assertEquals((1..5).map { "short00000$it" },home.rows.filter { it.kind == "SHORT" }.map { it.key })
+                assertEquals("SSSSSSSSSSS",home.upNext?.key)
+                d.click(home,"SELECT_SECTION","topic:Topic")
+                val topic = d.until { it.rows.singleOrNull()?.key == "ZZZZZZZZZZZ" }
+                d.click(topic,"SELECT_SECTION","all")
+                val back = d.until { it.rows.firstOrNull()?.key == "AAAAAAAAAAA" }
+                d.click(back,"REFRESH")
+                val fresh = d.until { !it.loading && it.rows.firstOrNull()?.key == "BBBBBBBBBBB" }
+                assertTrue(fresh.rows.none { it.key == "AAAAAAAAAAA" })
+                assertTrue(d.idCalls.isEmpty() && d.reads.isEmpty())
+                assertEquals(2,d.refreshes)
+            }
+        } finally { d.shutdown() }
+    }
+
     @Test fun coldGuestCanSearchAndOneWebLoginUpdatesBothFeedsWithoutOAuth() = runBlocking {
         Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
         val d = Device().apply {
@@ -333,7 +445,7 @@ class AppleBrowseTest {
 
     @Test fun guestCanOpenPublicShortsWhileHomeStillSuggestsSearch() = runBlocking {
         Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
-        val d = Device().apply { sharedWebSession = true; expired = true; noGuestCookies = true }
+        val d = WebDevice().apply { webLogin = false }
         try {
             withTimeout(10000) {
                 d.host.start()
@@ -347,17 +459,15 @@ class AppleBrowseTest {
                 assertEquals("SSSSSSSSSSS", video)
                 assertEquals("TTTTTTTTTTT", d.prepared.receive())
                 assertEquals(1,d.reelSeeds)
-                assertTrue(d.reads.isEmpty() && d.logins == 0)
+                assertTrue(d.reads.isEmpty() && d.logins == 0 && d.webReels.isEmpty())
             }
         } finally { d.shutdown() }
     }
 
     @Test fun firstConfirmedGuestVideoReplacesSearchPromptWithYouTubeRecommendations() = runBlocking {
         Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
-        val d = Device().apply {
-            sharedWebSession = true
-            expired = true
-            noGuestCookies = true
+        val d = WebDevice().apply {
+            webLogin = false
             homeNudge = true
         }
         try {
@@ -373,7 +483,6 @@ class AppleBrowseTest {
                 val watch = d.until { it.context == "WATCH" && it.pendingKey == video && it.rows.size == 2 }
                 assertEquals(0,d.homes)
                 assertNull(d.read("liquid-snake.FEED"))
-                d.noGuestCookies = false
                 d.host.receive(token,video,1,0.5,60.0,-1,0)
                 val playing = d.until { it.context == "WATCH" && it.activeKey == video && it.playing }
                 d.click(playing,"BACK")

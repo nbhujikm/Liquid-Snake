@@ -86,18 +86,16 @@ func simulatorResponse(_ host:AppleHost, ticket:Int32, url:String, body:String?)
     // Test that the bar can open and fold while waiting for the Shorts page.
     // The real bridge cancels the pending ticket when the application closes.
     if url.contains("/navigation/resolve_url?") { return }
-    if ProcessInfo.processInfo.arguments.contains("-home-pages"), url.contains("/v1/browse?") || url.contains("/v1/next?") {
-        let more = body?.contains("page21") == true
-        let fresh = url.contains("/v1/next?")
-        let first = fresh ? 41 : (more ? 21 : 1)
+    if ProcessInfo.processInfo.arguments.contains("-home-pages"), url.contains("/v1/browse?") {
+        let first = body?.contains("page41") == true ? 41 : (body?.contains("page21") == true ? 21 : 1)
         let rows = (first..<(first+20)).map { n in
             #"{"videoRenderer":{"videoId":"\#(String(format:"clip%07d",n))","title":{"simpleText":"Home card \#(n)"}}}"#
         }.joined(separator:",")
-        let text = fresh
-            ? #"{"contents":{"twoColumnWatchNextResults":{"secondaryResults":{"secondaryResults":{"results":[\#(rows)]}}}}}"#
-            : more
-            ? #"{"onResponseReceivedActions":[{"appendContinuationItemsAction":{"continuationItems":[\#(rows)]}}]}"#
-            : #"{"contents":{"richGridRenderer":{"contents":[\#(rows),{"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"page21"}}}}]}}}"#
+        let next = first == 41 ? "" :
+            #",{"continuationItemRenderer":{"continuationEndpoint":{"continuationCommand":{"token":"page\#(first+20)"}}}}"#
+        let text = first == 1
+            ? #"{"contents":{"richGridRenderer":{"contents":[\#(rows)\#(next)]}}}"#
+            : #"{"onResponseReceivedActions":[{"appendContinuationItemsAction":{"continuationItems":[\#(rows)\#(next)]}}]}"#
         host.response(ticket:ticket,status:200,text:text,declared:-1,received:Int64(text.utf8.count))
         return
     }

@@ -502,6 +502,8 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         ?.takeIf { preloadShorts && root.request.kind == ContextKind.SUBSCRIPTIONS }
 
     private fun menu(root: Collection): List<Section> {
+        if (net.youtubeFeeds && root.request.kind == ContextKind.HOME)
+            return listOf(Section("all","Главная",root.request)) + root.sections.filter { it.request != root.request }
         if (preloadShorts && root.request.kind == ContextKind.HOME) return homeMenu(root.request,root.sections)
         if (root.request.kind != ContextKind.HOME || root.sections.isNotEmpty()) return root.sections
         return listOf(Section("all","Все",root.request),Section("videos","Видео",root.request),
@@ -536,15 +538,16 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
             it.id != request.contentId && it.id !in recommendationSeeds
     }?.id
 
-    private fun homeSource(c: Collection) = !net.accountSession.authenticated && (c === suggestions || c.request.kind == ContextKind.HOME)
+    private fun homeSource(c: Collection) = !net.youtubeFeeds && !net.accountSession.authenticated && (c === suggestions || c.request.kind == ContextKind.HOME)
 
     private fun useSuggestions(c: Collection) = c.request.kind == ContextKind.HOME &&
-        !c.suggestSearch && c.rows.isEmpty() && suggestions != null && (homeNudge || c.state == LoadState.READY)
+        !c.suggestSearch && c.rows.isEmpty() && suggestions != null &&
+        (homeNudge || c.state == LoadState.READY || net.youtubeFeeds && c.retryRefresh)
 
     fun items(id:Long):List<ContentRow> {
         val c = collections[id] ?: return emptyList()
         val base = rawItems(id)
-        val list = if (c.state == LoadState.LOADING && c.retryRefresh && c.prepared != null &&
+        val list = if (!net.youtubeFeeds && c.state == LoadState.LOADING && c.retryRefresh && c.prepared != null &&
             (c.request.kind != ContextKind.HOME || selected(c) == "all"))
             c.prepared!!.rows.snapshotList() else base
         val visible = if (options.blocked.isEmpty() || c.request.kind in setOf(ContextKind.CHANNEL,ContextKind.CHANNEL_TAB))
@@ -587,8 +590,14 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         items(c.id), homeForSubscriptions(base)?.let { listOf(SectionMenu(menu(it).snapshotList(),null)) }
             ?: if (menu(base).isEmpty()) emptyList() else
                 listOf(SectionMenu(menu(base).snapshotList(), selected(base))), c.cursor,
-        if (initializing(c)) LoadState.LOADING else if (useSuggestions(c)) requireNotNull(suggestions).state else c.state,
-        if (useSuggestions(c)) suggestions?.error else c.error.takeUnless { initializing(c) },
+        when {
+            initializing(c) -> LoadState.LOADING
+            net.youtubeFeeds && c.state != LoadState.READY -> c.state
+            useSuggestions(c) -> requireNotNull(suggestions).state
+            else -> c.state
+        },
+        if (useSuggestions(c) && !(net.youtubeFeeds && c.state == LoadState.ERROR)) suggestions?.error
+        else c.error.takeUnless { initializing(c) },
         base.channel, fromLastVideo = useSuggestions(c), suggestSearch = c.suggestSearch && c.state == LoadState.READY)
 
     private fun rememberMetadata(row: ContentRow) {
@@ -736,7 +745,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
             c.preparing?.cancel()
             c.preparing = null
         }
-        if (!refresh && !append) c.prepared = null
+        if (!append && (!refresh || net.youtubeFeeds)) c.prepared = null
         val cursor = if (append) c.cursor else null
         c.load?.cancel()
         val revision = ++c.revision
@@ -1208,6 +1217,17 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
                     ContextKind.SUBSCRIPTIONS,ContextKind.SHORTS)
                 fun reload(target:Collection, background:Boolean):Deferred<Outcome> {
                     val chain = suggestions?.takeIf { useSuggestions(target) }
+                    if (net.youtubeFeeds) {
+                        val fresh = load(target,dispatch=message.dispatch,speculative=background,refresh=true)
+                        if (chain == null || background) return fresh
+                        return scope.async {
+                            val result = fresh.await()
+                            if (result is Accepted && chain === suggestions && useSuggestions(target) &&
+                                target.load == null && current() === target) {
+                                load(chain,dispatch=message.dispatch,refresh=true).await()
+                            } else result
+                        }
+                    }
                     return load(chain ?: target,append=chain != null,dispatch=message.dispatch,
                         speculative=background,refresh=true)
                 }
@@ -1216,7 +1236,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
                 if (nav.context == "NOTIFICATIONS") {
                     inboxScope = null
                     updateInbox(nav)
-                } else if (related && home != null) {
+                } else if (related && home != null && !net.youtubeFeeds) {
                     val siblings = (listOfNotNull(home,collections[roots["SHORTS"]]) +
                         home.children.values.mapNotNull { collections[it] }).distinctBy { it.id }
                     for (other in siblings) {
