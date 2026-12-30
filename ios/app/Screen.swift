@@ -1552,9 +1552,23 @@ private struct PublicationList: SwiftUI.View {
     let page: ApplePage
     let model: Presentation
     let width: CGFloat
+    let bottom: CGFloat
+    let locked: Bool
     @State private var filter = "Все"
     var body: some SwiftUI.View {
-        VStack(alignment:.leading,spacing:14) {
+        ScrollView {
+            LazyVStack(alignment:.leading,spacing:0) {
+                messages
+                if filter == "Все" && page.signedIn { uploads }
+                if filter != "Все" || !page.signedIn, let refresh = page.action("REFRESH") {
+                    Button("Обновить") { model.perform(refresh) }
+                        .frame(maxWidth:.infinity,minHeight:44).buttonStyle(RCButton())
+                }
+            }.padding(.top,8).padding(.bottom,bottom+96)
+        }
+        .modifier(FeedInteraction(locked:locked,allowsRefresh:page.signedIn || page.notices.available || page.notices.failed,
+                                  scope:page.scopeKey,model:model))
+        .safeAreaInset(edge:.top,spacing:0) {
             ScrollView(.horizontal,showsIndicators:false) {
                 HStack(spacing:8) {
                     ForEach(["Все","Комментарии","Упоминания"],id:\.self) { title in
@@ -1567,15 +1581,47 @@ private struct PublicationList: SwiftUI.View {
                                 .frame(minHeight:44)
                         }.buttonStyle(.plain).accessibilityAddTraits(filter == title ? .isSelected : [])
                     }
+                }.padding(.horizontal,16)
+                .background(StripScrollConfiguration().allowsHitTesting(false))
+            }.frame(height:48).contentShape(Rectangle())
+            .background(.regularMaterial)
+            .background(GeometryReader { geo in
+                Color.clear.preference(key:SectionStripBounds.self,value:[page.scopeKey:geo.frame(in:.global)])
+            })
+        }
+    }
+
+    private var messages: some SwiftUI.View {
+        let inbox = page.notices
+        let rows = inbox.rows.filter { filter == "Все" || (filter == "Комментарии" ? $0.comment : $0.mention) }
+        return VStack(alignment:.leading,spacing:14) {
+            if inbox.loading && rows.isEmpty {
+                LoadingGlass()
+            } else if inbox.failed {
+                Text("Не удалось загрузить уведомления YouTube. Проверьте вход на YouTube и обновите список.")
+                    .foregroundColor(.secondary)
+            } else if inbox.available {
+                if rows.isEmpty {
+                    Text("Нет новых уведомлений в этом разделе").foregroundColor(.secondary)
                 }
-            }
-            if !page.signedIn {
+                ForEach(rows,id:\.key) { row in
+                    HStack(alignment:.top,spacing:12) {
+                        Artwork(source:row.avatar,avatar:true,fallback:row.text)
+                            .frame(width:38,height:38).clipShape(Circle())
+                        VStack(alignment:.leading,spacing:4) {
+                            Text(row.text).font(.subheadline)
+                            if !row.time.isEmpty { Text(row.time).font(.caption).foregroundColor(.secondary) }
+                        }
+                    }.accessibilityElement(children:.combine)
+                }
+            } else if !page.signedIn {
                 Text("Авторизуйтесь для ленты уведомлений")
                     .foregroundColor(.secondary).accessibilityIdentifier("notifications.unavailable")
-            } else if filter != "Все" {
-                Text("YouTube не передаёт личные уведомления этого типа. Они доступны в приложении YouTube.")
-                    .foregroundColor(.secondary).font(.subheadline)
             } else {
+                Text("Для ответов на комментарии и упоминаний войдите на YouTube в настройках.")
+                    .foregroundColor(.secondary).font(.subheadline)
+            }
+            if filter == "Все" && page.signedIn {
                 Text("Новые видео из подписок YouTube").font(.caption).foregroundColor(.secondary)
                 if page.loading && page.rows.isEmpty { LoadingGlass() }
                 if !page.loading && page.rows.isEmpty && page.message.isEmpty {
@@ -1583,20 +1629,21 @@ private struct PublicationList: SwiftUI.View {
                 }
             }
         }.padding(.horizontal,16)
-        if filter == "Все" && page.signedIn {
-            let rows = page.rows.sorted { $0.published > $1.published }
-            ForEach(Array(rows.enumerated()),id:\.element.key) { index, row in
-                let day = CardText.day(row)
-                if index == 0 || CardText.day(rows[index-1]) != day {
-                    Text(day).font(.subheadline.bold()).foregroundColor(.secondary)
-                        .padding(.horizontal,16).padding(.top,16).padding(.bottom,5)
-                }
-                publication(row)
+    }
+
+    @ViewBuilder private var uploads: some SwiftUI.View {
+        let rows = page.rows.sorted { $0.published > $1.published }
+        ForEach(Array(rows.enumerated()),id:\.element.key) { index, row in
+            let day = CardText.day(row)
+            if index == 0 || CardText.day(rows[index-1]) != day {
+                Text(day).font(.subheadline.bold()).foregroundColor(.secondary)
+                    .padding(.horizontal,16).padding(.top,16).padding(.bottom,5)
             }
-            ForEach(page.items.filter { ["LOAD_MORE","RETRY","REFRESH"].contains($0.action) },id:\.action) { item in
-                Button(labels[item.action] ?? item.action) { model.perform(item) }
-                    .frame(maxWidth:.infinity,minHeight:44).buttonStyle(RCButton())
-            }
+            publication(row)
+        }
+        ForEach(page.items.filter { ["LOAD_MORE","RETRY","REFRESH"].contains($0.action) },id:\.action) { item in
+            Button(labels[item.action] ?? item.action) { model.perform(item) }
+                .frame(maxWidth:.infinity,minHeight:44).buttonStyle(RCButton())
         }
     }
 
@@ -3521,13 +3568,7 @@ private struct MainUI: SwiftUI.View {
 
     @ViewBuilder private func content(_ page: ApplePage, _ width: CGFloat, top: CGFloat, bottom: CGFloat) -> some SwiftUI.View {
         if page.context == "NOTIFICATIONS" {
-            ScrollView {
-                LazyVStack(alignment:.leading,spacing:0) {
-                    PublicationList(page:page,model:model,width:width)
-                }.padding(.top,8).padding(.bottom,bottom+96)
-            }
-            .modifier(FeedInteraction(locked:edgeScope != nil,allowsRefresh:page.signedIn,
-                                      scope:page.scopeKey,model:model))
+            PublicationList(page:page,model:model,width:width,bottom:bottom,locked:edgeScope != nil)
             .modifier(BrowseChrome(page:page,model:model,width:width,top:top,headerSpace:headerSpace))
             .id(page.accountEpoch)
         } else if page.context == "SETTINGS" {
