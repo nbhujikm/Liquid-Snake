@@ -128,6 +128,7 @@ class ApplePage internal constructor(nav: ControlSnapshot, feed: FeedView, media
     val query = search.query
     val fromLastVideo = feed.collection?.fromLastVideo == true
     val suggestSearch = feed.collection?.suggestSearch == true
+    val notices = feed.notices
     val rows = feed.collection?.rows.orEmpty().map { AppleCard(it,account) }
     val sections = feed.collection?.menus.orEmpty().flatMap { menu ->
         menu.sections.map { AppleSection(it, menu.selected) }
@@ -166,7 +167,7 @@ class ApplePage internal constructor(nav: ControlSnapshot, feed: FeedView, media
     val commentCount = feed.commentsCount?.let {
         (it + (account.newComments[viewedKey] ?: 0)).toString()
     }.orEmpty()
-    val loading = feed.collection?.state == LoadState.LOADING ||
+    val loading = notices.loading || feed.collection?.state == LoadState.LOADING ||
         (context == "HOME" && (feed.collection == null || feed.collection.state == LoadState.IDLE)) ||
         (context == "SEARCH" && search.pending != null)
     val message = media.error ?: search.error?.takeIf { context == "SEARCH" } ?: feed.collection?.error.orEmpty()

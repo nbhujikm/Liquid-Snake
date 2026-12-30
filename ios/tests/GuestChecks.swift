@@ -27,10 +27,12 @@ struct GuestChecks {
         precondition(WebFeedPolicy.allows(home,method:"GET"))
         precondition(WebFeedPolicy.allows(browse,method:"POST"))
         precondition(!WebFeedPolicy.allows(browse,method:"GET"))
-        for path in ["navigation/resolve_url","reel/reel_item_watch","reel/reel_watch_sequence"] {
+        for path in ["navigation/resolve_url","reel/reel_item_watch","reel/reel_watch_sequence",
+                     "notification/get_notification_menu"] {
             precondition(WebFeedPolicy.allows(URL(string:"https://www.youtube.com/youtubei/v1/"+path)!,method:"POST"))
         }
         for target in ["https://www.youtube.com/youtubei/v1/player","https://www.youtube.com/youtubei/v1/search",
+                       "https://www.youtube.com/youtubei/v1/notification/record_interactions",
                        "https://www.youtube.com.invalid/youtubei/v1/browse","http://www.youtube.com/youtubei/v1/browse"] {
             precondition(!WebFeedPolicy.allows(URL(string:target)!,method:"POST"))
         }

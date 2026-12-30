@@ -120,7 +120,17 @@ internal class YouTubeSource(
         }
     }
 
-    private suspend fun upstream(endpoint: Endpoint, body: JsonObject, owner: NetworkSession): JsonObject {
+    suspend fun notifications(owner:NetworkSession):List<PersonalNotice> {
+        val response = upstream("notification/get_notification_menu",buildJsonObject {
+            put("notificationsMenuRequestType","NOTIFICATIONS_MENU_REQUEST_TYPE_INBOX")
+        },owner)
+        return withContext(parsingDispatcher) { personalNotices(response) }
+    }
+
+    private suspend fun upstream(endpoint: Endpoint, body: JsonObject, owner: NetworkSession) =
+        upstream(endpoint.path,body,owner)
+
+    private suspend fun upstream(path: String, body: JsonObject, owner: NetworkSession): JsonObject {
         val config = client?.takeIf { it.created.elapsedNow().inWholeMinutes < 30 } ?: bootstrap(owner)
         check(config.key.all { it.isLetterOrDigit() || it == '-' || it == '_' })
         val headers = mapOf(
@@ -131,7 +141,7 @@ internal class YouTubeSource(
             "User-Agent" to userAgent,
         ) + (config.visitor?.let { mapOf("X-Goog-Visitor-Id" to it) } ?: emptyMap())
         val payload = JsonObject(body + ("context" to config.context)).toString()
-        val response = transport.request("$YOUTUBE/youtubei/v1/${endpoint.path}?key=${config.key}", headers, payload)
+        val response = transport.request("$YOUTUBE/youtubei/v1/$path?key=${config.key}", headers, payload)
         validateSession(owner)
         if (response.status !in 200..299) throw ProviderFailure("YouTube: HTTP ${response.status}")
         return withContext(parsingDispatcher) {

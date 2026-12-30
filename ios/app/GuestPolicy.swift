@@ -20,6 +20,7 @@ enum WebFeedPolicy {
         if method == "GET" { return url.path == "/" && url.query == nil }
         return method == "POST" && [
             "/youtubei/v1/browse", "/youtubei/v1/navigation/resolve_url",
+            "/youtubei/v1/notification/get_notification_menu",
             "/youtubei/v1/reel/reel_item_watch", "/youtubei/v1/reel/reel_watch_sequence"
         ].contains(url.path)
     }

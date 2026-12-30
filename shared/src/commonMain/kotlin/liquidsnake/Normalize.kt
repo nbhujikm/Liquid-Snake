@@ -287,6 +287,33 @@ internal fun normalize(response: JsonObject, context: RequestContext, endpoint: 
 }
 
 // Only publish actions the HOME response can actually resolve.
+data class PersonalNotice(val key:String, val text:String, val time:String, val avatar:String,
+                          val comment:Boolean, val mention:Boolean)
+
+internal fun personalNotices(response:JsonObject):List<PersonalNotice> {
+    if (response.at("responseContext","mainAppWebResponseContext").field("loggedOut") == "true")
+        throw ProviderFailure("Войдите на YouTube")
+    val actions = response["actions"] as? JsonArray ?: throw ProviderFailure("Неизвестный формат уведомлений")
+    return actions.objects().mapNotNull { item ->
+        val notice = item["notificationRenderer"] ?: return@mapNotNull null
+        val text = notice.at("shortMessage").label().trim().ifEmpty { return@mapNotNull null }
+        val time = notice.at("sentTimeText").label()
+        val endpoint = notice.at("navigationEndpoint")
+        val url = endpoint.at("commandMetadata","webCommandMetadata").field("url").orEmpty()
+        val type = notice.field("notificationType").orEmpty().uppercase()
+        // Many inbox items only expose a localized sentence and a comment deep link.
+        val sentence = text.substringBefore(": ").lowercase()
+        val mention = "MENTION" in type || "упомянул" in sentence || "mentioned you" in sentence
+        val comment = "COMMENT" in type || "REPLY" in type || "?lc=" in url || "&lc=" in url ||
+            endpoint.objects().any { "commentId" in it || "linkedCommentId" in it } ||
+            "комментар" in sentence || "ответил" in sentence || " comment" in sentence ||
+            "replied" in sentence || "your reply" in sentence
+        if (!mention && !comment) return@mapNotNull null
+        PersonalNotice(notice.field("notificationId")?.takeIf { it.isNotBlank() } ?: "$text/$time",
+            text,time,notice.at("thumbnail").image().orEmpty(),comment,mention)
+    }.distinctBy { it.key }.toList().snapshotList()
+}
+
 private fun homeSections(contents: JsonElement?): List<Section> {
     val bar = contents.objects().firstNotNullOfOrNull { it["feedFilterChipBarRenderer"] ?: it["chipCloudRenderer"] }
         ?: return emptyList()

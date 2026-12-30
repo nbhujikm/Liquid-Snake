@@ -289,9 +289,13 @@ class AppleBrowseTest {
         var refreshes = 0
         var guestWatchRequests = 0
         val webReels = mutableListOf<String>()
+        var noticeCalls = 0
+        var holdNotices = false
+        var failNotices = false
+        val pendingNotices = Channel<Int>(Channel.UNLIMITED)
         init { sharedWebSession = true }
         override fun fetch(ticket:Int,url:String,headers:Map<String,String>,body:String?) {
-            check("topic-token" !in body.orEmpty())
+            check("topic-token" !in body.orEmpty() && "/notification/" !in url)
             if (!webLogin && "/v1/next?" in url && "AAAAAAAAAAA" in body.orEmpty() && ++guestWatchRequests > 1) {
                 host.reply(ticket,200,"""{"contents":{"twoColumnWatchNextResults":{"secondaryResults":{"secondaryResults":{
                     "results":[{"compactVideoRenderer":{"videoId":"DDDDDDDDDDD","title":{"simpleText":"New"}}}]}}}}}""")
@@ -301,6 +305,23 @@ class AppleBrowseTest {
         override fun cancelWebProfile(ticket:Int) = cancelVideoIds(ticket)
         override fun fetchWebFeed(ticket:Int,url:String,headers:Map<String,String>,body:String?) {
             check(webLogin && "Authorization" !in headers && "Cookie" !in headers)
+            if ("/notification/get_notification_menu?" in url) {
+                check("NOTIFICATIONS_MENU_REQUEST_TYPE_INBOX" in body.orEmpty())
+                noticeCalls++
+                if (failNotices) return host.reply(ticket,503,"")
+                if (holdNotices) pendingNotices.trySend(ticket)
+                else host.reply(ticket,200,"""{"actions":[{"openPopupAction":{"popup":{"multiPageMenuRenderer":{
+                    "sections":[{"multiPageMenuNotificationSectionRenderer":{"items":[
+                    {"notificationRenderer":{"notificationId":"reply","shortMessage":{"runs":[{"text":"Автор "},
+                        {"text":"ответил на ваш комментарий"}]},"sentTimeText":{"simpleText":"$noticeCalls min"}}},
+                    {"notificationRenderer":{"notificationId":"heart","shortMessage":{"simpleText":"Heart"},
+                        "navigationEndpoint":{"commandMetadata":{"webCommandMetadata":{"url":"/watch?v=AAAAAAAAAAA&lc=xyz"}}}}},
+                    {"notificationRenderer":{"notificationId":"mention","shortMessage":{"simpleText":"Author mentioned you"}}},
+                    {"notificationRenderer":{"notificationId":"mention","shortMessage":{"simpleText":"Author mentioned you"}}},
+                    {"notificationRenderer":{"notificationId":"video","shortMessage":{"simpleText":"New upload: comments"}}}
+                ]}}]}}}}]}""")
+                return
+            }
             if ("/reel/" in url || "/navigation/" in url) webReels += url.substringAfterLast('/').substringBefore('?')
             if (!url.contains("/v1/browse?")) return super.fetch(ticket,url,headers,body)
             check(body != null && "FEshorts" !in body)
@@ -328,6 +349,57 @@ class AppleBrowseTest {
                     "commands":[{"continuationCommand":{"token":"topic-token"}}]}}}}}]}},
                 "contents":[{"videoRenderer":{"videoId":"$id","title":{"simpleText":"Home"}}},$shorts]}}}""")
         }
+    }
+
+    @Test fun webNotificationsStaySeparateFromUploadsAndDoNotSurviveBackOrLogout() = runBlocking {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val d = WebDevice()
+        try {
+            withTimeout(10000) {
+                d.host.start()
+                val home = d.until { it.context == "HOME" && it.upNext != null }
+                assertEquals(0,d.noticeCalls)
+                d.click(home,"OPEN_NOTIFICATIONS")
+                val first = d.until { it.notices.available && !it.notices.loading }
+                assertTrue(!first.signedIn && first.rows.isEmpty())
+                assertEquals(listOf("reply","heart"),first.notices.rows.filter { it.comment }.map { it.key })
+                assertEquals(listOf("mention"),first.notices.rows.filter { it.mention }.map { it.key })
+                d.click(first,"REFRESH")
+                val next = d.until { it.notices.rows.firstOrNull()?.time == "2 min" }
+                d.holdNotices = true
+                d.click(next,"REFRESH")
+                val late = d.pendingNotices.receive()
+                d.click(d.until { it.notices.loading },"BACK")
+                val back = d.until { it.context == "HOME" && it.notices.rows.isEmpty() }
+                d.host.reply(late,200,"""{"actions":[]}""")
+                d.webLogin = false
+                d.click(back,"OPEN_NOTIFICATIONS")
+                val guest = d.until { it.context == "NOTIFICATIONS" && !it.loading }
+                assertTrue(!guest.notices.available && guest.notices.rows.isEmpty())
+                assertEquals(3,d.noticeCalls)
+                assertNull(guest.lookup("REFRESH",null))
+            }
+        } finally { d.shutdown() }
+    }
+
+    @Test fun notificationFailureKeepsGoogleUploadsAndRetryRestoresPersonalMessages() = runBlocking {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val d = WebDevice().apply { configured = true; restored = true; failNotices = true }
+        try {
+            withTimeout(10000) {
+                d.host.start()
+                val home = d.until { it.context == "HOME" && it.signedIn && !it.loading && it.rows.isNotEmpty() }
+                d.click(home,"OPEN_NOTIFICATIONS")
+                val uploads = d.until { it.notices.failed && !it.loading && it.rows.isNotEmpty() }
+                assertTrue(uploads.rows.all { it.key.startsWith("A1") })
+                d.failNotices = false
+                d.click(uploads,"REFRESH")
+                val both = d.until { it.notices.available && !it.loading && it.rows.isNotEmpty() }
+                assertEquals(3,both.notices.rows.size)
+                assertEquals(2,d.noticeCalls)
+                assertTrue(d.writes.isEmpty())
+            }
+        } finally { d.shutdown() }
     }
 
     @Test fun webShortsTabOpensAndAdvancesWithoutUsingHomeOrChannelCards() = runBlocking {

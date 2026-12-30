@@ -23,6 +23,8 @@ data class CollectionView(
     val fromLastVideo: Boolean = false,
     val suggestSearch: Boolean = false,
 )
+data class NoticeInbox(val rows:List<PersonalNotice> = emptyList(), val available:Boolean = false,
+                       val loading:Boolean = false, val failed:Boolean = false)
 data class FeedView(
     val collection: CollectionView? = null, val current: ContentRow? = null,
     val comments: CollectionView? = null, val commentsCount: Int? = null,
@@ -35,6 +37,7 @@ data class FeedView(
     val replay: ContentRow? = null, val commentPreview: ContentRow? = null,
     val chatOpen:Boolean = false,val chatLines:List<LiveLine> = emptyList(),val chatError:String = "",
     val blocked:Boolean = false,
+    val notices:NoticeInbox = NoticeInbox(),
 )
 
 internal class Feed(private val scope: CoroutineScope, private val rememberLastVideo: Boolean,
@@ -104,6 +107,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
     private var serial = 0L
     private var lastLoadFailure: Long? = null
     private lateinit var pageRequest: Port<PageRequest, Page>
+    private lateinit var noticeRequest: Port<Unit,List<PersonalNotice>?>
     private lateinit var control: Control
     private lateinit var net: Net
     private lateinit var supervisor: Supervisor
@@ -237,6 +241,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
     override fun connect(links: Links) {
         net = links.require(Address.NET)
         pageRequest = links.port(net, Net::page)
+        noticeRequest = links.port(net,Net::notifications)
         val storage = links.require<PersistentStorage>(Address.PERSISTENT_STORAGE)
         readOptions = links.port(storage,PersistentStorage::readOptions)
         writeOptions = links.port(storage,PersistentStorage::writeOptions)
@@ -257,6 +262,11 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
 
     private fun sourceChanged(change: SourceChange) {
         if (!net.sharedWebSession && !net.accountSession.authenticated) return
+        if (net.youtubeFeeds && change.feed == VideoFeed.HOME) {
+            clearNotices()
+            if (!change.cleared) updateNotices(control.navigationSnapshot())
+            publish()
+        }
         val root = collections[roots[change.feed.name]] ?: return
         if (root.id in pinned) {
             // Keep the active sequence intact until its owner releases it.
@@ -286,6 +296,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
     }
 
     private fun switchAccount() {
+        clearNotices()
         closeChat()
         titles.clear()
         collections.values.forEach { it.titles?.cancel() }
@@ -381,8 +392,51 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
     private var foreground = true
     private var inboxPoll:Job? = null
     private var inboxScope:Long? = null
+    private var notices = NoticeInbox()
+    private var noticeScope:Long? = null
+    private var noticeJob:Deferred<Outcome>? = null
+
+    private fun clearNotices() {
+        noticeJob?.cancel()
+        noticeJob = null
+        noticeScope = null
+        notices = NoticeInbox()
+    }
+
+    // Personal messages belong only to the visible inbox and its web profile.
+    // Subscription uploads keep their own Google account, cursor and polling job.
+    private fun updateNotices(nav:Navigation, refresh:Dispatch? = null):Deferred<Outcome>? {
+        if (!net.youtubeFeeds || !foreground || nav.context != "NOTIFICATIONS") {
+            if (noticeScope != null) {
+                clearNotices()
+                publish()
+            }
+            return null
+        }
+        if (noticeScope == nav.scope && refresh == null) return noticeJob
+        if (noticeScope != nav.scope) clearNotices() else noticeJob?.cancel()
+        noticeScope = nav.scope
+        notices = notices.copy(loading=true,failed=false)
+        val job = scope.async(start=kotlinx.coroutines.CoroutineStart.LAZY) {
+            val next = try {
+                val rows = noticeRequest(Unit,refresh ?: Dispatch())
+                NoticeInbox(rows.orEmpty(),available=rows != null)
+            } catch (e:CancellationException) { throw e }
+            catch (_:Exception) { NoticeInbox(failed=true) }
+            if (noticeJob !== coroutineContext[Job] || control.navigationSnapshot().scope != nav.scope)
+                return@async Rejected("Экран закрыт", cancelled=true)
+            notices = next
+            publish()
+            if (next.failed) Rejected("Не удалось получить уведомления YouTube",retryable=true) else Accepted()
+        }
+        noticeJob = job
+        publish()
+        job.start()
+        return job
+    }
 
     private fun updateInbox(nav:Navigation) {
+        updateNotices(nav)
         val box = current()?.takeIf { foreground && preloadShorts && nav.context == "NOTIFICATIONS" }
         if (box != null && inboxScope == nav.scope && inboxPoll?.isActive == true) return
         inboxPoll?.cancel()
@@ -462,6 +516,8 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
     }
 
     override suspend fun dispose() {
+        noticeJob?.cancelAndJoin()
+        clearNotices()
         inboxPoll?.cancelAndJoin()
         closeChat()
         restoring?.cancel()
@@ -639,7 +695,8 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
             info?.channel?.takeIf { it.id == author }, info?.state ?: LoadState.IDLE, info?.error, preview, epoch, false,
             replay?.takeIf { nav.context == "HOME" && root != null && selected(root) == "all" },
             collections[c?.commentsId]?.rows?.firstOrNull(),
-            chat != null,chat?.lines.orEmpty(),chat?.error.orEmpty(),root?.channel?.id in options.blocked)
+            chat != null,chat?.lines.orEmpty(),chat?.error.orEmpty(),root?.channel?.id in options.blocked,
+            if (nav.context == "NOTIFICATIONS" && nav.scope == noticeScope) notices else NoticeInbox())
         val actions = offers(nav)
         control.batch {
             offerPublisher.publish { actions }
@@ -649,7 +706,13 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
 
     private fun offers(nav: Navigation): List<Offer> = buildList {
         roots.keys.forEach { add(Offer.root(it)) }
-        val c = current(nav.context) ?: return@buildList
+        val c = current(nav.context)
+        if (c == null) {
+            if (nav.context == "NOTIFICATIONS" && nav.scope == noticeScope && !notices.loading &&
+                (notices.available || notices.failed))
+                add(Offer.to(address,Group.FEED,Action.REFRESH,Binding(scope=nav.scope)))
+            return@buildList
+        }
         val owner = base(nav.context) ?: c
         val binding = Binding(scope = nav.scope, collection = c.id, content = c.focused ?: c.current?.id)
         fun data(action: Action) = add(Offer.to(Address.FEED, Group.FEED, action, binding))
@@ -670,7 +733,11 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
                 data(Action.REFRESH)
             else if (source?.state == LoadState.ERROR) {
                 add(Offer.to(address, Group.FEED, Action.RETRY, binding.copy(collection = source.id)))
-            } else if (source?.state != LoadState.LOADING && c.state == LoadState.ERROR) data(Action.RETRY)
+            } else if (source?.state != LoadState.LOADING && c.state == LoadState.ERROR) {
+                data(Action.RETRY)
+                if (nav.context == "NOTIFICATIONS" && !notices.loading && (notices.available || notices.failed))
+                    add(Offer.to(address,Group.FEED,Action.REFRESH,Binding(scope=nav.scope)))
+            }
             else if (source?.state != LoadState.LOADING && c.request.kind != ContextKind.SEARCH && !(c.shorts && c.id in pinned)) data(Action.REFRESH)
             val more = source ?: c
             val canExtend = more.cursor != null || homeSource(more) && (more.relatedCursor != null || more.nextSeed() != null)
@@ -1183,8 +1250,15 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
     override suspend fun execute(message: Message<Execution>): Outcome {
         val (action, _, command) = message.body
         if (!control.accepts(message, address)) return Rejected("Команда ленты устарела")
-        val c = current() ?: return Rejected("Коллекция закрыта")
         val binding = command.offer.binding
+        val nav = control.navigationSnapshot()
+        if (action == Action.REFRESH && nav.context == "NOTIFICATIONS" && binding?.scope == nav.scope &&
+            binding.collection == null)
+            return updateNotices(nav,message.dispatch)?.let { job ->
+                job.join()
+                if (job.isCancelled) Rejected("Экран закрыт",cancelled=true) else job.await()
+            } ?: Rejected("Экран закрыт",cancelled=true)
+        val c = current() ?: return Rejected("Коллекция закрыта")
         val source = suggestions?.takeIf { useSuggestions(c) && binding?.collection == it.id &&
             (action == Action.LOAD_MORE || action == Action.RETRY) } ?: c
         if (binding?.scope != control.navigationSnapshot().scope || binding.collection != source.id)
@@ -1232,8 +1306,8 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
                         speculative=background,refresh=true)
                 }
                 val primary = reload(c,false)
-                val nav = control.navigationSnapshot()
                 if (nav.context == "NOTIFICATIONS") {
+                    updateNotices(nav,message.dispatch)
                     inboxScope = null
                     updateInbox(nav)
                 } else if (related && home != null && !net.youtubeFeeds) {

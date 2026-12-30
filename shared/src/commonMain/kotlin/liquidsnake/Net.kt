@@ -295,6 +295,25 @@ class Net(
         }
     }
 
+    private fun signedSource(web:WebFeeds) = webSource ?: YouTubeSource(web.transport,parser) { session }
+        .also { webSource = it }
+
+    internal suspend fun notifications(message:Message<Unit>):List<PersonalNotice>? {
+        require(message.from == Address.FEED)
+        val web = sourceSettings?.webFeeds ?: return null
+        val owner = session
+        val accountOwner = accountSession
+        val revision = webRevision
+        fun validate() {
+            if (owner != session || accountOwner != accountSession || revision != webRevision)
+                throw CancellationException("Notification session changed")
+        }
+        val profile = web.profile()
+        validate()
+        if (!profile.signedIn) return null
+        return signedSource(web).notifications(owner).also { validate() }
+    }
+
     suspend fun page(message: Message<PageRequest>): Page {
         val (context, cursor) = message.body
         val query = message.body
@@ -363,8 +382,7 @@ class Net(
                     throw ProviderFailure("Сессия YouTube изменилась. Обновите ленту.")
                 if (!profile.signedIn && target == VideoFeed.HOME && !profile.hasHistory)
                     return@async Page(emptyList(),suggestSearch=true)
-                val client = if (profile.signedIn) webSource ?: YouTubeSource(web.transport,parser) { session }
-                    .also { webSource = it } else source
+                val client = if (profile.signedIn) signedSource(web) else source
                 val page = try {
                     client.page(context,cursor,operationSession)
                 } catch (error:ProviderFailure) {
