@@ -2,7 +2,8 @@
 set -eu
 cd "$(git rev-parse --show-toplevel)"
 test "$(git rev-parse origin/core)" = e95de29873c3ce09188df27d02afaa46464e9962
-candidate=39d7d4b2147f29421dac114758ae8ead80ed69c6
+candidate=d29199301c064ad80433e52c30a66e038030f4d0
+git merge-base --is-ancestor 39d7d4b2147f29421dac114758ae8ead80ed69c6 "$candidate"
 git merge-base --is-ancestor origin/core "$candidate"
 git merge-base --is-ancestor "$candidate" HEAD
 # Pin both AGENTS.md changes: the §9 report and the iOS module protection.
