@@ -90,6 +90,28 @@ final class ShortsPanelUITests: XCTestCase {
     }
 
     @MainActor
+    func testPlaylistExpandsAndChangesTrackAlongsideRecommendations() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-home-pages","-playlist-check"]
+        app.launch()
+        let card = app.buttons["Test playlist"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout:25))
+        card.tap()
+        let header = app.buttons["watch.playlist"]
+        let second = app.buttons["watch.playlist.item.1"]
+        XCTAssertTrue(header.waitForExistence(timeout:12))
+        XCTAssertFalse(second.exists)
+        header.tap()
+        XCTAssertTrue(second.waitForExistence(timeout:5))
+        second.tap()
+        let selected = NSPredicate(format:"selected == true")
+        expectation(for:selected,evaluatedWith:second)
+        waitForExpectations(timeout:12)
+        header.tap()
+        XCTAssertTrue(app.buttons["Context suggestion"].firstMatch.waitForExistence(timeout:8))
+    }
+
     func testDemoWatchDiscussionSlidesBackToSameVideo() {
         continueAfterFailure = false
         let app = XCUIApplication()

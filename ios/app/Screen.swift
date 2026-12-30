@@ -2307,6 +2307,70 @@ private struct BroadcastChat:SwiftUI.View {
     }
 }
 
+private struct PlaylistPanel: SwiftUI.View {
+    let page:ApplePage
+    let list:PlaylistWindow
+    let model:Presentation
+    let height:CGFloat
+    let bottom:CGFloat
+    @State private var expanded = false
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    var body:some SwiftUI.View {
+        VStack(spacing:0) {
+            Divider()
+            Button {
+                withAnimation(reduced ? nil : .easeInOut(duration:0.22)) { expanded.toggle() }
+            } label: {
+                HStack(spacing:12) {
+                    Image(systemName:"list.bullet.rectangle")
+                    Text(list.title.isEmpty ? "Плейлист" : list.title).font(.headline).lineLimit(1)
+                    Spacer(minLength:4)
+                    Text("\(list.position.index + 1) / \(list.position.length)").font(.subheadline.monospacedDigit())
+                        .foregroundColor(.secondary)
+                    Image(systemName:expanded ? "chevron.down" : "chevron.up")
+                }.padding(.horizontal,16).frame(minHeight:54).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityIdentifier("watch.playlist")
+                .accessibilityValue(expanded ? "Развёрнут" : "Свёрнут")
+            if expanded {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing:2) {
+                            ForEach(list.entries,id:\.index) { row in
+                                let selected = row.index == list.position.index
+                                let command = page.action("MEDIA.PLAYLIST_ITEM",String(row.index))
+                                Button { model.perform(command) } label: {
+                                    HStack(spacing:10) {
+                                        if selected {
+                                            Image(systemName:"play.fill").foregroundColor(.accentColor).frame(width:30)
+                                        } else {
+                                            Text(String(row.index+1)).font(.caption.monospacedDigit()).frame(width:30)
+                                        }
+                                        Artwork(source:row.thumbnail).frame(width:88,height:50).clipped()
+                                            .clipShape(RoundedRectangle(cornerRadius:7))
+                                        Text(row.title.isEmpty ? "Видео \(row.index+1)" : row.title)
+                                            .font(.subheadline).lineLimit(2).multilineTextAlignment(.leading)
+                                        Spacer(minLength:0)
+                                    }.padding(.vertical,6).padding(.horizontal,12)
+                                    .background(selected ? Color(uiColor:.secondarySystemBackground) : Color.clear)
+                                    .contentShape(Rectangle())
+                                }.buttonStyle(.plain).disabled(command == nil)
+                                .accessibilityIdentifier("watch.playlist.item.\(row.index)")
+                                .accessibilityAddTraits(selected ? .isSelected : []).id(row.index)
+                            }
+                            if !list.notice.isEmpty {
+                                Text(list.notice).font(.footnote).foregroundColor(.secondary).padding(12)
+                            }
+                        }
+                    }.frame(height:height)
+                    .onAppear { proxy.scrollTo(list.position.index,anchor:.center) }
+                    .onChange(of:list.position.index) { proxy.scrollTo($0,anchor:.center) }
+                }
+            }
+        }.padding(.bottom,bottom).background(Color(uiColor:.systemBackground))
+    }
+}
+
 private struct WatchDiscussion: SwiftUI.View {
     @ObservedObject var model: Presentation
     let close: () -> Void
@@ -3015,6 +3079,12 @@ private struct MainUI: SwiftUI.View {
                     status(page)
                     ZStack(alignment:.bottom) {
                         feed(page,size.width,top:top,bottom:bottom)
+                            .safeAreaInset(edge:.bottom,spacing:0) {
+                                if let list = page.playlistPage, !watchComments {
+                                    PlaylistPanel(page:page,list:list,model:model,
+                                                  height:max(90,(size.height-height-top-bottom-58)*0.72),bottom:bottom)
+                                }
+                            }
                             .allowsHitTesting(!watchComments && edgeScope == nil).accessibilityHidden(watchComments)
                         if watchComments {
                             WatchDiscussion(model:model) {

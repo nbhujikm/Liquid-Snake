@@ -11,6 +11,7 @@ final class SimulatorMovie: NSObject, PlaybackSurface, Mount {
     weak var parent:UIView?
     private var token:Int32?
     private var video = ""
+    private var playlistIndex:Int32 = 0
     private var position = 3.0
     private var paused = false
     func backgroundReady() -> Bool { false }
@@ -33,6 +34,7 @@ final class SimulatorMovie: NSObject, PlaybackSurface, Mount {
     func present(token:Int32,video:String,listId:String,index:Int32,seconds:Double,paused:Bool) {
         self.token = token
         self.video = video
+        playlistIndex = index
         self.paused = paused
         DispatchQueue.main.asyncAfter(deadline:.now()+0.4) { [weak self] in
             guard let self, self.token == token else { return }
@@ -57,7 +59,7 @@ final class SimulatorMovie: NSObject, PlaybackSurface, Mount {
     }
     private func emit() {
         guard let token else { return }
-        host?.receive(token:token,video:video,code:paused ? 2 : 1,time:position,duration:30,index:0,length:0)
+        host?.receive(token:token,video:video,code:paused ? 2 : 1,time:position,duration:30,index:playlistIndex,length:0)
     }
 }
 
@@ -86,6 +88,26 @@ func simulatorResponse(_ host:AppleHost, ticket:Int32, url:String, body:String?)
     // Test that the bar can open and fold while waiting for the Shorts page.
     // The real bridge cancels the pending ticket when the application closes.
     if url.contains("/navigation/resolve_url?") { return }
+    if ProcessInfo.processInfo.arguments.contains("-playlist-check"),
+       url.contains("/v1/browse?") || url.contains("/v1/next?") {
+        let text:String
+        if url.contains("/v1/browse?") {
+            text = #"{"contents":{"richGridRenderer":{"contents":[{"playlistRenderer":{"playlistId":"PLtest","title":{"simpleText":"Test playlist"},"playNavigationEndpoint":{"watchEndpoint":{"playlistId":"PLtest","videoId":"AAAAAAAAAAA","index":0}}}}]}}}"#
+        } else {
+            let index = body?.contains("BBBBBBBBBBB") == true ? 1 : 0
+            let rows = ["AAAAAAAAAAA","BBBBBBBBBBB"].enumerated().map { n,id in
+                #"{"playlistPanelVideoRenderer":{"videoId":"\#(id)","title":{"simpleText":"Track \#(n)"},"selected":\#(n == index),"navigationEndpoint":{"watchEndpoint":{"playlistId":"PLtest","videoId":"\#(id)","index":\#(n)}}}}"#
+            }.joined(separator:",")
+            text = #"""
+            {"contents":{"twoColumnWatchNextResults":{
+              "playlist":{"playlist":{"playlistId":"PLtest","title":"Test playlist","totalVideos":2,"currentIndex":\#(index),"contents":[\#(rows)]}},
+              "secondaryResults":{"secondaryResults":{"results":[{"compactVideoRenderer":{"videoId":"CCCCCCCCCCC","title":{"simpleText":"Context suggestion"}}}]}}
+            }}}
+            """#
+        }
+        host.response(ticket:ticket,status:200,text:text,declared:-1,received:Int64(text.utf8.count))
+        return
+    }
     if ProcessInfo.processInfo.arguments.contains("-home-pages"), url.contains("/v1/browse?") {
         let first = body?.contains("page41") == true ? 41 : (body?.contains("page21") == true ? 21 : 1)
         let rows = (first..<(first+20)).map { n in
