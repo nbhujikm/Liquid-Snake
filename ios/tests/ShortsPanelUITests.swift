@@ -311,6 +311,11 @@ final class ShortsPanelUITests: XCTestCase {
         XCTAssertEqual(field.value as? String,"draft")
         field.tap()
         field.typeText("test\n")
+        let warning = app.buttons["warning.details"]
+        XCTAssertTrue(warning.waitForExistence(timeout:15))
+        XCTAssertTrue(search.isHittable)
+        XCTAssertFalse(app.buttons["Выгрузить логи"].exists)
+        warning.tap()
         let close = app.buttons["Закрыть"].firstMatch
         XCTAssertTrue(close.waitForExistence(timeout:15))
         let error = app.staticTexts.matching(NSPredicate(format:"label CONTAINS %@", "ID ошибки")).firstMatch

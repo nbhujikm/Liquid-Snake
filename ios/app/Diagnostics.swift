@@ -2,6 +2,82 @@ import SwiftUI
 import UIKit
 import LiquidSnakeCore
 
+// Never make this window key. The underlying screen owns input and navigation.
+private final class NoticeWindow: UIWindow {
+    override var canBecomeKey: Bool { false }
+
+    override func point(inside point:CGPoint,with event:UIEvent?) -> Bool {
+        guard let host = rootViewController as? NoticeController else { return false }
+        return host.banner.view.frame.contains(point)
+    }
+}
+
+private final class NoticeController: UIViewController {
+    let banner = UIHostingController(rootView:AnyView(EmptyView()))
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+        addChild(banner)
+        banner.view.backgroundColor = .clear
+        view.addSubview(banner.view)
+        banner.didMove(toParent:self)
+    }
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let area = view.safeAreaLayoutGuide.layoutFrame.insetBy(dx:12,dy:6)
+        guard area.width > 0, area.height > 0 else { return }
+        let width = min(area.width,520)
+        let size = banner.sizeThatFits(in:CGSize(width:width,height:area.height))
+        banner.view.frame = CGRect(x:area.midX-width/2,y:area.minY,width:width,height:min(area.height,ceil(size.height)))
+    }
+}
+
+struct NoticeAnchor: UIViewRepresentable {
+    let content: AnyView
+    final class Anchor: UIView {
+        private var notice: NoticeWindow?
+        var content = AnyView(EmptyView())
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            hide()
+            guard let scene = window?.windowScene else { return }
+            let overlay = NoticeWindow(windowScene:scene)
+            overlay.windowLevel = UIWindow.Level(rawValue:UIWindow.Level.normal.rawValue + 1)
+            overlay.backgroundColor = .clear
+            overlay.rootViewController = NoticeController()
+            notice = overlay
+            update()
+            overlay.isHidden = false
+        }
+        func update() {
+            guard let host = notice?.rootViewController as? NoticeController else { return }
+            host.banner.rootView = content
+            host.view.setNeedsLayout()
+        }
+        func hide() {
+            notice?.isHidden = true
+            notice?.rootViewController = nil
+            notice = nil
+        }
+    }
+    func makeUIView(context:Context) -> Anchor { Anchor() }
+    func updateUIView(_ anchor:Anchor,context:Context) {
+        anchor.content = content
+        anchor.update()
+    }
+    static func dismantleUIView(_ anchor:Anchor,coordinator:()) { anchor.hide() }
+}
+
+extension SwiftUI.View {
+    @ViewBuilder func opaqueSheet() -> some SwiftUI.View {
+        if #available(iOS 16.4, *) {
+            presentationBackground(Color(uiColor:.systemBackground))
+        } else {
+            background(Color(uiColor:.systemBackground).ignoresSafeArea())
+        }
+    }
+}
+
 struct LogRequest: Identifiable {
     let id = UUID()
     let failure: TraceEvent?
@@ -24,7 +100,10 @@ final class LogModel: ObservableObject {
         enqueue(LogRequest(failure:event,retry:retry))
     }
 
-    func history() { enqueue(LogRequest(failure:nil,retry:nil)) }
+    func history() {
+        if let next { queue.insert(next,at:0) }
+        next = LogRequest(failure:nil,retry:nil)
+    }
     private func enqueue(_ request:LogRequest) {
         if next == nil { next = request }
         else if queue.count < 8 { queue.append(request) }
@@ -119,7 +198,18 @@ struct LogSheet: SwiftUI.View {
                     if enabled != detail.checked { perform(detail,"") }
                 }))
             }
-            if command("SUPERVISOR.CLEAR") != nil {
+            if let clear = command("SUPERVISOR.CLEAR"), confirmClear {
+                Text("Удалить журналы всех сеансов?")
+                HStack {
+                    Button("Удалить",role:.destructive) {
+                        confirmClear = false
+                        selected = nil
+                        query = ""
+                        perform(clear,"")
+                    }.disabled(preparing)
+                    Button("Отмена",role:.cancel) { confirmClear = false }
+                }.buttonStyle(.bordered)
+            } else if command("SUPERVISOR.CLEAR") != nil {
                 Button("Очистить журнал",role:.destructive) { confirmClear = true }
                     .disabled(preparing)
             }
@@ -163,15 +253,7 @@ struct LogSheet: SwiftUI.View {
                 }.padding()
             }
         }
-        .interactiveDismissDisabled(request.failure != nil || preparing)
-        .confirmationDialog("Удалить журналы всех сеансов?",isPresented:$confirmClear,titleVisibility:.visible) {
-            Button("Удалить",role:.destructive) {
-                guard let clear = command("SUPERVISOR.CLEAR") else { return }
-                selected = nil
-                query = ""
-                perform(clear,"")
-            }
-        }
+        .interactiveDismissDisabled(preparing)
         .onChange(of:logs.state?.problem) { message in if message != nil { preparing = false } }
         .onChange(of:logs.state?.archive?.name) { name in
             guard preparing, let archive = logs.state?.archive, archive.name == name else { return }
@@ -182,7 +264,7 @@ struct LogSheet: SwiftUI.View {
                 if failed { problem = "Не удалось передать архив. Повторите выгрузку." }
                 file = nil
                 preparing = false
-            }
+            }.opaqueSheet()
         }
     }
 
