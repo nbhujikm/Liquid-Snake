@@ -371,11 +371,12 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
         return object : VideoIdProvider by ids, SourceSettings {
             override val sharedWebSession = settings.sharedWebSession
             override fun configuration(feed:VideoFeed) = settings.sourceConfiguration(feed == VideoFeed.SHORTS)
-            override suspend fun configure(feed:VideoFeed,operation:String,draft:String):Outcome {
+            override suspend fun configure(feed:VideoFeed,operation:String,draft:String):SourceEdit {
                 val reply = request(if (operation == "login") 300000 else 35000) {
                     settings.editSource(it,feed == VideoFeed.SHORTS,operation,draft)
                 }
-                return if (reply.failure.isEmpty()) Accepted() else Rejected(reply.failure)
+                return SourceEdit(if (reply.failure.isEmpty()) Accepted() else Rejected(reply.failure),
+                    noGuestCookies=reply.value.noGuestCookies)
             }
         }
     }

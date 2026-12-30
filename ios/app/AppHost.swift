@@ -56,6 +56,12 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLo
     func sourceConfiguration(shorts:Bool) -> String { sources.address }
     func editSource(ticket:Int32, shorts:Bool, operation:String, draft:String) {
         sources.edit(ticket,operation,draft,over:screen) { [weak self] message in
+            if operation == "clear", message.isEmpty {
+                self?.sources.guestCookiesMissing { [weak self] missing in
+                    self?.host.sourceLoggedOut(ticket:ticket,noGuestCookies:missing)
+                }
+                return
+            }
             self?.host.videoIdsReply(ticket:ticket,videoIds:[],nextPageToken:"",failure:message)
         }
     }

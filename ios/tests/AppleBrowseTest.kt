@@ -37,6 +37,10 @@ class AppleBrowseTest {
                 logins++; expired = false
             }
             if (operation == "clear") config += "-session-cleared" else config = draft
+            if (operation == "clear" && sharedWebSession) {
+                host.sourceLoggedOut(ticket,noGuestCookies)
+                return
+            }
             host.videoIdsReply(ticket,emptyList(),"","")
         }
         override fun requestVideoIds(ticket:Int,shorts:Boolean,pageToken:String) {
@@ -313,7 +317,8 @@ class AppleBrowseTest {
                 val cleared = d.until { it.context == "SETTINGS" && it.upNext == null &&
                     it.lookup(source.action,null)?.sourceValue?.endsWith("-session-cleared") == true }
                 d.click(cleared,"SELECT_ROOT","HOME")
-                assertTrue(d.until { it.context == "HOME" && !it.loading }.rows.isEmpty())
+                val empty = d.until { it.context == "HOME" && !it.loading }
+                assertTrue(empty.rows.isEmpty() && empty.suggestSearch)
                 assertEquals(before,d.idCalls.size)
             }
         } finally { d.shutdown() }

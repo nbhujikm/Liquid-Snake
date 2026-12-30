@@ -99,6 +99,12 @@ import UIKit
         item.nav.dismiss(animated:true) { item.done(message) }
     }
 
+    func guestCookiesMissing(_ reply:@escaping (Bool)->Void) {
+        guestStore.httpCookieStore.getAllCookies { cookies in
+            reply(GuestPolicy.select(cookies,for:URL(string:"https://www.youtube.com/")!).isEmpty)
+        }
+    }
+
     func load(_ ticket:Int32,_ shorts:Bool,done:@escaping ([String],String,Bool,Bool)->Void) {
         guard !clearing, UIApplication.shared.applicationState != .background else {
             done([],"Загрузка источника прервана.",false,false); return
@@ -110,10 +116,9 @@ import UIKit
             guard !Task.isCancelled else { return }
             var noGuestCookies = false
             if !result.loggedIn && result.ids.isEmpty && result.error.isEmpty {
-                let cookies: [HTTPCookie] = await withCheckedContinuation { continuation in
-                    guestStore.httpCookieStore.getAllCookies { continuation.resume(returning:$0) }
+                noGuestCookies = await withCheckedContinuation { continuation in
+                    guestCookiesMissing { continuation.resume(returning:$0) }
                 }
-                noGuestCookies = GuestPolicy.select(cookies,for:URL(string:"https://www.youtube.com/")!).isEmpty
             }
             guard !Task.isCancelled, let run = runs.removeValue(forKey:ticket) else { return }
             run.reply(result.ids,result.error,result.loggedIn,noGuestCookies)

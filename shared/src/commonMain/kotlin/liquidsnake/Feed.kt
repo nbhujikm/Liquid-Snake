@@ -277,7 +277,9 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
             root.preparing?.cancel()
             root.preparing = null
             root.error = null
-            applyPage(root,Page(emptyList()),false,null)
+            val suggest = change.cleared && change.noGuestCookies && !net.accountSession.authenticated &&
+                change.feed == VideoFeed.HOME
+            applyPage(root,Page(emptyList(),suggestSearch=suggest),false,null)
         }
         // Clearing a session must not immediately contact the site again.
         if (change.cleared) publish() else load(root,refresh=true,replaceSource=true)

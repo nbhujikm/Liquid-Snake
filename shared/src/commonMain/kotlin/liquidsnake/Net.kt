@@ -116,11 +116,11 @@ class Net(
     internal val sourceChanges = changed.updates
     private var editing = false
     private var webRevision = 0L
-    private fun webChanged(targets: Collection<VideoFeed>, cleared: Boolean = false) {
+    private fun webChanged(targets: Collection<VideoFeed>, cleared: Boolean = false, noGuestCookies: Boolean = false) {
         if (sharedWebSession) webRevision++
         val feeds = if (sharedWebSession || cleared) VideoFeed.entries else targets
         feeds.forEach { account?.sourceStatus(it,false) }
-        feeds.forEach { changed.publish(SourceChange(it,cleared)) }
+        feeds.forEach { changed.publish(SourceChange(it,cleared,noGuestCookies)) }
     }
     internal val subscriptionFallback get() = accountView.value.let {
         it.connected && it.deferredSource && it.expiredFeeds.isNotEmpty()
@@ -141,9 +141,9 @@ class Net(
             return Rejected("Проверьте параметры источника")
         editing = true
         try {
-            val outcome = settings.configure(target,operation,payload.substringAfter('\n',""))
+            val (outcome, noGuestCookies) = settings.configure(target,operation,payload.substringAfter('\n',""))
             config.publish(values())
-            if (outcome is Accepted && operation != "test") webChanged(listOf(target), operation == "clear")
+            if (outcome is Accepted && operation != "test") webChanged(listOf(target), operation == "clear", noGuestCookies)
             return outcome
         } finally { editing = false }
     }
@@ -206,7 +206,7 @@ class Net(
             editing = true
             account.sourcePrompt(later=false,presenting=true)
             try {
-                val answer = settings.configure(target,"login",settings.configuration(target))
+                val answer = settings.configure(target,"login",settings.configuration(target)).outcome
                 if (owner != accountSession) return Rejected("Аккаунт изменился",cancelled=true)
                 if (answer is Accepted) webChanged(accountView.value.expiredFeeds)
                 return answer
