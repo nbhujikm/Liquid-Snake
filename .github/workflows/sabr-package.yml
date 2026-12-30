@@ -1,0 +1,47 @@
+name: SABR package
+on:
+  workflow_call:
+    inputs:
+      sdk:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  ipa:
+    runs-on: ${{ inputs.sdk == '27' && 'xcode-27' || 'macos-26-intel' }}
+    timeout-minutes: 40
+    env:
+      IOS_SDK_MAJOR: ${{ inputs.sdk }}
+    steps:
+      - name: Verify device SDK
+        run: |
+          xcodebuild -version
+          sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "iPhoneOS SDK $sdk"
+          test "${sdk%%.*}" = "$IOS_SDK_MAJOR"
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Check SABR baseline, playback and source boundaries
+        run: |
+          sh tools/check-sabr.sh
+          node --test ios/tests/player.test.cjs ios/tests/web-login.test.cjs
+          ./gradlew :shared:desktopTest
+          python3 ios/tests/check_boundaries.py
+          for suite in ios.WebPlayerTest ios.AppleBrowseTest ios.PilotStreamsTest DiagnosticsTest GuestCardsTest; do
+            test -f "shared/build/test-results/desktopTest/TEST-liquidsnake.$suite.xml"
+          done
+      - name: Package and validate unsigned arm64 IPA
+        run: bash ios/package.sh
+      - uses: actions/upload-artifact@v6
+        with:
+          name: LiquidSnake-sdk${{ env.IOS_SDK_MAJOR }}
+          path: build/ios/*.ipa
+          if-no-files-found: error
+          retention-days: 3
