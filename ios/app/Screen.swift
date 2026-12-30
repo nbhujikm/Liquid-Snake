@@ -1841,7 +1841,7 @@ private struct Preferences: SwiftUI.View {
             }
             if !model.emulating, let source = page.action("NET.HOME_SOURCE"), !source.sourceValue.isEmpty {
                 SwiftUI.Section(header:Text("Вход на YouTube"),footer:Text(
-                    "Главная и Shorts используют одну веб-сессию. Доступ к аккаунту Google настраивается отдельно.")) {
+                    "После входа окно закроется автоматически. Главная и Shorts используют одну веб-сессию. Доступ к аккаунту Google настраивается отдельно.")) {
                     if page.homeExpired || page.shortsExpired {
                         Text("Сессия истекла. Войдите на сайт заново.").foregroundStyle(.secondary)
                     }
@@ -1850,7 +1850,7 @@ private struct Preferences: SwiftUI.View {
                     } label: {
                         Label {
                             VStack(alignment:.leading,spacing:3) {
-                                Text("Открыть сайт для входа")
+                                Text("Войти на YouTube")
                                 Text(source.sourceValue).font(.footnote).foregroundStyle(.secondary)
                             }
                         } icon: { Image(systemName:"globe") }
