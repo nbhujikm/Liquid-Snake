@@ -2,7 +2,7 @@
 set -eu
 cd "$(git rev-parse --show-toplevel)"
 test "$(git rev-parse origin/core)" = e95de29873c3ce09188df27d02afaa46464e9962
-candidate=a3090f8991dcb2ee590ece44485f5db6ed47862b
+candidate=39d7d4b2147f29421dac114758ae8ead80ed69c6
 git merge-base --is-ancestor origin/core "$candidate"
 git merge-base --is-ancestor "$candidate" HEAD
 # The only approved change to AGENTS.md is the final-report section in §9.
