@@ -75,6 +75,7 @@ data class Page(
     val playback: PlaybackLinks? = null,
     val comments: Comments? = null,
     val count: Int? = null,
+    val suggestSearch: Boolean = false,
 )
 
 data class NetworkSession(val id: Long, val authenticated: Boolean = false)
@@ -100,7 +101,12 @@ class Net(
         private set
     private var subscriptions: AccountFeed? = null
     private val sourceSettings = videoIdProvider as? SourceSettings
-    override val settingActions = if (sourceSettings == null) emptySet() else sourceActions
+    internal val sharedWebSession = sourceSettings?.sharedWebSession == true
+    override val settingActions = when {
+        sourceSettings == null -> emptySet()
+        sharedWebSession -> setOf(homeSourceAction)
+        else -> sourceActions
+    }
     private fun values() = SourceValues(sourceSettings?.configuration(VideoFeed.HOME).orEmpty(),
         sourceSettings?.configuration(VideoFeed.SHORTS).orEmpty())
     private val config = Publication<SettingValues>(values())
@@ -109,6 +115,13 @@ class Net(
     private val changed = Publication<SourceChange>()
     internal val sourceChanges = changed.updates
     private var editing = false
+    private var webRevision = 0L
+    private fun webChanged(targets: Collection<VideoFeed>, cleared: Boolean = false) {
+        if (sharedWebSession) webRevision++
+        val feeds = if (sharedWebSession || cleared) VideoFeed.entries else targets
+        feeds.forEach { account?.sourceStatus(it,false) }
+        feeds.forEach { changed.publish(SourceChange(it,cleared)) }
+    }
     internal val subscriptionFallback get() = accountView.value.let {
         it.connected && it.deferredSource && it.expiredFeeds.isNotEmpty()
     }
@@ -123,19 +136,14 @@ class Net(
         }
         val payload = (message.body.value as? Input.Text)?.value ?: return Rejected("Нет настроек")
         val operation = payload.substringBefore('\n')
-        if (operation !in setOf("save","test","login","clear") || payload.length > 160000)
+        if (operation !in setOf("save","test","login","clear") || payload.length > 160000 ||
+            sharedWebSession && (target != VideoFeed.HOME || operation !in setOf("login","clear")))
             return Rejected("Проверьте параметры источника")
         editing = true
         try {
             val outcome = settings.configure(target,operation,payload.substringAfter('\n',""))
             config.publish(values())
-            if (outcome is Accepted && operation != "test") {
-                val targets = if (operation == "clear") VideoFeed.entries else listOf(target)
-                targets.forEach {
-                    account?.sourceStatus(it,false)
-                    changed.publish(SourceChange(it,cleared=operation == "clear"))
-                }
-            }
+            if (outcome is Accepted && operation != "test") webChanged(listOf(target), operation == "clear")
             return outcome
         } finally { editing = false }
     }
@@ -200,11 +208,7 @@ class Net(
             try {
                 val answer = settings.configure(target,"login",settings.configuration(target))
                 if (owner != accountSession) return Rejected("Аккаунт изменился",cancelled=true)
-                if (answer is Accepted) {
-                    val retry = accountView.value.expiredFeeds
-                    retry.forEach { account.sourceStatus(it,false) }
-                    retry.forEach { changed.publish(SourceChange(it)) }
-                }
+                if (answer is Accepted) webChanged(accountView.value.expiredFeeds)
                 return answer
             } finally {
                 editing = false
@@ -321,7 +325,10 @@ class Net(
             }
         }
         val operationSession = session
-        val external = owner.authenticated && context.kind in setOf(
+        val guestFeed = sharedWebSession && !owner.authenticated && cursor == null &&
+            context.kind in setOf(ContextKind.HOME, ContextKind.SHORTS)
+        val revision = webRevision
+        val external = guestFeed || owner.authenticated && context.kind in setOf(
             ContextKind.HOME, ContextKind.HOME_TAB, ContextKind.SHORTS, ContextKind.SHORT_LIBRARY)
         val job = scope.async(trace ?: kotlin.coroutines.EmptyCoroutineContext) {
             if (!external) return@async source.page(context,cursor,operationSession)
@@ -330,14 +337,20 @@ class Net(
                 VideoFeed.SHORTS else VideoFeed.HOME
             if (subscriptionFallback && (target == VideoFeed.HOME || target in accountView.value.expiredFeeds)) return@async Page(emptyList())
             val response = videoIdProvider?.load(target,cursor?.value) ?: VideoIdPage(emptyList())
-            fun valid() = owner == accountSession && operationSession == session
+            fun valid() = owner == accountSession && operationSession == session && revision == webRevision
             if (!valid()) throw CancellationException("Account changed")
-            if (sourceSettings != null) account?.sourceStatus(target,!response.loggedIn)
-            if (!response.loggedIn) return@async Page(emptyList())
+            if (guestFeed && response.videoIds.isEmpty()) {
+                if (response.noGuestCookies) return@async Page(emptyList(),suggestSearch=target == VideoFeed.HOME)
+                // A guest with an existing cookie can still receive YouTube's ordinary browse page.
+                return@async source.page(context,null,operationSession)
+            }
+            if (!guestFeed && sourceSettings != null) account?.sourceStatus(target,!response.loggedIn)
+            if (!guestFeed && !response.loggedIn) return@async Page(emptyList())
             val kind = if (target == VideoFeed.HOME) ContentKind.VIDEO else ContentKind.SHORT
             val rows = response.videoIds.asSequence().filter(videoId::matches).distinct()
                 .map { ContentRow(it,kind) }.toList()
             if (rows.isEmpty()) return@async Page(emptyList())
+            if (guestFeed) return@async Page(transport.guestCards(rows,parser,::valid))
             val next = response.nextPageToken?.takeIf { it.isNotBlank() && it != cursor?.value }
             val page = Page(rows,next?.let { Cursor(context,it,
                 if (target == VideoFeed.HOME) Endpoint.BROWSE else Endpoint.REEL_SEQUENCE) })
@@ -347,7 +360,7 @@ class Net(
         operations += job
         try {
             val result = job.await()
-            if (operationSession != session || owner != accountSession)
+            if (operationSession != session || owner != accountSession || external && revision != webRevision)
                 throw CancellationException("Network session changed")
             return result
         } finally {

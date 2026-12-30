@@ -28,16 +28,21 @@ class AppleBrowseTest {
         val idCalls = mutableListOf<Pair<Boolean,String>>()
         val batches = mutableListOf<List<String>>()
         var config = ""
+        override var sharedWebSession = false
+        var noGuestCookies = false
         override fun sourceConfiguration(shorts:Boolean) = config
         override fun editSource(ticket:Int,shorts:Boolean,operation:String,draft:String) {
-            if (operation == "login") { logins++; expired = false }
+            if (operation == "login") {
+                if (sharedWebSession) check(draft == "https://youtube.com")
+                logins++; expired = false
+            }
             if (operation == "clear") config += "-session-cleared" else config = draft
             host.videoIdsReply(ticket,emptyList(),"","")
         }
         override fun requestVideoIds(ticket:Int,shorts:Boolean,pageToken:String) {
-            check(connected)
+            check(connected || sharedWebSession)
             idCalls.add(shorts to pageToken)
-            if (expired) { host.sourceLoggedOut(ticket); return }
+            if (expired) { host.sourceLoggedOut(ticket,noGuestCookies); return }
             when {
                 shorts -> {
                     reelSeeds++
@@ -187,6 +192,12 @@ class AppleBrowseTest {
             if ("/reel/reel_item_watch?" in url) reelSeeds++
             if (body != null && "/v1/browse?" in url && creator in body && "clips" in body) clipPages++
             val reply = when {
+                "/oembed?" in url -> {
+                    check(sharedWebSession && !connected && body == null)
+                    val id = url.substringAfter("%3D").substringBefore("&")
+                    """{"type":"video","title":"Public $id","author_name":"Channel",
+                       "thumbnail_url":"https://i.ytimg.com/vi/$id/hqdefault.jpg"}"""
+                }
                 body == null -> """{"INNERTUBE_API_KEY":"fixture","INNERTUBE_CLIENT_VERSION":"1"}"""
                 "/navigation/resolve_url?" in url -> """{"endpoint":{"reelWatchEndpoint":{"params":"seed"}}}"""
                 "/reel/reel_item_watch?" in url -> """{"replacementEndpoint":{"reelWatchEndpoint":{"videoId":"SSSSSSSSSSS"}},
@@ -261,6 +272,95 @@ class AppleBrowseTest {
             val item = page.items.single { it.action == action && it.target == target }
             host.screen.activate(item, text, 0.0)
         }
+    }
+
+    @Test fun coldGuestCanSearchAndOneWebLoginUpdatesBothFeedsWithoutOAuth() = runBlocking {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val d = Device().apply {
+            sharedWebSession = true
+            config = "https://youtube.com"
+            expired = true
+            noGuestCookies = true
+            idList = listOf("AAAAAAAAAAA","AAAAAAAAAAA")
+        }
+        try {
+            withTimeout(10000) {
+                d.host.start()
+                val home = d.until { it.context == "HOME" && !it.loading && it.suggestSearch }
+                assertTrue(home.rows.isEmpty() && home.message.isEmpty() && !home.signedIn)
+                assertEquals(0,d.homes)
+                assertTrue(home.items.none { it.action == "NET.SOURCE_LOGIN" })
+                d.click(home,"SELECT_ROOT","SEARCH")
+                val search = d.until { it.context == "SEARCH" && it.items.any { i -> i.action == "QUERY" } }
+                d.click(search,"SELECT_ROOT","SETTINGS")
+                val settings = d.until { it.context == "SETTINGS" && it.lookup("NET.HOME_SOURCE",null) != null }
+                assertNull(settings.lookup("NET.SHORTS_SOURCE",null))
+                val source = settings.items.single { it.action == "NET.HOME_SOURCE" }
+                assertEquals("https://youtube.com",source.sourceValue)
+                d.click(settings,source.action,text="login\n"+source.sourceValue)
+                val ready = d.until { it.context == "SETTINGS" && it.upNext?.key == "SSSSSSSSSSS" }
+                assertEquals(1,d.logins)
+                d.click(ready,"SELECT_ROOT","HOME")
+                val updated = d.until { it.context == "HOME" && !it.loading && it.rows.isNotEmpty() }
+                assertEquals(listOf("Public AAAAAAAAAAA"),updated.rows.map { it.title })
+                assertFalse(updated.suggestSearch)
+                assertTrue(d.reads.isEmpty() && d.writes.isEmpty() && !updated.signedIn)
+                assertEquals(0,d.loads)
+                d.click(updated,"SELECT_ROOT","SETTINGS")
+                val again = d.until { it.context == "SETTINGS" && it.upNext != null }
+                val before = d.idCalls.size
+                d.click(again,source.action,text="clear\n")
+                val cleared = d.until { it.context == "SETTINGS" && it.upNext == null &&
+                    it.lookup(source.action,null)?.sourceValue?.endsWith("-session-cleared") == true }
+                d.click(cleared,"SELECT_ROOT","HOME")
+                assertTrue(d.until { it.context == "HOME" && !it.loading }.rows.isEmpty())
+                assertEquals(before,d.idCalls.size)
+            }
+        } finally { d.shutdown() }
+    }
+
+    @Test fun guestWithCookiesKeepsBrowseWhenWebSourceHasNoIds() = runBlocking {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val d = Device().apply { sharedWebSession = true; expired = true }
+        try {
+            withTimeout(10000) {
+                d.host.start()
+                val home = d.until { it.context == "HOME" && !it.loading && it.upNext != null }
+                assertFalse(home.suggestSearch)
+                assertEquals(1,d.homes)
+                assertTrue(d.idCalls.any { !it.first } && d.idCalls.any { it.first })
+                assertTrue(d.reads.isEmpty() && !home.signedIn)
+            }
+        } finally { d.shutdown() }
+    }
+
+    @Test fun webLoginReplacesOutstandingGuestRequestAndDiscardsLateIds() = runBlocking {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val d = Device().apply {
+            sharedWebSession = true
+            config = "https://youtube.com"
+            holdBrowse = true
+        }
+        try {
+            withTimeout(10000) {
+                d.host.start()
+                val old = d.browseHolds.receive()
+                val home = d.until { it.context == "HOME" && it.loading && it.lookup("SELECT_ROOT","SETTINGS") != null }
+                d.click(home,"SELECT_ROOT","SETTINGS")
+                val settings = d.until { it.context == "SETTINGS" && it.lookup("NET.HOME_SOURCE",null) != null }
+                d.idList = listOf("AAAAAAAAAAA")
+                d.holdBrowse = false
+                d.click(settings,"NET.HOME_SOURCE",text="login\n"+d.config)
+                val ready = d.until { it.context == "SETTINGS" && it.upNext?.key == "SSSSSSSSSSS" }
+                assertTrue(old in d.cancelled)
+                d.host.videoIdsReply(old,listOf("BBBBBBBBBBB"),"","")
+                d.click(ready,"SELECT_ROOT","HOME")
+                val fresh = d.until { it.context == "HOME" && !it.loading && it.rows.isNotEmpty() }
+                assertEquals(listOf("AAAAAAAAAAA"),fresh.rows.map { it.key })
+                assertEquals(1,d.logins)
+                assertEquals(0,d.loads)
+            }
+        } finally { d.shutdown() }
     }
 
     @Test fun accountLibraryRetainsTheProviderCursorAndDistinguishesReadErrors() = runBlocking {

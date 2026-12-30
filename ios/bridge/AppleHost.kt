@@ -17,6 +17,7 @@ interface AppleVideoIdProvider {
     fun cancelVideoIds(ticket:Int)
 }
 interface AppleSourceSettings {
+    val sharedWebSession: Boolean
     fun sourceConfiguration(shorts:Boolean):String
     fun editSource(ticket:Int, shorts:Boolean, operation:String, draft:String)
 }
@@ -121,6 +122,7 @@ class ApplePage internal constructor(nav: ControlSnapshot, feed: FeedView, media
     val commentOwner = feed.comments?.request?.contentId.orEmpty()
     val query = search.query
     val fromLastVideo = feed.collection?.fromLastVideo == true
+    val suggestSearch = feed.collection?.suggestSearch == true
     val rows = feed.collection?.rows.orEmpty().map { AppleCard(it,account) }
     val sections = feed.collection?.menus.orEmpty().flatMap { menu ->
         menu.sections.map { AppleSection(it, menu.selected) }
@@ -338,8 +340,8 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
 
     private data class IdReply(val value: VideoIdPage, val failure:String)
     private val pendingIds = mutableMapOf<Int,CompletableDeferred<IdReply>>()
-    fun sourceLoggedOut(ticket:Int) {
-        pendingIds[ticket]?.complete(IdReply(VideoIdPage(emptyList(),loggedIn=false),""))
+    fun sourceLoggedOut(ticket:Int, noGuestCookies:Boolean = false) {
+        pendingIds[ticket]?.complete(IdReply(VideoIdPage(emptyList(),loggedIn=false,noGuestCookies=noGuestCookies),""))
     }
     fun videoIdsReply(ticket:Int,videoIds:List<String>,nextPageToken:String,failure:String) {
         val waiter = pendingIds[ticket] ?: return
@@ -367,6 +369,7 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
         }
         val settings = services as? AppleSourceSettings ?: return ids
         return object : VideoIdProvider by ids, SourceSettings {
+            override val sharedWebSession = settings.sharedWebSession
             override fun configuration(feed:VideoFeed) = settings.sourceConfiguration(feed == VideoFeed.SHORTS)
             override suspend fun configure(feed:VideoFeed,operation:String,draft:String):Outcome {
                 val reply = request(if (operation == "login") 300000 else 35000) {

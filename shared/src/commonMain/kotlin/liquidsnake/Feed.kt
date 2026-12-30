@@ -21,6 +21,7 @@ data class CollectionView(
     val rows: List<ContentRow>, val menus: List<SectionMenu>, val continuation: Cursor?,
     val state: LoadState, val error: String?, val channel: Channel?,
     val fromLastVideo: Boolean = false,
+    val suggestSearch: Boolean = false,
 )
 data class FeedView(
     val collection: CollectionView? = null, val current: ContentRow? = null,
@@ -51,6 +52,8 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         val recommendationSeeds = mutableSetOf<String>()
         var relatedCursor: Cursor? = null
         var state = LoadState.IDLE
+        var suggestSearch = false
+        var pendingSource: SourceChange? = null
         var error: String? = null
         var load: Deferred<Outcome>? = null
         var retryAppend = false
@@ -244,28 +247,40 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         control = links.require(Address.CONTROL)
         supervisor = links.require(Address.SUPERVISOR)
         links.observe(control.navigationChanges) { onNavigation(it.next) }
-        links.observe(net.sourceChanges) { change ->
-            val root = collections[roots[change.feed.name]]
-            if (root != null && root.id !in pinned && net.accountSession.authenticated) {
-                root.prepared = null
-                if (change.cleared) {
-                    // Clearing a session must not immediately contact the site again.
-                    root.revision++
-                    root.load?.cancel()
-                    root.load = null
-                    root.preparing?.cancel()
-                    root.preparing = null
-                    root.error = null
-                    applyPage(root,Page(emptyList()),false,null)
-                    publish()
-                } else load(root,refresh=true,replaceSource=true)
-            }
-        }
+        links.observe(net.sourceChanges) { change -> sourceChanged(change) }
         links.observe(net.commandOffers) {
             if (roots.isNotEmpty()) {
                 if (epoch != net.accountSession.id) switchAccount() else publish()
             }
         }
+    }
+
+    private fun sourceChanged(change: SourceChange) {
+        if (!net.sharedWebSession && !net.accountSession.authenticated) return
+        val root = collections[roots[change.feed.name]] ?: return
+        if (root.id in pinned) {
+            // Keep the active sequence intact until its owner releases it.
+            if (net.sharedWebSession) root.pendingSource = change
+            return
+        }
+        root.pendingSource = null
+        root.prepared = null
+        if (net.sharedWebSession || change.cleared) {
+            if (net.sharedWebSession && change.feed == VideoFeed.HOME) {
+                restoring?.cancel()
+                warming?.cancel()
+                replaceSuggestions(null, emptyList(), null)
+            }
+            root.revision++
+            root.load?.cancel()
+            root.load = null
+            root.preparing?.cancel()
+            root.preparing = null
+            root.error = null
+            applyPage(root,Page(emptyList()),false,null)
+        }
+        // Clearing a session must not immediately contact the site again.
+        if (change.cleared) publish() else load(root,refresh=true,replaceSource=true)
     }
 
     private fun switchAccount() {
@@ -341,6 +356,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
 
     private suspend fun restoreHome(home: Collection, initial: Deferred<Outcome>, initialRevision: Long) {
         initial.join()
+        if (home.suggestSearch) return
         // The real HOME always wins. Do not open WATCH or create a playback session.
         fun eligible() = collections[home.id] === home && home.revision == initialRevision &&
             confirmedWatch == null && home.rows.isEmpty() && (homeNudge || home.state == LoadState.READY)
@@ -401,7 +417,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
             home.children.values.mapNotNull { collections[it] }
         for (target in targets.distinctBy { it.id }) {
             // A foreground transition alone must not create a web source run.
-            if (net.hasSourceSettings && net.accountSession.authenticated &&
+            if (net.hasSourceSettings && (net.accountSession.authenticated || net.sharedWebSession) &&
                 target.request.kind != ContextKind.SUBSCRIPTIONS) continue
             if (target.id in pinned || target.state == LoadState.LOADING || collections[target.id] !== target ||
                 (inboxScope != null && target === current())) continue
@@ -521,7 +537,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
     private fun homeSource(c: Collection) = !net.accountSession.authenticated && (c === suggestions || c.request.kind == ContextKind.HOME)
 
     private fun useSuggestions(c: Collection) = c.request.kind == ContextKind.HOME &&
-        c.rows.isEmpty() && suggestions != null && (homeNudge || c.state == LoadState.READY)
+        !c.suggestSearch && c.rows.isEmpty() && suggestions != null && (homeNudge || c.state == LoadState.READY)
 
     fun items(id:Long):List<ContentRow> {
         val c = collections[id] ?: return emptyList()
@@ -571,7 +587,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
                 listOf(SectionMenu(menu(base).snapshotList(), selected(base))), c.cursor,
         if (initializing(c)) LoadState.LOADING else if (useSuggestions(c)) requireNotNull(suggestions).state else c.state,
         if (useSuggestions(c)) suggestions?.error else c.error.takeUnless { initializing(c) },
-        base.channel, fromLastVideo = useSuggestions(c))
+        base.channel, fromLastVideo = useSuggestions(c), suggestSearch = c.suggestSearch && c.state == LoadState.READY)
 
     private fun rememberMetadata(row: ContentRow) {
         val key = row.kind to row.id
@@ -747,7 +763,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
                         c.state = LoadState.READY
                         return@async Accepted()
                     }
-                    if (refresh && previous.isNotEmpty() && page.rows.isEmpty() &&
+                    if (refresh && previous.isNotEmpty() && page.rows.isEmpty() && !page.suggestSearch &&
                         request.kind in setOf(ContextKind.HOME,ContextKind.HOME_TAB,ContextKind.SHORTS,ContextKind.CHANNEL_TAB))
                         throw ProviderFailure("Нет свежих данных. Сохранена предыдущая лента.")
                     if (collections[c.id] !== c || c.revision != revision) return@async Rejected("Загрузка заменена", cancelled = true)
@@ -822,6 +838,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         require(page.continuation == null || page.continuation.context == c.request)
         metadataRevision++
         if (!append) {
+            c.suggestSearch = page.suggestSearch
             if (c.rows.isNotEmpty() || c.current != null) pruneNeeded = true
             c.cursors.clear()
             c.recommendationSeeds.clear()
@@ -1046,6 +1063,8 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
     /** Keep opaque collection references only. The caller owns the reason for retention. */
     override fun retain(ids: Set<Long>, focus: Pair<Long, String>?) {
         pinned = ids
+        roots.values.mapNotNull { id -> collections[id]?.pendingSource?.takeIf { id !in ids } }
+            .forEach(::sourceChanged)
         collections.values.filter { it.retention == Retention.SESSION && it.id !in ids && !browse.retainsShort(it.id) }.map { it.id }.forEach(::drop)
         for (c in collections.values.filter { it.shorts }) {
             val id = focus?.takeIf { it.first == c.id }?.second
