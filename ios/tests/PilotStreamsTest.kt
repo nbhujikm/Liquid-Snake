@@ -13,7 +13,7 @@ class PilotStreamsTest {
     private val base = "https://test.googlevideo.com/videoplayback?"
     private fun format(url: String, codecs: String, height: Int = 720, width: Int = 1280) = buildJsonObject {
         put("url",base + url)
-        put("mimeType",(if (codecs.startsWith("avc1")) "video" else "audio") + "/mp4; codecs=\"" + codecs + "\"")
+        put("mimeType",(if (codecs.startsWith("mp4a")) "audio" else "video") + "/mp4; codecs=\"" + codecs + "\"")
         put("height",height)
         put("width",width)
     }
@@ -87,6 +87,134 @@ class PilotStreamsTest {
         assertEquals(FailureDomain.LOGIN_REQUIRED,assertFailsWith<StreamUnavailable> {
             PilotStreams.select(id,response(status="LOGIN_REQUIRED"))
         }.domain)
+    }
+
+    private inner class Chain(val step: suspend (Int) -> HttpsReply) : NetworkTransport {
+        val clients = mutableListOf<String>()
+        var visitors = 0
+        override suspend fun request(url:String,headers:Map<String,String>,body:String?):HttpsReply {
+            assertFalse(headers.keys.any { it.lowercase() in setOf("authorization","cookie") })
+            val json = Json.parseToJsonElement(assertNotNull(body)).jsonObject
+            val context = json.getValue("context").jsonObject
+            val client = context.getValue("client").jsonObject
+            val name = client.getValue("clientName").jsonPrimitive.content
+            if (url == PilotStreams.VISITOR) {
+                assertEquals("VISIONOS",name)
+                assertEquals(1,++visitors)
+                return HttpsReply(200,"""{"responseContext":{"visitorData":"private-visitor"}}""")
+            }
+            assertTrue(url.startsWith(PilotStreams.PLAYER))
+            assertEquals(id,json.getValue("videoId").jsonPrimitive.content)
+            assertEquals("private-visitor",client.getValue("visitorData").jsonPrimitive.content)
+            assertEquals(name == "VISIONOS","deviceModel" in client)
+            assertEquals(name == "TVHTML5_SIMPLY_EMBEDDED_PLAYER","thirdParty" in context)
+            if ("thirdParty" in context)
+                assertEquals("https://youtube.com",context.getValue("thirdParty").jsonObject.getValue("embedUrl").jsonPrimitive.content)
+            if (name != "VISIONOS")
+                assertEquals(client.getValue("clientVersion").jsonPrimitive.content,headers["X-YouTube-Client-Version"])
+            if (name == "MWEB") {
+                val ua = headers.getValue("User-Agent")
+                assertTrue("Mobile/" in ua && "Safari/" in ua)
+                assertEquals(ua,client.getValue("userAgent").jsonPrimitive.content)
+            }
+            clients += name
+            return step(clients.size)
+        }
+    }
+
+    private val empty = response(emptyList(),hls=null)
+    private fun ok(body:JsonObject) = HttpsReply(200,body.toString())
+
+    @Test fun eachCompatibleFormatStopsTheChain() = runBlocking {
+        val cases = listOf(response(emptyList()),response(emptyList(),listOf(format("mux","avc1.42001E, mp4a.40.2")),null),
+            response(hls=null),response(listOf(audio,format("hevc","hvc1.1.6.L93.B0")),hls=null),
+            response(listOf(video,format("he-aac","mp4a.40.5")),hls=null))
+        for (answer in cases) {
+            val net = Chain { ok(answer) }
+            assertEquals(id,PilotStreams.resolve(net,id).contentId)
+            assertEquals(listOf("VISIONOS"),net.clients)
+        }
+        val tv = Chain { ok(if (it == 1) empty else cases[1]) }
+        assertEquals(base+"mux",PilotStreams.resolve(tv,id).video)
+        assertEquals(listOf("VISIONOS","TVHTML5_SIMPLY_EMBEDDED_PLAYER"),tv.clients)
+    }
+
+    @Test fun profilesAndReasonsSurviveJournalRoundTrip() = runBlocking {
+        val net = Chain { ok(when (it) {
+            1 -> JsonObject(empty - "streamingData")
+            2 -> response(listOf(video),hls=null)
+            else -> response()
+        }) }
+        val journal = DiagnosticJournal(this,MemoryDisk())
+        try {
+            val source = withContext(TraceLink(journal,journal.root(),7)) { PilotStreams.resolve(net,id) }
+            assertEquals(manifest,source.manifest)
+            assertEquals(listOf("VISIONOS","TVHTML5_SIMPLY_EMBEDDED_PLAYER","MWEB"),net.clients)
+            val session = journal.state.value.current
+            val rows = session.events.filter { it.stage == Stage.FORMAT_SELECTION }
+            assertEquals(net.clients,rows.map { it.data.client?.name })
+            assertEquals(listOf(ResultKind.SKIPPED,ResultKind.SKIPPED,ResultKind.OK),rows.map { it.result })
+            assertEquals(listOf(FailureDomain.STREAMS_MISSING,FailureDomain.NO_COMPATIBLE_FORMAT,null),rows.map { it.data.domain })
+            for (row in rows) {
+                assertEquals(200,row.data.status)
+                assertEquals(Playability.OK,row.data.playability)
+                assertNull(row.errorId)
+                val json = row.json().toString()
+                assertFalse(listOf("private-visitor","Mozilla",id,"https://").any { it in json })
+                assertEquals(row.data,TraceEvent.parse(json,session.id).data)
+            }
+        } finally { journal.close() }
+    }
+
+    @Test fun exportedFailureIdentifiesTheRejectedClient() = runBlocking {
+        val net = Chain { if (it == 1) ok(empty) else ok(response(status="UNPLAYABLE")) }
+        val journal = DiagnosticJournal(this,MemoryDisk())
+        try {
+            assertFailsWith<StreamUnavailable> {
+                withContext(TraceLink(journal,journal.root())) { PilotStreams.resolve(net,id) }
+            }
+            journal.export(null)
+            val files = assertNotNull(journal.state.value.archive).unpack()
+            val error = Json.parseToJsonElement(files.getValue("error.json")).jsonObject.getValue("failure").jsonObject
+            assertEquals("TVHTML5_SIMPLY_EMBEDDED_PLAYER",error.getValue("client").jsonPrimitive.content)
+            assertEquals(200,error.getValue("http").jsonPrimitive.int)
+            assertEquals("UNPLAYABLE",error.getValue("playability").jsonPrimitive.content)
+            assertEquals("UNPLAYABLE",error.getValue("domain").jsonPrimitive.content)
+        } finally { journal.close() }
+    }
+
+    @Test fun incompatibleResultsAreBoundedAndNeverCombined() = runBlocking {
+        val net = Chain { ok(response(listOf(if (it == 2) video else audio),hls=null)) }
+        assertEquals(FailureDomain.NO_COMPATIBLE_FORMAT,assertFailsWith<StreamUnavailable> {
+            PilotStreams.resolve(net,id)
+        }.domain)
+        assertEquals(3,net.clients.size)
+    }
+
+    @Test fun terminalFailuresDoNotTryAnotherProfile() = runBlocking {
+        val protected = JsonObject(empty + ("streamingData" to buildJsonObject { putJsonArray("licenseInfos") {} }))
+        for ((reply,domain) in listOf(ok(response(status="LOGIN_REQUIRED")) to FailureDomain.LOGIN_REQUIRED,
+            ok(response(status="UNPLAYABLE")) to FailureDomain.UNPLAYABLE, ok(protected) to FailureDomain.STREAMS_PROTECTED,
+            ok(response(videoId="rOl9QizVkjk")) to FailureDomain.VIDEO_MISMATCH,
+            HttpsReply(200,"{") to FailureDomain.PLAYER_JSON, HttpsReply(429,"") to FailureDomain.PLAYER_HTTP)) {
+            val net = Chain { if (it == 1) ok(empty) else reply }
+            assertEquals(domain,assertFailsWith<StreamUnavailable> { PilotStreams.resolve(net,id) }.domain)
+            assertEquals(2,net.clients.size)
+        }
+    }
+
+    @Test fun cancellingTvNeverRequestsMobile() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val net = Chain {
+            if (it == 1) ok(empty) else {
+                started.complete(Unit)
+                awaitCancellation()
+            }
+        }
+        val task = launch { PilotStreams.resolve(net,id) }
+        withTimeout(5000) { started.await() }
+        task.cancelAndJoin()
+        assertEquals(listOf("VISIONOS","TVHTML5_SIMPLY_EMBEDDED_PLAYER"),net.clients)
     }
 
     @Test fun guestRequestAndHttpFailure() = runBlocking {

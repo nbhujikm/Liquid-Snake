@@ -16,14 +16,17 @@ interface DiagnosticDisk {
 enum class Stage {
     START, CONNECT, INIT, DISCONNECT, RELEASE, ACTIVATE, EXECUTE, PORT, RECORD, FAULT, RECOVER,
     WATCH_PAGE, GET, POST, POLICY, TRANSPORT, UTF8, PARSE, LOAD, CONFIRM, MP4_CHECK, SABR_POST,
-    REMOTE_HLS, MUXED_MP4, SEPARATE_TRACKS, FALLBACK, UMP, LOCAL_HLS, AVPLAYER, FIRST_FRAME, POSITION, END, CANCEL, CLEANUP, EXPORT, CLEAR, FORMATS, VIDEO_RANGE, AUDIO_RANGE, REDIRECT, ACCOUNT, OAUTH, PERSONAL_HOME, SUBSCRIPTIONS, OTHER
+    REMOTE_HLS, MUXED_MP4, SEPARATE_TRACKS, FALLBACK, UMP, LOCAL_HLS, AVPLAYER, FIRST_FRAME, POSITION, END, CANCEL, CLEANUP, EXPORT, CLEAR, FORMATS, VIDEO_RANGE, AUDIO_RANGE, REDIRECT, ACCOUNT, OAUTH, PERSONAL_HOME, SUBSCRIPTIONS, OTHER,
+    FORMAT_SELECTION
 }
-enum class ResultKind { STARTED, OK, FAILED, CANCELLED, REJECTED }
+enum class ResultKind { STARTED, OK, FAILED, CANCELLED, REJECTED, SKIPPED }
+enum class FormatClient { VISIONOS, TVHTML5_SIMPLY_EMBEDDED_PLAYER, MWEB }
+enum class Playability { OK, LOGIN_REQUIRED, UNPLAYABLE, ERROR, LIVE_STREAM_OFFLINE, AGE_CHECK_REQUIRED, CONTENT_CHECK_REQUIRED, UNKNOWN }
 enum class BodyRead { UNREAD, PARTIAL, COMPLETE }
 enum class FailureDomain {
     URL, AVFOUNDATION, POSIX, POLICY, UTF8, KOTLIN, OTHER,
     PLAYER_JSON, VISITOR_MISSING, LOGIN_REQUIRED, UNPLAYABLE, PLAYABILITY, VIDEO_MISMATCH,
-    STREAMS_MISSING, STREAMS_PROTECTED, NO_COMPATIBLE_FORMAT, PLAYLIST_POSITION
+    STREAMS_MISSING, STREAMS_PROTECTED, NO_COMPATIBLE_FORMAT, PLAYLIST_POSITION, PLAYER_HTTP
 }
 
 data class Measurement(
@@ -31,6 +34,7 @@ data class Measurement(
     val received: Long? = null, val read: BodyRead? = null, val chunks: Int? = null,
     val domain: FailureDomain? = null, val code: Int? = null, val cause: Int? = null,
     val position: Long? = null, val processed: Long? = null,
+    val client: FormatClient? = null, val playability: Playability? = null,
 )
 
 internal val exportTrace = Address.SUPERVISOR.action("EXPORT")
@@ -63,7 +67,9 @@ class TraceEvent internal constructor(
     val summary: String get() = buildString {
         append("#$number  $time\n$module · $stage · $result")
         action?.let { append(" · $it") }
+        data.client?.let { append(" · $it") }
         data.status?.let { append(" · HTTP $it") }
+        data.playability?.let { append(" · YouTube $it") }
         data.domain?.let { append(" · $it") }
         data.code?.let { append(" $it") }
         data.cause?.let { append(" · вложенная ошибка $it") }
@@ -88,6 +94,8 @@ class TraceEvent internal constructor(
         put("bytesRead",data.received); put("body",data.read?.name); put("chunks",data.chunks)
         put("domain",data.domain?.name); put("code",data.code); put("causeCode",data.cause)
         put("positionMs",data.position); put("processedBytes",data.processed)
+        data.client?.let { put("client",it.name) }
+        data.playability?.let { put("playability",it.name) }
     }
 
     companion object {
@@ -105,7 +113,8 @@ class TraceEvent internal constructor(
                 n("traceId")!!, n("operationId")!!, n("parentOperationId"), str("action"),
                 n("generation"), n("scope"), n("sessionId"),
                 Measurement(i("requestId"),i("http"),n("contentLength"),n("bytesRead"),str("body")?.let(BodyRead::valueOf),
-                    i("chunks"),str("domain")?.let(FailureDomain::valueOf),i("code"),i("causeCode"),n("positionMs"),n("processedBytes")),
+                    i("chunks"),str("domain")?.let(FailureDomain::valueOf),i("code"),i("causeCode"),n("positionMs"),n("processedBytes"),
+                    str("client")?.let(FormatClient::valueOf),str("playability")?.let(Playability::valueOf)),
                 error,str("foreground").toBoolean(),str("short")?.toBooleanStrictOrNull())
         }
     }

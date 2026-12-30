@@ -19,29 +19,56 @@ internal object PilotStreams {
     const val PLAYER = "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false"
     private val headers = mapOf("Content-Type" to "application/json",
         "User-Agent" to "LiquidSnake/1.1", "X-Goog-Api-Format-Version" to "2")
+    private const val safari = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) " +
+        "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1"
+    private class Profile(val client: FormatClient, val version: String, number: String? = null) {
+        val requestHeaders = headers + buildMap {
+            if (number != null) {
+                put("X-YouTube-Client-Name",number)
+                put("X-YouTube-Client-Version",version)
+            }
+            if (client == FormatClient.MWEB) put("User-Agent",safari)
+        }
+    }
+    private val profiles = listOf(
+        Profile(FormatClient.VISIONOS,"1.04"),
+        Profile(FormatClient.TVHTML5_SIMPLY_EMBEDDED_PLAYER,"2.0","85"),
+        Profile(FormatClient.MWEB,"2.20261222.00.00","2")
+    )
     private val cdn = Regex("""https://[a-zA-Z0-9.-]+\.googlevideo\.com/videoplayback\?[^#\s\\]+""")
     private val hls = Regex("""https://manifest\.googlevideo\.com/api/manifest/hls[^#\s\\]+""")
     private fun nonce(n: Int) = buildString {
         repeat(n) { append("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_".random()) }
     }
 
-    private fun payload(id: String? = null, visitor: String? = null) = buildJsonObject {
+    private fun Profile.payload(id: String? = null, visitor: String? = null) = buildJsonObject {
         putJsonObject("context") {
             putJsonObject("client") {
-                // Client profile used by the pilot's NewPipeExtractor 0.27.2.
-                put("clientName","VISIONOS")
-                put("clientVersion","1.04")
-                put("clientScreen","WATCH")
-                put("platform","MOBILE")
-                put("deviceMake","Apple")
-                put("deviceModel","RealityDevice17,1")
-                put("osName","visionOS")
-                put("osVersion","26.6.0.23O770")
+                put("clientName",client.name)
+                put("clientVersion",version)
+                when (client) {
+                    FormatClient.VISIONOS -> {
+                        put("clientScreen","WATCH")
+                        put("platform","MOBILE")
+                        put("deviceMake","Apple")
+                        put("deviceModel","RealityDevice17,1")
+                        put("osName","visionOS")
+                        put("osVersion","26.6.0.23O770")
+                    }
+                    FormatClient.TVHTML5_SIMPLY_EMBEDDED_PLAYER -> put("clientScreen","EMBED")
+                    FormatClient.MWEB -> {
+                        put("clientScreen","WATCH")
+                        put("platform","MOBILE")
+                        put("userAgent",safari)
+                    }
+                }
                 put("hl","en-GB")
                 put("gl","GB")
                 put("utcOffsetMinutes",0)
                 if (visitor != null) put("visitorData",visitor)
             }
+            if (client == FormatClient.TVHTML5_SIMPLY_EMBEDDED_PLAYER)
+                putJsonObject("thirdParty") { put("embedUrl","https://youtube.com") }
             putJsonObject("request") {
                 put("useSsl",true)
                 putJsonArray("internalExperimentFlags") {}
@@ -52,6 +79,7 @@ internal object PilotStreams {
 
     private fun JsonObject.text(key: String) = (get(key) as? JsonPrimitive)?.contentOrNull
     private fun JsonObject.obj(key: String) = get(key) as? JsonObject
+    private val aac = setOf("mp4a.40.2","mp4a.40.5","mp4a.40.29")
     private fun JsonObject.codecs(type:String):List<String> {
         val fields = text("mimeType")?.split(';') ?: return emptyList()
         if (!fields.first().trim().equals(type,ignoreCase=true)) return emptyList()
@@ -67,20 +95,59 @@ internal object PilotStreams {
     private fun JsonObject.protected() = listOf("signatureCipher","cipher","drmFamilies",
         "licenseInfos","drmTrackType").any { containsKey(it) }
     private fun parse(reply: HttpsReply, step: String): JsonObject {
-        if (reply.status != 200) throw StreamUnavailable("$step · HTTP " + reply.status)
+        if (reply.status != 200) throw StreamUnavailable("$step · HTTP " + reply.status,FailureDomain.PLAYER_HTTP)
         return try { Json.parseToJsonElement(reply.body).jsonObject }
         catch (_: IllegalArgumentException) { throw StreamUnavailable("$step · повреждённый JSON",FailureDomain.PLAYER_JSON) }
     }
 
-    suspend fun resolve(net: NetworkTransport, id: String): AppleStreams = withContext(Dispatchers.Default) {
+    suspend fun resolve(net: NetworkTransport, id: String): AppleStreams {
         require(videoId.matches(id))
-        val session = parse(net.request(VISITOR,headers,payload()),"Visitor")
-        ensureActive()
+        val context = currentCoroutineContext()
+        val trace = context[TraceLink]
+        val session = withContext(Dispatchers.Default) {
+            parse(net.request(VISITOR,headers,profiles.first().payload()),"Visitor")
+        }
         val visitor = session.obj("responseContext")?.text("visitorData")?.takeIf { it.isNotBlank() }
             ?: throw StreamUnavailable("Visitor · нет идентификатора сеанса",FailureDomain.VISITOR_MISSING)
-        val reply = net.request("$PLAYER&t=" + nonce(12) + "&id=$id",headers,payload(id,visitor))
-        ensureActive()
-        select(id,parse(reply,"Player"))
+        for (profile in profiles) {
+            context.ensureActive()
+            var http: Int? = null
+            var status: Playability? = null
+            // Journal publication stays on the caller's serial dispatcher.
+            fun record(result: ResultKind, domain: FailureDomain? = null) {
+                trace?.emit(Address.NET,Stage.FORMAT_SELECTION,result,
+                    Measurement(status=http,domain=domain,client=profile.client,playability=status))
+            }
+            try {
+                val reply = net.request("$PLAYER&t=" + nonce(12) + "&id=$id",profile.requestHeaders,profile.payload(id,visitor))
+                http = reply.status
+                context.ensureActive()
+                val streams = withContext(Dispatchers.Default) {
+                    val response = parse(reply,"Player")
+                    val raw = response.obj("playabilityStatus")?.text("status")
+                    status = Playability.entries.firstOrNull { it.name == raw } ?: Playability.UNKNOWN
+                    select(id,response)
+                }
+                record(ResultKind.OK)
+                return streams
+            } catch (e: CancellationException) {
+                record(ResultKind.CANCELLED)
+                throw e
+            } catch (e: StreamUnavailable) {
+                val retry = profile != profiles.last() && (e.domain == FailureDomain.STREAMS_MISSING ||
+                    e.domain == FailureDomain.NO_COMPATIBLE_FORMAT)
+                record(if (retry) ResultKind.SKIPPED else ResultKind.FAILED,e.domain)
+                if (!retry) throw e
+            } catch (e: AppleTransportFailure) {
+                http = e.details.status
+                record(ResultKind.FAILED,e.details.domain)
+                throw e
+            } catch (e: Exception) {
+                record(ResultKind.FAILED,FailureDomain.KOTLIN)
+                throw e
+            }
+        }
+        error("Empty format client chain")
     }
 
     private fun JsonObject.original(): Boolean {
@@ -113,7 +180,7 @@ internal object PilotStreams {
         }?.takeIf { it.matches(Regex("[a-zA-Z]{2,3}(-[a-zA-Z0-9]+)*")) }.orEmpty()
         val originals = mutableMapOf<Int,Pair<String,String?>>()
         if (details.text("isLive") != "true") {
-            val audio = adaptive.filter { it.codecs("audio/mp4") == listOf("mp4a.40.2") }
+            val audio = adaptive.filter { it.codecs("audio/mp4").singleOrNull() in aac }
                 .maxByOrNull {
                     val track = it.obj("audioTrack")
                     val original = it.original()
@@ -122,8 +189,9 @@ internal object PilotStreams {
                 }?.text("url")
             fun add(row: JsonObject, sound: String?) {
                 val codecs = row.codecs("video/mp4")
-                if (codecs.none { it.startsWith("avc1.") } || (sound == null) != ("mp4a.40.2" in codecs)) return
-                if (codecs.any { it != "mp4a.40.2" && !it.startsWith("avc1.") }) return
+                if (codecs.none { it.startsWith("avc1.") || it.startsWith("hvc1.") }) return
+                if (sound == null && (codecs.size != 2 || codecs.none { it in aac })) return
+                if (sound != null && codecs.size != 1) return
                 val height = row.text("height")?.toIntOrNull() ?: return
                 val width = row.text("width")?.toIntOrNull() ?: height
                 val quality = minOf(width,height)
