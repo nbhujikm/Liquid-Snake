@@ -32,7 +32,7 @@ jobs:
       - name: Check SABR baseline, playback and source boundaries
         run: |
           sh tools/check-sabr.sh
-          node --test ios/tests/player.test.cjs
+          node --test ios/tests/player.test.cjs ios/tests/web-login.test.cjs
           ./gradlew :shared:desktopTest
           python3 ios/tests/check_boundaries.py
           for suite in ios.WebPlayerTest ios.AppleBrowseTest ios.PilotStreamsTest DiagnosticsTest GuestCardsTest; do
