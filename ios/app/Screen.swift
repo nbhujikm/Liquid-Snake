@@ -1576,12 +1576,12 @@ private struct PublicationList: SwiftUI.View {
                     }
                 }
             }
-            if filter != "Все" {
+            if !page.signedIn {
+                Text("Авторизуйтесь для ленты уведомлений")
+                    .foregroundColor(.secondary).accessibilityIdentifier("notifications.unavailable")
+            } else if filter != "Все" {
                 Text("YouTube не передаёт личные уведомления этого типа. Они доступны в приложении YouTube.")
                     .foregroundColor(.secondary).font(.subheadline)
-            } else if !page.signedIn {
-                Text("Войдите через Google в настройках, чтобы видеть новые видео из подписок.")
-                    .foregroundColor(.secondary).accessibilityIdentifier("notifications.unavailable")
             } else {
                 Text("Новые видео из подписок YouTube").font(.caption).foregroundColor(.secondary)
                 if page.loading && page.rows.isEmpty { LoadingGlass() }
