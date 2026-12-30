@@ -806,8 +806,15 @@ class AppleBrowseTest {
             withTimeout(10000) {
                 d.host.start()
                 val home = d.until { it.context == "HOME" && it.signedIn && it.rows.isNotEmpty() && !it.loading }
+                // HOME and subscriptions load independently. Wait for the shared
+                // subscription collection without triggering an inbox refresh.
+                d.click(home,"SELECT_ROOT","SUBSCRIPTIONS")
+                val initial = d.until { it.context == "SUBSCRIPTIONS" && !it.loading &&
+                    it.rows.firstOrNull()?.key == "A1000000001" }
+                d.click(initial,"SELECT_ROOT","HOME")
+                val returned = d.until { it.context == "HOME" && it.lookup("OPEN_NOTIFICATIONS",null) != null }
                 d.firstPage = "3"
-                d.click(home,"OPEN_NOTIFICATIONS")
+                d.click(returned,"OPEN_NOTIFICATIONS")
                 d.until { it.context == "NOTIFICATIONS" && !it.loading && it.rows.firstOrNull()?.key == "A3000000001" }
                 d.host.foreground(false)
                 d.firstPage = "4"
