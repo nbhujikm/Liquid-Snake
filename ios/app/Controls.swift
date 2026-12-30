@@ -182,6 +182,28 @@ struct RCButton: ButtonStyle {
 
 #endif
 
+// Keep the first Short's position as the anchor for a two-by-two shelf.
+// Pagination can fill a partial shelf without moving the other cards.
+func feedGroups(count:Int, grouped:Bool, isShort:(Int)->Bool) -> [[Int]] {
+    var groups = [[Int]]()
+    var shelf:Int?
+    for i in 0..<count {
+        guard isShort(i) else {
+            groups.append([i])
+            if !grouped { shelf = nil }
+            continue
+        }
+        if let index = shelf {
+            groups[index].append(i)
+            if grouped && groups[index].count == 4 { shelf = nil }
+        } else {
+            shelf = groups.count
+            groups.append([i])
+        }
+    }
+    return groups
+}
+
 // The full and pinned headers share one avatar. Its centre tracks the row
 // until the row reaches the navigation buttons, then moves to the safe area.
 struct ChannelHeaderLayout {

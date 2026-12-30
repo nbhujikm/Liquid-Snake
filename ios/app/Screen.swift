@@ -1350,21 +1350,14 @@ private struct FeedInteraction: ViewModifier {
 
 private struct FeedBlock: Identifiable {
     let id: String
-    var cards: [AppleCard]
+    let cards: [AppleCard]
     var shorts: Bool { cards.first?.kind == "SHORT" }
     static func make(_ rows: [AppleCard],grouped:Bool) -> [FeedBlock] {
-        var blocks = [FeedBlock]()
-        var shelf:Int?
-        for (index,card) in rows.enumerated() {
-            if card.kind == "SHORT", let group = shelf, grouped || group == blocks.count-1 {
-                blocks[group].cards.append(card)
-                if grouped && blocks[group].cards.count == 4 { shelf = nil }
-            } else {
-                if card.kind == "SHORT" { shelf = blocks.count }
-                blocks.append(FeedBlock(id:"\(index)-"+card.key,cards:[card]))
-            }
+        let groups = feedGroups(count:rows.count,grouped:grouped) { rows[$0].kind == "SHORT" }
+        return groups.map { indices in
+            let first = indices[0]
+            return FeedBlock(id:"\(first)-"+rows[first].key,cards:indices.map { rows[$0] })
         }
-        return blocks
     }
 }
 
@@ -1917,6 +1910,35 @@ private struct SnakeMark:SwiftUI.View {
     }
 }
 
+private struct SectionStripBounds: PreferenceKey {
+    static let defaultValue: [String:CGRect] = [:]
+    static func reduce(value:inout [String:CGRect],nextValue:()->[String:CGRect]) {
+        value.merge(nextValue(),uniquingKeysWith:{ _,new in new })
+    }
+}
+
+// Scope this to the strip's own scroll view, including on iOS 15.
+private struct StripScrollConfiguration: UIViewRepresentable {
+    final class Marker: UIView {
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil else { return }
+            var ancestor = superview
+            while let view = ancestor {
+                if let scroll = view as? UIScrollView {
+                    scroll.refreshControl = nil
+                    scroll.alwaysBounceVertical = false
+                    scroll.bounces = false
+                    return
+                }
+                ancestor = view.superview
+            }
+        }
+    }
+    func makeUIView(context:Context) -> Marker { Marker() }
+    func updateUIView(_ view:Marker,context:Context) {}
+}
+
 private struct BrowseChips:SwiftUI.View {
     let page:ApplePage
     let model:Presentation
@@ -1950,11 +1972,17 @@ private struct BrowseChips:SwiftUI.View {
                         }
                     }
                 }.padding(.horizontal,16)
+                .background(StripScrollConfiguration().allowsHitTesting(false))
             }
             .onChange(of:page.sections.first { $0.selected }?.key) { key in
                 if let key { withAnimation { proxy.scrollTo(key,anchor:.center) } }
             }
         }.frame(height:48)
+        .contentShape(Rectangle())
+        .background(GeometryReader { geo in
+            Color.clear.preference(key:SectionStripBounds.self,
+                                   value:[page.scopeKey:geo.frame(in:.global)])
+        })
     }
 }
 
@@ -2098,7 +2126,7 @@ private struct BrowseChrome:ViewModifier {
                     }
                     if !channel { Text("Уведомления").font(.headline).accessibilityIdentifier("notifications.title") }
                 }
-            }.frame(height:54).padding(.horizontal,16)
+            }.frame(height:54).padding(.horizontal,16).contentShape(Rectangle())
             if home { BrowseChips(page:page,model:model).matchedGeometryEffect(id:"topicStrip",in:headerSpace,properties:.position) }
             if channel && !page.sections.isEmpty {
                 Color.clear.frame(height:layout.gap).allowsHitTesting(false).accessibilityHidden(true)
@@ -2587,6 +2615,7 @@ private struct MainUI: SwiftUI.View {
     @State private var translation: CGFloat = 0
     @GestureState private var edgeDragging = false
     @State private var edgeScope: String?
+    @State private var sectionStrips: [String:CGRect] = [:]
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @State private var relatedOpen = false
     @State private var playerOptions = false
@@ -2625,6 +2654,7 @@ private struct MainUI: SwiftUI.View {
                                     height:proxy.size.height + top + bottom)
                 layout(page,extent,top,4 + min(bottom,extent.height * 20 / 910),wide,edge)
                     .coordinateSpace(name:"display")
+                    .onPreferenceChange(SectionStripBounds.self) { sectionStrips = $0 }
                     .offset(x:wide ? -proxy.safeAreaInsets.leading : 0,y:-top)
                     .offset(y:page.modal && !(page.watch && page.canMinimize) ? translation : 0)
                     .simultaneousGesture(backDrag(page,extent,top), including: page.action("BACK") == nil ? .subviews : .all)
@@ -3187,9 +3217,10 @@ private struct MainUI: SwiftUI.View {
     @Environment(\.colorScheme) private var colorScheme
 
     private func backDrag(_ page: ApplePage, _ size: CGSize, _ top: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance:10)
+        DragGesture(minimumDistance:10,coordinateSpace:page.modal ? .local : .global)
             .updating($edgeDragging) { _,active,_ in active = true }
             .onChanged { g in
+                guard edgeScope != nil || page.modal || sectionStrips[page.scopeKey]?.contains(g.startLocation) != true else { return }
                 guard edgeScope == page.scopeKey || !gestureBlocked, finishing == nil, page.action("BACK") != nil, !page.atRoot, !fullscreen, !typing, size.width < size.height else { return }
                 let source = sign > 0 ? g.startLocation.x : size.width-g.startLocation.x
                 let delta = page.modal ? g.translation.height : sign * g.translation.width
@@ -3495,9 +3526,9 @@ private struct MainUI: SwiftUI.View {
                     PublicationList(page:page,model:model,width:width)
                 }.padding(.top,8).padding(.bottom,bottom+96)
             }
-            .modifier(BrowseChrome(page:page,model:model,width:width,top:top,headerSpace:headerSpace))
             .modifier(FeedInteraction(locked:edgeScope != nil,allowsRefresh:page.signedIn,
                                       scope:page.scopeKey,model:model))
+            .modifier(BrowseChrome(page:page,model:model,width:width,top:top,headerSpace:headerSpace))
             .id(page.accountEpoch)
         } else if page.context == "SETTINGS" {
             Preferences(page:page,model:model,top:top,bottom:bottom)
@@ -3604,7 +3635,8 @@ private struct MainUI: SwiftUI.View {
                 }
                 .animation(reduceMotion ? nil : .easeOut(duration:0.16),value:page.loading && page.rows.isEmpty)
             }
-            .modifier(BrowseChrome(page:page,model:model,width:width,top:top,headerSpace:headerSpace))
+            // Keep the refresh action and feed drags inside the vertical viewport.
+            // The horizontal section strip must not inherit pull-to-refresh.
             .frame(width:width)
             .coordinateSpace(name:scrollKey)
             .modifier(FeedInteraction(locked:edgeScope != nil,allowsRefresh:!page.watch && page.context != "SEARCH",scope:page.scopeKey,model:model))
@@ -3650,6 +3682,7 @@ private struct MainUI: SwiftUI.View {
                 }
             })
             .id(scrollKey)
+            .modifier(BrowseChrome(page:page,model:model,width:width,top:top,headerSpace:headerSpace))
             .transition(page.context.hasPrefix("CHANNEL:") && !reduceMotion ? .asymmetric(insertion:.move(edge:model.channelForward ? .trailing : .leading),removal:.move(edge:model.channelForward ? .leading : .trailing)) : .identity)
         }.animation(page.context.hasPrefix("CHANNEL:") ? motion : nil,value:section).frame(maxWidth:.infinity,maxHeight:.infinity)
     }

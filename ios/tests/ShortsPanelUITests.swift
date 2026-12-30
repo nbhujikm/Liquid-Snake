@@ -254,6 +254,27 @@ final class ShortsPanelUITests: XCTestCase {
     }
 
     @MainActor
+    func testPullToRefreshBelongsToTheFeedAndNotItsTopicStrip() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-home-pages"]
+        app.launch()
+        let cards = app.descendants(matching:.any)
+        let initial = cards.matching(NSPredicate(format:"label CONTAINS %@", "Home card 1")).firstMatch
+        let fresh = cards.matching(NSPredicate(format:"label CONTAINS %@", "Home card 21")).firstMatch
+        let strip = app.buttons["home.primary"]
+        XCTAssertTrue(initial.waitForExistence(timeout:20))
+        XCTAssertTrue(strip.waitForExistence(timeout:5))
+        let start = strip.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.5))
+        start.press(forDuration:0.05,thenDragTo:start.withOffset(CGVector(dx:0,dy:240)))
+        XCTAssertFalse(fresh.waitForExistence(timeout:2))
+        XCTAssertTrue(initial.exists)
+        let list = app.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.4))
+        list.press(forDuration:0.05,thenDragTo:list.withOffset(CGVector(dx:0,dy:240)))
+        XCTAssertTrue(fresh.waitForExistence(timeout:8))
+        XCTAssertFalse(initial.exists)
+    }
+
+    @MainActor
     func testHomeScrollLoadsTwoBatches() {
         let app = XCUIApplication()
         app.launchArguments.append("-home-pages")

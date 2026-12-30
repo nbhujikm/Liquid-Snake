@@ -9,6 +9,10 @@ import CoreGraphics
 struct PanelChecks {
     static func main() {
         checkHomeBar()
+        let shorts = Set([0,2,3,5,6,7,8,9,10])
+        let grouped = feedGroups(count:11,grouped:true,isShort:shorts.contains)
+        precondition(grouped == [[0,2,3,5],[1],[4],[6,7,8,9],[10]])
+        precondition(feedGroups(count:6,grouped:false,isShort:shorts.contains) == [[0],[1],[2,3],[4],[5]])
         for width:CGFloat in [164,248,380,398] {
             let rect = CGRect(x:71,y:13,width:width,height:54)
             for percent in [0,1,25,50,75,99,100] {
