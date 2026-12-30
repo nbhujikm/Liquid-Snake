@@ -18,29 +18,8 @@ final class PersonalFeedFetcher {
         guestStore: WKWebsiteDataStore? = nil
     ) async -> (ids: [String], error: String, loggedIn: Bool) {
         
-        let rootDomain = ["youtube", "com"].joined(separator: ".")
-        let fullHost = ["www", "youtube", "com"].joined(separator: ".")
+        let fullHost = "www.youtube.com"
         let origin = "https://\(fullHost)"
-        
-        let authCookies = await getCookies(from: authStore, domain: rootDomain)
-        let sapisidCookie = authCookies.first(where: { $0.name == "SAPISID" || $0.name == "__Secure-3PAPISID" })
-        
-        let isAuthorized = sapisidCookie != nil
-        let targetStore: WKWebsiteDataStore
-        let activeCookies: [HTTPCookie]
-        
-        if isAuthorized {
-            targetStore = authStore
-            activeCookies = authCookies
-        } else if let guestStore {
-            targetStore = guestStore
-            activeCookies = await getCookies(from: guestStore, domain: rootDomain)
-        } else {
-            return ([], "", false)
-        }
-        
-        let cookieHeader = activeCookies.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
-        
         var components = URLComponents()
         components.scheme = "https"
         components.host = fullHost
@@ -48,9 +27,29 @@ final class PersonalFeedFetcher {
         components.queryItems = [URLQueryItem(name: "prettyPrint", value: "false")]
         
         guard let url = components.url else {
-            return ([], "Неверный URL", isAuthorized)
+            return ([], "Неверный URL", false)
         }
         
+        let authCookies = await getCookies(from: authStore).filter { cookie in
+            matchesDomain(cookie) && !cookie.value.isEmpty &&
+                (cookie.expiresDate.map { $0 > Date() } ?? true) &&
+                (url.path == cookie.path || url.path.hasPrefix(cookie.path.hasSuffix("/") ? cookie.path : cookie.path + "/"))
+        }
+        let token = authCookies.first { $0.name == "SAPISID" || $0.name == "__Secure-3PAPISID" }
+        let isAuthorized = token != nil
+        let targetStore: WKWebsiteDataStore
+        let activeCookies: [HTTPCookie]
+        if isAuthorized {
+            targetStore = authStore
+            activeCookies = authCookies
+        } else if let guestStore {
+            targetStore = guestStore
+            activeCookies = GuestPolicy.select(await getCookies(from: guestStore), for: url)
+        } else {
+            return ([], "", false)
+        }
+        guard !activeCookies.isEmpty, !Task.isCancelled else { return ([], "", false) }
+
         var request = URLRequest(url: url, timeoutInterval: 15)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -59,11 +58,10 @@ final class PersonalFeedFetcher {
         request.setValue("1", forHTTPHeaderField: "X-YouTube-Client-Name")
         request.setValue("2.20261201.01.00", forHTTPHeaderField: "X-YouTube-Client-Version")
         
-        if !cookieHeader.isEmpty {
-            request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
-        }
-        
-        if let sapisid = sapisidCookie?.value {
+        request.httpShouldHandleCookies = false
+        let cookieHeader = activeCookies.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+        request.setValue(cookieHeader, forHTTPHeaderField: "Cookie")
+        if let sapisid = token?.value {
             request.setValue(makeSapisidHash(sapisid: sapisid, origin: origin), forHTTPHeaderField: "Authorization")
         }
         
@@ -87,9 +85,17 @@ final class PersonalFeedFetcher {
                 return ([], "Ошибка сервера YouTube", isAuthorized)
             }
             
-            if let headerFields = http.allHeaderFields as? [String: String], let respURL = http.url {
-                let updatedCookies = HTTPCookie.cookies(withResponseHeaderFields: headerFields, for: respURL)
-                for cookie in updatedCookies {
+            if let responseURL = http.url, GuestPolicy.accepts(responseURL),
+               let header = http.value(forHTTPHeaderField: "Set-Cookie") {
+                // Split combined fields only before a cookie name, preserving commas in Expires.
+                let fields = header.replacingOccurrences(
+                    of: #",\s*(?=[!#$%&'*+.^_~|`0-9A-Za-z-]+=)"#, with: "\n", options: .regularExpression
+                ).components(separatedBy: .newlines)
+                let updates = fields.flatMap {
+                    HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": $0], for: responseURL)
+                }
+                for cookie in updates where matchesDomain(cookie) {
+                    guard !Task.isCancelled else { return ([], "", false) }
                     await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
                         targetStore.httpCookieStore.setCookie(cookie) { done.resume() }
                     }
@@ -100,7 +106,7 @@ final class PersonalFeedFetcher {
             if ids.isEmpty {
                 return ([], "", false)
             }
-            return (ids, "", true)
+            return (ids, "", isAuthorized)
             
         } catch {
             return ([], "Ошибка сети при загрузке ленты", isAuthorized)
@@ -109,13 +115,16 @@ final class PersonalFeedFetcher {
     
     // MARK: - 2. Вспомогательные методы
     
-    private func getCookies(from store: WKWebsiteDataStore, domain: String) async -> [HTTPCookie] {
-        let all = await withCheckedContinuation { continuation in
+    private func matchesDomain(_ cookie: HTTPCookie) -> Bool {
+        ["youtube.com", ".youtube.com", "www.youtube.com", ".www.youtube.com"].contains(cookie.domain.lowercased())
+    }
+
+    private func getCookies(from store: WKWebsiteDataStore) async -> [HTTPCookie] {
+        await withCheckedContinuation { continuation in
             store.httpCookieStore.getAllCookies { continuation.resume(returning: $0) }
         }
-        return all.filter { $0.domain.contains(domain) }
     }
-    
+
     private func makeSapisidHash(sapisid: String, origin: String) -> String {
         let timestamp = Int(Date().timeIntervalSince1970)
         let rawString = "\(timestamp) \(sapisid) \(origin)"
