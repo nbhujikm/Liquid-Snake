@@ -170,6 +170,7 @@ class AppleBrowseTest {
         var pendingHome: Int? = null
         var loads = 0
         var homes = 0
+        var homeNudge = false
         val host = AppleHost(this, this, this, this)
         override fun display(page: ApplePage) { updates.trySend(page) }
         override fun progress(seconds: Double) { positions.trySend(seconds) }
@@ -254,6 +255,7 @@ class AppleBrowseTest {
                 }
                 connected && "FEwhat_to_watch" in body -> error("Unexpected guest fallback")
                 "FEwhat_to_watch" in body && ++homes > 1 && anonymous -> { pendingHome = ticket; return }
+                "FEwhat_to_watch" in body && homeNudge -> """{"contents":{"feedNudgeRenderer":{}}}"""
                 "FEwhat_to_watch" in body && (homes > 1 || restored) -> """{"contents":{"richGridRenderer":{"contents":[
                     {"videoRenderer":{"videoId":"DDDDDDDDDDD","title":{"simpleText":"Home only"}}}
                 ]}}}"""
@@ -346,6 +348,43 @@ class AppleBrowseTest {
                 assertEquals("TTTTTTTTTTT", d.prepared.receive())
                 assertEquals(1,d.reelSeeds)
                 assertTrue(d.reads.isEmpty() && d.logins == 0)
+            }
+        } finally { d.shutdown() }
+    }
+
+    @Test fun firstConfirmedGuestVideoReplacesSearchPromptWithYouTubeRecommendations() = runBlocking {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val d = Device().apply {
+            sharedWebSession = true
+            expired = true
+            noGuestCookies = true
+            homeNudge = true
+        }
+        try {
+            withTimeout(10000) {
+                d.host.start()
+                val cold = d.until { it.context == "HOME" && it.suggestSearch }
+                d.click(cold,"SELECT_ROOT","SEARCH")
+                val search = d.until { it.context == "SEARCH" && it.lookup("QUERY",null) != null }
+                d.click(search,"QUERY",text="nature")
+                val results = d.until { it.context == "SEARCH" && it.rows.size == 2 }
+                d.click(results,"PLAY",results.rows.first().key)
+                val (token,video) = d.presented.receive()
+                val watch = d.until { it.context == "WATCH" && it.pendingKey == video && it.rows.size == 2 }
+                assertEquals(0,d.homes)
+                assertNull(d.read("liquid-snake.FEED"))
+                d.noGuestCookies = false
+                d.host.receive(token,video,1,0.5,60.0,-1,0)
+                val playing = d.until { it.context == "WATCH" && it.activeKey == video && it.playing }
+                d.click(playing,"BACK")
+                val back = d.until { it.context == "SEARCH" && it.activeKey == video }
+                d.click(back,"SELECT_ROOT","HOME")
+                val home = d.until { it.context == "HOME" && !it.loading && it.activeKey == video }
+                assertEquals(video,d.read("liquid-snake.FEED"))
+                assertEquals(1,d.homes)
+                assertEquals(watch.rows.map { it.key },home.rows.map { it.key })
+                assertTrue(home.fromLastVideo && !home.suggestSearch && home.message.isEmpty())
+                assertEquals(1,d.loads)
             }
         } finally { d.shutdown() }
     }

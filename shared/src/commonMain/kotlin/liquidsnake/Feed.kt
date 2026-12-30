@@ -956,6 +956,9 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         }
         if (net.accountSession.authenticated) return
         val home = collections.getValue(roots.getValue("HOME"))
+        // A confirmed WATCH can supply YouTube recommendations even if BROWSE
+        // still asks the guest to watch a first video.
+        if (watchId != null && confirmedWatch == watchId) home.suggestSearch = false
         val revision = home.revision
         val pending = home.load
         if (pending == null) {
