@@ -1,157 +1,249 @@
 // !$*UTF8*$!
 {
-    archiveVersion = 1;
-    classes = {};
-    objectVersion = 56;
-    objects = {
-        100000000000000000000001 = {
-            isa = PBXProject;
-            buildConfigurationList = 100000000000000000000002;
-            compatibilityVersion = "Xcode 14.0";
-            developmentRegion = en;
-            knownRegions = (en, Base);
-            mainGroup = 100000000000000000000003;
-            productRefGroup = 100000000000000000000004;
-            projectDirPath = "";
-            projectRoot = "";
-            targets = (100000000000000000000005);
-        };
-        100000000000000000000002 = {
-            isa = XCConfigurationList;
-            buildConfigurations = (100000000000000000000006);
-            defaultConfigurationIsVisible = 0;
-            defaultConfigurationName = Release;
-        };
-        100000000000000000000003 = {
-            isa = PBXGroup;
-            children = (
-                200000000000000000000001,
-                200000000000000000000002,
-                200000000000000000000003,
-                200000000000000000000004,
-                200000000000000000000006,
-                200000000000000000000007,
-                200000000000000000000008,
-                200000000000000000000009,
-                200000000000000000000010,
-                200000000000000000000011,
-                200000000000000000000012,
-                200000000000000000000013,
-                200000000000000000000045,
-                200000000000000000000014,
-                100000000000000000000004,
-            );
-            sourceTree = "<group>";
-        };
-        100000000000000000000004 = {
-            isa = PBXGroup;
-            name = Products;
-            children = (200000000000000000000005);
-            sourceTree = "<group>";
-        };
-        100000000000000000000005 = {
-            isa = PBXNativeTarget;
-            buildConfigurationList = 100000000000000000000007;
-            buildPhases = (
-                400000000000000000000001,
-                400000000000000000000002,
-                400000000000000000000003,
-            );
-            buildRules = ();
-            dependencies = ();
-            name = LiquidSnake;
-            productName = LiquidSnake;
-            productReference = 200000000000000000000005;
-            productType = "com.apple.product-type.application";
-        };
-        100000000000000000000006 = {
-            isa = XCBuildConfiguration;
-            buildSettings = {
-                CLANG_ENABLE_MODULES = YES;
-                IPHONEOS_DEPLOYMENT_TARGET = 15.0;
-                SDKROOT = iphoneos;
-                SWIFT_VERSION = 5.0;
-                SWIFT_OPTIMIZATION_LEVEL = "-O";
-                SWIFT_COMPILATION_MODE = wholemodule;
-            };
-            name = Release;
-        };
-        100000000000000000000007 = {
-            isa = XCConfigurationList;
-            buildConfigurations = (100000000000000000000008);
-            defaultConfigurationIsVisible = 0;
-            defaultConfigurationName = Release;
-        };
-        100000000000000000000008 = {
-            isa = XCBuildConfiguration;
-            buildSettings = {
-                ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-                CURRENT_PROJECT_VERSION = 1;
-                FRAMEWORK_SEARCH_PATHS = ("$(inherited)", "$(SRCROOT)/../shared/build/bin/iosArm64/releaseFramework");
-                GENERATE_INFOPLIST_FILE = YES;
-                INFOPLIST_FILE = app/Playback.plist;
-                INFOPLIST_KEY_CFBundleDisplayName = "Liquid Snake";
-                INFOPLIST_KEY_LSRequiresIPhoneOS = YES;
-                INFOPLIST_KEY_UILaunchScreen_Generation = YES;
-                INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
-                LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks");
-                MARKETING_VERSION = 0.1.0;
-                OTHER_LDFLAGS = ("$(inherited)", "-framework", LiquidSnakeCore, "-framework", UIKit, "-framework", WebKit, "-framework", Foundation, "-lsqlite3", "-lz", "-lc++");
-                PRODUCT_BUNDLE_IDENTIFIER = com.nbhujikm.liquidsnake;
-                PRODUCT_NAME = LiquidSnake;
-                SUPPORTED_PLATFORMS = iphoneos;
-                SUPPORTS_MACCATALYST = NO;
-                TARGETED_DEVICE_FAMILY = 1;
-            };
-            name = Release;
-        };
-        200000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/NativeMovie.swift; sourceTree = "<group>"; };
-        200000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/Screen.swift; sourceTree = "<group>"; };
-        200000000000000000000003 = {isa = PBXFileReference; lastKnownFileType = text; path = app/GoogleVideo-LICENSE.txt; sourceTree = "<group>"; };
-        200000000000000000000009 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/PlaybackWire.swift; sourceTree = "<group>"; };
-        200000000000000000000010 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/PilotPlayback.swift; sourceTree = "<group>"; };
-        200000000000000000000011 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/AppHost.swift; sourceTree = "<group>"; };
-        200000000000000000000012 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/Diagnostics.swift; sourceTree = "<group>"; };
-        200000000000000000000013 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/GoogleAccount.swift; sourceTree = "<group>"; };
-        200000000000000000000045 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/FeedSource.swift; sourceTree = "<group>"; };
-        200000000000000000000014 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/InterfaceEmulator.swift; sourceTree = "<group>"; };
-        300000000000000000000009 = {isa = PBXBuildFile; fileRef = 200000000000000000000009; };
-        300000000000000000000010 = {isa = PBXBuildFile; fileRef = 200000000000000000000010; };
-        300000000000000000000011 = {isa = PBXBuildFile; fileRef = 200000000000000000000011; };
-        300000000000000000000012 = {isa = PBXBuildFile; fileRef = 200000000000000000000012; };
-        300000000000000000000013 = {isa = PBXBuildFile; fileRef = 200000000000000000000013; };
-        300000000000000000000045 = {isa = PBXBuildFile; fileRef = 200000000000000000000045; };
-        300000000000000000000014 = {isa = PBXBuildFile; fileRef = 200000000000000000000014; };
-        200000000000000000000004 = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = build/Assets.xcassets; sourceTree = "<group>"; };
-        200000000000000000000005 = {isa = PBXFileReference; explicitFileType = wrapper.application; path = LiquidSnake.app; sourceTree = BUILT_PRODUCTS_DIR; };
-        200000000000000000000006 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/GuestPolicy.swift; sourceTree = "<group>"; };
-        200000000000000000000007 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/SystemPlayback.swift; sourceTree = "<group>"; };
-        200000000000000000000008 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/Controls.swift; sourceTree = "<group>"; };
-        300000000000000000000008 = {isa = PBXBuildFile; fileRef = 200000000000000000000008; };
-        300000000000000000000007 = {isa = PBXBuildFile; fileRef = 200000000000000000000007; };
-        300000000000000000000006 = {isa = PBXBuildFile; fileRef = 200000000000000000000006; };
-        300000000000000000000001 = {isa = PBXBuildFile; fileRef = 200000000000000000000001; };
-        300000000000000000000002 = {isa = PBXBuildFile; fileRef = 200000000000000000000002; };
-        300000000000000000000003 = {isa = PBXBuildFile; fileRef = 200000000000000000000003; };
-        300000000000000000000004 = {isa = PBXBuildFile; fileRef = 200000000000000000000004; };
-        400000000000000000000001 = {
-            isa = PBXSourcesBuildPhase;
-            buildActionMask = 2147483647;
-            files = (300000000000000000000001, 300000000000000000000002, 300000000000000000000006, 300000000000000000000007, 300000000000000000000008, 300000000000000000000009, 300000000000000000000010, 300000000000000000000011, 300000000000000000000012, 300000000000000000000013, 300000000000000000000045, 300000000000000000000014);
-            runOnlyForDeploymentPostprocessing = 0;
-        };
-        400000000000000000000002 = {
-            isa = PBXFrameworksBuildPhase;
-            buildActionMask = 2147483647;
-            files = ();
-            runOnlyForDeploymentPostprocessing = 0;
-        };
-        400000000000000000000003 = {
-            isa = PBXResourcesBuildPhase;
-            buildActionMask = 2147483647;
-            files = (300000000000000000000003, 300000000000000000000004);
-            runOnlyForDeploymentPostprocessing = 0;
-        };
-    };
-    rootObject = 100000000000000000000001;
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		300000000000000000000001 /* app/NativeMovie.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000001 /* app/NativeMovie.swift */; };
+		300000000000000000000002 /* app/Screen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000002 /* app/Screen.swift */; };
+		300000000000000000000003 /* app/GoogleVideo-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000003 /* app/GoogleVideo-LICENSE.txt */; };
+		300000000000000000000004 /* build/Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000004 /* build/Assets.xcassets */; };
+		300000000000000000000006 /* app/GuestPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000006 /* app/GuestPolicy.swift */; };
+		300000000000000000000007 /* app/SystemPlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000007 /* app/SystemPlayback.swift */; };
+		300000000000000000000008 /* app/Controls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000008 /* app/Controls.swift */; };
+		300000000000000000000009 /* app/PlaybackWire.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000009 /* app/PlaybackWire.swift */; };
+		300000000000000000000010 /* app/PilotPlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000010 /* app/PilotPlayback.swift */; };
+		300000000000000000000011 /* app/AppHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000011 /* app/AppHost.swift */; };
+		300000000000000000000012 /* app/Diagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000012 /* app/Diagnostics.swift */; };
+		300000000000000000000013 /* app/GoogleAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000013 /* app/GoogleAccount.swift */; };
+		300000000000000000000014 /* app/InterfaceEmulator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000014 /* app/InterfaceEmulator.swift */; };
+		300000000000000000000045 /* app/FeedSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000045 /* app/FeedSource.swift */; };
+		55664AF3BC5E8BF4C3A3043D /* PersonalFeedFetcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35B643678F2826D5338FB3C6 /* PersonalFeedFetcher.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		200000000000000000000001 /* app/NativeMovie.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/NativeMovie.swift; sourceTree = "<group>"; };
+		200000000000000000000002 /* app/Screen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/Screen.swift; sourceTree = "<group>"; };
+		200000000000000000000003 /* app/GoogleVideo-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "app/GoogleVideo-LICENSE.txt"; sourceTree = "<group>"; };
+		200000000000000000000004 /* build/Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = build/Assets.xcassets; sourceTree = "<group>"; };
+		200000000000000000000005 /* LiquidSnake.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = LiquidSnake.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		200000000000000000000006 /* app/GuestPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/GuestPolicy.swift; sourceTree = "<group>"; };
+		200000000000000000000007 /* app/SystemPlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/SystemPlayback.swift; sourceTree = "<group>"; };
+		200000000000000000000008 /* app/Controls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/Controls.swift; sourceTree = "<group>"; };
+		200000000000000000000009 /* app/PlaybackWire.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/PlaybackWire.swift; sourceTree = "<group>"; };
+		200000000000000000000010 /* app/PilotPlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/PilotPlayback.swift; sourceTree = "<group>"; };
+		200000000000000000000011 /* app/AppHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/AppHost.swift; sourceTree = "<group>"; };
+		200000000000000000000012 /* app/Diagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/Diagnostics.swift; sourceTree = "<group>"; };
+		200000000000000000000013 /* app/GoogleAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/GoogleAccount.swift; sourceTree = "<group>"; };
+		200000000000000000000014 /* app/InterfaceEmulator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/InterfaceEmulator.swift; sourceTree = "<group>"; };
+		200000000000000000000045 /* app/FeedSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/FeedSource.swift; sourceTree = "<group>"; };
+		35B643678F2826D5338FB3C6 /* PersonalFeedFetcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PersonalFeedFetcher.swift; path = ios/app/PersonalFeedFetcher.swift; sourceTree = SOURCE_ROOT; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		400000000000000000000002 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		03FF4DD0A73B6AF33D8DB852 /* app */ = {
+			isa = PBXGroup;
+			children = (
+				35B643678F2826D5338FB3C6 /* PersonalFeedFetcher.swift */,
+			);
+			name = app;
+			sourceTree = "<group>";
+		};
+		100000000000000000000003 = {
+			isa = PBXGroup;
+			children = (
+				200000000000000000000001 /* app/NativeMovie.swift */,
+				200000000000000000000002 /* app/Screen.swift */,
+				200000000000000000000003 /* app/GoogleVideo-LICENSE.txt */,
+				200000000000000000000004 /* build/Assets.xcassets */,
+				200000000000000000000006 /* app/GuestPolicy.swift */,
+				200000000000000000000007 /* app/SystemPlayback.swift */,
+				200000000000000000000008 /* app/Controls.swift */,
+				200000000000000000000009 /* app/PlaybackWire.swift */,
+				200000000000000000000010 /* app/PilotPlayback.swift */,
+				200000000000000000000011 /* app/AppHost.swift */,
+				200000000000000000000012 /* app/Diagnostics.swift */,
+				200000000000000000000013 /* app/GoogleAccount.swift */,
+				200000000000000000000045 /* app/FeedSource.swift */,
+				200000000000000000000014 /* app/InterfaceEmulator.swift */,
+				100000000000000000000004 /* Products */,
+				03FF4DD0A73B6AF33D8DB852 /* app */,
+			);
+			sourceTree = "<group>";
+		};
+		100000000000000000000004 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				200000000000000000000005 /* LiquidSnake.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		100000000000000000000005 /* LiquidSnake */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 100000000000000000000007 /* Build configuration list for PBXNativeTarget "LiquidSnake" */;
+			buildPhases = (
+				400000000000000000000001 /* Sources */,
+				400000000000000000000002 /* Frameworks */,
+				400000000000000000000003 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = LiquidSnake;
+			productName = LiquidSnake;
+			productReference = 200000000000000000000005 /* LiquidSnake.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		100000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			buildConfigurationList = 100000000000000000000002 /* Build configuration list for PBXProject "LiquidSnake" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 100000000000000000000003;
+			productRefGroup = 100000000000000000000004 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				100000000000000000000005 /* LiquidSnake */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		400000000000000000000003 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				300000000000000000000003 /* app/GoogleVideo-LICENSE.txt in Resources */,
+				300000000000000000000004 /* build/Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		400000000000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				300000000000000000000001 /* app/NativeMovie.swift in Sources */,
+				300000000000000000000002 /* app/Screen.swift in Sources */,
+				300000000000000000000006 /* app/GuestPolicy.swift in Sources */,
+				300000000000000000000007 /* app/SystemPlayback.swift in Sources */,
+				300000000000000000000008 /* app/Controls.swift in Sources */,
+				300000000000000000000009 /* app/PlaybackWire.swift in Sources */,
+				300000000000000000000010 /* app/PilotPlayback.swift in Sources */,
+				300000000000000000000011 /* app/AppHost.swift in Sources */,
+				300000000000000000000012 /* app/Diagnostics.swift in Sources */,
+				300000000000000000000013 /* app/GoogleAccount.swift in Sources */,
+				300000000000000000000045 /* app/FeedSource.swift in Sources */,
+				300000000000000000000014 /* app/InterfaceEmulator.swift in Sources */,
+				55664AF3BC5E8BF4C3A3043D /* PersonalFeedFetcher.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		100000000000000000000006 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		100000000000000000000008 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CURRENT_PROJECT_VERSION = 1;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../shared/build/bin/iosArm64/releaseFramework",
+				);
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = app/Playback.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Liquid Snake";
+				INFOPLIST_KEY_LSRequiresIPhoneOS = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-framework",
+					LiquidSnakeCore,
+					"-framework",
+					UIKit,
+					"-framework",
+					WebKit,
+					"-framework",
+					Foundation,
+					"-lsqlite3",
+					"-lz",
+					"-lc++",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.nbhujikm.liquidsnake;
+				PRODUCT_NAME = LiquidSnake;
+				SUPPORTED_PLATFORMS = iphoneos;
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		100000000000000000000002 /* Build configuration list for PBXProject "LiquidSnake" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				100000000000000000000006 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		100000000000000000000007 /* Build configuration list for PBXNativeTarget "LiquidSnake" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				100000000000000000000008 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 100000000000000000000001 /* Project object */;
 }
