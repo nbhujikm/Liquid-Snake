@@ -40,7 +40,7 @@
 		200000000000000000000013 /* app/GoogleAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/GoogleAccount.swift; sourceTree = "<group>"; };
 		200000000000000000000014 /* app/InterfaceEmulator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/InterfaceEmulator.swift; sourceTree = "<group>"; };
 		200000000000000000000045 /* app/FeedSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/FeedSource.swift; sourceTree = "<group>"; };
-		35B643678F2826D5338FB3C6 /* PersonalFeedFetcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PersonalFeedFetcher.swift; path = ios/app/PersonalFeedFetcher.swift; sourceTree = SOURCE_ROOT; };
+		35B643678F2826D5338FB3C6 /* PersonalFeedFetcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PersonalFeedFetcher.swift; path = app/PersonalFeedFetcher.swift; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
