@@ -12,6 +12,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 enum class PlaybackState { PLAYING, PAUSED, BUFFERING, ENDED, ERROR }
+internal val playlistItemAction = Address.MEDIA.action("PLAYLIST_ITEM")
+internal interface PlaylistNavigator {
+    val supportsPlaylistStart:Boolean
+    suspend fun playlistStart(id:String):PlaylistLaunch
+    val playlistPage:PlaylistWindow?
+    suspend fun choose(index:Int):PlayerFrame
+}
 data class PlaylistPosition(val id: String, val index: Int, val length: Int) {
     fun item(contentId: String) = PlaylistLaunch(id, contentId, index)
 }
@@ -72,7 +79,8 @@ data class MediaView(val active: Session? = null, val suspended: Session? = null
                      val pendingId: String? = null, val error: String? = null, val config: MediaConfig = MediaConfig(),
                      val backgroundPlayback: Boolean = false, val pendingVideo: Boolean = false,
                      val menu: PlayerMenu = PlayerMenu(), val repeat: Boolean = false,
-                     val sleep: Int = 0, val supportsPip: Boolean = false, val countdown: Int = 0)
+                     val sleep: Int = 0, val supportsPip: Boolean = false, val countdown: Int = 0,
+                     val playlistPage:PlaylistWindow? = null)
 data class Position(val sessionId: Long? = null, val contentId: String? = null, val milliseconds: Long = 0)
 
 class Media(private val scope: CoroutineScope, private val player: PlayerAdapter) :
@@ -128,6 +136,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
     val positions = time.asStateFlow()
     private val supportsVideo get() = player.capabilities.video
     private val supportsPlaylist get() = player.capabilities.playlist
+    private var movingPlaylist:Long? = null
     private var history: RecommendationHistory? = null
     private var connected = false
     private var intent = 0L
@@ -280,8 +289,9 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
         queue = availability()
         // Position samples have their own stream and do not republish feed or controls.
         // Keep the last confirmed frame for rollback. The surface may already belong to the next item.
-        val busy = pending != null || restoreJob != null
         val session = active
+        val busy = pending != null || restoreJob != null || movingPlaylist != null && movingPlaylist == session?.sessionId
+        val page = (player as? PlaylistNavigator)?.playlistPage?.takeIf { it.position == session?.playlist }
         val shown = if (restoreJob != null || pending?.generation != null)
             session?.copy(state = PlaybackState.BUFFERING, allowsOverlays = false) else session
         val configChanged = view.value.config != config
@@ -289,7 +299,8 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
             backgroundPlayback = currentGeneration != null && !busy && mayContinue(),
             pendingVideo = pending?.kind == PlayKind.VIDEO,
             menu = if (session != null && !busy) controls?.menu ?: PlayerMenu() else PlayerMenu(),
-            repeat = repeatItem, sleep = sleepMinutes, supportsPip = player.supportsSystemPip, countdown = remaining)
+            repeat = repeatItem, sleep = sleepMinutes, supportsPip = player.supportsSystemPip, countdown = remaining,
+            playlistPage = page)
         if (configChanged) configPublisher.publish(config)
         val b = Binding(session = session?.sessionId, content = session?.contentId)
         val offers = buildList {
@@ -342,8 +353,13 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
                 }
                 val playlist = session.playlist
                 if (playlist != null && currentGeneration != null) {
-                    if (playlist.index + 1 < playlist.length) playerAction(Action.NEXT)
-                    if (playlist.index > 0) playerAction(Action.PREVIOUS)
+                    if (playlist.index + 1 < playlist.length && page?.entries?.any { it.index == playlist.index+1 } != false) playerAction(Action.NEXT)
+                    if (playlist.index > 0 && page?.entries?.any { it.index == playlist.index-1 } != false) playerAction(Action.PREVIOUS)
+                    val nav = control.navigationSnapshot()
+                    if (page != null && nav.context == Modal.WATCH.name) {
+                        for (entry in page.entries) if (entry.index != playlist.index)
+                            add(Offer.to(address,Group.PLAYER,playlistItemAction,b.copy(scope=nav.scope),entry.index.toString()))
+                    }
                 } else if (playlist == null && queue.sessionId == session.sessionId) {
                     if (queue.next) playerAction(Action.NEXT)
                     if (queue.previous) playerAction(Action.PREVIOUS)
@@ -455,7 +471,9 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
                     if (row.kind == ContentKind.VIDEO && nav.context in setOf("HOME","SUBSCRIPTIONS"))
                         select(Action.PLAY_COMMENTS,row.id)
                 }
-                ContentKind.PLAYLIST -> if (supportsPlaylist && row.playlist != null) select(Action.PLAY_PLAYLIST, row.id)
+                ContentKind.PLAYLIST -> if (supportsPlaylist && (row.playlist != null ||
+                        (player as? PlaylistNavigator)?.supportsPlaylistStart == true && row.id.isNotBlank()))
+                    select(Action.PLAY_PLAYLIST, row.id)
                 else -> Unit
             }
         }
@@ -498,7 +516,9 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
         control.trackNavigation(next.revision, task)
     }
 
-    private suspend fun select(command: Command, dispatch: Dispatch): Outcome {
+    private suspend fun select(message:Message<Execution>): Outcome {
+        val command = message.body.command
+        val dispatch = message.dispatch
         val offer = command.offer
         val nav = control.navigationSnapshot()
         val page = feed.snapshots.value.collection?.takeIf { it.id == offer.binding?.collection && nav.scope == offer.binding.scope }
@@ -506,7 +526,19 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
         val selected = (if (offer.action == Action.START_SHORTS) page.rows.getOrNull(feed.snapshots.value.shortsIndex ?: 0)
             else page.rows.find { it.id == offer.contentId }
                 ?: feed.snapshots.value.replay?.takeIf { offer.action == Action.PLAY && it.id == offer.contentId }) ?: return Rejected("Карточка недоступна")
-        val playlist = selected.playlist.takeIf { offer.action == Action.PLAY_PLAYLIST }
+        val playlist = if (offer.action != Action.PLAY_PLAYLIST) null else selected.playlist ?: run {
+            // Some YouTube cards carry only a list ID. Resolve the selected seed
+            // before changing navigation, then revalidate the original offer.
+            val navigator = player as? PlaylistNavigator ?: return Rejected("Плейлист недоступен")
+            val choice = ++intent
+            val first = try {
+                kotlinx.coroutines.withTimeoutOrNull(15000) { navigator.playlistStart(selected.id) }
+            } catch (e:CancellationException) { throw e }
+              catch (_:Exception) { null }
+            if (intent != choice || !control.accepts(message,address) || nav.scope != control.navigationSnapshot().scope)
+                return Rejected("Выбор изменился",cancelled=true)
+            first ?: return Rejected("Нет доступных видео в плейлисте",retryable=true)
+        }
         val item = playlist?.watchItem() ?: selected
         val short = item.kind == ContentKind.SHORT
         val fromWatch = nav.context == Modal.WATCH.name
@@ -888,10 +920,13 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
                 return
             }
         }
+        val autoPlaylist = native && session?.playlist != null &&
+            (player as? PlaylistNavigator)?.playlistPage?.entries?.any { it.index == session.playlist.index+1 } == true
         val autoShort = native && session?.kind == PlayKind.SHORT && config.autoShort
         val eligible = (if (autoShort) true else config.autoplay) && canStart() && session?.state == PlaybackState.ENDED &&
-            (autoShort || session.kind == PlayKind.VIDEO) && session.playlist == null && pending == null && restoreJob == null && retry == null &&
-            queue.sessionId == session.sessionId && (autoShort || queue.autoplay) && queue.next && autoplayAttempt != session.sessionId
+            (autoShort || session.kind == PlayKind.VIDEO) && pending == null && restoreJob == null && retry == null &&
+            queue.sessionId == session.sessionId && autoplayAttempt != session.sessionId && movingPlaylist == null &&
+            (autoPlaylist || session.playlist == null && (autoShort || queue.autoplay) && queue.next)
         val next = if (eligible) session.sessionId to queue else null
         if (next == scheduledFor) return
         autoplayJob?.cancel()
@@ -901,7 +936,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
             return
         }
         autoplayJob = scope.launch {
-            val wait = if (autoShort) 0 else (next.second.delaySeconds ?: 5).coerceIn(0,30)
+            val wait = if (autoShort || autoPlaylist) 0 else (next.second.delaySeconds ?: 5).coerceIn(0,30)
             if (native) {
                 for (second in wait downTo 1) {
                     remaining = second
@@ -914,7 +949,41 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
             autoplayAttempt = next.first
             scheduledFor = null
             autoplayJob = null
-            active?.takeIf { it.sessionId == next.first }?.let { adjacent(Action.NEXT, it, Dispatch()) }
+            active?.takeIf { it.sessionId == next.first }?.let {
+                if (autoPlaylist) movePlaylist(it,Action.NEXT) else adjacent(Action.NEXT, it, Dispatch())
+            }
+        }
+    }
+
+    private suspend fun movePlaylist(session:Session,action:Action,index:Int? = null):Outcome {
+        val list = session.playlist ?: return Rejected("Нет плейлиста")
+        val target = index ?: (list.index + if (action == Action.NEXT) 1 else -1)
+        val generation = currentGeneration ?: return Rejected("Сессия завершена")
+        if (movingPlaylist != null || pending != null || restoreJob != null || !canStart() ||
+            target !in 0 until list.length || target == list.index) return Rejected("Переход недоступен")
+        val prior = snapshotPosition(session) ?: session
+        movingPlaylist = session.sessionId
+        publish()
+        try {
+            val frame = if (index == null) player.advance(action)
+                else (player as? PlaylistNavigator)?.choose(index) ?: return Rejected("Выбор недоступен")
+            if (generation != currentGeneration || frame.generation != generation ||
+                frame.state != PlaybackState.PLAYING || frame.playlist?.id != list.id ||
+                frame.playlist.index != target) return Rejected("Переход потерял актуальность")
+            if (active?.sessionId == session.sessionId) onPlayer(frame)
+            return if (active?.contentId == frame.contentId && active?.playlist?.index == target) Accepted()
+                else Rejected("Переход потерял актуальность")
+        } catch (failure:CancellationException) {
+            throw failure
+        } catch (_:Exception) {
+            if (generation == currentGeneration && active?.sessionId == session.sessionId && pending == null) {
+                error = "Плеер не подтвердил переход"
+                if (player.snapshot() == null) restore(prior)
+            }
+            return Rejected("Плеер не подтвердил переход",retryable=true)
+        } finally {
+            movingPlaylist = null
+            publish()
         }
     }
 
@@ -929,7 +998,7 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
         val dispatch = message.dispatch
         if (!control.accepts(message, address)) return Rejected("Команда плеера устарела")
         if (action == Action.PLAY || action == Action.PLAY_COMMENTS || action == Action.PLAY_PLAYLIST || action == Action.START_SHORTS)
-            return select(command, dispatch)
+            return select(message)
         val session = active
         val starting = pending
         if (action == Action.EXPAND && starting?.kind == PlayKind.VIDEO) {
@@ -1029,22 +1098,13 @@ class Media(private val scope: CoroutineScope, private val player: PlayerAdapter
             Action.STOP, Action.RESTORE -> if (session.kind == PlayKind.SHORT) closeShorts(true) else stop()
             Action.NEXT, Action.PREVIOUS -> {
                 if (session.playlist == null) return adjacent(action, session, dispatch)
-                return try {
-                    val generation = currentGeneration
-                    val target = session.playlist.index + if (action == Action.NEXT) 1 else -1
-                    val frame = player.advance(action)
-                    if (generation != currentGeneration || frame.generation != generation ||
-                        frame.state != PlaybackState.PLAYING || frame.playlist?.id != session.playlist.id ||
-                        frame.playlist.index != target) return Rejected("Переход потерял актуальность")
-                    // The adapter can resume advance() before notifying its observer.
-                    if (active?.sessionId == session.sessionId) onPlayer(frame)
-                    if (active?.contentId == frame.contentId && active?.playlist?.index == target) Accepted()
-                    else Rejected("Переход потерял актуальность")
-                } catch (failure: CancellationException) {
-                    throw failure
-                } catch (_: Exception) {
-                    Rejected("Плеер не подтвердил переход", retryable = true)
-                }
+                return movePlaylist(session,action)
+            }
+            playlistItemAction -> {
+                val index = command.offer.contentId?.toIntOrNull() ?: return Rejected("Нет позиции")
+                if (value != null || command.offer.binding.scope != control.navigationSnapshot().scope)
+                    return Rejected("Представление изменилось")
+                return movePlaylist(session,action,index)
             }
             Action.RETRY_PLAYBACK -> {
                 val candidate = retry?.takeIf { it.identity == command.offer.binding.scope && it.launch.sessionId == session.sessionId }

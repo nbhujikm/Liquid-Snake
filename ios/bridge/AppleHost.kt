@@ -129,6 +129,7 @@ class ApplePage internal constructor(nav: ControlSnapshot, feed: FeedView, media
     val fromLastVideo = feed.collection?.fromLastVideo == true
     val suggestSearch = feed.collection?.suggestSearch == true
     val notices = feed.notices
+    val playlistPage = media.playlistPage
     val rows = feed.collection?.rows.orEmpty().map { AppleCard(it,account) }
     val sections = feed.collection?.menus.orEmpty().flatMap { menu ->
         menu.sections.map { AppleSection(it, menu.selected) }
@@ -219,7 +220,11 @@ class AppleScreen internal constructor(
 class AppleHost(private val services: AppleServices, private val surface: WebSurface,
                 mount: Mount, private val display: AppleDisplay) {
     val screen = AppleScreen(PlayerSurface(mount::attach, mount::detach), ::activate)
-    private val player = WebPlayer(surface)
+    private val playlistSource by lazy {
+        val owner = NetworkSession(1)
+        YouTubeSource(network,Dispatchers.Default) { owner }
+    }
+    private val player = WebPlayer(surface) { playlistSource }
     private var sessionRequest: Job? = null
     fun cancelSession() {
         sessionRequest?.cancel()
@@ -277,6 +282,10 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
                     player.nativeFailure(token,when (failure) {
                         is AppleTransportFailure, is StreamUnavailable -> failure.message ?: "Поток недоступен"
                         else -> "Ошибка получения потоков"
+                    },when (failure) {
+                        is StreamUnavailable -> failure.domain
+                        is AppleTransportFailure -> failure.details.domain ?: FailureDomain.OTHER
+                        else -> FailureDomain.KOTLIN
                     })
                 return@launch
             }

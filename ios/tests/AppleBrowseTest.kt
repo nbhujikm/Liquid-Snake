@@ -284,7 +284,7 @@ class AppleBrowseTest {
         }
     }
 
-    private class WebDevice : Device(), AppleWebFeedServices {
+    private open class WebDevice : Device(), AppleWebFeedServices {
         var webLogin = true
         var refreshes = 0
         var guestWatchRequests = 0
@@ -349,6 +349,94 @@ class AppleBrowseTest {
                     "commands":[{"continuationCommand":{"token":"topic-token"}}]}}}}}]}},
                 "contents":[{"videoRenderer":{"videoId":"$id","title":{"simpleText":"Home"}}},$shorts]}}}""")
         }
+    }
+
+    private class PlaylistDevice : WebDevice(),PlaybackSurface {
+        val videos = listOf("AAAAAAAAAAA","BBBBBBBBBBB","AAAAAAAAAAA")
+        var onlyListId = false
+        var invalidPosition = false
+        override fun sessionReady(token:Int,generation:Long,shortClip:Boolean,streams:AppleStreams) {}
+        override fun configureMode(mode:String) {}
+        override fun supportsPip() = false
+        override fun pipActive() = false
+        override fun startPip() = false
+        override fun tune(option:String,value:String) = false
+        override fun fetchWebFeed(ticket:Int,url:String,headers:Map<String,String>,body:String?) {
+            if ("/v1/browse?" !in url) return super.fetchWebFeed(ticket,url,headers,body)
+            val play = if (onlyListId) "" else
+                ""","playNavigationEndpoint":{"watchEndpoint":{"playlistId":"PLtest","videoId":"AAAAAAAAAAA","index":0}}"""
+            host.reply(ticket,200,"""{"contents":{"richGridRenderer":{"contents":[{"playlistRenderer":{
+                "playlistId":"PLtest","title":{"simpleText":"Example"},"navigationEndpoint":{"browseEndpoint":{}}$play
+            }}]}}}""")
+        }
+        override fun fetch(ticket:Int,url:String,headers:Map<String,String>,body:String?) {
+            if ("/v1/next?" !in url || "PLtest" !in body.orEmpty()) return super.fetch(ticket,url,headers,body)
+            val seed = onlyListId && "videoId" !in body.orEmpty()
+            val index = if (seed) 1 else videos.indices.single { """"index":$it""" in body.orEmpty() }
+            check(seed || videos[index] in body.orEmpty())
+            val entries = videos.mapIndexed { n,id ->
+                """{"playlistPanelVideoRenderer":{"videoId":"$id","selected":${n==index},"title":{"simpleText":"Item $n"},
+                    "navigationEndpoint":{"watchEndpoint":{"playlistId":"PLtest","index":$n,"videoId":"$id"}}}}"""
+            }.joinToString()
+            host.reply(ticket,200,"""{"contents":{"twoColumnWatchNextResults":{
+                "playlist":{"playlist":{"title":"Example","playlistId":"PLtest","totalVideos":3,"currentIndex":${if(invalidPosition) 8 else index},"contents":[$entries]}},
+                "secondaryResults":{"secondaryResults":{"results":[{"compactVideoRenderer":{"videoId":"CCCCCCCCCCC"}}]}}
+            }}}""")
+        }
+    }
+
+    @Test fun listOnlyCardUsesProviderSeedAndRejectsWrongPosition() = runBlocking {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val d = PlaylistDevice().apply { onlyListId = true }
+        try {
+            withTimeout(10000) {
+                d.host.start()
+                d.click(d.until { it.lookup("PLAY_PLAYLIST","PLtest") != null },"PLAY_PLAYLIST","PLtest")
+                val (ticket,video) = d.presented.receive()
+                assertEquals(d.videos[1],video)
+                d.host.receive(ticket,video,1,0.5,60.0,1,0)
+                val first = d.until { it.playlistPage != null && it.lookup("NEXT",null) != null }
+                d.invalidPosition = true
+                d.click(first,"NEXT")
+                val kept = d.until { it.context == "WATCH" && it.message.isNotEmpty() }
+                assertEquals(1,kept.playlistPage?.position?.index)
+                assertEquals(1,d.loads)
+                while (d.reports.isEmpty()) yield()
+                assertEquals("Плеер не подтвердил переход",d.reports.removeAt(0))
+            }
+        } finally { d.shutdown() }
+    }
+
+    @Test fun nativePlaylistPreservesWatchRecommendationsAndSelectsDuplicateByIndex() = runBlocking {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val d = PlaylistDevice()
+        try {
+            withTimeout(10000) {
+                suspend fun confirm(index:Int):Pair<Int,ApplePage> {
+                    val (ticket,video) = d.presented.receive()
+                    assertEquals(d.videos[index],video)
+                    d.host.receive(ticket,video,1,0.1,60.0,index,0)
+                    val page = d.until { it.playlistPage?.position?.index == index && it.playing &&
+                        it.rows.singleOrNull()?.key == "CCCCCCCCCCC" && it.lookup("MEDIA.PLAYLIST_ITEM",null) != null }
+                    assertEquals(d.videos,page.playlistPage!!.entries.map { it.video })
+                    return ticket to page
+                }
+                d.host.start()
+                val home = d.until { it.lookup("PLAY_PLAYLIST","PLtest") != null }
+                d.click(home,"PLAY_PLAYLIST","PLtest")
+                val (old,first) = confirm(0)
+                assertNull(first.lookup("PREVIOUS",null))
+                d.click(first,"MEDIA.PLAYLIST_ITEM","2")
+                val (_,last) = confirm(2)
+                assertNull(last.lookup("NEXT",null))
+                d.host.receive(old,d.videos[0],0,60.0,60.0,0,0)
+                d.click(last,"PREVIOUS")
+                val (second,_) = confirm(1)
+                d.host.receive(second,d.videos[1],0,60.0,60.0,1,0)
+                confirm(2)
+                assertEquals(4,d.loads)
+            }
+        } finally { d.shutdown() }
     }
 
     @Test fun webNotificationsStaySeparateFromUploadsAndDoNotSurviveBackOrLogout() = runBlocking {

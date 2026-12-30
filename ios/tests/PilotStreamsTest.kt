@@ -75,6 +75,20 @@ class PilotStreamsTest {
         }
     }
 
+    @Test fun acceptsEquivalentCodecParameterSpacingWithoutAcceptingUnsupportedTracks() {
+        fun mime(row:JsonObject,type:String) = JsonObject(row + ("mimeType" to JsonPrimitive(type)))
+        val sound = mime(audio,"audio/mp4;codecs=\"mp4a.40.2\"")
+        val image = mime(video,"video/mp4; CODECS = \"avc1.42001E\"")
+        assertEquals(base+"portrait",PilotStreams.select(id,response(listOf(sound,image),hls=null)).video)
+        val bad = mime(video,"video/mp4;codecs=\"vp09.00.10.08\"")
+        assertEquals(FailureDomain.NO_COMPATIBLE_FORMAT,assertFailsWith<StreamUnavailable> {
+            PilotStreams.select(id,response(listOf(sound,bad),hls=null))
+        }.domain)
+        assertEquals(FailureDomain.LOGIN_REQUIRED,assertFailsWith<StreamUnavailable> {
+            PilotStreams.select(id,response(status="LOGIN_REQUIRED"))
+        }.domain)
+    }
+
     @Test fun guestRequestAndHttpFailure() = runBlocking {
         var count = 0
         val transport = object : NetworkTransport {

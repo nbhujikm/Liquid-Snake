@@ -26,7 +26,29 @@ interface PlaybackSurface : NativeSurface {
     fun tune(option: String, value: String): Boolean
 }
 
-internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter, PlayerControls {
+internal class WebPlayer(private val surface: WebSurface,
+                         private val playlists:(()->YouTubeSource)? = null) : PlayerAdapter, PlayerControls, PlaylistNavigator {
+    override val supportsPlaylistStart get() = surface is NativeSurface && playlists != null
+    override suspend fun playlistStart(id:String) = requireNotNull(playlists).invoke().playlistStart(id)
+    private var window:PlaylistWindow? = null
+    override val playlistPage get() = window?.takeIf { it.position == frame?.playlist }
+    private var resolving:Deferred<PlaylistWindow>? = null
+    private suspend fun resolve(item:PlaylistLaunch):PlaylistWindow = coroutineScope {
+        val source = playlists?.invoke() ?: throw PlayerFailure("Плейлисты недоступны")
+        val task = async(start=CoroutineStart.LAZY) { source.playlist(item) }
+        resolving = task
+        try {
+            val result = withTimeoutOrNull(15000) { task.await() }
+                ?: throw PlayerFailure("Нет ответа от плейлиста")
+            val pos = result.position
+            if (pos.id != item.id || pos.index != item.index || pos.index !in 0 until pos.length)
+                throw PlayerFailure("Позиция плейлиста изменилась")
+            result
+        } finally {
+            task.cancel()
+            if (resolving === task) resolving = null
+        }
+    }
     private val native get() = surface as? PlaybackSurface
     override val available get() = native != null
     override var menu = PlayerMenu()
@@ -44,7 +66,7 @@ internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter, Playe
     }
     private var backgroundLoad = false
     override val canStartInBackground get() = available && frame != null && surface.backgroundReady()
-    override val capabilities get() = PlayerCapabilities(video = true, playlist = surface !is NativeSurface,
+    override val capabilities get() = PlayerCapabilities(video = true, playlist = surface !is NativeSurface || supportsPlaylistStart,
         background = surface.backgroundReady() && (foreground || continuing != null || remoteResumeAvailable() || available && frame != null))
     private fun remoteResumeAvailable() = frame?.state == PlaybackState.PAUSED && surface.remoteControls()
     private val observers = mutableSetOf<(PlayerFrame) -> Unit>()
@@ -110,18 +132,20 @@ internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter, Playe
     internal fun presenting(key: String) = request?.contentId == key
     internal fun trace(token: Int) = request?.trace?.takeIf { generation(token) != null }
     internal fun generation(token: Int): Long? = request?.generation?.takeIf { token == serial && !released }
-    internal fun nativeFailure(token: Int, reason: String) {
+    internal fun nativeFailure(token: Int, reason: String, domain:FailureDomain = FailureDomain.OTHER) {
         if (surface !is NativeSurface || generation(token) == null) return
         trace(token)?.let { link ->
             link.journal.emit(Address.MEDIA,Stage.LOAD,ResultKind.FAILED,link.context,
-                generation=link.generation,notify=loading == null)
+                generation=link.generation,notify=loading == null,data=Measurement(domain=domain))
         }
         loading?.completeExceptionally(PlayerFailure(reason))
         if (token == serial) frame?.let { publish(it.copy(state = PlaybackState.ERROR)) }
     }
     override fun snapshot() = frame
 
-    override suspend fun load(request: PlayerRequest): PlayerFrame {
+    override suspend fun load(request: PlayerRequest): PlayerFrame = start(request,null)
+
+    private suspend fun start(request:PlayerRequest, prepared:PlaylistWindow?):PlayerFrame {
         check(!released)
         val successor = !foreground && canStartInBackground
         stop()
@@ -131,12 +155,20 @@ internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter, Playe
         val pending = CompletableDeferred<PlayerFrame>()
         loading = pending
         try {
+            if (surface is NativeSurface && request.playlist != null) {
+                val result = prepared ?: resolve(request.playlist)
+                if (ticket != serial || released) throw CancellationException("Playlist replaced")
+                window = result
+            }
             surface.present(ticket, request.contentId, request.playlist?.id.orEmpty(),
                 request.playlist?.index ?: 0, request.position / 1000.0, request.paused)
             return withTimeoutOrNull(25000) { pending.await() }
                 ?: throw PlayerFailure("YouTube не подтвердил запуск")
         } catch (e: Exception) {
+            if (ticket == serial && request.playlist != null && window == null && e !is CancellationException)
+                request.trace?.emit(Address.MEDIA,Stage.LOAD,ResultKind.FAILED,Measurement(domain=FailureDomain.PLAYLIST_POSITION))
             if (ticket == serial) stop()
+            if (e is ProviderFailure) throw PlayerFailure(e.message ?: "Плейлист недоступен")
             throw e
         } finally {
             if (loading === pending) loading = null
@@ -146,6 +178,9 @@ internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter, Playe
     fun update(token: Int, video: String, code: Int, time: Double, duration: Double, index: Int, length: Int) {
         if (token != serial || released) return
         val r = request ?: return
+        val nativePosition = window?.position
+        if (surface is NativeSurface && r.playlist != null &&
+            (nativePosition?.index != index || video != r.contentId)) return
         if (!foreground && code >= 0) {
             val allowed = continuing
             val same = allowed != null && allowed.contentId == video &&
@@ -178,6 +213,7 @@ internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter, Playe
             else -> return
         }
         val playlist = r.playlist?.let {
+            if (nativePosition != null) return@let nativePosition
             if (index !in 0 until length) return
             PlaylistPosition(it.id, index, length)
         }
@@ -219,6 +255,7 @@ internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter, Playe
         if (moving != null || action !in listOf(Action.NEXT, Action.PREVIOUS)) throw PlayerFailure("Переход недоступен")
         target = list.index + if (action == Action.NEXT) 1 else -1
         if (target !in 0 until list.length) throw PlayerFailure("Граница плейлиста")
+        if (surface is NativeSurface) return choose(target)
         val wait = CompletableDeferred<PlayerFrame>()
         moving = wait
         try {
@@ -227,6 +264,19 @@ internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter, Playe
         } finally {
             if (moving === wait) moving = null
         }
+    }
+    override suspend fun choose(index:Int):PlayerFrame {
+        if (resolving != null || loading != null) throw PlayerFailure("Переход уже выполняется")
+        val owner = request ?: throw PlayerFailure("Нет запуска")
+        val page = playlistPage ?: throw PlayerFailure("Нет плейлиста")
+        val entry = page.entries.singleOrNull { it.index == index && index != page.position.index }
+            ?: throw PlayerFailure("YouTube не предоставил позицию")
+        val item = PlaylistLaunch(page.position.id,entry.video,index)
+        val step = resolve(item)
+        if (request !== owner || playlistPage !== page || !foreground && !canStartInBackground)
+            throw PlayerFailure("Плейлист закрыт")
+        val next = PlayerRequest(owner.generation,entry.video,0,false,item).also { it.trace = owner.trace }
+        return start(next,step)
     }
     override fun pause() {
         cancelHandoff()
@@ -250,6 +300,9 @@ internal class WebPlayer(private val surface: WebSurface) : PlayerAdapter, Playe
     }
     override fun cancelLoad(generation: Long) { if (request?.generation == generation) stop() }
     override fun stop() {
+        resolving?.cancel()
+        resolving = null
+        window = null
         request?.trace?.emit(Address.MEDIA,Stage.RELEASE,ResultKind.OK)
         cancelHandoff()
         serial++

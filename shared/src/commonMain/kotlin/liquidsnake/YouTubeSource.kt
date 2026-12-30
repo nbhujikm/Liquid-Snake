@@ -16,6 +16,38 @@ import kotlin.time.TimeSource
 internal const val YOUTUBE = "https://www.youtube.com"
 internal val videoId = Regex("[A-Za-z0-9_-]{11}")
 internal class ProviderFailure(message: String, val homeNudge: Boolean = false) : IllegalStateException(message)
+data class PlaylistEntry(val index:Int,val video:String,val title:String,val thumbnail:String)
+data class PlaylistWindow(val position:PlaylistPosition,val title:String,val entries:List<PlaylistEntry>,val notice:String)
+
+internal fun playlistWindow(response:JsonObject, item:PlaylistLaunch):PlaylistWindow {
+    fun invalid():Nothing = throw ProviderFailure("YouTube не подтвердил позицию в плейлисте")
+    val list = response.at("contents","twoColumnWatchNextResults","playlist","playlist")
+    val index = list.at("currentIndex").string()?.toIntOrNull() ?: invalid()
+    val length = list.at("totalVideos").string()?.toIntOrNull() ?: invalid()
+    if (list.at("playlistId").string() != item.id || index != item.index || index !in 0 until length) invalid()
+    val entries = linkedMapOf<Int,PlaylistEntry>()
+    var selected = false
+    for (entry in list.at("contents").array()) {
+        val row = entry.at("playlistPanelVideoRenderer") ?: continue
+        val endpoint = row.at("navigationEndpoint","watchEndpoint")
+        val id = row.at("videoId").string()?.takeIf(videoId::matches) ?: continue
+        if (endpoint.at("playlistId").string() != item.id || endpoint.at("videoId").string() != id) continue
+        val at = endpoint.at("index").string()?.toIntOrNull() ?: continue
+        if (at !in 0 until length) continue
+        if (at in entries) invalid()
+        if (at == index) selected = id == item.videoId && row.at("selected").string() == "true"
+        val title = row.at("title","simpleText").string()
+            ?: row.at("title","runs").array().joinToString("") { it.at("text").string().orEmpty() }
+        val image = row.at("thumbnail","thumbnails").array().lastOrNull().at("url").string().orEmpty()
+        entries[at] = PlaylistEntry(at,id,title,image)
+    }
+    if (!selected) invalid()
+    val notice = list.at("contents").array().firstNotNullOfOrNull {
+        it.at("messageRenderer","subtext","messageSubtextRenderer","text","simpleText").string()
+    }.orEmpty()
+    return PlaylistWindow(PlaylistPosition(item.id,index,length),list.at("title").string().orEmpty(),
+        entries.values.sortedBy { it.index }.snapshotList(),notice)
+}
 
 /** The provider owns URL construction even when a native adapter reads the page. */
 internal suspend fun NetworkTransport.watchPage(id: String): HttpsReply {
@@ -45,6 +77,32 @@ internal class YouTubeSource(
 
     private var client: Client? = null
     fun reset() { client = null }
+
+    suspend fun playlistStart(id:String):PlaylistLaunch {
+        val response = upstream(Endpoint.NEXT,buildJsonObject { put("playlistId",id) },session())
+        return withContext(parsingDispatcher) {
+            val list = response.at("contents","twoColumnWatchNextResults","playlist","playlist")
+            val video = list.at("contents").array().mapNotNull { it.at("playlistPanelVideoRenderer") }
+                .singleOrNull { it.at("selected").string() == "true" }?.at("videoId").string()
+                ?: throw ProviderFailure("Нет доступных видео в плейлисте")
+            val index = list.at("currentIndex").string()?.toIntOrNull()
+                ?: throw ProviderFailure("YouTube не подтвердил позицию в плейлисте")
+            val item = PlaylistLaunch(id,video,index)
+            playlistWindow(response,item)
+            item
+        }
+    }
+
+    suspend fun playlist(item:PlaylistLaunch):PlaylistWindow {
+        require(item.id.isNotBlank() && item.index >= 0 && videoId.matches(item.videoId))
+        val owner = session()
+        val response = upstream(Endpoint.NEXT,buildJsonObject {
+            put("videoId",item.videoId)
+            put("playlistId",item.id)
+            put("index",item.index)
+        },owner)
+        return withContext(parsingDispatcher) { playlistWindow(response,item) }
+    }
 
     suspend fun page(context: RequestContext, cursor: Cursor?, owner: NetworkSession): Page {
         val initial = context.initialToken?.takeIf { context.kind == ContextKind.HOME_TAB }

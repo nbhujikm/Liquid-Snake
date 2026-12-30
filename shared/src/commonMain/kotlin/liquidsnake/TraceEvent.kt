@@ -20,7 +20,11 @@ enum class Stage {
 }
 enum class ResultKind { STARTED, OK, FAILED, CANCELLED, REJECTED }
 enum class BodyRead { UNREAD, PARTIAL, COMPLETE }
-enum class FailureDomain { URL, AVFOUNDATION, POSIX, POLICY, UTF8, KOTLIN, OTHER }
+enum class FailureDomain {
+    URL, AVFOUNDATION, POSIX, POLICY, UTF8, KOTLIN, OTHER,
+    PLAYER_JSON, VISITOR_MISSING, LOGIN_REQUIRED, UNPLAYABLE, PLAYABILITY, VIDEO_MISMATCH,
+    STREAMS_MISSING, STREAMS_PROTECTED, NO_COMPATIBLE_FORMAT, PLAYLIST_POSITION
+}
 
 data class Measurement(
     val request: Int? = null, val status: Int? = null, val declared: Long? = null,

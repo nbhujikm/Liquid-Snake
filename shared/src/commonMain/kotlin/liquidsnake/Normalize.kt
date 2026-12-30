@@ -75,7 +75,7 @@ private fun row(node: JsonObject): ContentRow? {
     }
     val playlist = node.oneOf("playlistRenderer", "gridPlaylistRenderer", "compactPlaylistRenderer")
     playlist.field("playlistId")?.let { id ->
-        val endpoint = (playlist.at("navigationEndpoint") ?: playlist.at("playNavigationEndpoint")).at("watchEndpoint")
+        val endpoint = playlist.at("navigationEndpoint","watchEndpoint") ?: playlist.at("playNavigationEndpoint","watchEndpoint")
         return ContentRow(id, ContentKind.PLAYLIST, playlist.at("title").label(),
             thumbnail = playlist.at("thumbnail").image() ?: playlist.at("thumbnails").array().firstOrNull().image(),
             playlist = playlistLaunch(endpoint, id),

@@ -28,6 +28,7 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
     private var delivery: Task<Void,Never>?
     private var token: Int32?
     private var content = ""
+    private var playlistIndex:Int32 = 0
     private var attempt = ""
     private var duration: Double = 0
     private var initialTime: Double = 0
@@ -353,7 +354,8 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
         initialTime = max(0,seconds)
         self.paused = paused
         attempt = "YouTube #\(token)"
-        guard listId.isEmpty else { fail(token,"Playlist unsupported"); return }
+        // WebPlayer owns the validated YouTube position and length for this ticket.
+        playlistIndex = listId.isEmpty ? 0 : index
         host?.requestSession(token:token,video:video)
     }
     func sessionReady(token:Int32, generation:Int64, shortClip:Bool, streams:AppleStreams) {
@@ -579,7 +581,7 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
     private func emit(_ ticket: Int32, _ state: Int32, _ t: Double) {
         guard token == ticket else { return }
         lastState = state
-        host?.receive(token:ticket,video:content,code:state,time:t,duration:duration,index:0,length:0)
+        host?.receive(token:ticket,video:content,code:state,time:t,duration:duration,index:playlistIndex,length:0)
     }
     private func stopProbe() {
         frameProbe?.cancel()

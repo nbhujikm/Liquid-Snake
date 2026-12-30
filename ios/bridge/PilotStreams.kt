@@ -12,7 +12,7 @@ class AppleStreams internal constructor(
     val originalVideo: String? = null, val originalAudio: String? = null, val originalHeight: Int = 0, val live:Boolean = false, val fps:Int = 0
 )
 
-internal class StreamUnavailable(message: String) : Exception(message)
+internal class StreamUnavailable(message:String,val domain:FailureDomain = FailureDomain.OTHER) : Exception(message)
 
 internal object PilotStreams {
     const val VISITOR = "https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false"
@@ -52,6 +52,13 @@ internal object PilotStreams {
 
     private fun JsonObject.text(key: String) = (get(key) as? JsonPrimitive)?.contentOrNull
     private fun JsonObject.obj(key: String) = get(key) as? JsonObject
+    private fun JsonObject.codecs(type:String):List<String> {
+        val fields = text("mimeType")?.split(';') ?: return emptyList()
+        if (!fields.first().trim().equals(type,ignoreCase=true)) return emptyList()
+        val parameter = fields.drop(1).singleOrNull { it.substringBefore('=').trim().equals("codecs",ignoreCase=true) }
+            ?: return emptyList()
+        return parameter.substringAfter('=').trim().removeSurrounding("\"").split(',').map { it.trim().lowercase() }
+    }
     private fun JsonObject.rows(key: String) = (get(key) as? JsonArray).orEmpty()
         .filterIsInstance<JsonObject>().filter {
             it.text("url")?.matches(cdn) == true && !it.protected() &&
@@ -62,7 +69,7 @@ internal object PilotStreams {
     private fun parse(reply: HttpsReply, step: String): JsonObject {
         if (reply.status != 200) throw StreamUnavailable("$step · HTTP " + reply.status)
         return try { Json.parseToJsonElement(reply.body).jsonObject }
-        catch (_: IllegalArgumentException) { throw StreamUnavailable("$step · повреждённый JSON") }
+        catch (_: IllegalArgumentException) { throw StreamUnavailable("$step · повреждённый JSON",FailureDomain.PLAYER_JSON) }
     }
 
     suspend fun resolve(net: NetworkTransport, id: String): AppleStreams = withContext(Dispatchers.Default) {
@@ -70,7 +77,7 @@ internal object PilotStreams {
         val session = parse(net.request(VISITOR,headers,payload()),"Visitor")
         ensureActive()
         val visitor = session.obj("responseContext")?.text("visitorData")?.takeIf { it.isNotBlank() }
-            ?: throw StreamUnavailable("Visitor · нет идентификатора сеанса")
+            ?: throw StreamUnavailable("Visitor · нет идентификатора сеанса",FailureDomain.VISITOR_MISSING)
         val reply = net.request("$PLAYER&t=" + nonce(12) + "&id=$id",headers,payload(id,visitor))
         ensureActive()
         select(id,parse(reply,"Player"))
@@ -87,12 +94,16 @@ internal object PilotStreams {
         val status = response.obj("playabilityStatus")?.text("status")
         if (status != "OK") {
             val safe = status?.takeIf { it.matches(Regex("[A-Z_]{1,50}")) } ?: "UNKNOWN"
-            throw StreamUnavailable("YouTube · $safe")
+            throw StreamUnavailable("YouTube · $safe",when (safe) {
+                "LOGIN_REQUIRED" -> FailureDomain.LOGIN_REQUIRED
+                "UNPLAYABLE" -> FailureDomain.UNPLAYABLE
+                else -> FailureDomain.PLAYABILITY
+            })
         }
         val details = response.obj("videoDetails")
-        if (details == null || details.text("videoId") != id) throw StreamUnavailable("Player · другой ролик")
-        val data = response.obj("streamingData") ?: throw StreamUnavailable("Player · нет потоков")
-        if (data.protected()) throw StreamUnavailable("Player · защищённый поток")
+        if (details == null || details.text("videoId") != id) throw StreamUnavailable("Player · другой ролик",FailureDomain.VIDEO_MISMATCH)
+        val data = response.obj("streamingData") ?: throw StreamUnavailable("Player · нет потоков",FailureDomain.STREAMS_MISSING)
+        if (data.protected()) throw StreamUnavailable("Player · защищённый поток",FailureDomain.STREAMS_PROTECTED)
         val manifest = data.text("hlsManifestUrl")?.takeIf { it.matches(hls) }
         val duration = details.text("lengthSeconds")?.toDoubleOrNull()?.takeIf { it in 0.0..604800.0 } ?: 0.0
         val options = mutableMapOf<Int,Pair<String,String?>>()
@@ -102,7 +113,7 @@ internal object PilotStreams {
         }?.takeIf { it.matches(Regex("[a-zA-Z]{2,3}(-[a-zA-Z0-9]+)*")) }.orEmpty()
         val originals = mutableMapOf<Int,Pair<String,String?>>()
         if (details.text("isLive") != "true") {
-            val audio = adaptive.filter { it.text("mimeType")?.startsWith("audio/mp4; codecs=\"mp4a.40.2\"") == true }
+            val audio = adaptive.filter { it.codecs("audio/mp4") == listOf("mp4a.40.2") }
                 .maxByOrNull {
                     val track = it.obj("audioTrack")
                     val original = it.original()
@@ -110,8 +121,9 @@ internal object PilotStreams {
                     (if (original) 10000 else preferred) + ((it.text("averageBitrate")?.toIntOrNull() ?: 0) / 1000).coerceIn(0,500)
                 }?.text("url")
             fun add(row: JsonObject, sound: String?) {
-                val mime = row.text("mimeType").orEmpty()
-                if (!mime.startsWith("video/mp4; codecs=\"avc1.") || (sound == null) != mime.contains("mp4a.40.2")) return
+                val codecs = row.codecs("video/mp4")
+                if (codecs.none { it.startsWith("avc1.") } || (sound == null) != ("mp4a.40.2" in codecs)) return
+                if (codecs.any { it != "mp4a.40.2" && !it.startsWith("avc1.") }) return
                 val height = row.text("height")?.toIntOrNull() ?: return
                 val width = row.text("width")?.toIntOrNull() ?: height
                 val quality = minOf(width,height)
@@ -124,7 +136,7 @@ internal object PilotStreams {
         }
         val best = if (720 in options) 720 else options.keys.maxOrNull() ?: 0
         val selected = options[best]
-        if (manifest == null && selected == null) throw StreamUnavailable("Player · нет совместимых HLS или MP4")
+        if (manifest == null && selected == null) throw StreamUnavailable("Player · нет совместимых HLS или MP4",FailureDomain.NO_COMPATIBLE_FORMAT)
         val chosen = if (720 in originals) 720 else originals.keys.maxOrNull() ?: 0
         val pair = originals[chosen]
         return AppleStreams(id,manifest,selected?.first,selected?.second,best,duration,originalLanguage,
