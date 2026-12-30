@@ -1,5 +1,4 @@
 import UIKit
-import UniformTypeIdentifiers
 import SwiftUI
 import AVKit
 import os
@@ -1719,72 +1718,6 @@ private struct PlayerSettings: UIViewRepresentable {
     }
 }
 
-private struct SourceEditor: SwiftUI.View {
-    let title:String
-    let model:Presentation
-    let item:AppleItem
-    let expired:Bool
-    @State private var draft = SourceDraft()
-    @State private var loaded = false
-    @State private var importing = false
-    @State private var problem = ""
-
-    private var saved: SourceDraft { SourceDraft(json:item.sourceValue) ?? SourceDraft() }
-    private func send(_ operation:String) {
-        problem = ""
-        model.perform(item,text:operation+"\n"+draft.encoded)
-    }
-
-    var body: some SwiftUI.View {
-        DisclosureGroup {
-            VStack(alignment:.leading,spacing:14) {
-                Toggle("Использовать источник",isOn:$draft.enabled)
-                TextField("https://",text:$draft.address)
-                    .keyboardType(.URL).textContentType(.URL).textInputAutocapitalization(.never)
-                    .disableAutocorrection(true).textFieldStyle(.roundedBorder)
-                Button { send("login") } label: {
-                    Label("Открыть сайт для входа",systemImage:"globe")
-                }
-                Text("JavaScript").font(.headline)
-                TextEditor(text:$draft.script).font(.system(.footnote,design:.monospaced))
-                    .frame(minHeight:152).textInputAutocapitalization(.never).disableAutocorrection(true)
-                    .accessibilityLabel("Скрипт — \(title)")
-                    .overlay(RoundedRectangle(cornerRadius:10,style:.continuous).stroke(.secondary.opacity(0.35)))
-                Text("Верните объект через return. Поле loggedIn сообщает, действует ли вход. В ids передайте до 500 ID по 11 символов. Для пустой ленты используйте loggedIn: true и ids: [].")
-                    .font(.footnote).foregroundStyle(.secondary)
-                HStack {
-                    Button("Загрузить .js") { importing = true }
-                    Spacer()
-                    Button("Проверить скрипт") { send("test") }
-                        .disabled(draft.url == nil || draft.script.isEmpty)
-                }
-                if !problem.isEmpty { Text(problem).foregroundStyle(.red).font(.footnote) }
-                else if !saved.status.isEmpty { Text(saved.status).font(.footnote).accessibilityIdentifier("source.status") }
-                Button("Сохранить") { send("save") }.buttonStyle(.borderedProminent)
-            }.padding(.vertical,8).buttonStyle(.borderless)
-        } label: {
-            VStack(alignment:.leading,spacing:3) {
-                Text(title)
-                Text(expired ? "Нужно войти заново" : saved.enabled ? "Включён" : "Отключён")
-                    .foregroundStyle(.secondary).font(.caption)
-            }
-        }
-        .onAppear { if !loaded { draft = saved; loaded = true } }
-        .fileImporter(isPresented:$importing,allowedContentTypes:[UTType(filenameExtension:"js") ?? .plainText]) { result in
-            guard case .success(let file) = result else { return }
-            let acquired = file.startAccessingSecurityScopedResource()
-            defer { if acquired { file.stopAccessingSecurityScopedResource() } }
-            do {
-                guard file.pathExtension.lowercased() == "js",
-                      let size = try file.resourceValues(forKeys:[.fileSizeKey]).fileSize, size <= 65536
-                else { problem = "Выберите файл .js до 64 КБ."; return }
-                draft.script = try String(contentsOf:file,encoding:.utf8)
-                problem = ""
-            } catch { problem = "Не удалось прочитать файл в UTF-8." }
-        }
-    }
-}
-
 private struct Preferences: SwiftUI.View {
     let page: ApplePage
     let model: Presentation
@@ -1906,16 +1839,27 @@ private struct Preferences: SwiftUI.View {
                     Text(Bundle.main.bundleIdentifier ?? "ID недоступен").font(.footnote.monospaced()).textSelection(.enabled)
                 }
             }
-            if !model.emulating, let home = page.action("NET.HOME_SOURCE"), let shorts = page.action("NET.SHORTS_SOURCE") {
-                SwiftUI.Section(header:Text("Пользовательский источник ленты"),footer:Text(
-                    "Скрипты работают на локальной копии ссылок и их контейнеров без доступа к сети и формам входа. Веб-сессия общая для двух источников. Для загрузки карточек войдите в Google.")) {
-                    SourceEditor(title:"Главная",model:model,item:home,expired:page.homeExpired)
-                    SourceEditor(title:"Shorts",model:model,item:shorts,expired:page.shortsExpired)
+            if !model.emulating, let source = page.action("NET.HOME_SOURCE"), !source.sourceValue.isEmpty {
+                SwiftUI.Section(header:Text("Вход на YouTube"),footer:Text(
+                    "Главная и Shorts используют одну веб-сессию. Доступ к аккаунту Google настраивается отдельно.")) {
+                    if page.homeExpired || page.shortsExpired {
+                        Text("Сессия истекла. Войдите на сайт заново.").foregroundStyle(.secondary)
+                    }
+                    Button {
+                        model.perform(source,text:"login\n"+source.sourceValue)
+                    } label: {
+                        Label {
+                            VStack(alignment:.leading,spacing:3) {
+                                Text("Открыть сайт для входа")
+                                Text(source.sourceValue).font(.footnote).foregroundStyle(.secondary)
+                            }
+                        } icon: { Image(systemName:"globe") }
+                    }.accessibilityIdentifier("source.login")
                     Button("Очистить веб-сессию",role:.destructive) { clearSite = true }
-                        .alert("Выйти с сайтов обоих источников?",isPresented:$clearSite) {
-                            Button("Очистить",role:.destructive) { model.perform(home,text:"clear\n") }
+                        .alert("Очистить веб-сессию YouTube?",isPresented:$clearSite) {
+                            Button("Очистить",role:.destructive) { model.perform(source,text:"clear\n") }
                             Button("Отмена",role:.cancel) {}
-                        } message: { Text("Скрипты и доступ Google сохранятся.") }
+                        } message: { Text("Вы выйдете с сайта для Главной и Shorts. Доступ Google и гостевая сессия сохранятся.") }
                 }
             }
             if !model.emulating && page.action("SUPERVISOR.EXPORT") != nil {
@@ -2796,7 +2740,7 @@ private struct MainUI: SwiftUI.View {
             Button("Войти заново") { model.perform(model.page?.action("NET.SOURCE_LOGIN")) }
             Button("Позже",role:.cancel) { model.perform(model.page?.action("NET.SOURCE_LATER")) }
         } message: {
-            Text("Войдите на сайт источника. Если отложить вход, на главной появятся подписки. До перезапуска приложения предупреждение не повторится.")
+            Text("Войдите на YouTube для Главной и Shorts. Если отложить вход, на главной появятся подписки. До перезапуска приложения предупреждение не повторится.")
         }
         .alert("Нужен вход в Google",isPresented:$model.signInNeeded) {
             if let settings = model.page?.action("SELECT_ROOT","SETTINGS") {
@@ -3882,7 +3826,19 @@ private struct MainUI: SwiftUI.View {
                 Text("Показаны публикации из подписок").font(.footnote).foregroundStyle(.secondary)
             }
             if page.loading && !page.rows.isEmpty { LoadingGlass() }
-            if !page.loading && page.rows.isEmpty && !page.watch && page.message.isEmpty && model.problem.isEmpty && page.context != "SEARCH" {
+            if page.context == "HOME", page.suggestSearch, !page.signedIn, page.accountState != "BUSY",
+               !page.loading, page.rows.isEmpty,
+               let search = page.action("SELECT_ROOT","SEARCH") {
+                VStack(spacing:12) {
+                    Text("Найдите первое видео").font(.title3.weight(.semibold))
+                    Text("Попробуйте поиск по названию, теме или каналу.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    Button { model.perform(search) } label: {
+                        Label("Начать поиск",systemImage:"magnifyingglass")
+                            .padding(.horizontal,18).frame(minHeight:44)
+                    }.buttonStyle(RCButton()).accessibilityIdentifier("home.startSearch")
+                }.multilineTextAlignment(.center).padding(.vertical,32)
+            } else if !page.loading && page.rows.isEmpty && !page.watch && page.message.isEmpty && model.problem.isEmpty && page.context != "SEARCH" {
                 Text(page.signedIn && (page.context == "SUBSCRIPTIONS" || (page.context == "HOME" && page.usingSubscriptions)) ? "В подписках пока нет доступных публикаций" : "Пока нет видео")
                     .font(.headline).foregroundColor(.secondary)
             }

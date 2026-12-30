@@ -51,17 +51,18 @@ private final class LogFiles: DiagnosticDisk {
 @main
 final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLogServices, AppleAccountServices, AppleLibraryServices, AppleVideoIdProvider, AppleSourceSettings, AppleWriteServices, WKHTTPCookieStoreObserver {
     private let google = GoogleAccount()
-    private let sources = FeedSource()
-    func sourceConfiguration(shorts:Bool) -> String { sources.configuration(shorts) }
+    private lazy var sources = FeedSource(guestStore:guest)
+    var sharedWebSession: Bool { true }
+    func sourceConfiguration(shorts:Bool) -> String { sources.address }
     func editSource(ticket:Int32, shorts:Bool, operation:String, draft:String) {
-        sources.edit(ticket,shorts,operation,draft,over:screen) { [weak self] message in
+        sources.edit(ticket,operation,draft,over:screen) { [weak self] message in
             self?.host.videoIdsReply(ticket:ticket,videoIds:[],nextPageToken:"",failure:message)
         }
     }
     func requestVideoIds(ticket:Int32, shorts:Bool, pageToken:String) {
-        sources.load(ticket,shorts) { [weak self] ids,message,loggedIn in
-            if !loggedIn {
-                self?.host.sourceLoggedOut(ticket:ticket)
+        sources.load(ticket,shorts) { [weak self] ids,message,loggedIn,noGuestCookies in
+            if !loggedIn && ids.isEmpty && message.isEmpty {
+                self?.host.sourceLoggedOut(ticket:ticket,noGuestCookies:noGuestCookies)
                 return
             }
             self?.host.videoIdsReply(ticket:ticket,videoIds:ids,nextPageToken:"",failure:message)
