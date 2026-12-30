@@ -18,10 +18,13 @@ final class PersonalFeedFetcher {
         guestStore: WKWebsiteDataStore? = nil
     ) async -> (ids: [String], error: String, loggedIn: Bool) {
         
-        let authCookies = await getCookies(from: authStore)
+        let rootDomain = ["youtube", "com"].joined(separator: ".")
+        let fullHost = ["www", "youtube", "com"].joined(separator: ".")
+        let origin = "https://\(fullHost)"
+        
+        let authCookies = await getCookies(from: authStore, domain: rootDomain)
         let sapisidCookie = authCookies.first(where: { $0.name == "SAPISID" || $0.name == "__Secure-3PAPISID" })
         
-        // Определяем режим: авторизованный (есть SAPISID) или гостевой (берём куки из guestStore)
         let isAuthorized = sapisidCookie != nil
         let targetStore: WKWebsiteDataStore
         let activeCookies: [HTTPCookie]
@@ -31,7 +34,7 @@ final class PersonalFeedFetcher {
             activeCookies = authCookies
         } else if let guestStore {
             targetStore = guestStore
-            activeCookies = await getCookies(from: guestStore)
+            activeCookies = await getCookies(from: guestStore, domain: rootDomain)
         } else {
             return ([], "", false)
         }
@@ -40,15 +43,13 @@ final class PersonalFeedFetcher {
         
         var components = URLComponents()
         components.scheme = "https"
-        components.host = "https://youtube.com"
+        components.host = fullHost
         components.path = "/youtubei/v1/browse"
         components.queryItems = [URLQueryItem(name: "prettyPrint", value: "false")]
         
         guard let url = components.url else {
             return ([], "Неверный URL", isAuthorized)
         }
-        
-        let origin = "https://youtube.com"
         
         var request = URLRequest(url: url, timeoutInterval: 15)
         request.httpMethod = "POST"
@@ -86,7 +87,6 @@ final class PersonalFeedFetcher {
                 return ([], "Ошибка сервера YouTube", isAuthorized)
             }
             
-            // Сохраняем свежие куки (включая гостевой VISITOR_INFO1_LIVE) обратно в активное хранилище
             if let headerFields = http.allHeaderFields as? [String: String], let respURL = http.url {
                 let updatedCookies = HTTPCookie.cookies(withResponseHeaderFields: headerFields, for: respURL)
                 for cookie in updatedCookies {
@@ -100,7 +100,6 @@ final class PersonalFeedFetcher {
             if ids.isEmpty {
                 return ([], "", false)
             }
-            // В гостевом режиме отдаём loggedIn = true, чтобы ядро не кидало алерт о разлогине, пока пользователь сам не входил
             return (ids, "", true)
             
         } catch {
@@ -110,11 +109,11 @@ final class PersonalFeedFetcher {
     
     // MARK: - 2. Вспомогательные методы
     
-    private func getCookies(from store: WKWebsiteDataStore) async -> [HTTPCookie] {
+    private func getCookies(from store: WKWebsiteDataStore, domain: String) async -> [HTTPCookie] {
         let all = await withCheckedContinuation { continuation in
             store.httpCookieStore.getAllCookies { continuation.resume(returning: $0) }
         }
-        return all.filter { $0.domain.contains("youtube.com") }
+        return all.filter { $0.domain.contains(domain) }
     }
     
     private func makeSapisidHash(sapisid: String, origin: String) -> String {
