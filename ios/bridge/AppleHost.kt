@@ -11,6 +11,11 @@ interface AppleServices {
     fun cancel(ticket: Int)
 }
 
+/** Optional read-only retry. False means that no signed-in request was started. */
+interface ApplePlayerServices {
+    fun fetchPlayerIfSignedIn(ticket:Int, url:String, headers:Map<String,String>, body:String):Boolean
+}
+
 /** Reply once through AppleHost.videoIdsReply. No OAuth data crosses this API. */
 interface AppleVideoIdProvider {
     fun requestVideoIds(ticket:Int, shorts:Boolean, pageToken:String)
@@ -249,7 +254,7 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
             val owner = previewEpoch
             val task = scope.launch(start=CoroutineStart.LAZY) {
                 try {
-                    val stream = PilotStreams.resolve(network,id)
+                    val stream = PilotStreams.resolve(network,id,allowAccount=false)
                     if (isActive && owner == previewEpoch && id in neighbours) {
                         clips[id] = stream
                         output.prepareClip(stream)
@@ -275,7 +280,10 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
         }
         sessionRequest = scope.launch(player.trace(token) ?: kotlin.coroutines.EmptyCoroutineContext) {
             val streams = try {
-                (if (short) clips[video] else null) ?: PilotStreams.resolve(network,video)
+                (if (short) clips[video] else null) ?: PilotStreams.resolve(network,video).also {
+                    if (!it.reusableAsGuest && it.accountEpoch != activeAccountEpoch())
+                        throw StreamUnavailable("Player · сеанс изменился",FailureDomain.LOGIN_REQUIRED)
+                }
             } catch (e: CancellationException) { throw e }
             catch (failure: Exception) {
                 if (isActive && player.generation(token) == generation)
@@ -290,7 +298,7 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
                 return@launch
             }
             if (isActive && player.generation(token) == generation) {
-                if (short && video in neighbours) clips[video] = streams
+                if (short && video in neighbours && streams.reusableAsGuest) clips[video] = streams
                 native.sessionReady(token, generation, short, streams)
             }
         }
@@ -313,8 +321,23 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
     private class Response(val reply: HttpsReply?, val metrics: Measurement, val cleared: Boolean)
     private val requests = mutableMapOf<Int, CompletableDeferred<Response>>()
     private val network = transport(null)
-    private fun transport(web: AppleWebFeedServices?) = object : NetworkTransport {
+    private fun activeAccountEpoch() = app?.ui?.account?.value?.takeIf {
+        it.connected && it.result != AccountResult.EXPIRED
+    }?.epoch
+    private fun transport(web: AppleWebFeedServices?) = object : NetworkTransport, PlayerAuthorization {
         override suspend fun request(url: String, headers: Map<String, String>, body: String?): HttpsReply =
+            checkNotNull(exchange(url,headers,body,null))
+
+        override suspend fun requestPlayer(url:String, headers:Map<String,String>, body:String):AccountPlayerReply? {
+            if (web != null || !url.startsWith(PilotStreams.PLAYER + "&")) return null
+            val account = services as? ApplePlayerServices ?: return null
+            val epoch = activeAccountEpoch() ?: return null
+            val reply = exchange(url,headers,body,account) ?: return null
+            return if (activeAccountEpoch() == epoch) AccountPlayerReply(reply,epoch) else null
+        }
+
+        private suspend fun exchange(url:String, headers:Map<String,String>, body:String?,
+                                     account:ApplePlayerServices?):HttpsReply? =
             withContext(Dispatchers.Main.immediate) {
                 val id = ++counter
                 val wait = CompletableDeferred<Response>()
@@ -327,10 +350,15 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
                 requests[id] = wait
                 trace?.emit(Address.NET,step,ResultKind.STARTED,Measurement(request=id))
                 try {
-                    if (web == null) services.fetch(id, url, headers, body)
+                    if (account != null) {
+                        if (!account.fetchPlayerIfSignedIn(id,url,headers,requireNotNull(body))) {
+                            trace?.emit(Address.NET,step,ResultKind.SKIPPED,Measurement(request=id))
+                            return@withContext null
+                        }
+                    } else if (web == null) services.fetch(id, url, headers, body)
                     else web.fetchWebFeed(id, url, headers, body)
                     val response = wait.await()
-                    if (response.metrics.status == 403) {
+                    if (account == null && response.metrics.status == 403) {
                         trace?.emit(Address.NET,Stage.CLEAR,if (response.cleared) ResultKind.OK else ResultKind.SKIPPED,
                             response.metrics)
                     }

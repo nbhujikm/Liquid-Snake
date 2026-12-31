@@ -14,6 +14,7 @@
 		300000000000000000000006 /* app/GuestPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000006 /* app/GuestPolicy.swift */; };
 		300000000000000000000015 /* app/RequestSessionContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000015 /* app/RequestSessionContext.swift */; };
 		300000000000000000000018 /* app/HeadlessPageEvaluator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000018 /* app/HeadlessPageEvaluator.swift */; };
+		300000000000000000000019 /* app/AccountRequests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000019 /* app/AccountRequests.swift */; };
 		300000000000000000000007 /* app/SystemPlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000007 /* app/SystemPlayback.swift */; };
 		300000000000000000000008 /* app/Controls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000008 /* app/Controls.swift */; };
 		300000000000000000000009 /* app/PlaybackWire.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000009 /* app/PlaybackWire.swift */; };
@@ -37,6 +38,7 @@
 		200000000000000000000006 /* app/GuestPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/GuestPolicy.swift; sourceTree = "<group>"; };
 		200000000000000000000015 /* app/RequestSessionContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/RequestSessionContext.swift; sourceTree = "<group>"; };
 		200000000000000000000018 /* app/HeadlessPageEvaluator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/HeadlessPageEvaluator.swift; sourceTree = "<group>"; };
+		200000000000000000000019 /* app/AccountRequests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/AccountRequests.swift; sourceTree = "<group>"; };
 		200000000000000000000007 /* app/SystemPlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/SystemPlayback.swift; sourceTree = "<group>"; };
 		200000000000000000000008 /* app/Controls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/Controls.swift; sourceTree = "<group>"; };
 		200000000000000000000009 /* app/PlaybackWire.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/PlaybackWire.swift; sourceTree = "<group>"; };
@@ -80,6 +82,7 @@
 				200000000000000000000006 /* app/GuestPolicy.swift */,
 				200000000000000000000015 /* app/RequestSessionContext.swift */,
 				200000000000000000000018 /* app/HeadlessPageEvaluator.swift */,
+				200000000000000000000019 /* app/AccountRequests.swift */,
 				200000000000000000000007 /* app/SystemPlayback.swift */,
 				200000000000000000000008 /* app/Controls.swift */,
 				200000000000000000000009 /* app/PlaybackWire.swift */,
@@ -168,6 +171,7 @@
 				300000000000000000000006 /* app/GuestPolicy.swift in Sources */,
 				300000000000000000000015 /* app/RequestSessionContext.swift in Sources */,
 				300000000000000000000018 /* app/HeadlessPageEvaluator.swift in Sources */,
+				300000000000000000000019 /* app/AccountRequests.swift in Sources */,
 				300000000000000000000007 /* app/SystemPlayback.swift in Sources */,
 				300000000000000000000008 /* app/Controls.swift in Sources */,
 				300000000000000000000009 /* app/PlaybackWire.swift in Sources */,

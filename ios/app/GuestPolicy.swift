@@ -32,14 +32,27 @@ enum GuestPolicy {
         "VISITOR_INFO1_LIVE", "VISITOR_PRIVACY_METADATA", "YSC",
         "__Secure-YNID", "GPS", "__Secure-ROLLOUT_TOKEN"
     ]
-    static func publicMediaRequest(_ url: URL) -> Bool {
+    private enum MediaEndpoint { case visitor, player }
+    private static func mediaEndpoint(_ url: URL) -> MediaEndpoint? {
         guard url.scheme == "https", url.user == nil, url.password == nil, url.port == nil,
-              url.fragment == nil else { return false }
+              url.fragment == nil else { return nil }
         switch (url.host, url.path) {
-        case ("www.youtube.com", "/youtubei/v1/visitor_id"),
-             ("youtubei.googleapis.com", "/youtubei/v1/player"): return true
-        default: return false
+        case ("www.youtube.com", "/youtubei/v1/visitor_id"): return .visitor
+        case ("youtubei.googleapis.com", "/youtubei/v1/player"): return .player
+        default: return nil
         }
+    }
+    static func publicMediaRequest(_ url:URL) -> Bool { mediaEndpoint(url) != nil }
+    static func playerRequest(_ url:URL) -> Bool { mediaEndpoint(url) == .player }
+    static func mediaPost(_ endpoint:URL, headers:[String:String], body:String) -> URLRequest {
+        var request = URLRequest(url:endpoint,timeoutInterval:10)
+        request.httpShouldHandleCookies = false
+        request.allHTTPHeaderFields = headers.filter {
+            !["authorization","cookie","proxy-authorization"].contains($0.key.lowercased())
+        }
+        request.httpMethod = "POST"
+        request.httpBody = Data(body.utf8)
+        return request
     }
     static func accepts(_ url: URL) -> Bool {
         url.scheme == "https" && url.host?.lowercased() == "www.youtube.com" &&

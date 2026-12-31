@@ -30,8 +30,10 @@ class AppleSplitAdaptive internal constructor(
 class AppleStreams internal constructor(
     val contentId: String, val hlsSource: AppleMediaFile?, val regular: AppleMP4?,
     val duration: Double, val originalLanguage: String = "", val original: AppleMP4? = null,
-    val live: Boolean = false, val fps: Int = 0, val splitAdaptive: AppleSplitAdaptive? = null
+    val live: Boolean = false, val fps: Int = 0, val splitAdaptive: AppleSplitAdaptive? = null,
+    internal val accountEpoch: Long? = null
 ) {
+    val reusableAsGuest get() = accountEpoch == null
     val manifest get() = hlsSource?.url
     val video get() = regular?.video?.url
     val audio get() = regular?.audio?.url
@@ -41,7 +43,14 @@ class AppleStreams internal constructor(
     val originalHeight get() = original?.quality ?: 0
 }
 
-internal class StreamUnavailable(message:String,val domain:FailureDomain = FailureDomain.OTHER) : Exception(message)
+internal class StreamUnavailable(message:String,val domain:FailureDomain = FailureDomain.OTHER,
+                                val signInRequired:Boolean = false) : Exception(message)
+
+// An optional transport capability. Only the Swift account adapter can attach credentials.
+internal class AccountPlayerReply(val reply: HttpsReply, val epoch: Long)
+internal interface PlayerAuthorization {
+    suspend fun requestPlayer(url:String, headers:Map<String,String>, body:String): AccountPlayerReply?
+}
 
 internal object PilotStreams {
     const val VISITOR = "$YOUTUBE/youtubei/v1/visitor_id?prettyPrint=false"
@@ -132,7 +141,7 @@ internal object PilotStreams {
         catch (_: IllegalArgumentException) { throw StreamUnavailable("$step · повреждённый JSON",FailureDomain.PLAYER_JSON) }
     }
 
-    suspend fun resolve(net: NetworkTransport, id: String): AppleStreams {
+    suspend fun resolve(net: NetworkTransport, id: String, allowAccount: Boolean = true): AppleStreams {
         require(videoId.matches(id))
         val context = currentCoroutineContext()
         val trace = context[TraceLink]
@@ -145,20 +154,36 @@ internal object PilotStreams {
             context.ensureActive()
             var http: Int? = null
             var status: Playability? = null
+            var accountEpoch: Long? = null
             // Journal publication stays on the caller's serial dispatcher.
             fun record(result: ResultKind, domain: FailureDomain? = null) {
                 trace?.emit(Address.NET,Stage.FORMAT_SELECTION,result,
                     Measurement(status=http,domain=domain,client=profile.client,playability=status))
             }
-            try {
-                val reply = net.request("$PLAYER&t=" + nonce(12) + "&id=$id",profile.requestHeaders,profile.payload(id,visitor))
+            suspend fun decode(reply: HttpsReply): AppleStreams {
                 http = reply.status
+                status = null
                 context.ensureActive()
-                val streams = withContext(Dispatchers.Default) {
+                return withContext(Dispatchers.Default) {
                     val response = parse(reply,"Player")
                     val raw = response.obj("playabilityStatus")?.text("status")
                     status = Playability.entries.firstOrNull { it.name == raw } ?: Playability.UNKNOWN
-                    select(id,response,profile.mediaHeaders)
+                    select(id,response,profile.mediaHeaders,accountEpoch)
+                }
+            }
+            try {
+                val url = "$PLAYER&t=" + nonce(12) + "&id=$id"
+                val body = profile.payload(id,visitor)
+                val guest = net.request(url,profile.requestHeaders,body)
+                val streams = try {
+                    decode(guest)
+                } catch (denied:StreamUnavailable) {
+                    if (!denied.signInRequired || !allowAccount || net !is PlayerAuthorization) throw denied
+                    context.ensureActive()
+                    val signed = net.requestPlayer(url,profile.requestHeaders,body) ?: throw denied
+                    record(ResultKind.SKIPPED,denied.domain)
+                    accountEpoch = signed.epoch
+                    decode(signed.reply)
                 }
                 record(ResultKind.OK)
                 return streams
@@ -166,7 +191,7 @@ internal object PilotStreams {
                 record(ResultKind.CANCELLED)
                 throw e
             } catch (e: StreamUnavailable) {
-                val retry = profile != profiles.last() && (e.domain == FailureDomain.STREAMS_MISSING ||
+                val retry = accountEpoch == null && profile != profiles.last() && (e.domain == FailureDomain.STREAMS_MISSING ||
                     e.domain == FailureDomain.NO_COMPATIBLE_FORMAT)
                 record(if (retry) ResultKind.SKIPPED else ResultKind.FAILED,e.domain)
                 if (!retry) throw e
@@ -206,15 +231,19 @@ internal object PilotStreams {
 
     internal fun select(id: String, response: JsonObject): AppleStreams = select(id,response,emptyMap())
 
-    private fun select(id: String, response: JsonObject, mediaHeaders: Map<String,String>): AppleStreams {
+    private fun select(id: String, response: JsonObject, mediaHeaders: Map<String,String>,
+                       accountEpoch: Long? = null): AppleStreams {
         val status = response.obj("playabilityStatus")?.text("status")
         if (status != "OK") {
             val safe = status?.takeIf { it.matches(Regex("[A-Z_]{1,50}")) } ?: "UNKNOWN"
+            val signIn = (safe == "LOGIN_REQUIRED" || safe == "AGE_VERIFICATION_REQUIRED") &&
+                response.obj("videoDetails")?.text("videoId")?.let { it == id } != false &&
+                response.obj("streamingData")?.protected() != true
             throw StreamUnavailable("YouTube · $safe",when (safe) {
                 "LOGIN_REQUIRED" -> FailureDomain.LOGIN_REQUIRED
                 "UNPLAYABLE" -> FailureDomain.UNPLAYABLE
                 else -> FailureDomain.PLAYABILITY
-            })
+            },signIn)
         }
         val details = response.obj("videoDetails")
         if (details == null || details.text("videoId") != id) throw StreamUnavailable("Player · другой ролик",FailureDomain.VIDEO_MISMATCH)
@@ -282,6 +311,6 @@ internal object PilotStreams {
         }
         return AppleStreams(id,manifest?.let { AppleMediaFile(it,mediaHeaders) },selected,duration,originalLanguage,
             originals[chosen],details.text("isLive") == "true",
-            rates[best] ?: 0,split)
+            rates[best] ?: 0,split,accountEpoch)
     }
 }

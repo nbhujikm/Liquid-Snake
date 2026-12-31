@@ -155,9 +155,17 @@ class PilotStreamsTest {
         }.domain)
     }
 
-    private inner class Chain(val step: suspend (Int) -> HttpsReply) : NetworkTransport {
+    private inner class Chain(val step: suspend (Int) -> HttpsReply) : NetworkTransport, PlayerAuthorization {
         val clients = mutableListOf<String>()
         var visitors = 0
+        var accountCalls = 0
+        var signed: suspend () -> HttpsReply? = { null }
+        private var last:Triple<String,Map<String,String>,String>? = null
+        override suspend fun requestPlayer(url:String,headers:Map<String,String>,body:String):AccountPlayerReply? {
+            assertEquals(last,Triple(url,headers,body))
+            assertEquals(1,++accountCalls)
+            return signed()?.let { AccountPlayerReply(it,7L) }
+        }
         override suspend fun request(url:String,headers:Map<String,String>,body:String?):HttpsReply {
             assertFalse(headers.keys.any { it.lowercase() in setOf("authorization","cookie") })
             val json = Json.parseToJsonElement(assertNotNull(body)).jsonObject
@@ -184,12 +192,60 @@ class PilotStreamsTest {
                 assertEquals(ua,client.getValue("userAgent").jsonPrimitive.content)
             }
             clients += name
+            last = Triple(url,headers,body)
             return step(clients.size)
         }
     }
 
     private val empty = response(emptyList(),hls=null)
     private fun ok(body:JsonObject) = HttpsReply(200,body.toString())
+
+    @Test fun publicAndUnrelatedFailuresNeverAskTheAccount() = runBlocking {
+        for (reply in listOf(ok(response()),ok(empty),ok(response(status="AGE_CHECK_REQUIRED")),
+            ok(response(status="UNPLAYABLE")),ok(response(status="LOGIN_REQUIRED",videoId="rOl9QizVkjk")),
+            HttpsReply(401,""),HttpsReply(403,""),HttpsReply(429,""),HttpsReply(200,"{"))) {
+            val net = Chain { reply }
+            if (reply.body == response().toString()) assertTrue(PilotStreams.resolve(net,id).reusableAsGuest)
+            else assertFailsWith<StreamUnavailable> { PilotStreams.resolve(net,id) }
+            assertEquals(0,net.accountCalls)
+        }
+    }
+
+    @Test fun explicitSignInRetriesOnlyTheCurrentProfileOnce() = runBlocking {
+        for (status in listOf("LOGIN_REQUIRED","AGE_VERIFICATION_REQUIRED")) {
+            val denied = HttpsReply(200,"""{"playabilityStatus":{"status":"$status"}}""")
+            val net = Chain { if (it < 3) ok(empty) else denied }
+            net.signed = { ok(response()) }
+            val streams = PilotStreams.resolve(net,id)
+            assertEquals(7L,streams.accountEpoch)
+            assertFalse(streams.reusableAsGuest)
+            assertFalse(streams.hlsSource!!.headers.keys.any { it.equals("Authorization",true) })
+            assertEquals(1,net.accountCalls)
+            assertEquals(1,net.visitors)
+            assertEquals(3,net.clients.size)
+            for (second in listOf(null,denied,ok(empty),HttpsReply(403,""))) {
+                val refused = Chain { denied }
+                refused.signed = { second }
+                assertFailsWith<StreamUnavailable> { PilotStreams.resolve(refused,id) }
+                assertEquals(1,refused.accountCalls)
+                assertEquals(1,refused.clients.size)
+            }
+            val preview = Chain { denied }
+            assertFailsWith<StreamUnavailable> { PilotStreams.resolve(preview,id,allowAccount=false) }
+            assertEquals(0,preview.accountCalls)
+        }
+    }
+
+    @Test fun cancellingSignedRequestStopsTheChain() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val net = Chain { ok(response(status="LOGIN_REQUIRED")) }
+        net.signed = { started.complete(Unit); awaitCancellation() }
+        val job = launch { PilotStreams.resolve(net,id) }
+        withTimeout(5000) { started.await() }
+        job.cancelAndJoin()
+        assertEquals(1,net.accountCalls)
+        assertEquals(1,net.clients.size)
+    }
 
     @Test fun eachCompatibleFormatStopsTheChain() = runBlocking {
         val cases = listOf(response(emptyList()),response(emptyList(),listOf(format("mux","avc1.42001E, mp4a.40.2")),null),

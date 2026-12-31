@@ -14,7 +14,31 @@ struct GuestChecks {
         precondition(OAuthRegistration.client(base,info:info) == nil)
         for target in ["https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false",
                        "https://youtubei.googleapis.com/youtubei/v1/player?id=test"] {
-            precondition(GuestPolicy.publicMediaRequest(URL(string:target)!))
+            let endpoint = URL(string:target)!
+            precondition(GuestPolicy.publicMediaRequest(endpoint))
+            let guest = GuestPolicy.mediaPost(endpoint,headers:["aUtHoRiZaTiOn":"stale","Cookie":"SID=fixture",
+                "Content-Type":"application/json"],body:"{}")
+            precondition(guest.value(forHTTPHeaderField:"Authorization") == nil)
+            precondition(!guest.httpShouldHandleCookies && guest.value(forHTTPHeaderField:"Cookie") == nil)
+            if endpoint.path.hasSuffix("/player") {
+                let signed = try AccountRequests.player(guest,bearer:"fixture")
+                precondition(signed.value(forHTTPHeaderField:"Authorization") == "Bearer fixture")
+                precondition(signed.httpBody == guest.httpBody && signed.url == guest.url)
+                precondition(guest.value(forHTTPHeaderField:"Authorization") == nil)
+            } else {
+                precondition((try? AccountRequests.player(guest,bearer:"fixture")) == nil)
+            }
+        }
+        for (operation,value,path) in [("NET.RATE_VIDEO","like","videos/rate"),
+                                       ("NET.RATE_VIDEO","dislike","videos/rate"),
+                                       ("NET.COMMENT","test","commentThreads"),
+                                       ("NET.SUBSCRIBE","","subscriptions"),
+                                       ("NET.SAVE_VIDEO","PLtest","playlistItems")] {
+            let action = AccountRequests.Write(operation:operation,video:"test",channel:"channel",value:value) { true }
+            let signed = try AccountRequests.write(action,before:nil,bearer:"fixture")!
+            precondition(signed.value(forHTTPHeaderField:"Authorization") == "Bearer fixture")
+            precondition(signed.httpMethod == "POST" && signed.url!.path.hasSuffix("/" + path))
+            if operation == "NET.COMMENT" { precondition(signed.httpBody != nil) }
         }
         for target in ["https://youtubei.googleapis.com/youtubei/v1/browse",
                        "https://youtubei.googleapis.com.invalid/youtubei/v1/player",

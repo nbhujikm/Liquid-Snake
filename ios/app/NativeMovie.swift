@@ -512,7 +512,9 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
             fallback = tracks
             route = "REMOTE_HLS"
             note(token,PlaybackMetric(stage:route,result:"STARTED"))
-            if shortClip && retainedClips.contains(content) { warmAssets[content] = (source,asset) }
+            if shortClip && streams.reusableAsGuest && retainedClips.contains(content) {
+                warmAssets[content] = (source,asset)
+            }
             if originalAudio {
                 delivery = Task { @MainActor [weak self] in
                     let group = try? await asset.loadMediaSelectionGroup(for:.audible)

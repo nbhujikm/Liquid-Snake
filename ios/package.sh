@@ -20,7 +20,7 @@ xcrun swiftc -parse-as-library ios/app/PlaybackWire.swift ios/app/HLSIndex.swift
 "$stage/PilotChecks"
 xcrun swiftc -parse-as-library ios/app/PlaybackWire.swift ios/app/Sabr.swift ios/app/LocalHLS.swift ios/tests/SabrChecks.swift -o "$stage/SabrChecks"
 "$stage/SabrChecks"
-xcrun swiftc -parse-as-library ios/app/GuestPolicy.swift ios/tests/GuestChecks.swift -o "$stage/GuestChecks"
+xcrun swiftc -parse-as-library ios/app/GuestPolicy.swift ios/app/AccountRequests.swift ios/tests/GuestChecks.swift -o "$stage/GuestChecks"
 "$stage/GuestChecks"
 xcrun swiftc -parse-as-library ios/app/RequestSessionContext.swift ios/app/HeadlessPageEvaluator.swift ios/tests/RequestSessionChecks.swift -o "$stage/RequestSessionChecks"
 "$stage/RequestSessionChecks"
