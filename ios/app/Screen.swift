@@ -3131,7 +3131,7 @@ private struct MainUI: SwiftUI.View {
     @ViewBuilder private func content(_ page: ApplePage, _ width: CGFloat, top: CGFloat, bottom: CGFloat) -> some SwiftUI.View {
         if page.context == "NOTIFICATIONS" {
             PublicationList(page:page,model:model,width:width,bottom:bottom,locked:edgeScope != nil)
-            .modifier(BrowseChrome(page:page,model:model,width:width,top:top,headerSpace:headerSpace))
+            .modifier(ContextualActionsLayer(page:page,model:model,width:width,top:top,headerSpace:headerSpace))
             .id(page.accountEpoch)
         } else if page.context == "SETTINGS" {
             Preferences(page:page,model:model,top:top,bottom:bottom)
