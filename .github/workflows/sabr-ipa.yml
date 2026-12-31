@@ -8,5 +8,3 @@ jobs:
   sdk27:
     if: contains(github.event.head_commit.message, '[ipa-27]')
     uses: ./.github/workflows/sabr-package.yml
-    with:
-      sdk: '27'

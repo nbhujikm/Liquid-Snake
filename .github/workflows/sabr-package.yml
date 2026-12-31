@@ -1,18 +1,14 @@
 name: SABR package
 on:
   workflow_call:
-    inputs:
-      sdk:
-        required: true
-        type: string
 permissions:
   contents: read
 jobs:
   ipa:
-    runs-on: ${{ inputs.sdk == '27' && 'xcode-27' || 'macos-26-intel' }}
+    runs-on: xcode-27
     timeout-minutes: 40
     env:
-      IOS_SDK_MAJOR: ${{ inputs.sdk }}
+      IOS_SDK_MAJOR: '27'
     steps:
       - name: Verify device SDK
         run: |
