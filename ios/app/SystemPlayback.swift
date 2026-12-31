@@ -20,13 +20,17 @@ final class SystemPlayback {
     private var publishedAt = 0.0
     private var publishedSeconds = 0.0
     private let send: (AppleItem,Double) -> Void
-    private lazy var images: URLSession = {
+    private var images: URLSession?
+    private func imageSession() -> URLSession {
+        if let images { return images }
         let options = URLSessionConfiguration.ephemeral
         options.httpShouldSetCookies = false
         options.httpCookieStorage = nil
         options.timeoutIntervalForRequest = 8
-        return URLSession(configuration:options,delegate:RedirectGuard(),delegateQueue:nil)
-    }()
+        let session = URLSession(configuration:options,delegate:RedirectGuard(),delegateQueue:nil)
+        images = session
+        return session
+    }
 
     init(send: @escaping (AppleItem,Double) -> Void) {
         self.send = send
@@ -132,7 +136,7 @@ final class SystemPlayback {
         task?.cancel()
         imageURL = source
         let owner = session
-        task = images.dataTask(with:url) { [weak self] data,response,_ in
+        task = imageSession().dataTask(with:url) { [weak self] data,response,_ in
             guard (response as? HTTPURLResponse)?.statusCode == 200, let data = data, data.count < 4000000,
                   let cover = UIImage(data:data), cover.size.width > 0, cover.size.height > 0 else { return }
             DispatchQueue.main.async {
@@ -190,5 +194,8 @@ final class SystemPlayback {
         info.nowPlayingInfo = nil
     }
 
-    deinit { reset() }
+    deinit {
+        reset()
+        images?.invalidateAndCancel()
+    }
 }

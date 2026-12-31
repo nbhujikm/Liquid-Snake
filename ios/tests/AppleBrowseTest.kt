@@ -1257,6 +1257,49 @@ class AppleBrowseTest {
         } finally { d.shutdown() }
     }
 
+    @Test fun forbiddenSearchRecordsCacheDecisionAndResponseSizesWithoutBody() = runBlocking {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val refusal = """{"error":{"message":"PRIVATE-RESPONSE-MARKER"}}"""
+        val bytes = refusal.encodeToByteArray().size.toLong()
+        val d = object : Device() {
+            var cleared = true
+            override fun fetch(ticket: Int, url: String, headers: Map<String,String>, body: String?) {
+                if ("/v1/search?" in url) host.sessionResponse(ticket,403,refusal,-1,bytes,cleared)
+                else super.fetch(ticket,url,headers,body)
+            }
+        }
+        try {
+            withTimeout(15000) {
+                d.host.start()
+                val home = d.until { it.context == "HOME" && it.upNext != null }
+                d.click(home,"SELECT_ROOT","SEARCH")
+                val search = d.until { it.items.any { i -> i.action == "QUERY" } }
+                var previous = 0L
+                for (result in listOf(ResultKind.OK,ResultKind.SKIPPED)) {
+                    d.cleared = result == ResultKind.OK
+                    d.click(search,"QUERY",text="PRIVATE-QUERY-MARKER")
+                    val state = d.traceUntil { (it.alert?.number ?: 0) > previous }
+                    val failure = assertNotNull(state.alert)
+                    previous = failure.number
+                    assertEquals(Stage.POST,failure.stage)
+                    assertEquals(403,failure.data.status)
+                    assertNull(failure.data.declared)
+                    assertEquals(bytes,failure.data.received)
+                    val clear = state.current.events.single {
+                        it.trace == failure.trace && it.module == "NET" && it.stage == Stage.CLEAR
+                    }
+                    assertEquals(result,clear.result)
+                    assertEquals(failure.data,clear.data)
+                    d.click(search,"SUPERVISOR.EXPORT",text=failure.errorId!!)
+                    val files = d.traceUntil { it.archive != null && it.archive !== state.archive }.archive!!.unpack()
+                    assertTrue(files.values.none { "PRIVATE-RESPONSE-MARKER" in it || "PRIVATE-QUERY-MARKER" in it })
+                }
+                assertEquals(2,d.reports.size)
+                d.reports.clear()
+            }
+        } finally { d.shutdown() }
+    }
+
     @Test fun transportAndPolicyErrorsCannotBecomeHttpResponses() = runBlocking {
         Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
         val d = Device()

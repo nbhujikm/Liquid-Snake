@@ -185,6 +185,9 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLo
     fileprivate func enterBackground() {
         guard !background else { return }
         background = true
+        #if !SABR_UI_TEST || !targetEnvironment(simulator)
+        movie.setBackground(true)
+        #endif
         emulator?.foreground(false)
         screen.setBackground(true)
         host.foreground(active:false)
@@ -193,6 +196,9 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLo
     fileprivate func enterForeground() {
         guard background else { return }
         background = false
+        #if !SABR_UI_TEST || !targetEnvironment(simulator)
+        movie.setBackground(false)
+        #endif
         emulator?.foreground(true)
         screen.setBackground(false)
         host.foreground(active:true)
@@ -200,11 +206,17 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLo
     func applicationWillTerminate(_ application: UIApplication) {
         emulator?.close()
         emulator = nil
-        sources.stop()
+        sources.shutdown()
         guest.httpCookieStore.remove(self)
         host.close()
+        for task in tasks.values { task.cancel() }
+        tasks.removeAll()
+        session.invalidateAndCancel()
     }
     private var tasks = [Int32:Task<Void,Never>]()
+    let sessionStore = RequestSessionStore()
+    lazy var pageEvaluator: (any PageEvaluating)? = HeadlessPageEvaluator(sessionStore: sessionStore)
+    var webEvaluationConfig: WebEvaluationConfig?
     private let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
@@ -251,12 +263,12 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLo
         }
         let profile = web ? sources.session() : guest
         let jar = profile.httpCookieStore
-        tasks[ticket] = Task { @MainActor [weak self] in
-            guard let self = self else { return }
+        tasks[ticket] = Task { @MainActor [weak self, session, sources, sessionStore] in
+            guard !Task.isCancelled else { return }
             do {
                 if web {
-                    request = try await self.sources.nativeFetcher.prepare(request,in:profile)
-                    try self.sources.validate(profile)
+                    request = try await sources.nativeFetcher.prepare(request,in:profile)
+                    try sources.validate(profile)
                 } else if !media {
                     let all: [HTTPCookie] = await withCheckedContinuation { continuation in
                         jar.getAllCookies { continuation.resume(returning:$0) }
@@ -266,18 +278,36 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLo
                     let fields = HTTPCookie.requestHeaderFields(with:selected)
                     request.setValue(fields["Cookie"],forHTTPHeaderField:"Cookie")
                 }
-                let (data,response) = try await WatchPage.load(request) { next in
-                    try await self.session.data(for:next)
+                @MainActor func load(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+                    try Task.checkCancellation()
+                    let (data,response) = try await WatchPage.load(request) { next in
+                        try await session.data(for:next)
+                    }
+                    try Task.checkCancellation()
+                    if web { try sources.validate(profile) }
+                    guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+                    return (data,http)
+                }
+
+                // The signed-in web profile owns a separate request context.
+                let type = request.value(forHTTPHeaderField:"Content-Type")?.split(separator:";").first
+                let json = type?.lowercased() == "application/json" && endpoint.path.hasPrefix("/youtubei/v1/")
+                let (data, http, cleared): (Data, HTTPURLResponse, Bool)
+                if !web, json, request.httpBody != nil {
+                    let guestSession = GuestJSONSession(store:sessionStore,pageEvaluator:self?.pageEvaluator,
+                                                        config:self?.webEvaluationConfig)
+                    (data, http, cleared) = try await guestSession.send(request, using: load)
+                } else {
+                    (data, http) = try await load(request)
+                    cleared = false
                 }
                 try Task.checkCancellation()
-                if web { try self.sources.validate(profile) }
-                guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-                let updates = web ? self.sources.nativeFetcher.updates(http) :
+                let updates = web ? sources.nativeFetcher.updates(http) :
                     (media ? [] : GuestPolicy.responseCookies(http))
                 if !updates.isEmpty {
                     for cookie in updates {
                         try Task.checkCancellation()
-                        if web { try self.sources.validate(profile) }
+                        if web { try sources.validate(profile) }
                         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
                             if cookie.value.isEmpty || (cookie.expiresDate.map { $0 <= Date() } ?? false) {
                                 jar.delete(cookie) { continuation.resume() }
@@ -286,14 +316,14 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, AppleLo
                             }
                         }
                     }
-                    if !web { self.cookiesDidChange(in:jar) }
+                    if !web { self?.cookiesDidChange(in:jar) }
                 }
-                guard !Task.isCancelled, self.tasks.removeValue(forKey:ticket) != nil else { return }
+                guard !Task.isCancelled, let self, self.tasks.removeValue(forKey:ticket) != nil else { return }
                 let declared = http.value(forHTTPHeaderField:"Content-Length").flatMap { Int64($0) }
-                self.host.response(ticket:ticket,status:Int32(http.statusCode),text:String(data:data,encoding:.utf8),
-                                   declared:declared ?? -1,received:Int64(data.count))
+                self.host.sessionResponse(ticket:ticket,status:Int32(http.statusCode),text:String(data:data,encoding:.utf8),
+                                          declared:declared ?? -1,received:Int64(data.count),cleared:cleared)
             } catch {
-                guard !Task.isCancelled, self.tasks.removeValue(forKey:ticket) != nil else { return }
+                guard !Task.isCancelled, let self, self.tasks.removeValue(forKey:ticket) != nil else { return }
                 let failure = error as NSError
                 let cause = failure.userInfo[NSUnderlyingErrorKey] as? NSError
                 self.host.failed(ticket:ticket,domain:failure.domain,code:Int32(clamping:failure.code),

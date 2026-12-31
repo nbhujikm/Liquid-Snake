@@ -3,6 +3,15 @@ import AVFoundation
 import WebKit
 import LiquidSnakeCore
 
+// WKUserContentController retains its message handlers until explicitly removed.
+private final class PlaybackMessages: NSObject, WKScriptMessageHandler {
+    weak var target: Movie?
+    init(_ target:Movie) { self.target = target }
+    func userContentController(_ userContentController:WKUserContentController, didReceive message:WKScriptMessage) {
+        target?.userContentController(userContentController,didReceive:message)
+    }
+}
+
 final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNavigationDelegate {
     // Scope presentation rules to the embedded player. Keep video, captions, errors and ad UI intact.
     private static let inlineVideo = """
@@ -92,7 +101,7 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
     private var interruptedBySystem = false
     private let dataStore: WKWebsiteDataStore
     init(dataStore: WKWebsiteDataStore) {
-        self.dataStore = dataStore
+        self.dataStore = dataStore.isPersistent ? .nonPersistent() : dataStore
         super.init()
         NotificationCenter.default.addObserver(self,selector:#selector(interrupted(_:)),
             name:AVAudioSession.interruptionNotification,object:AVAudioSession.sharedInstance())
@@ -186,14 +195,18 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
     private var preparedID = ""
     private var preparedReady = false
     private var cover: URLSessionDataTask?
-    private lazy var covers: URLSession = {
+    private var covers: URLSession?
+    private func coverSession() -> URLSession {
+        if let covers { return covers }
         let c = URLSessionConfiguration.default
         c.httpCookieStorage = nil
         c.httpShouldSetCookies = false
         c.requestCachePolicy = .returnCacheDataElseLoad
         c.timeoutIntervalForRequest = 8
-        return URLSession(configuration:c,delegate:RedirectGuard(),delegateQueue:nil)
-    }()
+        let session = URLSession(configuration:c,delegate:RedirectGuard(),delegateQueue:nil)
+        covers = session
+        return session
+    }
 
     func prepare(video: String, image: String) {
         guard video != preparedID else { return }
@@ -201,7 +214,7 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
         guard !video.isEmpty, !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
         if let url = URL(string:image), url.scheme == "https", let host = url.host?.lowercased(),
            host.hasSuffix(".ytimg.com") && url.user == nil && url.password == nil {
-            cover = covers.dataTask(with:url) { _,_,_ in }
+            cover = coverSession().dataTask(with:url) { _,_,_ in }
             cover?.resume()
         }
         preparedID = video
@@ -220,14 +233,28 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
     func discardPrepared() {
         cover?.cancel()
         cover = nil
-        prepared?.configuration.userContentController.removeScriptMessageHandler(forName:"playback")
-        prepared?.navigationDelegate = nil
-        prepared?.stopLoading()
-        prepared?.removeFromSuperview()
+        Self.releasePage(prepared)
         if preparedReady { previewChanged?("") }
         prepared = nil
         preparedID = ""
         preparedReady = false
+    }
+
+    private static func releasePage(_ web:WKWebView?) {
+        web?.configuration.userContentController.removeScriptMessageHandler(forName:"playback")
+        web?.navigationDelegate = nil
+        web?.uiDelegate = nil
+        web?.stopLoading()
+        web?.removeFromSuperview()
+    }
+
+    deinit {
+        cover?.cancel()
+        covers?.invalidateAndCancel()
+        DispatchQueue.main.async { [browser, prepared] in
+            Movie.releasePage(browser)
+            Movie.releasePage(prepared)
+        }
     }
 
     private func makeWeb(video:String, listId:String, index:Int32, seconds:Double,
@@ -250,7 +277,7 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
             forMainFrameOnly: false, in: .defaultClient))
         options.userContentController.addUserScript(WKUserScript(
             source:Self.mediaPage,injectionTime:.atDocumentStart,forMainFrameOnly:false,in:.page))
-        options.userContentController.add(self, name: "playback")
+        options.userContentController.add(PlaybackMessages(self), name: "playback")
         let web = WKWebView(frame: parent?.bounds ?? .zero, configuration: options)
         web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         web.navigationDelegate = self
@@ -270,10 +297,7 @@ final class Movie: NSObject, WebSurface, Mount, WKScriptMessageHandler, WKNaviga
 
     func clear() {
         promoting = ""
-        browser?.configuration.userContentController.removeScriptMessageHandler(forName: "playback")
-        browser?.navigationDelegate = nil
-        browser?.stopLoading()
-        browser?.removeFromSuperview()
+        Self.releasePage(browser)
         browser = nil
         if audioActive {
             audioActive = false

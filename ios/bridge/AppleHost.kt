@@ -188,7 +188,7 @@ class ApplePage internal constructor(nav: ControlSnapshot, feed: FeedView, media
     val elapsed = (media.active?.position ?: 0L) / 1000.0
     val pendingKey = media.pendingId.orEmpty()
     val shareURL = viewedKey.takeIf { it.matches(Regex("[a-zA-Z0-9_-]{11}")) }
-        ?.let { if (shorts) "https://www.youtube.com/shorts/$it" else "https://www.youtube.com/watch?v=$it" }.orEmpty()
+        ?.let { if (shorts) "$YOUTUBE/shorts/$it" else "$YOUTUBE/watch?v=$it" }.orEmpty()
     internal val upNext = when {
         shorts && viewedKey.isNotEmpty() && viewedKey == pendingKey.ifEmpty { activeKey } ->
             feed.shortsIndex?.let { rows.getOrNull(it + 1) }?.takeIf { it.kind == "SHORT" && it.key != viewedKey }
@@ -310,7 +310,7 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
         surface.prepare(next?.key.orEmpty(), next?.imageURL.orEmpty())
     }
     private var counter = 0
-    private class Response(val reply: HttpsReply, val metrics: Measurement)
+    private class Response(val reply: HttpsReply?, val metrics: Measurement, val cleared: Boolean)
     private val requests = mutableMapOf<Int, CompletableDeferred<Response>>()
     private val network = transport(null)
     private fun transport(web: AppleWebFeedServices?) = object : NetworkTransport {
@@ -330,9 +330,15 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
                     if (web == null) services.fetch(id, url, headers, body)
                     else web.fetchWebFeed(id, url, headers, body)
                     val response = wait.await()
-                    trace?.emit(Address.NET,step,if (response.reply.status in 200..299) ResultKind.OK else ResultKind.FAILED,
+                    if (response.metrics.status == 403) {
+                        trace?.emit(Address.NET,Stage.CLEAR,if (response.cleared) ResultKind.OK else ResultKind.SKIPPED,
+                            response.metrics)
+                    }
+                    val reply = response.reply ?: throw AppleTransportFailure(Stage.UTF8,
+                        response.metrics.copy(domain=FailureDomain.UTF8))
+                    trace?.emit(Address.NET,step,if (reply.status in 200..299) ResultKind.OK else ResultKind.FAILED,
                         response.metrics)
-                    response.reply
+                    reply
                 } catch (e: CancellationException) {
                     trace?.emit(Address.NET,step,ResultKind.CANCELLED,Measurement(request=id))
                     throw e
@@ -480,12 +486,13 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
     internal fun reply(ticket: Int, status: Int, text: String) =
         response(ticket,status,text,-1,text.encodeToByteArray().size.toLong())
 
-    fun response(ticket: Int, status: Int, text: String?, declared: Long, received: Long) {
+    fun response(ticket: Int, status: Int, text: String?, declared: Long, received: Long) =
+        sessionResponse(ticket,status,text,declared,received,cleared=false)
+
+    fun sessionResponse(ticket: Int, status: Int, text: String?, declared: Long, received: Long, cleared: Boolean) {
         val metrics = Measurement(request=ticket,status=status,declared=declared.takeIf { it >= 0 },
             received=received,read=BodyRead.COMPLETE)
-        if (text == null) requests[ticket]?.completeExceptionally(
-            AppleTransportFailure(Stage.UTF8,metrics.copy(domain=FailureDomain.UTF8)))
-        else requests[ticket]?.complete(Response(HttpsReply(status,text),metrics))
+        requests[ticket]?.complete(Response(text?.let { HttpsReply(status,it) },metrics,cleared))
     }
 
     fun blocked(ticket: Int) {

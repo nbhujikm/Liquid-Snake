@@ -31,9 +31,10 @@ private extension AppleAdaptiveTrack {
 }
 
 private extension AppleSplitAdaptive {
-    var source:StreamSource? {
+    var selection:PilotPlayback.Selection? {
         guard let video = self.video.track, let audio = self.audio.track else { return nil }
-        return .splitAdaptive(video:video,audio:audio,headers:headers)
+        return PilotPlayback.Selection(source:.splitAdaptive(video:video,audio:audio,headers:headers),
+            videos:videos.compactMapValues { $0.track },audios:audios.compactMapValues { $0.track })
     }
 }
 
@@ -59,6 +60,17 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
     private var route = ""
     private var switching = false
     private var delivery: Task<Void,Never>?
+    private var bridge: LocalHLSBridge?
+    private var split: PilotPlayback.Selection?
+    private var localMode: LocalHLSBridge.Mode?
+    private var pendingMode: LocalHLSBridge.Mode?
+    private struct SeekTarget {
+        let seconds: Double
+        let exact: Bool
+        let restoring: Bool
+    }
+    private var seekTarget: SeekTarget?
+
     private var token: Int32?
     private var content = ""
     private var playlistIndex:Int32 = 0
@@ -87,14 +99,15 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
 #endif
     private var frameShown = false
     private var seekTimeout: DispatchWorkItem?
-    private var frameProbe: Task<Void,Never>?
-    private var sampleOutput: AVPlayerItemVideoOutput?
     private let seekLog = Logger(subsystem:"LiquidSnake",category:"seek")
     private var lastState: Int32?
     private var player: AVPlayer?
     private var observations = [NSKeyValueObservation]()
     private var notifications = [NSObjectProtocol]()
     private var periodic: Any?
+    private var background = false
+    private var pipStarting = false
+    private let disabledVideo = NSHashTable<AVPlayerItemTrack>.weakObjects()
 
     private var mode = "AUDIO"
     private var audioActive = false
@@ -128,6 +141,70 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
     func pictureInPictureController(_ controller:AVPictureInPictureController,
         restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler:@escaping (Bool) -> Void) {
         completionHandler(controller === pip && parent?.window != nil)
+    }
+    func pictureInPictureControllerWillStartPictureInPicture(_ controller:AVPictureInPictureController) {
+        guard controller === pip else { return }
+        pipStarting = true
+        updateVideo()
+    }
+    func pictureInPictureControllerDidStartPictureInPicture(_ controller:AVPictureInPictureController) {
+        guard controller === pip else { return }
+        pipStarting = false
+        updateVideo()
+    }
+    func pictureInPictureController(_ controller:AVPictureInPictureController,
+                                    failedToStartPictureInPictureWithError error:Error) {
+        guard controller === pip else { return }
+        pipStarting = false
+        updateVideo()
+    }
+    func pictureInPictureControllerDidStopPictureInPicture(_ controller:AVPictureInPictureController) {
+        guard controller === pip else { return }
+        pipStarting = false
+        updateVideo()
+    }
+
+    private var desiredMode: LocalHLSBridge.Mode {
+        LocalHLSBridge.Mode(background:background,pip:pipStarting || pipActive())
+    }
+
+    // Track lists can appear after readyToPlay or change during HLS playback.
+    // Restore only tracks disabled here, never an unselected alternative.
+    private func updateVideo() {
+        if bridge != nil {
+            // The index loader samples desiredMode when the listener becomes ready.
+            if localMode != nil || pendingMode != nil { useLocal(desiredMode) }
+            return
+        }
+        guard let item = player?.currentItem else { return }
+        if desiredMode == .audioOnly {
+            for track in item.tracks where track.isEnabled && track.assetTrack?.mediaType == .video {
+                disabledVideo.add(track)
+                track.isEnabled = false
+            }
+        } else if disabledVideo.count > 0 {
+            for track in item.tracks where disabledVideo.contains(track) { track.isEnabled = true }
+            disabledVideo.removeAllObjects()
+        }
+    }
+
+    func setBackground(_ value:Bool) {
+        guard background != value else { return }
+        background = value
+        if value { cancelImages() }
+        updateVideo()
+        updateClock()
+    }
+
+    private func updateClock() {
+        guard let av = player, let item = av.currentItem, let ticket = token else { return }
+        if let periodic { av.removeTimeObserver(periodic) }
+        // Preserve MEDIA position snapshots and lock-screen seeking in the background.
+        let interval = background ? CMTime(seconds:3,preferredTimescale:1) : CMTime(value:1,timescale:2)
+        periodic = av.addPeriodicTimeObserver(forInterval:interval,queue:.main) { [weak self, weak item] _ in
+            guard let self, let item, self.player?.currentItem === item else { return }
+            self.refresh(ticket)
+        }
     }
     private var warmAssets:[String:(source:StreamSource,asset:AVURLAsset)] = [:]
     private var warmTasks:[String:Task<Void,Never>] = [:]
@@ -169,7 +246,7 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
         cancelImages()
         if input == "off" { return true }
         let values = input.split(separator:",")
-        guard !live,values.count == 2,let seconds = Double(values[0]),seconds.isFinite else { return false }
+        guard !background,!live,values.count == 2,let seconds = Double(values[0]),seconds.isFinite else { return false }
         let strip = values[1] == "1"
         let interval = 1/max(1,rateHint > 0 ? rateHint : 30)
         let asset = previewAsset ?? item.asset
@@ -213,6 +290,7 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
         }
     }
     private func play() {
+        guard seekTarget == nil else { return }
         if !audioActive { activateAudio() }
         player?.rate = speed
     }
@@ -251,8 +329,11 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
                !Task.isCancelled, self?.token == ticket {
                 self?.rateHint = Double(rate)
             }
+            guard !Task.isCancelled else { return }
             let audio = try? await asset.loadMediaSelectionGroup(for:.audible)
+            guard !Task.isCancelled else { return }
             let captions = try? await asset.loadMediaSelectionGroup(for:.legible)
+            guard !Task.isCancelled else { return }
             var sizes = [String:CGSize]()
             if let url = asset as? AVURLAsset, let options = try? await url.load(.variants) {
                 for variant in options {
@@ -275,13 +356,16 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
             guard let group = groups[key] else { return "" }
             return item.currentMediaSelection.selectedMediaOption(in:group)?.displayName ?? ""
         }
-        let sizes = variants.sorted { $0.value.height > $1.value.height }.map { $0.key }
+        let local = bridge == nil ? nil : split
+        let sizes = local?.videos.keys.filter { $0 != "Авто" }.sorted {
+            $0.compare($1,options:.numeric) == .orderedDescending
+        } ?? variants.sorted { $0.value.height > $1.value.height }.map { $0.key }
         lastSize = item.presentationSize
         let status = lastSize.height > 0 ? String(Int(lastSize.height))+"p" : ""
-        host?.playbackOptions(token:ticket,rate:Double(speed),muted:av.isMuted,quality:quality,
-            audio:selected("AUDIO_TRACK"),captions:selected("CAPTIONS"),format:status,
+        host?.playbackOptions(token:ticket,rate:Double(speed),muted:av.isMuted,quality:local?.quality ?? quality,
+            audio:local?.audio ?? selected("AUDIO_TRACK"),captions:selected("CAPTIONS"),format:status,
             qualities:sizes.isEmpty ? [] : ["Авто"] + sizes,
-            tracks:groups["AUDIO_TRACK"]?.options.map { $0.displayName } ?? [],
+            tracks:local?.audios.keys.sorted() ?? groups["AUDIO_TRACK"]?.options.map { $0.displayName } ?? [],
             subtitles:groups["CAPTIONS"]?.options.map { $0.displayName } ?? [])
     }
     private func originalOption(_ group:AVMediaSelectionGroup) -> AVMediaSelectionOption? {
@@ -328,11 +412,15 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
             originalAudio = value == "true"
             manualAudio = false
             if let player { languagePolicy(player) }
+            if originalAudio, bridge != nil, let split { return choosePair("AUDIO_TRACK",split.initialAudio) }
             if let item = player?.currentItem, let ticket = token {
                 selectOriginal(item)
                 reportOptions(ticket)
             }
             return true
+        }
+        if bridge != nil, option == "QUALITY" || option == "AUDIO_TRACK" {
+            return choosePair(option,value)
         }
         guard let ticket = token, let av = player, let item = av.currentItem else { return false }
         switch option {
@@ -344,7 +432,7 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
         case "RATE":
             guard let rate = Float(value), (0.25...2).contains(rate) else { return false }
             speed = rate
-            if !paused && !interrupted && lastState != 0 { av.rate = rate }
+            if !paused && !interrupted && lastState != 0 && seekTarget == nil { av.rate = rate }
         case "MUTE": av.isMuted = value == "true"
         case "QUALITY":
             guard value == "Авто" || variants[value] != nil else { return false }
@@ -406,9 +494,8 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
         if !shortClip && !live, let video = tracks?.video {
             previewAsset = try? PilotPlayback.asset(video)
         }
-        // Prefer playable direct files to the future byte-range loader.
-        let source = streams.hlsSource?.source(manifest:true) ?? (tracks == nil ? streams.splitAdaptive?.source : nil)
-        if let source {
+        split = live ? nil : streams.splitAdaptive?.selection
+        if let source = streams.hlsSource?.source(manifest:true) {
             let asset:AVURLAsset
             do {
                 if let warm = warmAssets[content], warm.source == source {
@@ -419,41 +506,134 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
             } catch {
                 note(token,PlaybackMetric(stage:"FORMATS",result:"REJECTED"))
                 if let tracks { prepare(token,tracks); return }
-                fail(token,error is PilotPlayback.CompatibilityError
-                     ? "Раздельные дорожки fMP4 пока не поддерживаются" : "Некорректные параметры потока")
+                fail(token,"Некорректные параметры потока")
                 return
             }
             fallback = tracks
             route = "REMOTE_HLS"
             note(token,PlaybackMetric(stage:route,result:"STARTED"))
             if shortClip && retainedClips.contains(content) { warmAssets[content] = (source,asset) }
-            let item = AVPlayerItem(asset:asset)
             if originalAudio {
                 delivery = Task { @MainActor [weak self] in
                     let group = try? await asset.loadMediaSelectionGroup(for:.audible)
                     guard let self, self.token == token, !Task.isCancelled else { return }
-                    if self.originalAudio, let group, let selected = self.originalOption(group) {
-                        item.select(selected,in:group)
-                    } else if self.originalAudio, let original {
+                    if self.originalAudio, let original, group.flatMap({ self.originalOption($0) }) == nil {
                         // An English-only HLS master must not displace a verified
                         // original pair supplied alongside it.
                         self.fallback = nil
-                        self.prepare(token,original,recovery:item)
+                        self.prepare(token,original,recovery:asset)
                         return
                     }
                     self.groups["AUDIO_TRACK"] = group
-                    self.start(token,item)
+                    self.start(token,asset)
                 }
-            } else { start(token,item) }
+            } else { start(token,asset) }
         } else if let tracks {
             prepare(token,tracks)
+        } else if let split {
+            prepareLocal(token,split)
         } else {
             note(token,PlaybackMetric(stage:"FORMATS",result:"REJECTED"))
             fail(token,"Нет совместимых потоков")
         }
     }
 
-    private func prepare(_ ticket:Int32, _ tracks:PilotPlayback.Tracks, recovery:AVPlayerItem? = nil) {
+    private func choosePair(_ option:String, _ value:String) -> Bool {
+        guard let ticket = token, var next = split, next.choose(option,value) else { return false }
+        let changed = next.source != split?.source
+        split = next
+        if !changed { reportOptions(ticket); return true }
+        if initialTime == 0, let time = seekTarget?.seconds ?? player?.currentTime().seconds, time.isFinite, time > 0 {
+            initialTime = time
+        }
+        delivery?.cancel()
+        releaseItem()
+        prepareLocal(ticket,next)
+        return true
+    }
+
+    private func prepareLocal(_ ticket:Int32, _ selection:PilotPlayback.Selection,
+                              direct:PilotPlayback.Tracks? = nil, recovery:AVAsset? = nil) {
+        route = "LOCAL_HLS"
+        let origin = LocalHLSBridge { [weak self] metric in
+            DispatchQueue.main.async { self?.note(ticket,metric) }
+        }
+        bridge = origin
+        note(ticket,PlaybackMetric(stage:route,result:"STARTED"))
+        delivery = Task { @MainActor [weak self] in
+            do {
+                guard case let .splitAdaptive(video,audio,headers) = selection.source else { throw URLError(.badURL) }
+                _ = try await origin.open(video:video,audio:audio,headers:headers)
+                guard !Task.isCancelled, let self, self.token == ticket, self.bridge === origin else {
+                    await origin.close()
+                    return
+                }
+                self.delivery = nil
+                self.useLocal(self.desiredMode)
+            } catch {
+                await origin.close()
+                guard !Task.isCancelled, let self, self.token == ticket, self.bridge === origin else { return }
+                self.bridge = nil
+                var metric = PlaybackMetric(stage:"LOCAL_HLS",result:"FAILED")
+                metric.http = (error as? LocalHLSBridge.UpstreamError)?.status ?? 0
+                metric.capture(error as NSError)
+                self.note(ticket,metric)
+                if let direct, PilotPlayback.maySwitch(status:metric.http,error:error as NSError) {
+                    self.prepareDirect(ticket,direct,recovery:recovery)
+                } else if let recovery {
+                    self.route = "REMOTE_HLS"
+                    self.start(ticket,recovery)
+                } else {
+                    self.fail(ticket,"Не удалось подготовить HLS · \((error as NSError).code)")
+                }
+            }
+        }
+    }
+
+    // A superseded transition may already have changed the bridge's video gate.
+    // Always reconcile that gate, even on a quick return to the current item.
+    private func useLocal(_ next: LocalHLSBridge.Mode) {
+        guard let ticket = token, let origin = bridge, let source = split?.source,
+              pendingMode != next, pendingMode != nil || localMode != next else { return }
+        delivery?.cancel()
+        pendingMode = next
+        delivery = Task { @MainActor [weak self] in
+            do {
+                let asset = try await PilotPlayback.localAsset(source,bridge:origin,mode:next)
+                // Keep audio playing while AVFoundation prepares the master.
+                // Take the time snapshot only after this asynchronous work.
+                if next == .full && self?.localMode == .audioOnly {
+                    try Task.checkCancellation()
+                    let playable = try await withTaskCancellationHandler(operation:{
+                        try await asset.load(.isPlayable)
+                    },onCancel:{ asset.cancelLoading() })
+                    guard playable else { throw URLError(.cannotDecodeContentData) }
+                }
+                guard !Task.isCancelled, let self, self.token == ticket, self.bridge === origin else { return }
+                self.delivery = nil
+                self.pendingMode = nil
+                guard self.localMode != next else { return }
+                self.localMode = next
+                self.start(ticket,asset,replacingLocal:true)
+            } catch {
+                guard !Task.isCancelled, let self, self.token == ticket, self.bridge === origin else { return }
+                self.itemFailure(ticket,error as NSError)
+            }
+        }
+    }
+
+    private func prepare(_ ticket:Int32, _ tracks:PilotPlayback.Tracks, recovery:AVAsset? = nil) {
+        guard token == ticket else { return }
+        if let split, case let .splitAdaptive(video,audio,headers) = split.source,
+           tracks.video == .progressive(url:video.url,headers:headers),
+           tracks.audio == .progressive(url:audio.url,headers:headers) {
+            prepareLocal(ticket,split,direct:tracks,recovery:recovery)
+        } else {
+            prepareDirect(ticket,tracks,recovery:recovery)
+        }
+    }
+
+    private func prepareDirect(_ ticket:Int32, _ tracks:PilotPlayback.Tracks, recovery:AVAsset? = nil) {
         guard token == ticket else { return }
         route = tracks.stage
         attempt += " \(tracks.quality)p"
@@ -462,7 +642,7 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
             do {
                 let asset = try await PilotPlayback.prepare(tracks)
                 guard !Task.isCancelled, let self, self.token == ticket else { return }
-                self.start(ticket,AVPlayerItem(asset:asset))
+                self.start(ticket,asset)
             } catch {
                 guard !Task.isCancelled, let self, self.token == ticket else { return }
                 let failure = error as NSError
@@ -493,29 +673,54 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
         clear()
         host?.playbackFailure(token:ticket,reason:message)
     }
-    private func start(_ ticket: Int32, _ item: AVPlayerItem) {
-        guard token == ticket, player?.currentItem == nil else { return }
+    private func start(_ ticket: Int32, _ asset: AVAsset, replacingLocal:Bool = false) {
+        guard token == ticket, player?.currentItem == nil || replacingLocal else { return }
+        delivery = nil
+        let item = AVPlayerItem(asset:asset)
+        item.preferredForwardBufferDuration = 45.0
+        item.canUseNetworkResourcesForLiveStreamingWhilePaused = false
         let av = player ?? AVPlayer(playerItem:nil)
+        let replacing = av.currentItem != nil
+        if replacing {
+            // Keep the player, layer, PiP controller, session and audio session.
+            // A second transition during a seek carries its target, never a transient zero.
+            if seekTarget == nil && initialTime == 0 && lastState != 0 {
+                if lastState == 2 && av.timeControlStatus == .paused && !interrupted { paused = true }
+                let seconds = av.currentTime().seconds
+                if seconds.isFinite && seconds > 0 {
+                    seekTarget = SeekTarget(seconds:seconds,exact:true,restoring:true)
+                }
+            }
+            removeItemObservers()
+            av.pause()
+            av.currentItem?.cancelPendingSeeks()
+            groups.removeAll()
+            variants.removeAll()
+            frameShown = false
+        }
         languagePolicy(av)
         if originalAudio { selectOriginal(item) }
         av.replaceCurrentItem(with:item)
-        let view = Picture(frame:parent?.bounds ?? .zero)
-        view.autoresizingMask = [.flexibleWidth,.flexibleHeight]
-        view.isUserInteractionEnabled = false
-        view.accessibilityElementsHidden = true
-        view.video.videoGravity = .resizeAspect
-        view.video.player = av
-        picture = view
-        player = av
-        if supportsPip() {
-            pip = AVPictureInPictureController(playerLayer:view.video)
-            pip?.delegate = self
+        let view = picture ?? Picture(frame:parent?.bounds ?? .zero)
+        if !replacing {
+            view.autoresizingMask = [.flexibleWidth,.flexibleHeight]
+            view.isUserInteractionEnabled = false
+            view.accessibilityElementsHidden = true
+            view.video.videoGravity = .resizeAspect
+            view.video.player = av
+            picture = view
+            player = av
+            if supportsPip() {
+                pip = AVPictureInPictureController(playerLayer:view.video)
+                pip?.delegate = self
+            }
+            configureMode(mode:mode)
+            if !audioActive { activateAudio() }
+            if let parent { attach(container:parent) }
         }
-        configureMode(mode:mode)
-        activateAudio()
+        updateVideo()
         observeAudio(ticket)
-        inspect(ticket,item:item)
-        if let parent { attach(container:parent) }
+        if localMode != .audioOnly { inspect(ticket,item:item) }
         note(ticket,PlaybackMetric(stage:"AVPLAYER",result:"STARTED"))
         let refresh: @Sendable () -> Void = { [weak self, weak item] in
             DispatchQueue.main.async {
@@ -525,21 +730,27 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
         }
         observations = [
             item.observe(\.status,options:[.initial,.new]) { _,_ in refresh() },
+            item.observe(\.tracks,options:[.initial,.new]) { [weak self, weak item] _,_ in
+                DispatchQueue.main.async {
+                    guard let self, let item, self.player?.currentItem === item else { return }
+                    self.updateVideo()
+                }
+            },
             av.observe(\.timeControlStatus,options:[.new]) { _,_ in refresh() },
             view.video.observe(\.isReadyForDisplay,options:[.new]) { _,_ in refresh() }
         ]
         let center = NotificationCenter.default
-        notifications.append(center.addObserver(forName:.AVPlayerItemDidPlayToEndTime,object:item,queue:.main) { [weak self] _ in
-            guard let self, self.token == ticket, self.player?.currentItem === item, self.firstFrame else { return }
+        notifications.append(center.addObserver(forName:.AVPlayerItemDidPlayToEndTime,object:item,queue:.main) { [weak self, weak item] _ in
+            guard let self, let item, self.token == ticket, self.player?.currentItem === item, self.firstFrame else { return }
             self.note(ticket,PlaybackMetric(stage:"END"))
             self.emit(ticket,0,self.duration)
         })
-        notifications.append(center.addObserver(forName:.AVPlayerItemFailedToPlayToEndTime,object:item,queue:.main) { [weak self] notification in
-            guard self?.player?.currentItem === item else { return }
+        notifications.append(center.addObserver(forName:.AVPlayerItemFailedToPlayToEndTime,object:item,queue:.main) { [weak self, weak item] notification in
+            guard let item, self?.player?.currentItem === item else { return }
             self?.itemFailure(ticket,notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? NSError)
         })
-        periodic = av.addPeriodicTimeObserver(forInterval:CMTime(value:1,timescale:4),queue:.main) { _ in refresh() }
-        if !paused && initialTime == 0 { play() }
+        updateClock()
+        if !paused && !interrupted && lastState != 0 && initialTime == 0 && seekTarget == nil { play() }
     }
     private func itemFailure(_ ticket: Int32, _ error: NSError?) {
         guard token == ticket else { return }
@@ -573,7 +784,12 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
             itemFailure(ticket,(item.error ?? av.error) as NSError?)
             return
         }
-        guard item.status == .readyToPlay, !waitingForSeek, lastState != 0 else { return }
+        guard item.status == .readyToPlay, !waitingForSeek else { return }
+        if let target = seekTarget {
+            seek(target.seconds,ticket,exact:target.exact,restoring:target.restoring)
+            return
+        }
+        guard lastState != 0 else { return }
         let length = item.duration.seconds
         if !live && length.isFinite && length > 0 { duration = length }
         let range = item.seekableTimeRanges.last?.timeRangeValue
@@ -596,9 +812,9 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
         let t = av.currentTime().seconds
         guard t.isFinite, t >= 0 else { return }
         guard firstFrame || picture?.video.isReadyForDisplay == true ||
-            (UIApplication.shared.applicationState == .background && audioActive && av.timeControlStatus == .playing && t > 0) else { return }
+            (background && audioActive && av.timeControlStatus == .playing && t > 0) else { return }
         if lastSize != item.presentationSize { reportOptions(ticket) }
-        if !frameShown && picture?.video.isReadyForDisplay == true {
+        if !frameShown && localMode != .audioOnly && picture?.video.isReadyForDisplay == true {
             frameShown = true
             host?.frameShown(token:ticket,video:content)
             note(ticket,PlaybackMetric(stage:"FIRST_FRAME"))
@@ -630,29 +846,24 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
         lastState = state
         host?.receive(token:ticket,video:content,code:state,time:t,duration:duration,index:playlistIndex,length:0)
     }
-    private func stopProbe() {
-        frameProbe?.cancel()
-        frameProbe = nil
-        if let sampleOutput { player?.currentItem?.remove(sampleOutput) }
-        sampleOutput = nil
-    }
-
-    private func seek(_ seconds: Double, _ ticket: Int32, exact:Bool = false) {
+    private func seek(_ seconds: Double, _ ticket: Int32, exact:Bool = false, restoring:Bool = false) {
         guard let av = player, let item = av.currentItem, seconds.isFinite, seconds >= 0 else { return }
         let start = ProcessInfo.processInfo.systemUptime
         seekID &+= 1
         let id = seekID
         seekTimeout?.cancel()
-        stopProbe()
         if waitingForSeek {
             note(ticket,PlaybackMetric(stage:"POSITION",result:"CANCELLED",request:id-1))
             item.cancelPendingSeeks()
             waitingForSeek = false
         }
+        seekTarget = SeekTarget(seconds:seconds,exact:exact,restoring:restoring)
+        if localMode != nil && item.status == .unknown { return }
         let ranges = item.seekableTimeRanges.map { $0.timeRangeValue }
         let goal = duration > 0 && seconds >= duration-0.001 ? max(0,duration-1/600.0) : seconds
         let time = CMTime(seconds:goal,preferredTimescale:exact ? 60000 : 600)
-        guard ranges.contains(where:{ CMTimeRangeContainsTime($0,time:time) }) else {
+        guard restoring || ranges.contains(where:{ CMTimeRangeContainsTime($0,time:time) }) else {
+            seekTarget = nil
             host?.seekResult(token:ticket,seconds:seconds,actual:0,accepted:false)
             note(ticket,PlaybackMetric(stage:"POSITION",result:"REJECTED",request:id))
             if !paused && !interrupted && lastState == nil { play() }
@@ -660,19 +871,18 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
         }
         let buffered = item.loadedTimeRanges.contains { CMTimeRangeContainsTime($0.timeRangeValue,time:time) }
         seekLog.info("adapter id=\(id) uptime=\(start) buffered=\(buffered) route=\(self.route,privacy:.public)")
-        let output = AVPlayerItemVideoOutput(pixelBufferAttributes:nil)
-        item.add(output)
-        sampleOutput = output
         waitingForSeek = true
         let timeout = DispatchWorkItem { [weak self, weak item] in
             guard let self, let item, self.seekID == id, self.token == ticket,
                   self.player?.currentItem === item, self.waitingForSeek else { return }
             self.seekID &+= 1
             self.waitingForSeek = false
+            self.seekTarget = nil
             item.cancelPendingSeeks()
-            self.stopProbe()
-            self.host?.seekResult(token:ticket,seconds:seconds,actual:0,accepted:false)
+            self.seekTimeout = nil
             self.note(ticket,PlaybackMetric(stage:"POSITION",result:"FAILED",request:id))
+            if restoring { self.fail(ticket,"Не удалось восстановить позицию"); return }
+            self.host?.seekResult(token:ticket,seconds:seconds,actual:0,accepted:false)
             self.refresh(ticket)
         }
         seekTimeout = timeout
@@ -683,7 +893,9 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
                 guard let self, let item, self.token == ticket, self.seekID == id,
                       let av = self.player, av.currentItem === item else { return }
                 self.seekTimeout?.cancel()
+                self.seekTimeout = nil
                 self.waitingForSeek = false
+                self.seekTarget = nil
                 let actual = av.currentTime().seconds
                 let ok = done && actual.isFinite
 #if SABR_UI_TEST && targetEnvironment(simulator)
@@ -695,25 +907,12 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
                 if ok {
                     self.lastState = nil
                     if !self.paused && !self.interrupted && av.rate == 0 { self.play() }
+                } else if restoring {
+                    self.fail(ticket,"Не удалось восстановить позицию")
+                    return
                 }
                 self.refresh(ticket)
-                self.host?.seekResult(token:ticket,seconds:seconds,actual:ok ? actual : 0,accepted:ok)
-                guard ok, self.seekID == id else { self.stopProbe(); return }
-                // The decoder's first available sample is a proxy, not proof of display.
-                self.frameProbe = Task { @MainActor [weak self, weak item] in
-                    for _ in 0..<120 {
-                        guard let self, let item, !Task.isCancelled, self.seekID == id,
-                              self.player?.currentItem === item else { return }
-                        let now = item.currentTime()
-                        if output.hasNewPixelBuffer(forItemTime:now) && self.picture?.video.isReadyForDisplay == true {
-                            let ms = Int64((ProcessInfo.processInfo.systemUptime-start)*1000)
-                            self.seekLog.info("sample id=\(id) elapsedMs=\(ms) completeMs=\(elapsed) error=\(actual-seconds)")
-                            break
-                        }
-                        try? await Task.sleep(nanoseconds:16_000_000)
-                    }
-                    if self?.seekID == id { self?.stopProbe() }
-                }
+                if !restoring { self.host?.seekResult(token:ticket,seconds:seconds,actual:ok ? actual : 0,accepted:ok) }
             }
         }
     }
@@ -724,11 +923,34 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
         case "play":
             paused = false
             interrupted = false
-            if !waitingForSeek { play() }
+            if !waitingForSeek && seekTarget == nil { play() }
         case "seek":
             if player?.currentItem == nil { initialTime = max(0,seconds) }
             else { seek(seconds,token) }
         default: break
+        }
+    }
+    deinit {
+        delivery?.cancel()
+        inspection?.cancel()
+        seekTimeout?.cancel()
+        generator?.cancelAllCGImageGeneration()
+        for task in warmTasks.values { task.cancel() }
+        for handle in notifications { NotificationCenter.default.removeObserver(handle) }
+        if let periodic { player?.removeTimeObserver(periodic) }
+        if let origin = bridge { Task { await origin.close() } }
+        // A mounted layer can outlive its adapter if the host disappears
+        // without the usual clear(). Only touch this adapter's own view.
+        if let picture {
+            DispatchQueue.main.async { [player, pip] in
+                pip?.delegate = nil
+                pip?.stopPictureInPicture()
+                player?.pause()
+                player?.currentItem?.cancelPendingSeeks()
+                player?.replaceCurrentItem(with:nil)
+                picture.video.player = nil
+                picture.removeFromSuperview()
+            }
         }
     }
     func clear() {
@@ -737,6 +959,7 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
         delivery?.cancel()
         delivery = nil
         fallback = nil
+        split = nil
         switching = false
         releaseItem()
         player = nil
@@ -756,28 +979,40 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
         previewAsset = nil
         rateHint = 0
     }
-    private func releaseItem() {
+    private func removeItemObservers() {
         cancelImages()
         seekID &+= 1
         seekTimeout?.cancel()
         seekTimeout = nil
-        stopProbe()
-        frameShown = false
+        waitingForSeek = false
         inspection?.cancel()
         inspection = nil
-        pip?.delegate = nil
-        pip?.stopPictureInPicture()
-        pip = nil
-        interrupted = false
-        quality = "Авто"
-        variants.removeAll()
-        groups.removeAll()
-        lastSize = .zero
         observations.removeAll()
         for handle in notifications { NotificationCenter.default.removeObserver(handle) }
         notifications.removeAll()
         if let periodic { player?.removeTimeObserver(periodic) }
         periodic = nil
+    }
+    private func releaseItem() {
+        if let origin = bridge {
+            bridge = nil
+            Task { await origin.close() }
+        }
+        removeItemObservers()
+        localMode = nil
+        pendingMode = nil
+        seekTarget = nil
+        frameShown = false
+        pip?.delegate = nil
+        pip?.stopPictureInPicture()
+        pip = nil
+        pipStarting = false
+        disabledVideo.removeAllObjects()
+        interrupted = false
+        quality = "Авто"
+        variants.removeAll()
+        groups.removeAll()
+        lastSize = .zero
         player?.pause()
         player?.currentItem?.cancelPendingSeeks()
         player?.replaceCurrentItem(with:nil)
@@ -788,7 +1023,6 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
         firstFrame = false
         advanced = false
         milestone = 0
-        waitingForSeek = false
         lastState = nil
     }
 }

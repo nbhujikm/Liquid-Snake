@@ -70,7 +70,9 @@ import UIKit
         login = (ticket,nav,done)
         presenter.present(nav,animated:true) { [weak self, weak web] in
             guard self?.login?.ticket == ticket else { return }
-            web?.load(URLRequest(url:Self.signInURL,cachePolicy:.reloadIgnoringLocalCacheData))
+            if web?.load(URLRequest(url:Self.signInURL,cachePolicy:.reloadIgnoringLocalCacheData)) == nil {
+                self?.finishLogin("Не удалось открыть YouTube.")
+            }
         }
     }
 
@@ -129,6 +131,10 @@ import UIKit
     func webView(_ webView:WKWebView,didFail navigation:WKNavigation!,withError error:Error) {
         loginFailed(webView,error)
     }
+    func webViewWebContentProcessDidTerminate(_ webView:WKWebView) {
+        guard loginWeb === webView else { return }
+        finishLogin("Страница входа закрылась. Повторите вход.")
+    }
     private func loginFailed(_ web:WKWebView,_ error:Error) {
         guard loginWeb === web, (error as NSError).code != NSURLErrorCancelled else { return }
         finishLogin("Не удалось открыть YouTube. Проверьте соединение.")
@@ -139,20 +145,26 @@ import UIKit
         loginCheck?.cancel()
         loginCheck = nil
         login = nil
-        let web = item.nav.topViewController?.viewIfLoaded as? WKWebView
+        let page = item.nav.topViewController
+        let web = page?.viewIfLoaded as? WKWebView
         web?.navigationDelegate = nil
+        web?.uiDelegate = nil
         web?.stopLoading()
-        item.nav.dismiss(animated:true) { item.done(message) }
+        item.nav.dismiss(animated:true) { [weak page, done = item.done] in
+            page?.view = nil
+            done(message)
+        }
     }
 
     func inspectProfile(_ ticket:Int32,done:@escaping (String,Bool)->Void) {
         guard !clearing, UIApplication.shared.applicationState != .background else {
             done("Загрузка источника прервана.",false); return
         }
-        let task = Task { @MainActor [weak self] in
-            guard let self, !Task.isCancelled else { return }
-            let signedIn = await nativeFetcher.hasSession(in:session())
-            guard !Task.isCancelled, let run = runs.removeValue(forKey:ticket) else { return }
+        let profile = session()
+        let task = Task { @MainActor [weak self, nativeFetcher] in
+            guard !Task.isCancelled else { return }
+            let signedIn = await nativeFetcher.hasSession(in:profile)
+            guard !Task.isCancelled, let run = self?.runs.removeValue(forKey:ticket) else { return }
             run.reply("",signedIn)
         }
         runs[ticket] = (task,done)
@@ -170,6 +182,12 @@ import UIKit
             run.task.cancel()
             run.reply("Загрузка источника прервана.",false)
         }
+    }
+    func shutdown() {
+        waitingTicket = nil
+        stop()
+        finishLogin("Вход отменён.")
+        store = nil
     }
     func clearSession(_ done:@escaping ()->Void = {}) {
         clearing = true

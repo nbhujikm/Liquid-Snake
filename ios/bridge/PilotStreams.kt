@@ -20,7 +20,9 @@ class AppleAdaptiveTrack internal constructor(
 )
 
 class AppleSplitAdaptive internal constructor(
-    val video: AppleAdaptiveTrack, val audio: AppleAdaptiveTrack, headers: Map<String,String> = emptyMap()
+    val video: AppleAdaptiveTrack, val audio: AppleAdaptiveTrack, headers: Map<String,String> = emptyMap(),
+    val videos: Map<String,AppleAdaptiveTrack> = emptyMap(),
+    val audios: Map<String,AppleAdaptiveTrack> = emptyMap()
 ) {
     val headers = headers.toMap()
 }
@@ -42,7 +44,7 @@ class AppleStreams internal constructor(
 internal class StreamUnavailable(message:String,val domain:FailureDomain = FailureDomain.OTHER) : Exception(message)
 
 internal object PilotStreams {
-    const val VISITOR = "https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false"
+    const val VISITOR = "$YOUTUBE/youtubei/v1/visitor_id?prettyPrint=false"
     const val PLAYER = "https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false"
     private val headers = mapOf("Content-Type" to "application/json",
         "User-Agent" to "LiquidSnake/1.1", "X-Goog-Api-Format-Version" to "2")
@@ -109,6 +111,7 @@ internal object PilotStreams {
     private fun JsonObject.text(key: String) = (get(key) as? JsonPrimitive)?.contentOrNull
     private fun JsonObject.obj(key: String) = get(key) as? JsonObject
     private val aac = setOf("mp4a.40.2","mp4a.40.5","mp4a.40.29")
+    private val videoCodecs = setOf("avc1","hvc1")
     private fun JsonObject.codecs(type:String):List<String> {
         val fields = text("mimeType")?.split(';') ?: return emptyList()
         if (!fields.first().trim().equals(type,ignoreCase=true)) return emptyList()
@@ -220,11 +223,13 @@ internal object PilotStreams {
         val manifest = data.text("hlsManifestUrl")?.takeIf { it.matches(hls) }
         val duration = details.text("lengthSeconds")?.toDoubleOrNull()?.takeIf { it in 0.0..604800.0 } ?: 0.0
         val options = mutableMapOf<Int,AppleMP4>()
+        val rates = mutableMapOf<Int,Int>()
         val adaptive = data.rows("adaptiveFormats")
         val originalLanguage = adaptive.firstNotNullOfOrNull {
             if (it.original()) it.obj("audioTrack")?.text("id")?.substringBefore('.') else null
         }?.takeIf { it.matches(Regex("[a-zA-Z]{2,3}(-[a-zA-Z0-9]+)*")) }.orEmpty()
         val originals = mutableMapOf<Int,AppleMP4>()
+        val indexed = mutableMapOf<Int,AppleAdaptiveTrack>()
         if (details.text("isLive") != "true") {
             val audio = adaptive.filter { it.codecs("audio/mp4").singleOrNull() in aac }
                 .maxByOrNull {
@@ -235,15 +240,17 @@ internal object PilotStreams {
                 }?.text("url")
             fun add(row: JsonObject, sound: String?) {
                 val codecs = row.codecs("video/mp4")
-                if (codecs.none { it.startsWith("avc1.") || it.startsWith("hvc1.") }) return
+                if (codecs.none { it.substringBefore('.') in videoCodecs && it.substringAfter('.',"").isNotEmpty() }) return
                 if (sound == null && (codecs.size != 2 || codecs.none { it in aac })) return
                 if (sound != null && codecs.size != 1) return
                 val height = row.text("height")?.toIntOrNull() ?: return
                 val width = row.text("width")?.toIntOrNull() ?: height
                 val quality = minOf(width,height)
                 if (quality !in 1..1080 || maxOf(width,height) > 1920) return
+                if (sound != null) row.adaptiveTrack("video/mp4")?.let { indexed[quality] = it }
                 options[quality] = AppleMP4(AppleMediaFile(row.getValue("url").jsonPrimitive.content,mediaHeaders),
                     sound?.let { AppleMediaFile(it,mediaHeaders) },quality)
+                rates[quality] = row.text("fps")?.toIntOrNull()?.takeIf { it > 0 } ?: 0
             }
             if (audio != null) adaptive.forEach { add(it,audio) }
             if (audio != null && adaptive.any { it.text("url") == audio && it.original() }) originals.putAll(options)
@@ -259,10 +266,22 @@ internal object PilotStreams {
                 ?.adaptiveTrack("video/mp4") ?: return@let null
             val audio = adaptive.firstOrNull { it.text("url") == sound.url }
                 ?.adaptiveTrack("audio/mp4") ?: return@let null
-            AppleSplitAdaptive(video,audio,mediaHeaders)
+            // Keep the selected pair first. Only expose alternatives with their own valid ranges.
+            val audios = linkedMapOf<String,AppleAdaptiveTrack>()
+            for (row in adaptive.sortedByDescending { it.text("url") == sound.url }) {
+                if (row.codecs("audio/mp4").singleOrNull() !in aac) continue
+                val track = row.adaptiveTrack("audio/mp4") ?: continue
+                val info = row.obj("audioTrack")
+                val label = info?.text("displayName")?.trim()?.takeIf { it.isNotBlank() }
+                    ?: info?.text("id")?.substringBefore('.')?.takeIf { it.isNotBlank() }
+                    ?: if (track.url == sound.url) "Audio" else continue
+                if (label !in audios) audios[label] = if (track.url == sound.url) audio else track
+            }
+            AppleSplitAdaptive(video,audio,mediaHeaders,
+                indexed.mapKeys { "${it.key}p" },audios.toMap())
         }
         return AppleStreams(id,manifest?.let { AppleMediaFile(it,mediaHeaders) },selected,duration,originalLanguage,
             originals[chosen],details.text("isLive") == "true",
-            adaptive.firstOrNull { it.text("height")?.toIntOrNull()==best }?.text("fps")?.toIntOrNull() ?: 0,split)
+            rates[best] ?: 0,split)
     }
 }

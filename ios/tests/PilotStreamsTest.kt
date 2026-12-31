@@ -62,6 +62,19 @@ class PilotStreamsTest {
         assertEquals("avc1.4d401f",split.video.codec)
         assertEquals("mp4a.40.2",split.audio.codec)
         assertEquals(81.25,split.video.duration)
+        val dub = JsonObject(indexed(format("dub","mp4a.40.2"),900) + ("audioTrack" to buildJsonObject {
+            put("displayName","English")
+        }))
+        val hd = indexed(format("hd","avc1.64002A",1080,1920),800)
+        val alternatives = assertNotNull(PilotStreams.select(id,response(listOf(
+            dub,a,v,hd,indexed(format("4k","avc1.64002A",2160,3840),800),
+            format("no-index","avc1.64002A",480,854)),hls=null)).splitAdaptive)
+        assertEquals(setOf("720p","1080p"),alternatives.videos.keys)
+        assertEquals(base+"hd",alternatives.videos["1080p"]?.url)
+        assertEquals(split.video.url,alternatives.video.url)
+        assertEquals(split.audio.url,alternatives.audio.url)
+        assertEquals(base+"dub",alternatives.audios["English"]?.url)
+        assertEquals(alternatives.audio,alternatives.audios["Audio"])
         for (bad in listOf(indexed(video,-1),indexed(video,599),video)) {
             val direct = PilotStreams.select(id,response(listOf(bad,a),hls=null))
             assertNull(direct.splitAdaptive)
@@ -112,6 +125,19 @@ class PilotStreamsTest {
                 response(listOf(drm,audio),hls=null),response(listOf(audio),hls="https://untrusted.invalid/file.m3u8"),
                 response(listOf(video),hls=null))) {
             assertFailsWith<StreamUnavailable> { PilotStreams.select(id,body) }
+        }
+    }
+
+    @Test fun frameRateBelongsToTheChosenAVCOrHEVCTrackEvenInPortrait() {
+        val unsupported = JsonObject(format("av1","av01.0.08M.08") + ("fps" to JsonPrimitive(60)))
+        val opus = JsonObject(format("opus","opus") + ("mimeType" to JsonPrimitive("audio/webm; codecs=\"opus\"")))
+        for (codec in listOf("avc1.4D401F","hvc1.1.6.L93.B0")) {
+            val portrait = JsonObject(format("portrait",codec,1280,720) + ("fps" to JsonPrimitive(24)))
+            val streams = PilotStreams.select(id,response(listOf(unsupported,audio,portrait,
+                format("vp9","vp09.00.10.08"),opus),hls=null))
+            assertEquals(base + "portrait",streams.video)
+            assertEquals(base + "atype=original",streams.audio)
+            assertEquals(24,streams.fps)
         }
     }
 

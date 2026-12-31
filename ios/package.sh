@@ -16,12 +16,14 @@ echo "Device SDK $sdk"
 plutil -lint ios/LiquidSnake.xcodeproj/project.pbxproj
 xcrun swiftc -parse-as-library ios/app/Controls.swift ios/tests/PanelChecks.swift -o "$stage/PanelChecks"
 "$stage/PanelChecks"
-xcrun swiftc -parse-as-library ios/app/PilotPlayback.swift ios/tests/PilotChecks.swift -o "$stage/PilotChecks"
+xcrun swiftc -parse-as-library ios/app/PlaybackWire.swift ios/app/HLSIndex.swift ios/app/LocalHLSBridge.swift ios/app/PilotPlayback.swift ios/tests/PilotChecks.swift -o "$stage/PilotChecks"
 "$stage/PilotChecks"
 xcrun swiftc -parse-as-library ios/app/PlaybackWire.swift ios/app/Sabr.swift ios/app/LocalHLS.swift ios/tests/SabrChecks.swift -o "$stage/SabrChecks"
 "$stage/SabrChecks"
 xcrun swiftc -parse-as-library ios/app/GuestPolicy.swift ios/tests/GuestChecks.swift -o "$stage/GuestChecks"
 "$stage/GuestChecks"
+xcrun swiftc -parse-as-library ios/app/RequestSessionContext.swift ios/app/HeadlessPageEvaluator.swift ios/tests/RequestSessionChecks.swift -o "$stage/RequestSessionChecks"
+"$stage/RequestSessionChecks"
 xcrun swift ios/MakeAppIcon.swift "$PWD/ios/build/Assets.xcassets"
 ./gradlew :shared:linkReleaseFrameworkIosArm64
 xcodebuild -quiet -project ios/LiquidSnake.xcodeproj -target LiquidSnake \

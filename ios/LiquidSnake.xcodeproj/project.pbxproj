@@ -12,10 +12,14 @@
 		300000000000000000000003 /* app/GoogleVideo-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000003 /* app/GoogleVideo-LICENSE.txt */; };
 		300000000000000000000004 /* build/Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000004 /* build/Assets.xcassets */; };
 		300000000000000000000006 /* app/GuestPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000006 /* app/GuestPolicy.swift */; };
+		300000000000000000000015 /* app/RequestSessionContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000015 /* app/RequestSessionContext.swift */; };
+		300000000000000000000018 /* app/HeadlessPageEvaluator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000018 /* app/HeadlessPageEvaluator.swift */; };
 		300000000000000000000007 /* app/SystemPlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000007 /* app/SystemPlayback.swift */; };
 		300000000000000000000008 /* app/Controls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000008 /* app/Controls.swift */; };
 		300000000000000000000009 /* app/PlaybackWire.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000009 /* app/PlaybackWire.swift */; };
 		300000000000000000000010 /* app/PilotPlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000010 /* app/PilotPlayback.swift */; };
+		300000000000000000000016 /* app/HLSIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000016 /* app/HLSIndex.swift */; };
+		300000000000000000000017 /* app/LocalHLSBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000017 /* app/LocalHLSBridge.swift */; };
 		300000000000000000000011 /* app/AppHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000011 /* app/AppHost.swift */; };
 		300000000000000000000012 /* app/Diagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000012 /* app/Diagnostics.swift */; };
 		300000000000000000000013 /* app/GoogleAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000013 /* app/GoogleAccount.swift */; };
@@ -31,10 +35,14 @@
 		200000000000000000000004 /* build/Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = build/Assets.xcassets; sourceTree = "<group>"; };
 		200000000000000000000005 /* LiquidSnake.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = LiquidSnake.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		200000000000000000000006 /* app/GuestPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/GuestPolicy.swift; sourceTree = "<group>"; };
+		200000000000000000000015 /* app/RequestSessionContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/RequestSessionContext.swift; sourceTree = "<group>"; };
+		200000000000000000000018 /* app/HeadlessPageEvaluator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/HeadlessPageEvaluator.swift; sourceTree = "<group>"; };
 		200000000000000000000007 /* app/SystemPlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/SystemPlayback.swift; sourceTree = "<group>"; };
 		200000000000000000000008 /* app/Controls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/Controls.swift; sourceTree = "<group>"; };
 		200000000000000000000009 /* app/PlaybackWire.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/PlaybackWire.swift; sourceTree = "<group>"; };
 		200000000000000000000010 /* app/PilotPlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/PilotPlayback.swift; sourceTree = "<group>"; };
+		200000000000000000000016 /* app/HLSIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/HLSIndex.swift; sourceTree = "<group>"; };
+		200000000000000000000017 /* app/LocalHLSBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/LocalHLSBridge.swift; sourceTree = "<group>"; };
 		200000000000000000000011 /* app/AppHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/AppHost.swift; sourceTree = "<group>"; };
 		200000000000000000000012 /* app/Diagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/Diagnostics.swift; sourceTree = "<group>"; };
 		200000000000000000000013 /* app/GoogleAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/GoogleAccount.swift; sourceTree = "<group>"; };
@@ -70,10 +78,14 @@
 				200000000000000000000003 /* app/GoogleVideo-LICENSE.txt */,
 				200000000000000000000004 /* build/Assets.xcassets */,
 				200000000000000000000006 /* app/GuestPolicy.swift */,
+				200000000000000000000015 /* app/RequestSessionContext.swift */,
+				200000000000000000000018 /* app/HeadlessPageEvaluator.swift */,
 				200000000000000000000007 /* app/SystemPlayback.swift */,
 				200000000000000000000008 /* app/Controls.swift */,
 				200000000000000000000009 /* app/PlaybackWire.swift */,
 				200000000000000000000010 /* app/PilotPlayback.swift */,
+				200000000000000000000016 /* app/HLSIndex.swift */,
+				200000000000000000000017 /* app/LocalHLSBridge.swift */,
 				200000000000000000000011 /* app/AppHost.swift */,
 				200000000000000000000012 /* app/Diagnostics.swift */,
 				200000000000000000000013 /* app/GoogleAccount.swift */,
@@ -154,10 +166,14 @@
 				300000000000000000000001 /* app/NativeMovie.swift in Sources */,
 				300000000000000000000002 /* app/Screen.swift in Sources */,
 				300000000000000000000006 /* app/GuestPolicy.swift in Sources */,
+				300000000000000000000015 /* app/RequestSessionContext.swift in Sources */,
+				300000000000000000000018 /* app/HeadlessPageEvaluator.swift in Sources */,
 				300000000000000000000007 /* app/SystemPlayback.swift in Sources */,
 				300000000000000000000008 /* app/Controls.swift in Sources */,
 				300000000000000000000009 /* app/PlaybackWire.swift in Sources */,
 				300000000000000000000010 /* app/PilotPlayback.swift in Sources */,
+				300000000000000000000016 /* app/HLSIndex.swift in Sources */,
+				300000000000000000000017 /* app/LocalHLSBridge.swift in Sources */,
 				300000000000000000000011 /* app/AppHost.swift in Sources */,
 				300000000000000000000012 /* app/Diagnostics.swift in Sources */,
 				300000000000000000000013 /* app/GoogleAccount.swift in Sources */,
