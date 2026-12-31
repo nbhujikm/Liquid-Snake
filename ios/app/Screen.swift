@@ -528,6 +528,7 @@ private struct Timeline: SwiftUI.View {
             : String(format:"%d:%02d",s/60,s%60)
     }
     var body: some SwiftUI.View {
+        let _ = UIRenderTracker.active?.record(.progress)
         HStack(spacing:9) {
             if !compact {
                 Text(live ? "−"+time(duration-value) : time(value)).font(.caption.bold().monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
@@ -742,6 +743,7 @@ private struct CapsuleProgress: SwiftUI.View {
     let duration: Double
     let preview: Double?
     var body: some SwiftUI.View {
+        let _ = UIRenderTracker.active?.record(.capsuleProgress)
         GeometryReader { frame in
             let part = duration > 0 ? min(1,max(0,(preview ?? clock.pending ?? clock.seconds)/duration)) : 0
             if part > 0 {
@@ -1702,9 +1704,9 @@ private struct PlayerSettings: UIViewRepresentable {
         button.accessibilityLabel = "Настройки плеера"
         button.accessibilityIdentifier = "player.settings"
         button.showsMenuAsPrimaryAction = true
-        button.menu = UIMenu(children:[UIDeferredMenuElement.uncached { [weak model] complete in
+        button.menu = UIMenu(children:[UIDeferredMenuElement.uncached { [weak model, weak button] complete in
             guard let model, let page = model.page else { complete([]); return }
-            complete(Self.elements(page,model))
+            complete(Self.elements(page,model) + [UILayoutTelemetry.menu(in:button?.window)])
         }])
         return button
     }
@@ -2317,6 +2319,7 @@ private struct PlaylistPanel: SwiftUI.View {
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body:some SwiftUI.View {
+        let _ = UIRenderTracker.active?.record(.playlist)
         VStack(spacing:0) {
             Divider()
             Button {
@@ -3490,6 +3493,7 @@ private struct MainUI: SwiftUI.View {
             .padding(.horizontal,12).controlGlass(Capsule()).id(page.sessionKey)
     }
     private func mediaButton(_ item: AppleItem, compact: Bool = false) -> some SwiftUI.View {
+        UIRenderTracker.active?.record(.controls)
         let primary = item.action == "PAUSE" || item.action == "RESUME"
         let side: CGFloat = primary && !compact ? 64 : 44
         return Button { model.perform(item) } label: {

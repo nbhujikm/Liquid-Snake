@@ -24,6 +24,11 @@ final class InteractionWindow: UIWindow {
     private var blockedPans: [UIPanGestureRecognizer] = []
     static var holdingControl: Bool { current?.pressed == true }
 
+    override func motionEnded(_ motion:UIEvent.EventSubtype, with event:UIEvent?) {
+        if motion == .motionShake && isKeyWindow { UILayoutTelemetry.copySnapshot(in:self) }
+        super.motionEnded(motion,with:event)
+    }
+
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         // At initial hit-testing UIKit may not yet include the new touch in allTouches.
         if pressed, event?.type == .touches, let first,
