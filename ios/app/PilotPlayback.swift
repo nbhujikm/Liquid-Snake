@@ -1,27 +1,47 @@
 import AVFoundation
 import Foundation
 
+struct AdaptiveTrack: Equatable, Sendable {
+    let url: URL
+    // Inclusive byte offsets, duration in seconds.
+    let initRange: ClosedRange<Int64>
+    let indexRange: ClosedRange<Int64>
+    let codec: String
+    let duration: TimeInterval
+}
+
+enum StreamSource: Equatable, Sendable {
+    case hls(url: URL, headers: [String:String])
+    case progressive(url: URL, headers: [String:String])
+    case splitAdaptive(video: AdaptiveTrack, audio: AdaptiveTrack, headers: [String:String])
+}
+
 enum PilotPlayback {
+    enum CompatibilityError: Error { case splitAdaptive }
+
+    // Direct MP4 files can already be composed without a range loader.
     struct Tracks: Sendable {
-        let video: URL
-        let audio: URL?
+        let video: StreamSource
+        let audio: StreamSource?
         let quality: Int32
 
-        init?(video: String?, audio: String?, quality: Int32) {
-            guard let url = PilotPlayback.validated(video, manifest:false), (1...1080).contains(quality) else { return nil }
-            self.video = url
+        init?(video: StreamSource, audio: StreamSource?, quality: Int32) {
+            guard case .progressive = video, (1...1080).contains(quality) else { return nil }
+            if let audio { guard case .progressive = audio else { return nil } }
+            self.video = video
+            self.audio = audio
             self.quality = quality
-            self.audio = PilotPlayback.validated(audio,manifest:false)
-            if audio != nil && self.audio == nil { return nil }
         }
         var stage: String { audio == nil ? "MUXED_MP4" : "SEPARATE_TRACKS" }
     }
 
-    static func validated(_ text:String?, manifest:Bool) -> URL? {
+    static func validated(_ text:String?, manifest:Bool, cdnHost:String? = nil) -> URL? {
         guard let text, let url = URL(string:text), url.absoluteString == text,
               url.scheme == "https", url.user == nil, url.password == nil,
               url.port == nil, url.fragment == nil, let host = url.host?.lowercased() else { return nil }
-        if manifest {
+        if let cdnHost {
+            guard !host.isEmpty, host == cdnHost.lowercased() else { return nil }
+        } else if manifest {
             guard host == "manifest.googlevideo.com", url.path.hasPrefix("/api/manifest/hls") else { return nil }
         } else {
             guard host.hasSuffix(".googlevideo.com"), url.path == "/videoplayback", url.query != nil else { return nil }
@@ -40,19 +60,45 @@ enum PilotPlayback {
         return true
     }
 
-    static func asset(_ url: URL, mime: String) -> AVURLAsset {
+    static func configuration(_ source:StreamSource, audio:Bool = false) throws -> (url:URL,options:[String:Any]) {
+        let url:URL, headers:[String:String], mime:String
+        switch source {
+        case let .hls(target,fields):
+            (url,headers,mime) = (target,fields,"application/vnd.apple.mpegurl")
+        case let .progressive(target,fields):
+            (url,headers,mime) = (target,fields,audio ? "audio/mp4" : "video/mp4")
+        case .splitAdaptive:
+            throw CompatibilityError.splitAdaptive
+        }
+        guard url.scheme == "https", url.host != nil, url.user == nil, url.password == nil,
+              url.port == nil, url.fragment == nil else { throw URLError(.badURL) }
         var options: [String:Any] = [AVURLAssetHTTPCookiesKey:[HTTPCookie]()]
+        if !headers.isEmpty {
+            var names = Set<String>()
+            for (key,value) in headers {
+                guard key.range(of:"^[A-Za-z0-9-]+$",options:.regularExpression) != nil,
+                      key.rangeOfCharacter(from:.controlCharacters) == nil,
+                      names.insert(key.lowercased()).inserted,
+                      value.rangeOfCharacter(from:.controlCharacters) == nil else { throw URLError(.badURL) }
+            }
+            options["AVURLAssetHTTPHeaderFieldsKey"] = headers
+        }
         if #available(iOS 17.0, macOS 14.0, *) { options[AVURLAssetOverrideMIMETypeKey] = mime }
-        return AVURLAsset(url:url,options:options)
+        return (url,options)
+    }
+
+    static func asset(_ source: StreamSource, audio: Bool = false) throws -> AVURLAsset {
+        let config = try configuration(source,audio:audio)
+        return AVURLAsset(url:config.url,options:config.options)
     }
 
     // AVFoundation retrieves the public files on demand. Both media tracks
     // belong to a single composition and advance with the same player clock.
     static func prepare(_ tracks: Tracks) async throws -> AVAsset {
         try Task.checkCancellation()
-        let video = asset(tracks.video,mime:"video/mp4")
-        guard let audioURL = tracks.audio else { return video }
-        let audio = asset(audioURL,mime:"audio/mp4")
+        let video = try asset(tracks.video)
+        guard let soundSource = tracks.audio else { return video }
+        let audio = try asset(soundSource,audio:true)
         return try await withTaskCancellationHandler(operation:{
             async let pictures = video.loadTracks(withMediaType:.video)
             async let sound = audio.loadTracks(withMediaType:.audio)

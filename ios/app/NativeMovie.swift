@@ -4,6 +4,39 @@ import AVKit
 import os
 import LiquidSnakeCore
 
+private extension AppleMediaFile {
+    func source(manifest:Bool) -> StreamSource? {
+        guard let url = PilotPlayback.validated(self.url,manifest:manifest,cdnHost:cdnHost) else { return nil }
+        return manifest ? .hls(url:url,headers:headers) : .progressive(url:url,headers:headers)
+    }
+}
+
+private extension PilotPlayback.Tracks {
+    init?(_ files:AppleMP4) {
+        guard let video = files.video.source(manifest:false) else { return nil }
+        let audio = files.audio?.source(manifest:false)
+        guard files.audio == nil || audio != nil else { return nil }
+        self.init(video:video,audio:audio,quality:files.quality)
+    }
+}
+
+private extension AppleAdaptiveTrack {
+    var track:AdaptiveTrack? {
+        guard let url = PilotPlayback.validated(self.url,manifest:false,cdnHost:cdnHost),
+              startOfInit >= 0, startOfInit <= endOfInit, endOfInit < indexStart, indexStart <= indexEnd,
+              duration.isFinite, duration > 0, !codec.isEmpty else { return nil }
+        return AdaptiveTrack(url:url,initRange:startOfInit...endOfInit,indexRange:indexStart...indexEnd,
+                             codec:codec,duration:duration)
+    }
+}
+
+private extension AppleSplitAdaptive {
+    var source:StreamSource? {
+        guard let video = self.video.track, let audio = self.audio.track else { return nil }
+        return .splitAdaptive(video:video,audio:audio,headers:headers)
+    }
+}
+
 private final class Picture: UIView {
     override class var layerClass: AnyClass { AVPlayerLayer.self }
     var video: AVPlayerLayer { layer as! AVPlayerLayer }
@@ -96,7 +129,7 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
         restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler:@escaping (Bool) -> Void) {
         completionHandler(controller === pip && parent?.window != nil)
     }
-    private var warmAssets:[String:AVURLAsset] = [:]
+    private var warmAssets:[String:(source:StreamSource,asset:AVURLAsset)] = [:]
     private var warmTasks:[String:Task<Void,Never>] = [:]
     private var retainedClips = Set<String>()
     func keepClips(keys:[String]) {
@@ -108,13 +141,13 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
     }
     func prepareClip(streams:AppleStreams) {
         let id = streams.contentId
-        guard retainedClips.contains(id), warmAssets[id] == nil,
-              let url = PilotPlayback.validated(streams.manifest,manifest:true) else { return }
-        let asset = PilotPlayback.asset(url,mime:"application/vnd.apple.mpegurl")
-        warmAssets[id] = asset
+        guard retainedClips.contains(id), let source = streams.hlsSource?.source(manifest:true),
+              warmAssets[id]?.source != source, let asset = try? PilotPlayback.asset(source) else { return }
+        warmTasks.removeValue(forKey:id)?.cancel()
+        warmAssets[id] = (source,asset)
         warmTasks[id] = Task { @MainActor [weak self] in
             let playable = try? await asset.load(.isPlayable)
-            guard !Task.isCancelled, let self, self.warmAssets[id] === asset else { return }
+            guard !Task.isCancelled, let self, self.warmAssets[id]?.asset === asset else { return }
             if playable != true { self.warmAssets.removeValue(forKey:id) }
             self.warmTasks[id] = nil
         }
@@ -367,19 +400,33 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
         live = streams.live
         rateHint = Double(streams.fps)
         reportedSecond = -1
-        let original = PilotPlayback.Tracks(video:streams.originalVideo,audio:streams.originalAudio,quality:streams.originalHeight)
-        let regular = PilotPlayback.Tracks(video:streams.video,audio:streams.audio,quality:streams.height)
+        let original = streams.original.flatMap { PilotPlayback.Tracks($0) }
+        let regular = streams.regular.flatMap { PilotPlayback.Tracks($0) }
         let tracks = originalAudio ? original ?? regular : regular
-        if !shortClip && !live, let url = tracks?.video {
-            previewAsset = PilotPlayback.asset(url,mime:"video/mp4")
+        if !shortClip && !live, let video = tracks?.video {
+            previewAsset = try? PilotPlayback.asset(video)
         }
-        if let url = PilotPlayback.validated(streams.manifest,manifest:true) {
+        // Prefer playable direct files to the future byte-range loader.
+        let source = streams.hlsSource?.source(manifest:true) ?? (tracks == nil ? streams.splitAdaptive?.source : nil)
+        if let source {
+            let asset:AVURLAsset
+            do {
+                if let warm = warmAssets[content], warm.source == source {
+                    asset = warm.asset
+                } else {
+                    asset = try PilotPlayback.asset(source)
+                }
+            } catch {
+                note(token,PlaybackMetric(stage:"FORMATS",result:"REJECTED"))
+                if let tracks { prepare(token,tracks); return }
+                fail(token,error is PilotPlayback.CompatibilityError
+                     ? "Раздельные дорожки fMP4 пока не поддерживаются" : "Некорректные параметры потока")
+                return
+            }
             fallback = tracks
             route = "REMOTE_HLS"
             note(token,PlaybackMetric(stage:route,result:"STARTED"))
-            let asset = warmAssets[content].flatMap { $0.url == url ? $0 : nil } ??
-                PilotPlayback.asset(url,mime:"application/vnd.apple.mpegurl")
-            if shortClip && retainedClips.contains(content) { warmAssets[content] = asset }
+            if shortClip && retainedClips.contains(content) { warmAssets[content] = (source,asset) }
             let item = AVPlayerItem(asset:asset)
             if originalAudio {
                 delivery = Task { @MainActor [weak self] in

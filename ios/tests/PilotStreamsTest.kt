@@ -38,6 +38,46 @@ class PilotStreamsTest {
         assertEquals(base + "atype=original",source.audio)
         assertEquals(720,source.height)
         assertEquals(81.0,source.duration)
+        assertTrue(assertNotNull(source.hlsSource).headers.isEmpty())
+        assertNull(source.splitAdaptive)
+    }
+
+    @Test fun adaptiveRangesAreInclusiveAndKeepTheDirectPair() {
+        fun indexed(row:JsonObject,start:Long) = buildJsonObject {
+            row.forEach { (k,v) -> put(k,v) }
+            putJsonObject("initRange") { put("start","0"); put("end","599") }
+            putJsonObject("indexRange") { put("start",start); put("end",start+199) }
+            put("approxDurationMs","81250")
+        }
+        val v = indexed(video,600)
+        val a = indexed(audio,700)
+        val source = PilotStreams.select(id,response(listOf(v,a),hls=null))
+        val split = assertNotNull(source.splitAdaptive)
+        assertEquals(source.video,split.video.url)
+        assertEquals(source.audio,split.audio.url)
+        assertEquals(0L,split.video.startOfInit)
+        assertEquals(599L,split.video.endOfInit)
+        assertEquals(600L,split.video.indexStart)
+        assertEquals(899L,split.audio.indexEnd)
+        assertEquals("avc1.4d401f",split.video.codec)
+        assertEquals("mp4a.40.2",split.audio.codec)
+        assertEquals(81.25,split.video.duration)
+        for (bad in listOf(indexed(video,-1),indexed(video,599),video)) {
+            val direct = PilotStreams.select(id,response(listOf(bad,a),hls=null))
+            assertNull(direct.splitAdaptive)
+            assertEquals(source.video,direct.video)
+            assertEquals(source.audio,direct.audio)
+        }
+    }
+
+    @Test fun providerHeadersAreSnapshotsScopedToEachFile() {
+        val headers = mutableMapOf("User-Agent" to "Fixture","Cookie" to "example=one")
+        val file = AppleMediaFile("https://cdn.example/movie.mp4",headers,"cdn.example")
+        headers.clear()
+        assertEquals("example=one",file.headers["Cookie"])
+        val streams = AppleStreams(id,AppleMediaFile(manifest),AppleMP4(file,null,720),81.0)
+        assertTrue(assertNotNull(streams.hlsSource).headers.isEmpty())
+        assertEquals(file.headers,streams.regular?.video?.headers)
     }
 
     @Test fun originalTrackLanguageComesOnlyFromProviderMetadata() {
@@ -149,6 +189,12 @@ class PilotStreamsTest {
         try {
             val source = withContext(TraceLink(journal,journal.root(),7)) { PilotStreams.resolve(net,id) }
             assertEquals(manifest,source.manifest)
+            val delivery = assertNotNull(source.hlsSource).headers
+            assertEquals(setOf("User-Agent","Referer"),delivery.keys)
+            assertTrue("Safari/" in delivery.getValue("User-Agent"))
+            assertEquals(delivery,source.regular?.video?.headers)
+            assertEquals(delivery,source.regular?.audio?.headers)
+            assertEquals(delivery,source.original?.audio?.headers)
             assertEquals(listOf("VISIONOS","TVHTML5_SIMPLY_EMBEDDED_PLAYER","MWEB"),net.clients)
             val session = journal.state.value.current
             val rows = session.events.filter { it.stage == Stage.FORMAT_SELECTION }
