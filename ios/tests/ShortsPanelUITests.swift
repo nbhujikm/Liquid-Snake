@@ -297,6 +297,45 @@ final class ShortsPanelUITests: XCTestCase {
     }
 
     @MainActor
+    func testDockCompactsAndRestoresOnSectionChange() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-home-pages"]
+        app.launch()
+        let card = app.descendants(matching:.any)
+            .matching(NSPredicate(format:"label CONTAINS %@", "Home card 1")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout:20))
+        let tabs = app.buttons.matching(NSPredicate(format:"identifier BEGINSWITH %@", "tab."))
+        func checkDock() -> CGRect {
+            let buttons = tabs.allElementsBoundByIndex
+            XCTAssertGreaterThanOrEqual(buttons.count,4)
+            var frames = [CGRect]()
+            for button in buttons {
+                let frame = button.frame
+                XCTAssertTrue(button.isHittable)
+                XCTAssertFalse(button.label.isEmpty)
+                XCTAssertTrue(app.frame.contains(frame))
+                XCTAssertGreaterThanOrEqual(frame.width,44)
+                XCTAssertGreaterThanOrEqual(frame.height,44)
+                XCTAssertFalse(frames.contains { !$0.intersection(frame).isEmpty })
+                frames.append(frame)
+            }
+            return frames.reduce(CGRect.null) { $0.union($1) }
+        }
+        let expanded = checkDock()
+        app.swipeUp()
+        let compact = checkDock()
+        XCTAssertLessThan(compact.width,expanded.width)
+        XCTAssertEqual(compact.maxY,expanded.maxY,accuracy:1)
+        let settings = app.buttons["tab.SETTINGS"]
+        settings.tap()
+        let selected = XCTNSPredicateExpectation(predicate:NSPredicate(format:"selected == true"),object:settings)
+        wait(for:[selected],timeout:8)
+        let restored = checkDock()
+        XCTAssertEqual(restored.width,expanded.width,accuracy:1)
+        XCTAssertEqual(restored.maxY,expanded.maxY,accuracy:1)
+    }
+
     func testHomeScrollLoadsTwoBatches() {
         let app = XCUIApplication()
         app.launchArguments.append("-home-pages")

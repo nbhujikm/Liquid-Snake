@@ -7,7 +7,7 @@ import UIKit
 // SwiftUI body evaluations, not display refreshes. No timer or published state.
 @MainActor
 final class UIRenderTracker {
-    enum Part: String, CaseIterable { case progress, capsuleProgress, playlist, controls }
+    enum Part: String, CaseIterable { case progress, capsuleProgress, playlist, controls, navigation, playerOverlay, feed }
     struct Sample: Encodable, Sendable {
         let seconds: Double
         let updates: [String:Int]

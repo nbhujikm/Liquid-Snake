@@ -15,6 +15,11 @@
 		300000000000000000000015 /* app/RequestSessionContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000015 /* app/RequestSessionContext.swift */; };
 		300000000000000000000018 /* app/HeadlessPageEvaluator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000018 /* app/HeadlessPageEvaluator.swift */; };
 		300000000000000000000020 /* app/UILayoutTelemetry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000020 /* app/UILayoutTelemetry.swift */; };
+		300000000000000000000025 /* app/PlayerOverlayLayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000025 /* app/PlayerOverlayLayer.swift */; };
+		300000000000000000000024 /* app/ContextualActionsLayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000024 /* app/ContextualActionsLayer.swift */; };
+		300000000000000000000023 /* app/NavigationBarLayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000023 /* app/NavigationBarLayer.swift */; };
+		300000000000000000000022 /* app/FeedContentLayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000022 /* app/FeedContentLayer.swift */; };
+		300000000000000000000021 /* app/RootShellView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000021 /* app/RootShellView.swift */; };
 		300000000000000000000019 /* app/AccountRequests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000019 /* app/AccountRequests.swift */; };
 		300000000000000000000007 /* app/SystemPlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000007 /* app/SystemPlayback.swift */; };
 		300000000000000000000008 /* app/Controls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000008 /* app/Controls.swift */; };
@@ -40,6 +45,11 @@
 		200000000000000000000015 /* app/RequestSessionContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/RequestSessionContext.swift; sourceTree = "<group>"; };
 		200000000000000000000018 /* app/HeadlessPageEvaluator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/HeadlessPageEvaluator.swift; sourceTree = "<group>"; };
 		200000000000000000000020 /* app/UILayoutTelemetry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/UILayoutTelemetry.swift; sourceTree = "<group>"; };
+		200000000000000000000025 /* app/PlayerOverlayLayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/PlayerOverlayLayer.swift; sourceTree = "<group>"; };
+		200000000000000000000024 /* app/ContextualActionsLayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/ContextualActionsLayer.swift; sourceTree = "<group>"; };
+		200000000000000000000023 /* app/NavigationBarLayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/NavigationBarLayer.swift; sourceTree = "<group>"; };
+		200000000000000000000022 /* app/FeedContentLayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/FeedContentLayer.swift; sourceTree = "<group>"; };
+		200000000000000000000021 /* app/RootShellView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/RootShellView.swift; sourceTree = "<group>"; };
 		200000000000000000000019 /* app/AccountRequests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/AccountRequests.swift; sourceTree = "<group>"; };
 		200000000000000000000007 /* app/SystemPlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/SystemPlayback.swift; sourceTree = "<group>"; };
 		200000000000000000000008 /* app/Controls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/Controls.swift; sourceTree = "<group>"; };
@@ -85,6 +95,11 @@
 				200000000000000000000015 /* app/RequestSessionContext.swift */,
 				200000000000000000000018 /* app/HeadlessPageEvaluator.swift */,
 				200000000000000000000020 /* app/UILayoutTelemetry.swift */,
+				200000000000000000000025 /* app/PlayerOverlayLayer.swift */,
+				200000000000000000000024 /* app/ContextualActionsLayer.swift */,
+				200000000000000000000023 /* app/NavigationBarLayer.swift */,
+				200000000000000000000022 /* app/FeedContentLayer.swift */,
+				200000000000000000000021 /* app/RootShellView.swift */,
 				200000000000000000000019 /* app/AccountRequests.swift */,
 				200000000000000000000007 /* app/SystemPlayback.swift */,
 				200000000000000000000008 /* app/Controls.swift */,
@@ -175,6 +190,11 @@
 				300000000000000000000015 /* app/RequestSessionContext.swift in Sources */,
 				300000000000000000000018 /* app/HeadlessPageEvaluator.swift in Sources */,
 				300000000000000000000020 /* app/UILayoutTelemetry.swift in Sources */,
+				300000000000000000000025 /* app/PlayerOverlayLayer.swift in Sources */,
+				300000000000000000000024 /* app/ContextualActionsLayer.swift in Sources */,
+				300000000000000000000023 /* app/NavigationBarLayer.swift in Sources */,
+				300000000000000000000022 /* app/FeedContentLayer.swift in Sources */,
+				300000000000000000000021 /* app/RootShellView.swift in Sources */,
 				300000000000000000000019 /* app/AccountRequests.swift in Sources */,
 				300000000000000000000007 /* app/SystemPlayback.swift in Sources */,
 				300000000000000000000008 /* app/Controls.swift in Sources */,

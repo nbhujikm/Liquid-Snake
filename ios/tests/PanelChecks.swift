@@ -8,6 +8,7 @@ import CoreGraphics
 @main
 struct PanelChecks {
     static func main() {
+        checkDock()
         checkHomeBar()
         let shorts = Set([0,2,3,5,6,7,8,9,10])
         let grouped = feedGroups(count:11,grouped:true,isShort:shorts.contains)
@@ -38,6 +39,23 @@ struct PanelChecks {
         for fps in [60,120] {
             check(fps:fps)
         }
+    }
+
+    static func checkDock() {
+        var scroll = DockScroll()
+        for y:CGFloat in [-12,0,14,23] { precondition(scroll.update(y) == nil) }
+        precondition(scroll.update(24) == true)
+        for y:CGFloat in [60,52,58,49] { precondition(scroll.update(y) == nil) }
+        precondition(scroll.update(48) == false)
+        precondition(scroll.update(72) == true)
+        precondition(scroll.update(0) == false)
+        let decay = DockMotion.damping / (2 * DockMotion.mass)
+        let omega = sqrt(DockMotion.stiffness / DockMotion.mass - decay * decay)
+        let t = 0.240
+        let error = exp(-decay*t)*(cos(omega*t)+decay/omega*sin(omega*t))
+        precondition(abs(error-0.05) < 0.001)
+        let travel = CGRect(x:12,y:60,width:150,height:480)
+        precondition(DockMotion.constrained(CGPoint(x:-5,y:570),to:travel) == CGPoint(x:12,y:540))
     }
 
     static func checkHomeBar() {
@@ -132,11 +150,13 @@ struct PanelChecks {
                     precondition(abs(g.width*m.scale-m.glassWidth) < 0.001)
                 } else if form == .compact {
                     precondition(m.playerY(g) == 0 && m.playerHeight(g) == m.compactHeight)
-                    precondition(abs(380*m.scale(for:g) - (m.glassWidth-16)) < 0.001)
-                    if width == 440 {
-                        precondition(abs(m.glassWidth/width-0.91) < 0.01)
-                        precondition(abs(380*m.scale(for:g)/width-0.88) < 0.015)
-                    }
+                    let side = m.shoulder(g)
+                    let center = m.playerFrame(g,overSystemBar:false)
+                    precondition(abs(2*side.edge-m.glassWidth) < 0.001)
+                    precondition(abs(side.span-side.height) < 0.001)
+                    precondition(side.height >= 44 && m.accessoryClear(g,systemTabs:false))
+                    let gap = side.edge-side.height-center.width/2
+                    precondition(gap > m.mergeDistance && abs(gap-(66*m.scale-m.compactHeight)) < 0.001)
                 }
             }
             return frames

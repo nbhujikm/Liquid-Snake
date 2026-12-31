@@ -233,6 +233,38 @@ struct ChannelHeaderLayout {
     }
 }
 
+enum DockMotion {
+    // Same damping ratio as v32, with the first 95% crossing at 0.240 s.
+    static let mass = 0.9
+    static let stiffness = 148.09
+    static let damping = 17.09
+
+    static func constrained(_ origin:CGPoint, to travel:CGRect) -> CGPoint {
+        CGPoint(x:min(travel.maxX,max(travel.minX,origin.x)),
+                y:min(travel.maxY,max(travel.minY,origin.y)))
+    }
+}
+
+struct DockScroll {
+    private var anchor: CGFloat = 0
+    private var compact = false
+
+    mutating func update(_ offset:CGFloat) -> Bool? {
+        guard offset.isFinite else { return nil }
+        let y = max(0,offset)
+        if compact {
+            anchor = max(anchor,y)
+            guard y == 0 || anchor-y >= 12 else { return nil }
+        } else {
+            anchor = min(anchor,y)
+            guard y-anchor >= 24 else { return nil }
+        }
+        compact.toggle()
+        anchor = y
+        return compact
+    }
+}
+
 private struct PanelSpring {
     var x: CGFloat = 0
     var velocity: CGFloat = 0
@@ -306,16 +338,47 @@ struct PanelMetrics {
     }
 
     var scale: CGFloat { glassWidth/380 }
-    // In the reference the two outside circles move in by 8 pt each.
-    // Keep the full row and its accessory on the same visible edges.
-    var compactScale: CGFloat { max(1, glassWidth - (tabOffset == 0 ? 0 : 16))/380 }
-    func scale(for g: PanelLayout) -> CGFloat {
-        scale + (compactScale-scale)*g.compactness
-    }
-    var rowHeight: CGFloat { max(54,48*scale) }
+    var rowHeight: CGFloat { max(44,46*scale) }
     var gap: CGFloat { 7 }
     var rise: CGFloat { (glassHeight+rowHeight)/2 + gap }
-    var compactHeight: CGFloat { rowHeight }
+    var compactHeight: CGFloat { max(44,48*scale) }
+    var dockHeight: CGFloat { baseline + glassHeight/2 }
+    var mergeDistance: CGFloat {
+        // At narrow widths a 44 pt target uses some of the nominal 18 unit gap.
+        min(6*scale,max(0,66*scale-compactHeight-1))
+    }
+    func stripWidth(compact:Bool,count:Int) -> CGFloat {
+        guard compact else { return tabWidth }
+        return min(tabWidth,max(tabWidth-48,tabWidth-glassWidth+CGFloat(count)*44))
+    }
+
+    // Both shoulders travel the same distance. Only the glass stretches.
+    // Hit targets stay at the outside ends instead of spanning other controls.
+    struct Shoulder {
+        let edge, height, span: CGFloat
+        var glassCenter: CGFloat { edge-span/2 }
+        func hitFrame(left:Bool,midX:CGFloat,midY:CGFloat) -> CGRect {
+            // Derive the leading edge directly, so a flush target starts at exactly zero.
+            CGRect(x:left ? midX-edge : midX+edge-height,y:midY-height/2,width:height,height:height)
+        }
+    }
+    func shoulder(_ g:PanelLayout) -> Shoulder {
+        let expansion = panelEase((2*g.radius-48)/12)
+        let handoff = panelEase(g.nativeBlend/PanelLayout.handoff)
+        let height = compactHeight+(glassHeight-compactHeight)*(expansion+(1-expansion)*handoff)
+        let outer = min(tabWidth/2,(g.right+g.radius)*scale)
+        let edge = outer + (glassWidth/2-outer)*handoff
+        let joined = g.reach > 0 ? max(handoff,min(1,g.reach/max(1,2*g.right))) : 0
+        let span = height + max(0,edge-height/2)*joined
+        return Shoulder(edge:edge,height:height,span:span)
+    }
+    func accessoryClear(_ g:PanelLayout, systemTabs:Bool) -> Bool {
+        let player = playerFrame(g,overSystemBar:systemTabs)
+        let side = shoulder(g)
+        let rim = systemTabs ? glassHeight : side.height
+        return player.centerY + player.height/2 <= -rim/2 ||
+            (!systemTabs && player.width/2 <= side.edge-side.height)
+    }
     var highEdge: CGFloat { baseline + rise + rowHeight/2 + gap }
     func railEdge(_ placement: ShortsPlacement, pitch:CGFloat) -> CGFloat {
         placement == .overlap ? max(baseline+compactHeight/2+gap,highEdge-gap-pitch) : highEdge
@@ -328,8 +391,9 @@ struct PanelMetrics {
 
     func playerY(_ g: PanelLayout) -> CGFloat { (g.y-138)*rise/60 }
     func playerHeight(_ g: PanelLayout) -> CGFloat {
-        let moving = max(g.height*scale(for:g), min(44,g.height))
-        return moving+(rowHeight-moving)*g.content
+        let moving = max(g.height*scale, min(44,g.height))
+        let rest = rowHeight+(compactHeight-rowHeight)*g.compactness
+        return moving+(rest-moving)*g.content
     }
 
     // UITabBar owns a separate material. As the droplet reaches its rim,
@@ -337,7 +401,7 @@ struct PanelMetrics {
     func playerFrame(_ g: PanelLayout, overSystemBar: Bool) -> PlayerGlass {
         let h = playerHeight(g)
         let y = playerY(g)
-        let w = max(h,g.width*scale(for:g))
+        let w = min(tabWidth,max(h,g.width*scale))
         let top = y-h/2
         let rim = -glassHeight/2
         let gap = rim-(y+h/2)
@@ -372,7 +436,8 @@ struct PanelLayout: Equatable {
     var compactness: CGFloat = 0
     // A translucent UIKit strip over a second glass refracts the same pixels twice.
     // Exchange the aligned surfaces in a single display update, in either direction.
-    var nativeStrip: Bool { nativeBlend >= 0.78 }
+    static let handoff: CGFloat = 0.78
+    var nativeStrip: Bool { nativeBlend >= Self.handoff }
     var lowerGlassOpacity: CGFloat { nativeStrip ? 0 : 1 }
     var stripOpacity: CGFloat { nativeStrip ? 1 : 0 }
     var alignment: CGFloat = 0
