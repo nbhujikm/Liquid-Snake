@@ -19,8 +19,8 @@ internal interface PlaylistNavigator {
     val playlistPage:PlaylistWindow?
     suspend fun choose(index:Int):PlayerFrame
 }
-data class PlaylistPosition(val id: String, val index: Int, val length: Int) {
-    fun item(contentId: String) = PlaylistLaunch(id, contentId, index)
+data class PlaylistPosition(val id: String, val index: Int, val length: Int, val params:String? = null) {
+    fun item(contentId: String) = PlaylistLaunch(id, contentId, index, params)
 }
 data class PlayerFrame(
     val generation: Long, val contentId: String, val state: PlaybackState,

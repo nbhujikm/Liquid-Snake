@@ -15,38 +15,84 @@ import kotlin.time.TimeSource
 
 internal const val YOUTUBE = "https://www.youtube.com"
 internal val videoId = Regex("[A-Za-z0-9_-]{11}")
-internal class ProviderFailure(message: String, val homeNudge: Boolean = false) : IllegalStateException(message)
-data class PlaylistEntry(val index:Int,val video:String,val title:String,val thumbnail:String)
+internal open class ProviderFailure(message: String, val homeNudge: Boolean = false) : IllegalStateException(message)
+data class PlaylistEntry(val index:Int,val video:String,val title:String,val thumbnail:String,val params:String? = null)
 data class PlaylistWindow(val position:PlaylistPosition,val title:String,val entries:List<PlaylistEntry>,val notice:String)
 
-internal fun playlistWindow(response:JsonObject, item:PlaylistLaunch):PlaylistWindow {
-    fun invalid():Nothing = throw ProviderFailure("YouTube не подтвердил позицию в плейлисте")
-    val list = response.at("contents","twoColumnWatchNextResults","playlist","playlist")
-    val index = list.at("currentIndex").string()?.toIntOrNull() ?: invalid()
-    val length = list.at("totalVideos").string()?.toIntOrNull() ?: invalid()
-    if (list.at("playlistId").string() != item.id || index != item.index || index !in 0 until length) invalid()
+// Only structural reason codes reach diagnostics. Never log endpoint tokens or IDs.
+internal class PlaylistFailure(val reason:Int) : ProviderFailure("YouTube не подтвердил позицию в плейлисте")
+
+internal fun JsonObject.playlistPanel():JsonObject? {
+    val contents = at("contents")
+    val panel = contents.at("twoColumnWatchNextResults","playlist","playlist")
+        ?: contents.at("singleColumnWatchNextResults","playlist","playlist")
+    return (panel.at("playlistPanelRenderer") ?: panel).obj()
+}
+
+internal fun JsonElement.panelVideo():JsonObject? =
+    (at("playlistPanelVideoRenderer") ?: at("playlistPanelVideoWrapperRenderer","primaryRenderer",
+        "playlistPanelVideoRenderer")).obj()
+
+internal fun playlistWindow(response:JsonObject, listId:String, expected:PlaylistLaunch? = null):PlaylistWindow {
+    val panel = response.playlistPanel() ?: throw PlaylistFailure(1)
+    val current = response.at("currentVideoEndpoint","watchEndpoint")
+    val rows = panel.at("contents").array().mapNotNull { it.panelVideo() }
+    if (rows.isEmpty()) throw PlaylistFailure(1)
+    if (panel.at("playlistId").string()?.let { it != listId } == true ||
+        current.at("playlistId").string()?.let { it != listId } == true) throw PlaylistFailure(2)
+    val length = panel.at("totalVideos").string()?.toIntOrNull()?.takeIf { it > 0 }
+        ?: throw PlaylistFailure(3)
+    fun JsonElement?.index(key:String):Int? {
+        val value = at(key) ?: return null
+        return value.string()?.toIntOrNull()?.takeIf { it in 0 until length } ?: throw PlaylistFailure(4)
+    }
+    val local = panel.index("localCurrentIndex")
+    val global = panel.index("currentIndex")
+    val marked = rows.indices.filter { rows[it].at("selected").string() == "true" }
+    if (marked.size > 1 || local != null && marked.isNotEmpty() && local != marked.single())
+        throw PlaylistFailure(5)
+    val offset = marked.singleOrNull() ?: local ?: rows.indices.singleOrNull {
+        global != null && rows[it].at("navigationEndpoint","watchEndpoint").index("index") == global
+    } ?: throw PlaylistFailure(5)
+    val active = rows.getOrNull(offset) ?: throw PlaylistFailure(5)
+    val endpoint = active.at("navigationEndpoint","watchEndpoint")
+    val video = active.at("videoId").string()?.takeIf(videoId::matches) ?: throw PlaylistFailure(6)
+    val index = global ?: endpoint.index("index") ?: current.index("index")
+        ?: offset.takeIf { rows.size == length } ?: throw PlaylistFailure(4)
+    if (listOfNotNull(panel.at("playlistId").string(),current.at("playlistId").string(),
+            endpoint.at("playlistId").string()).none { it == listId }) throw PlaylistFailure(2)
+    if (expected != null && (expected.id != listId || expected.index != index || expected.videoId != video))
+        throw PlaylistFailure(6)
+    if (current.at("videoId").string()?.let { it != video } == true ||
+        current.index("index")?.let { it != index } == true ||
+        active.at("selected").string() == "false" ||
+        marked.isEmpty() && local == null && current.at("videoId").string() != video)
+        throw PlaylistFailure(6)
     val entries = linkedMapOf<Int,PlaylistEntry>()
-    var selected = false
-    for (entry in list.at("contents").array()) {
-        val row = entry.at("playlistPanelVideoRenderer") ?: continue
-        val endpoint = row.at("navigationEndpoint","watchEndpoint")
+    for ((slot,row) in rows.withIndex()) {
+        val watch = row.at("navigationEndpoint","watchEndpoint")
         val id = row.at("videoId").string()?.takeIf(videoId::matches) ?: continue
-        if (endpoint.at("playlistId").string() != item.id || endpoint.at("videoId").string() != id) continue
-        val at = endpoint.at("index").string()?.toIntOrNull() ?: continue
-        if (at !in 0 until length) continue
-        if (at in entries) invalid()
-        if (at == index) selected = id == item.videoId && row.at("selected").string() == "true"
+        if (watch.at("playlistId").string()?.let { it != listId } == true ||
+            watch.at("videoId").string()?.let { it != id } == true) continue
+        val at = watch.index("index") ?: when {
+            slot == offset -> index
+            rows.size == length && offset == index && watch != null -> slot
+            else -> continue
+        }
+        if (slot == offset && at != index || at in entries) throw PlaylistFailure(7)
         val title = row.at("title","simpleText").string()
             ?: row.at("title","runs").array().joinToString("") { it.at("text").string().orEmpty() }
         val image = row.at("thumbnail","thumbnails").array().lastOrNull().at("url").string().orEmpty()
-        entries[at] = PlaylistEntry(at,id,title,image)
+        val params = watch.at("params").string() ?: if (slot == offset) expected?.params else null
+        entries[at] = PlaylistEntry(at,id,title,image,params)
     }
-    if (!selected) invalid()
-    val notice = list.at("contents").array().firstNotNullOfOrNull {
+    if (entries[index]?.video != video || endpoint.at("playlistId").string()?.let { it != listId } == true ||
+        endpoint.at("videoId").string()?.let { it != video } == true) throw PlaylistFailure(7)
+    val notice = panel.at("contents").array().firstNotNullOfOrNull {
         it.at("messageRenderer","subtext","messageSubtextRenderer","text","simpleText").string()
     }.orEmpty()
-    return PlaylistWindow(PlaylistPosition(item.id,index,length),list.at("title").string().orEmpty(),
-        entries.values.sortedBy { it.index }.snapshotList(),notice)
+    return PlaylistWindow(PlaylistPosition(listId,index,length,entries.getValue(index).params),
+        panel.at("title").string().orEmpty(),entries.values.sortedBy { it.index }.snapshotList(),notice)
 }
 
 /** The provider owns URL construction even when a native adapter reads the page. */
@@ -81,15 +127,8 @@ internal class YouTubeSource(
     suspend fun playlistStart(id:String):PlaylistLaunch {
         val response = upstream(Endpoint.NEXT,buildJsonObject { put("playlistId",id) },session())
         return withContext(parsingDispatcher) {
-            val list = response.at("contents","twoColumnWatchNextResults","playlist","playlist")
-            val video = list.at("contents").array().mapNotNull { it.at("playlistPanelVideoRenderer") }
-                .singleOrNull { it.at("selected").string() == "true" }?.at("videoId").string()
-                ?: throw ProviderFailure("Нет доступных видео в плейлисте")
-            val index = list.at("currentIndex").string()?.toIntOrNull()
-                ?: throw ProviderFailure("YouTube не подтвердил позицию в плейлисте")
-            val item = PlaylistLaunch(id,video,index)
-            playlistWindow(response,item)
-            item
+            val page = playlistWindow(response,id)
+            page.position.item(page.entries.single { it.index == page.position.index }.video)
         }
     }
 
@@ -100,8 +139,9 @@ internal class YouTubeSource(
             put("videoId",item.videoId)
             put("playlistId",item.id)
             put("index",item.index)
+            item.params?.let { put("params",it) }
         },owner)
-        return withContext(parsingDispatcher) { playlistWindow(response,item) }
+        return withContext(parsingDispatcher) { playlistWindow(response,item.id,item) }
     }
 
     suspend fun page(context: RequestContext, cursor: Cursor?, owner: NetworkSession): Page {

@@ -38,8 +38,8 @@ data class RequestContext(
 enum class Endpoint { SEARCH, BROWSE, NEXT, RESOLVE, REEL_ITEM, REEL_SEQUENCE }
 
 data class Cursor(val context: RequestContext, val value: String, val endpoint: Endpoint, val webProfile: Long? = null)
-data class PlaylistLaunch(val id: String, val videoId: String, val index: Int) {
-    fun watchItem() = ContentRow(videoId, ContentKind.VIDEO, occurrence = Occurrence(playlistId = id, index = index))
+data class PlaylistLaunch(val id: String, val videoId: String, val index: Int, val params:String? = null) {
+    fun watchItem() = ContentRow(videoId, ContentKind.VIDEO, occurrence = Occurrence(params = params, playlistId = id, index = index))
 }
 data class ContentRow(
     val id: String,
