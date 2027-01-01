@@ -601,8 +601,13 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
     private func prepareLocal(_ ticket:Int32, _ selection:PilotPlayback.Selection,
                               direct:PilotPlayback.Tracks? = nil, recovery:AVAsset? = nil) {
         route = "LOCAL_HLS"
-        let origin = LocalHLSBridge { [weak self] metric in
-            DispatchQueue.main.async { self?.note(ticket,metric) }
+        // The bridge only captures the isolated callback. Resolve the weak
+        // player reference on the main queue, including for late metrics.
+        let recordMetric: @MainActor @Sendable (PlaybackMetric) -> Void = { [weak self] metric in
+            self?.note(ticket,metric)
+        }
+        let origin = LocalHLSBridge { metric in
+            DispatchQueue.main.async { recordMetric(metric) }
         }
         bridge = origin
         note(ticket,PlaybackMetric(stage:route,result:"STARTED"))
@@ -768,11 +773,12 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
         observeAudio(ticket)
         if localMode != .audioOnly { inspect(ticket,item:item) }
         note(ticket,PlaybackMetric(stage:"AVPLAYER",result:"STARTED"))
-        let refresh: @Sendable () -> Void = { [weak self, weak item] in
-            DispatchQueue.main.async {
-                guard let self, let item, self.player?.currentItem === item else { return }
-                self.refresh(ticket)
-            }
+        let refreshCurrentItem: @MainActor @Sendable () -> Void = { [weak self, weak item] in
+            guard let self, let item, self.player?.currentItem === item else { return }
+            self.refresh(ticket)
+        }
+        let refresh: @Sendable () -> Void = {
+            DispatchQueue.main.async { refreshCurrentItem() }
         }
         observations = [
             item.observe(\.status,options:[.initial,.new]) { _,_ in refresh() },
