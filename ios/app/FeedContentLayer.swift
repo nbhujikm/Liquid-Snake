@@ -118,7 +118,7 @@ struct FeedContentLayer<Header: SwiftUI.View, Grid: SwiftUI.View, Row: SwiftUI.V
                     if let start = page.action("START_SHORTS") {
                         Button { model.perform(start) } label: {
                             Label("Смотреть Shorts",systemImage:"play.fill").frame(maxWidth:.infinity,minHeight:44)
-                        }.buttonStyle(RCButton()).padding()
+                        }.buttonStyle(RCButton(.shared)).padding()
                     }
                     ForEach(blocks) { block in
                         row(block,scrollKey)
@@ -190,5 +190,15 @@ struct FeedContentLayer<Header: SwiftUI.View, Grid: SwiftUI.View, Row: SwiftUI.V
             .id(scrollKey)
             .transition(page.context.hasPrefix("CHANNEL:") && !reduceMotion ? .asymmetric(insertion:.move(edge:model.channelForward ? .trailing : .leading),removal:.move(edge:model.channelForward ? .leading : .trailing)) : .identity)
         }.animation(page.context.hasPrefix("CHANNEL:") && !reduceMotion ? RCMotion.control(0.28) : nil,value:section).frame(maxWidth:.infinity,maxHeight:.infinity)
+    }
+}
+
+private struct PlainFeedKey: EnvironmentKey {
+    static let defaultValue = false
+}
+extension EnvironmentValues {
+    var plainFeed: Bool {
+        get { self[PlainFeedKey.self] }
+        set { self[PlainFeedKey.self] = newValue }
     }
 }

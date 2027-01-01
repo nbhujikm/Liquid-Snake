@@ -745,10 +745,15 @@ struct ShortsGlass: ViewModifier {
     let opaque:Bool
     var corner:CGFloat = 1000
     var contact:CGFloat = 0
+    var shared = false
+    var description = false
     @ViewBuilder func body(content:Content) -> some SwiftUI.View {
         let shape = PanelGlassShape(contact:contact,corner:corner)
-        if opaque { content.background(Color(uiColor:.secondarySystemBackground),in:shape) }
-        else { content.controlGlass(shape) }
+        if description {
+            content.background(Color(uiColor:.secondarySystemBackground)).clipShape(ContainerRelativeShape())
+        } else if shared { content }
+        else if opaque { content.background(Color(uiColor:.secondarySystemBackground),in:shape).clipShape(shape) }
+        else { content.clipShape(shape).controlGlass(shape) }
     }
 }
 
@@ -774,7 +779,8 @@ private struct ShortsPanel: SwiftUI.View {
     let model: Presentation
     let width: CGFloat
     let roots: [String]
-    let compactBar: Bool
+    @Environment(\.shellChrome) private var chrome
+    let compactBar: CGFloat
     let backProgress: CGFloat
     let availableHeight: CGFloat
     let safeBottom: CGFloat
@@ -835,13 +841,13 @@ private struct ShortsPanel: SwiftUI.View {
     private func strip(_ g:PanelLayout) -> NavigationStrip {
         NavigationStrip(roots:roots,selected:page.showsShortPanel ? "SHORTS" : page.root == "SUBSCRIPTIONS" ? "HOME" : page.root,
                         width:width,metrics:metrics,layout:g,systemTabs:systemTabs,
-                        compact:compactBar && !driver.motion.running && form == .normal,
+                        collapse:!driver.motion.running && form == .normal ? compactBar : 0,
                         locked:scrub.busy || typing || absorbing,opaque:opaque || contrast == .increased,select:select)
     }
 
     private func settle(_ value:CGFloat) {
         let target = min(travel.limit,max(0,value))
-        withAnimation(reduceMotion ? nil : .spring(response:0.34,dampingFraction:0.9)) {
+        withAnimation(reduceMotion ? nil : NavigationMotion.spring) {
             lift = target
             absorbing = target > 0
         }
@@ -963,7 +969,7 @@ private struct ShortsPanel: SwiftUI.View {
         let w = start + (width-start)*p
         let extra = p*(safeBottom+metrics.baseline-frame.centerY-frame.height/2)
         let h = frame.height+lift+extra
-        let corner = max(20,frame.height/2-6*p)
+        let corner = frame.height/2
         let ready = g.content > 0.95 && page.showsShortPanel && !typing &&
             metrics.accessoryClear(g,systemTabs:systemTabs)
         return VStack(spacing:0) {
@@ -975,9 +981,11 @@ private struct ShortsPanel: SwiftUI.View {
             }
             if page.showsShortPanel && g.content > 0 {
                 accessory(w,frame.height).transition(.identity)
+                    .scaleEffect(g.edgePhase == nil ? 1 : 0.76+0.24*g.content)
+                    .blur(radius:g.edgePhase == nil ? 0 : 6.5*(1-g.content))
             }
             if p > 0 {
-                Text("Описание").font(.headline)
+                Text("Описание").font(.headline).accessibilityIdentifier("shorts.description.title")
                     .frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,16).padding(.vertical,8)
                 ScrollView {
                     DescriptionText(page.shortDescription.isEmpty ? (page.detailsLoading ? "Загрузка…" : "У этого Shorts нет описания") : page.shortDescription)
@@ -998,9 +1006,10 @@ private struct ShortsPanel: SwiftUI.View {
                 }.frame(width:min(100,w),height:12).accessibilityHidden(true)
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius:corner,style:.continuous))
+        .clipped()
         .opacity(page.showsShortPanel ? Double(g.content) : 0)
-        .modifier(ShortsGlass(opaque:opaque || contrast == .increased,corner:corner,contact:frame.contact))
+        .modifier(ShortsGlass(opaque:opaque || contrast == .increased,corner:corner,contact:frame.contact,
+                              shared:g.joiningEdges,description:p > 0 || chrome.mode == .expandedDescription))
         .allowsHitTesting(ready).accessibilityHidden(!ready)
         .accessibilityAction(.escape) { settle(0) }
         .accessibilityAction(named:Text(lift > 0 ? "Закрыть описание" : "Раскрыть описание")) {
@@ -1032,7 +1041,7 @@ private struct ShortsPanel: SwiftUI.View {
                 else { action }
             }.foregroundColor(.white)
                 .padding(.trailing,16).padding(.bottom,edge)
-                .opacity(absorbing ? 0 : 1)
+                .chromeVisible(chrome.showsActions)
                 .allowsHitTesting(!absorbing && !scrub.busy && !typing)
                 .accessibilityHidden(absorbing || typing)
         }
@@ -1040,6 +1049,14 @@ private struct ShortsPanel: SwiftUI.View {
 
     private func capsules(_ g:PanelLayout) -> some SwiftUI.View {
         ZStack {
+            if g.sharedContour && !systemTabs && chrome.showsActions {
+                let shape = EdgeGlassShape(contour:EdgeContour(g),scale:g.edgePhase == nil ? scale : min(scale,width/398))
+                Group {
+                    if opaque || contrast == .increased { shape.fill(Color(uiColor:.secondarySystemBackground)) }
+                    else { Color.clear.controlGlass(shape) }
+                }.frame(width:width,height:metrics.glassHeight)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
             if g.width > 0 && (!systemTabs || g.y < 138) && metrics.playerFrame(g,overSystemBar:systemTabs).opacity > 0 {
                 player(g).transition(.identity)
             }
@@ -1047,6 +1064,7 @@ private struct ShortsPanel: SwiftUI.View {
                 ZStack(alignment:.topLeading) {
                     ForEach(roots.indices,id:\.self) { i in strip(g).tab(i,glass:true) }
                 }.frame(width:width,height:metrics.glassHeight).transition(.identity)
+                    .chromeVisible(chrome.showsActions)
             }
         }.frame(width:width,height:metrics.glassHeight+2*metrics.rise)
     }
@@ -1065,13 +1083,14 @@ private struct ShortsPanel: SwiftUI.View {
         let g = driver.motion.layout
         let hand = metrics.handOpacity(g)
         ZStack {
-            strip(g).animation(nil,value:systemTabs)
+            strip(g).animation(nil,value:systemTabs).chromeVisible(chrome.showsActions)
                 .allowsHitTesting(!typing && !absorbing).accessibilityHidden(typing || absorbing)
             joinedGlass(g)
             if !systemTabs {
                 ZStack(alignment:.topLeading) {
                     ForEach(roots.indices,id:\.self) { i in strip(g).tab(i,glass:false) }
                 }.frame(width:width,height:metrics.glassHeight)
+                    .chromeVisible(chrome.showsActions)
                     .allowsHitTesting(false).accessibilityHidden(true).transition(.identity)
             }
             if hand > 0 {
@@ -1193,7 +1212,7 @@ private struct FeedCard: SwiftUI.View {
             }
             overflow
         }.font(.system(size:17,weight:.medium)).buttonStyle(RCButton(.shared))
-            .controlGlass(Capsule()).fixedSize()
+            .fixedSize()
     }
 
     var body: some SwiftUI.View {
@@ -1492,7 +1511,7 @@ private struct PublicationList: SwiftUI.View {
                 }.padding(.horizontal,16)
                 .background(StripScrollConfiguration().allowsHitTesting(false))
             }.frame(height:48).contentShape(Rectangle())
-            .background(.regularMaterial)
+            .background(Color(uiColor:.systemBackground))
             .background(GeometryReader { geo in
                 Color.clear.preference(key:SectionStripBounds.self,value:[page.scopeKey:geo.frame(in:.global)])
             })
@@ -1506,8 +1525,7 @@ private struct PublicationList: SwiftUI.View {
             if inbox.loading && rows.isEmpty {
                 LoadingGlass()
             } else if inbox.failed {
-                Text("Не удалось загрузить уведомления YouTube. Проверьте вход на YouTube и обновите список.")
-                    .foregroundColor(.secondary)
+                Color.clear.frame(height:1).systemMessage("Не удалось загрузить уведомления YouTube. Проверьте вход на YouTube и обновите список.")
             } else if inbox.available {
                 if rows.isEmpty {
                     Text("Нет новых уведомлений в этом разделе").foregroundColor(.secondary)
@@ -1673,7 +1691,19 @@ private struct Preferences: SwiftUI.View {
     @State private var selected = ShortsPlacement.saved
     @State private var pending: ShortsPlacement?
     @State private var clearSite = false
+    @State private var confirmLogout = false
     @State private var saveFailed = false
+    private func placementDialog(_ choice:ShortsPlacement) -> SystemAlertPresenter {
+        let cancel = SystemAlertPresenter.Action("Отмена",.cancel) { pending = nil; saveFailed = false }
+        if saveFailed {
+            return SystemAlertPresenter(title:"Не удалось сохранить расположение",message:"",
+                actions:[.init("Повторить") { saveFailed = false; applyPlacement(false) },cancel])
+        }
+        return SystemAlertPresenter(title:"Применить расположение «"+choice.title+"»?",
+            message:"Интерфейс перезапустится, воспроизведение продолжится.",
+            actions:[.init("Перезапустить сейчас") { applyPlacement(true) },
+                     .init("Позже") { applyPlacement(false) },cancel],sheet:true)
+    }
     private func applyPlacement(_ now:Bool) {
         guard let choice = pending else { return }
         if model.emulating {
@@ -1758,31 +1788,25 @@ private struct Preferences: SwiftUI.View {
                     Text("Применится после перезапуска. Сейчас — "+model.placement.title).font(.footnote)
                     Button("Перезапустить сейчас") { pending = selected; applyPlacement(true) }
                 }
-                if let choice = pending {
-                    VStack(alignment:.leading,spacing:10) {
-                        if saveFailed {
-                            Label("Не удалось сохранить расположение",systemImage:"exclamationmark.triangle")
-                            Button("Повторить") { saveFailed = false; applyPlacement(false) }
-                        } else {
-                            Text("Применить расположение «"+choice.title+"»? Интерфейс перезапустится, воспроизведение продолжится.")
-                            Button("Перезапустить сейчас") { applyPlacement(true) }
-                            Button("Позже") { applyPlacement(false) }
-                        }
-                        Button("Отмена",role:.cancel) { pending = nil; saveFailed = false }
-                    }.buttonStyle(.bordered)
-                }
             }
             .onAppear { if model.emulating { selected = model.placement } }
             SwiftUI.Section(header:Text("Аккаунт Google"),footer:Text("Google используется для метаданных роликов и подписок. Для действий потребуется отдельное согласие.")) {
                 if model.emulating {
                     Text("Вход в Google отключён в демо-режиме.")
                 } else if page.accountState == "BUSY" {
-                    ProgressView("Проверка аккаунта").padding(12).controlGlass(Capsule())
+                    ProgressView("Проверка аккаунта").padding(12)
                 } else if let login = page.action("NET.SIGN_IN") {
                     Text(accountMessage).foregroundColor(.secondary)
                     Button(page.signedIn ? "Сменить аккаунт" : "Войти через Google") { model.perform(login) }
                     if let logout = page.action("NET.SIGN_OUT") {
-                        Button("Выйти на этом устройстве",role:.destructive) { model.perform(logout) }
+                        Button("Выйти на этом устройстве",role:.destructive) { confirmLogout = true }
+                            .background {
+                                if confirmLogout {
+                                    SystemAlertPresenter(title:"Выйти из Google на этом устройстве?",message:"",
+                                        actions:[.init("Выйти",.destructive) { confirmLogout = false; model.perform(logout) },
+                                                 .init("Отмена",.cancel) { confirmLogout = false }]).anchored
+                                }
+                            }
                     }
                 } else {
                     Text("Для этой подписи нет зарегистрированного клиента Google или схемы возврата.").foregroundColor(.secondary)
@@ -1805,18 +1829,19 @@ private struct Preferences: SwiftUI.View {
                             }
                         } icon: { Image(systemName:"globe") }
                     }.accessibilityIdentifier("source.login")
-                    if clearSite {
-                        Text("Выйти из YouTube для Главной и Shorts? Доступ Google и гостевая сессия сохранятся.")
-                        HStack {
-                            Button("Очистить",role:.destructive) {
-                                clearSite = false
-                                model.perform(source,text:"clear\n")
+                    Button("Очистить веб-сессию",role:.destructive) { clearSite = true }
+                        .background {
+                            if clearSite {
+                                SystemAlertPresenter(title:"Выйти из YouTube для Главной и Shorts?",
+                                    message:"Доступ Google и гостевая сессия сохранятся.",actions:[
+                                        .init("Очистить",.destructive) {
+                                            clearSite = false
+                                            model.perform(source,text:"clear\n")
+                                        },
+                                        .init("Отмена",.cancel) { clearSite = false }
+                                    ]).anchored
                             }
-                            Button("Отмена",role:.cancel) { clearSite = false }
-                        }.buttonStyle(.bordered)
-                    } else {
-                        Button("Очистить веб-сессию",role:.destructive) { clearSite = true }
-                    }
+                        }
                 }
             }
             if !model.emulating && page.action("SUPERVISOR.EXPORT") != nil {
@@ -1842,6 +1867,9 @@ private struct Preferences: SwiftUI.View {
             }
             Color.clear.frame(height:bottom+52).listRowBackground(Color.clear).accessibilityHidden(true)
         }.listStyle(.insetGrouped)
+        .background {
+            if let choice = pending { placementDialog(choice).anchored }
+        }
     }
 }
 
@@ -1885,9 +1913,7 @@ private struct BroadcastChat:SwiftUI.View {
                     Spacer()
                     Glyph(name:"xmark",title:"Закрыть чат") { model.perform(page.action("FEED.CLOSE_CHAT")) }
                 }
-                if !page.chatError.isEmpty {
-                    Text(page.chatError).foregroundColor(.secondary)
-                } else if page.chatLines.isEmpty {
+                if page.chatError.isEmpty && page.chatLines.isEmpty {
                     if page.action("NET.CHAT_MESSAGE") == nil { LoadingGlass() }
                     else { Text("Сообщений пока нет").foregroundColor(.secondary) }
                 }
@@ -1904,17 +1930,10 @@ private struct BroadcastChat:SwiftUI.View {
                         if let key, !editing { proxy.scrollTo(key,anchor:.bottom) }
                     }
                 }
-                if let command = pending, page.action("NET.CHAT_MESSAGE")?.sameCommand(other:command) == true {
-                    Text("Отправить в публичный чат YouTube?").font(.headline)
-                    Text(confirmed)
-                    HStack {
-                        Button("Отправить") { pending = nil; model.perform(command,text:confirmed) }
-                        Button("Отмена",role:.cancel) { pending = nil }
-                    }.buttonStyle(.bordered)
-                } else if let send = page.action("NET.CHAT_MESSAGE") {
+                if let send = page.action("NET.CHAT_MESSAGE") {
                     HStack {
                         TextField("Сообщение",text:$draft).focused($editing)
-                            .padding(.horizontal,12).frame(minHeight:44).controlGlass(Capsule())
+                            .padding(.horizontal,12).frame(minHeight:44).background(Color(uiColor:.secondarySystemBackground),in:Capsule())
                         Glyph(name:"arrow.up",title:"Проверить сообщение") {
                             confirmed = draft.trimmingCharacters(in:.whitespacesAndNewlines)
                             editing = false
@@ -1923,6 +1942,14 @@ private struct BroadcastChat:SwiftUI.View {
                     }
                 }
             }.padding(16).background(Color(uiColor:.systemBackground))
+            .systemMessage(page.chatError)
+            .background {
+                if let command = pending, page.action("NET.CHAT_MESSAGE")?.sameCommand(other:command) == true {
+                    SystemAlertPresenter(title:"Отправить в публичный чат YouTube?",message:confirmed,
+                        actions:[.init("Отправить") { pending = nil; model.perform(command,text:confirmed) },
+                                 .init("Отмена",.cancel) { pending = nil }]).anchored
+                }
+            }
             .onChange(of:page.chatSent) { _ in
                 if draft.trimmingCharacters(in:.whitespacesAndNewlines) == confirmed { draft = "" }
             }
@@ -1971,7 +1998,7 @@ private struct PlaylistPanel: SwiftUI.View {
                                             Text(String(row.index+1)).font(.caption.monospacedDigit()).frame(width:30)
                                         }
                                         Artwork(source:row.thumbnail).frame(width:88,height:50).clipped()
-                                            .clipShape(RoundedRectangle(cornerRadius:7))
+                                            .clipShape(ContainerRelativeShape())
                                         Text(row.title.isEmpty ? "Видео \(row.index+1)" : row.title)
                                             .font(.subheadline).lineLimit(2).multilineTextAlignment(.leading)
                                         Spacer(minLength:0)
@@ -1983,7 +2010,7 @@ private struct PlaylistPanel: SwiftUI.View {
                                 .accessibilityAddTraits(selected ? .isSelected : []).id(row.index)
                             }
                             if !list.notice.isEmpty {
-                                Text(list.notice).font(.footnote).foregroundColor(.secondary).padding(12)
+                                Color.clear.frame(height:1).systemMessage(list.notice)
                             }
                         }
                     }.frame(height:height)
@@ -2022,7 +2049,7 @@ private struct WatchDiscussion: SwiftUI.View {
                 ReaderSheet(panel:.comments,model:model,embeddedClose:dismiss)
             }
             .frame(width:geo.size.width,height:geo.size.height)
-            .background(Color(uiColor:.systemBackground)).snakeCorners()
+            .background(Color(uiColor:.systemBackground)).clipShape(ContainerRelativeShape())
             .offset(y:leaving ? geo.size.height : min(pull,geo.size.height))
             .allowsHitTesting(!leaving)
             .accessibilityIdentifier("watch.discussion")
@@ -2152,7 +2179,7 @@ private struct ReaderSheet: SwiftUI.View {
             }
         }
         if page.commentsLoading { LoadingGlass().frame(maxWidth:.infinity) }
-        else if !page.commentsError.isEmpty { Text(page.commentsError).foregroundColor(.secondary) }
+        else if !page.commentsError.isEmpty { Color.clear.frame(height:1).systemMessage(page.commentsError) }
         else if page.comments.isEmpty { Text("Пока нет комментариев").foregroundColor(.secondary) }
         if let more = page.action("MORE_COMMENTS") ?? page.action("RETRY_COMMENTS") {
             Button { model.perform(more) } label: { Text(labels[more.action] ?? more.action).padding(.horizontal,16).frame(minHeight:44) }.buttonStyle(RCButton())
@@ -2359,7 +2386,8 @@ private struct MainUI: SwiftUI.View {
             closeReader()
             if logSheet == nil, let next = model.logs.next, next.failure == nil { logSheet = next }
         }) { item in
-            let reader = ReaderSheet(panel:item,model:model).id(item).opaqueSheet()
+            let reader = ReaderSheet(panel:item,model:model).id(item)
+                .opaqueSheet(item == .details || item == .shortDetails ? .secondarySystemBackground : .systemBackground)
             if #available(iOS 18.0,*), item == .shortDetails && model.page?.showsShortPanel == true && !reduceMotion {
                 reader.navigationTransition(.zoom(sourceID:"shortDetails",in:detailsZoom))
             } else { reader }
@@ -2370,44 +2398,58 @@ private struct MainUI: SwiftUI.View {
         model.problem.isEmpty ? (model.page?.message ?? "") : model.problem
     }
 
-    private func notice<Actions:SwiftUI.View>(_ title:String,_ message:String,
-                                               @ViewBuilder actions:()->Actions) -> some SwiftUI.View {
-        NoticeAnchor(content:AnyView(
-            VStack(alignment:.leading,spacing:8) {
-                Label(title,systemImage:"exclamationmark.triangle.fill")
-                    .font(.headline).accessibilityAddTraits(.isHeader)
-                if !message.isEmpty { Text(message).font(.subheadline).lineLimit(4) }
-                HStack { actions() }.buttonStyle(.bordered)
-            }.padding(16).frame(maxWidth:.infinity,alignment:.leading)
-            .background(Color(uiColor:.secondarySystemBackground),in:RoundedRectangle(cornerRadius:18))
-            .shadow(color:.black.opacity(0.18),radius:8,y:3)
-            .onAppear { UIAccessibility.post(notification:.announcement,argument:title+" "+message) }
-        )).frame(width:0,height:0).allowsHitTesting(false)
-    }
-
     @ViewBuilder private var warnings:some SwiftUI.View {
         if let request = logNotice, let event = request.failure {
-            notice("Не удалось завершить действие",warningMessage.isEmpty ? event.summary : warningMessage) {
-                Button("Подробнее") { logSheet = request }.accessibilityIdentifier("warning.details")
-                Button("Закрыть") { dismissedMessage = warningMessage; model.logs.consume() }
-            }
+            failureAlert(request,event).anchored.id(request.id)
         } else if model.page?.action("NET.SOURCE_LOGIN") != nil {
-            notice("Сессия YouTube истекла","Войдите для Главной и Shorts. Если отложить вход, на Главной появятся подписки.") {
-                Button("Войти заново") { model.perform(model.page?.action("NET.SOURCE_LOGIN")) }
-                Button("Позже") { model.perform(model.page?.action("NET.SOURCE_LATER")) }
-            }
+            SystemAlertPresenter(title:"Сессия YouTube истекла",
+                message:"Войдите для Главной и Shorts. Если отложить вход, на Главной появятся подписки.",
+                actions:[
+                    .init("Войти заново") { model.perform(model.page?.action("NET.SOURCE_LOGIN")) },
+                    .init("Позже",.cancel) { model.perform(model.page?.action("NET.SOURCE_LATER")) }
+                ]).anchored
         } else if model.signInNeeded {
-            notice("Нужен вход в Google","Войдите в Google для оценок, подписок и сохранения видео.") {
-                if let settings = model.page?.action("SELECT_ROOT","SETTINGS") {
-                    Button("Открыть настройки") { model.signInNeeded = false; model.perform(settings) }
-                }
-                Button("Закрыть") { model.signInNeeded = false }
-            }
+            signInAlert.anchored
         } else if !warningMessage.isEmpty && warningMessage != dismissedMessage {
-            notice("Liquid Snake",warningMessage) {
-                Button("Закрыть") { dismissedMessage = warningMessage }
-            }
+            SystemAlertPresenter(title:"Liquid Snake",message:warningMessage,actions:[
+                .init("ОК") { dismissedMessage = warningMessage }
+            ]).anchored
         }
+    }
+
+    private var signInAlert:SystemAlertPresenter {
+        var actions = [SystemAlertPresenter.Action]()
+        if let settings = model.page?.action("SELECT_ROOT","SETTINGS") {
+            actions.append(.init("Открыть настройки") { model.signInNeeded = false; model.perform(settings) })
+        }
+        actions.append(.init("Закрыть",.cancel) { model.signInNeeded = false })
+        return SystemAlertPresenter(title:"Нужен вход в Google",
+            message:"Войдите в Google для оценок, подписок и сохранения видео.",actions:actions)
+    }
+
+    private func failureAlert(_ request:LogRequest,_ event:TraceEvent) -> SystemAlertPresenter {
+        let finish = {
+            dismissedMessage = warningMessage
+            model.logs.consume()
+        }
+        var actions = [SystemAlertPresenter.Action]()
+        if let original = request.retry, let current = model.page?.action("RETRY_PLAYBACK"),
+           current.sameCommand(other:original), model.logs.state?.alert?.errorId == event.errorId {
+            actions.append(.init("Повторить") { finish(); model.perform(current) })
+        }
+        let playback = request.retry != nil || model.logs.state?.current.events.contains(where:{
+            $0.trace == event.trace && $0.generation != nil
+        }) == true
+        if playback && !event.summary.isEmpty {
+            actions.append(.init("Скопировать диагностику") {
+                UIPasteboard.general.string = event.summary
+                finish()
+            })
+        }
+        actions.append(.init("Подробнее") { logSheet = request })
+        actions.append(.init("Закрыть",.cancel,finish))
+        return SystemAlertPresenter(title:playback ? "Ошибка воспроизведения" : "Не удалось завершить действие",
+            message:warningMessage.isEmpty ? event.summary : warningMessage,actions:actions)
     }
 
     private func openChat(_ page:ApplePage) {
@@ -2606,7 +2648,7 @@ private struct MainUI: SwiftUI.View {
                 }
                 edgeBlur(top:top+82,bottom:bottom+dock+20)
                 VStack(spacing:0) {
-                    shortHeader(page).allowsHitTesting(!scrub.busy)
+                    shortHeader(page).modifier(ContextVisibility())
                     status(page)
                     Spacer(minLength:0)
                     if !clip {
@@ -2622,9 +2664,7 @@ private struct MainUI: SwiftUI.View {
                 .shadow(color:.black.opacity(0.65),radius:2,y:1)
             }
             if let base = short ? page : underneath, !full && !base.roots.isEmpty {
-                NavigationBarLayer(visibility:navigationVisibility,scope:base.scopeKey,
-                                   collapsible:!short && !base.shorts && !typing && !page.watch,
-                                   size:size,bottom:bottom,phase:panelPhase) { compact in
+                NavigationBarLayer(size:size,bottom:bottom,phase:panelPhase) { compact in
                     ShortsPanel(page:base,model:model,width:size.width,roots:base.roots,compactBar:compact,
                             backProgress:edgeScope == page.scopeKey && page.context.hasPrefix("CHANNEL:") ? translation/max(1,size.width) : 0,
                             availableHeight:size.height,safeBottom:bottom,
@@ -2639,6 +2679,10 @@ private struct MainUI: SwiftUI.View {
         .frame(width:size.width,height:size.height,alignment:.topLeading)
         .background((short || full) ? Color.black : Color(uiColor:.systemBackground))
         .environment(\.colorScheme,(short || full) ? .dark : colorScheme)
+        .modifier(ShellChrome(visibility:navigationVisibility,scope:underneath?.scopeKey ?? page.scopeKey,
+                              shorts:short,scrubbing:scrub.busy,
+                              description:panel == .shortDetails || panel == .details || (short ? absorbing : page.watch && descriptionExpanded && !full),
+                              fullscreen:full,collapsible:!short && !typing && !page.watch))
         .onPreferenceChange(NavigationBounds.self) { rect in
             if !page.watch && !short && !typing && !rect.isEmpty && rect != navigationBounds {
                 navigationBounds = rect
@@ -3009,14 +3053,14 @@ private struct MainUI: SwiftUI.View {
                                 .frame(width:width,alignment:.topLeading)
                         }
                         if let more = page.action("LOAD_MORE") {
-                            Button("Показать ещё") { model.perform(more) }
-                                .padding(12).controlGlass(Capsule())
+                            Button("Показать ещё") { model.perform(more) }.padding(12)
                         }
                     }
                 }
             }.padding(.horizontal,12).padding(.vertical,6)
             .frame(width:size.size.width,height:size.size.height,alignment:.topLeading)
-            .background(Color(uiColor:.systemBackground),in:RoundedRectangle(cornerRadius:20)).contentShape(Rectangle())
+            .background(.regularMaterial,in:ContainerRelativeShape()).contentShape(Rectangle())
+            .environment(\.plainFeed,true)
         }.padding(10).transition(.move(edge:.bottom))
     }
 
@@ -3132,6 +3176,7 @@ private struct MainUI: SwiftUI.View {
         if page.context == "NOTIFICATIONS" {
             PublicationList(page:page,model:model,width:width,bottom:bottom,locked:edgeScope != nil)
             .modifier(ContextualActionsLayer(page:page,model:model,width:width,top:top,headerSpace:headerSpace))
+            .environment(\.plainFeed,true)
             .id(page.accountEpoch)
         } else if page.context == "SETTINGS" {
             Preferences(page:page,model:model,top:top,bottom:bottom)
@@ -3155,7 +3200,7 @@ private struct MainUI: SwiftUI.View {
                     .frame(minWidth:0,maxWidth:.infinity)
                     .clipped()
             }.frame(minHeight:46).padding(.horizontal,15)
-                .controlGlass(Capsule())
+                .background(Color.secondary.opacity(0.12),in:Capsule())
                 .frame(minWidth:0,maxWidth:.infinity)
             Group {
                 if typing {
@@ -3172,7 +3217,7 @@ private struct MainUI: SwiftUI.View {
                     } label: {
                         Image(systemName:searchFilter == "ALL" ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
                             .frame(width:44,height:44).contentShape(Circle())
-                    }.controlGlass(Circle()).accessibilityLabel("Фильтры поиска")
+                    }.accessibilityLabel("Фильтры поиска")
                         .accessibilityIdentifier("search.filter")
                 }
             }.frame(width:44,height:44).fixedSize().transaction { $0.animation = nil }
@@ -3209,6 +3254,7 @@ private struct MainUI: SwiftUI.View {
             row:{ block,key in blockContent(block,page,width,key) },
             footer:{ footer(page) })
             .modifier(ContextualActionsLayer(page:page,model:model,width:width,top:top,headerSpace:headerSpace))
+            .environment(\.plainFeed,true)
     }
 
     private func channelHeader(_ page:ApplePage,_ width:CGFloat,_ top:CGFloat) -> some SwiftUI.View {
@@ -3314,6 +3360,7 @@ private struct MainUI: SwiftUI.View {
                     DescriptionText(card.bodyText.isEmpty ? (page.detailsLoading ? "Загрузка…" : "Описание отсутствует") : card.bodyText)
                         .textSelection(.enabled).lineSpacing(3)
                         .frame(maxWidth:.infinity,alignment:.leading)
+                        .padding(12).background(Color(uiColor:.secondarySystemBackground),in:ContainerRelativeShape())
                         .accessibilityIdentifier("watch.description.body")
                 }
                 HStack(spacing:5) {
@@ -3340,7 +3387,7 @@ private struct MainUI: SwiftUI.View {
                     Spacer(minLength:0)
                     ClipActions(page:page,model:model,comments:{ openComments(page) },share:{ panel = .share },
                                 inline:true,pitch:44,compactWatch:true)
-                        .fixedSize().controlGlass(Capsule())
+                        .fixedSize()
                 }
             }
             if page.live && page.action("FEED.OPEN_CHAT") != nil {
@@ -3366,10 +3413,10 @@ private struct MainUI: SwiftUI.View {
                     }.padding(.vertical,11).padding(.horizontal,12)
                         .frame(maxWidth:.infinity,minHeight:48,alignment:.leading)
                         .contentShape(Rectangle())
-                }.buttonStyle(RCButton(.card)).accessibilityIdentifier("watch.comments")
+                }.buttonStyle(RCButton(.shared)).accessibilityIdentifier("watch.comments")
                     .opacity(watchComments ? 0 : 1)
             }
-        }.padding(.horizontal,11).padding(.vertical,12)
+        }.padding(.horizontal,11).padding(.vertical,12).environment(\.plainFeed,true)
     }
 
     private func shortActions(_ page:ApplePage) -> some SwiftUI.View {

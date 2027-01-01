@@ -101,6 +101,7 @@ extension UILayoutSnapshotter {
         var flags: Finding?
     }
     struct Report: Encodable, Sendable {
+        let chrome: String?
         let tracking: Bool
         let renders: UIRenderTracker.Sample?
         var views: [Node]
@@ -112,7 +113,8 @@ extension UILayoutSnapshotter {
         let renders: UIRenderTracker.Sample?
 
         func json() throws -> String {
-            var report = Report(tracking:renders != nil,renders:renders,views:nodes)
+            let chrome = nodes.compactMap(\.accessibilityIdentifier).first { $0.hasPrefix("shell.") }
+            var report = Report(chrome:chrome,tracking:renders != nil,renders:renders,views:nodes)
             for (index,flag) in analyze(boxes,in:bounds).enumerated()
                 where flag.zeroSize || flag.outOfBounds || !flag.overlappingControls.isEmpty {
                 report.views[index].flags = flag

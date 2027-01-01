@@ -142,12 +142,6 @@ extension View {
                                                uniformBottomCorners:.concentric(minimum:16)))
         } else { self.clipShape(RoundedRectangle(cornerRadius:16,style:.continuous)) }
     }
-    @ViewBuilder func cardGlass() -> some View {
-        if #available(iOS 26.0,*) {
-            self.controlGlass(ConcentricRectangle(uniformTopCorners:.concentric(minimum:16),
-                                                   uniformBottomCorners:.concentric(minimum:16)))
-        } else { self.controlGlass(RoundedRectangle(cornerRadius:16,style:.continuous)) }
-    }
     @ViewBuilder func controlGlass<S:Shape>(_ shape:S) -> some View {
 #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
@@ -163,7 +157,8 @@ extension View {
 
 // Grouped controls use the glass of their single shared surface.
 struct RCButton: ButtonStyle {
-    enum Surface { case capsule, circle, card, shared }
+    enum Surface { case capsule, circle, shared }
+    @Environment(\.plainFeed) private var plainFeed
     let surface:Surface
     @Environment(\.accessibilityReduceMotion) private var reduced
     init(_ surface:Surface = .capsule) { self.surface = surface }
@@ -176,10 +171,9 @@ struct RCButton: ButtonStyle {
             .animation(reduced ? nil : RCMotion.control(configuration.isPressed ? 0.10 : 0.16),value:configuration.isPressed)
     }
     @ViewBuilder private func styled(_ label:Configuration.Label) -> some View {
-        switch surface {
+        switch plainFeed ? Surface.shared : surface {
         case .circle: label.controlGlass(Circle())
         case .capsule: label.controlGlass(Capsule())
-        case .card: label.cardGlass()
         case .shared: label
         }
     }
@@ -234,7 +228,7 @@ struct ChannelHeaderLayout {
 }
 
 enum DockMotion {
-    // Same damping ratio as v32, with the first 95% crossing at 0.240 s.
+    // Feed scroll and mini-player release reach 95% in 0.240 s.
     static let mass = 0.9
     static let stiffness = 148.09
     static let damping = 17.09
@@ -245,21 +239,43 @@ enum DockMotion {
     }
 }
 
+struct ShellChromeState: Equatable, Sendable {
+    enum Mode: String, CaseIterable, Sendable {
+        case standard, shorts, scrubbing, expandedDescription, fullscreenPlayer
+    }
+    let mode: Mode
+    let collapseProgress: CGFloat
+    var telemetryID:String { "shell."+mode.rawValue+(compact ? ".compact" : "") }
+    init(shorts:Bool = false, scrubbing:Bool = false, description:Bool = false,
+         fullscreen:Bool = false, collapse:CGFloat = 0) {
+        mode = description ? .expandedDescription : scrubbing ? .scrubbing :
+            fullscreen ? .fullscreenPlayer : shorts ? .shorts : .standard
+        collapseProgress = mode == .standard ? min(1,max(0,collapse)) : 0
+    }
+    var showsActions:Bool { mode == .standard || mode == .shorts }
+    var showsFeed:Bool { mode == .standard }
+    var compact:Bool { collapseProgress >= 1 }
+}
+
 struct DockScroll {
     private var anchor: CGFloat = 0
     private var compact = false
+    private(set) var progress:CGFloat = 0
 
     mutating func update(_ offset:CGFloat) -> Bool? {
         guard offset.isFinite else { return nil }
         let y = max(0,offset)
         if compact {
             anchor = max(anchor,y)
+            progress = max(0,1-(anchor-y)/12)
             guard y == 0 || anchor-y >= 12 else { return nil }
         } else {
             anchor = min(anchor,y)
+            progress = min(1,(y-anchor)/24)
             guard y-anchor >= 24 else { return nil }
         }
         compact.toggle()
+        progress = compact ? 1 : 0
         anchor = y
         return compact
     }
@@ -365,12 +381,12 @@ struct PanelMetrics {
     func shoulder(_ g:PanelLayout) -> Shoulder {
         let expansion = panelEase((2*g.radius-48)/12)
         let handoff = panelEase(g.nativeBlend/PanelLayout.handoff)
-        let height = compactHeight+(glassHeight-compactHeight)*(expansion+(1-expansion)*handoff)
+        let height = g.edgePhase == nil
+            ? compactHeight+(glassHeight-compactHeight)*(expansion+(1-expansion)*handoff)
+            : max(44,2*g.radius*scale)
         let outer = min(tabWidth/2,(g.right+g.radius)*scale)
         let edge = outer + (glassWidth/2-outer)*handoff
-        let joined = g.reach > 0 ? max(handoff,min(1,g.reach/max(1,2*g.right))) : 0
-        let span = height + max(0,edge-height/2)*joined
-        return Shoulder(edge:edge,height:height,span:span)
+        return Shoulder(edge:edge,height:height,span:height)
     }
     func accessoryClear(_ g:PanelLayout, systemTabs:Bool) -> Bool {
         let player = playerFrame(g,overSystemBar:systemTabs)
@@ -391,6 +407,7 @@ struct PanelMetrics {
 
     func playerY(_ g: PanelLayout) -> CGFloat { (g.y-138)*rise/60 }
     func playerHeight(_ g: PanelLayout) -> CGFloat {
+        if g.edgePhase != nil { return max(44,g.height*scale) }
         let moving = max(g.height*scale, min(44,g.height))
         let rest = rowHeight+(compactHeight-rowHeight)*g.compactness
         return moving+(rest-moving)*g.content
@@ -430,7 +447,40 @@ struct PlayerGlass {
     var opacity: CGFloat = 1
 }
 
+// Motion II, В. A single field has one connected component before separation
+// and three afterwards. All distances are in the reference 400 pt viewport.
+struct EdgeContour {
+    let radius, end, side, bead, neck: CGFloat
+    let rowEnd:CGFloat?
+    init(_ layout:PanelLayout) {
+        rowEnd = layout.edgePhase == nil ? layout.left+layout.reach : nil
+        let phase = layout.edgePhase ?? 1
+        radius = layout.height/2
+        end = layout.width/2-radius
+        side = layout.right
+        bead = layout.radius
+        neck = 420*panelEase((phase-0.29)/0.48)*(1-0.66*panelEase((phase-0.49)/0.51))
+    }
+    func halfHeight(at x:CGFloat) -> CGFloat {
+        if let rowEnd {
+            // Disclosure grows from the left while the search lens stays put.
+            let left = max(0,-side-x,x-rowEnd)
+            let right = abs(x-side)
+            let join = max(0,26-abs(left-right))
+            let distance = max(0,min(left,right)-min(1,(side-rowEnd)/50)*join*join/104)
+            return sqrt(max(0,bead*bead-distance*distance))
+        }
+        let a = max(0,abs(x)-end), b = abs(x)-side
+        let core = radius*radius-a*a, rim = bead*bead-b*b
+        let weight = neck > 0 ? max(0,1-abs(core-rim)/neck) : 0
+        return sqrt(max(0,max(core,rim)+neck*weight*weight/4))
+    }
+}
+
 struct PanelLayout: Equatable {
+    var edgePhase: CGFloat?
+    var joiningEdges: Bool { edgePhase.map { $0 < 0.99 } ?? false }
+    var sharedContour: Bool { joiningEdges || (opening != nil && reach > 0) }
     var droplet = false
     var nativeBlend: CGFloat = 0
     var compactness: CGFloat = 0
@@ -457,10 +507,11 @@ struct PanelLayout: Equatable {
     var bridge: CGFloat = 0
     func visibility(_ key:String, index:Int) -> CGFloat {
         if key == "SHORTS" || key == "SEARCH" { return 1 }
+        if edgePhase != nil { return key == "HOME" ? home : labels }
         let base = key == "HOME" ? home : labels
-        let separation = key == "HOME" ? panelEase((1-shift-0.52)/0.33) : 1
-        let coverage = opening == nil && reach == 0 ? 1 : panelEase((reach-70*CGFloat(index))/60)
-        return min(base,labels+blur)*separation*coverage
+        let separation = opening.map { panelEase(($0-0.065*CGFloat(index))/0.63) } ?? 1
+        let coverage = opening != nil || reach == 0 ? 1 : panelEase((reach-70*CGFloat(index))/60)
+        return opening != nil ? separation : min(base,labels+blur)*coverage
     }
     var blur: CGFloat = 0
     var home: CGFloat = 1
@@ -472,7 +523,7 @@ struct PanelLayout: Equatable {
         let pitch = 364 / CGFloat(max(count,1))
         let x = (CGFloat(index)-CGFloat(count-1)/2)*pitch
         let travel = edgeTravel*(1-alignment)
-        let move = shift*(1-alignment)
+        let move = edgePhase.map { panelEase($0/0.42) } ?? (shift*(1-alignment))
         if key == "SHORTS" { return (x-(145.6+x)*move-travel)*edgeScale }
         if key == "SEARCH" { return (x+(145.6-x)*move+travel)*edgeScale }
         if key == "HOME" { return (x-12*(1-home))*edgeScale }
@@ -510,13 +561,6 @@ struct PanelMotion {
         reduced = reduce
         elapsed = 0
         running = true
-        if old == .normal && next == .compact {
-            if path == .shrink || (path == .drop && lift.x > 0.52) {
-                path = .drop
-                split = PanelSpring()
-                running = true
-            }
-        }
         fadingHand = reduce && leaving && old == .expanded
         if reduce {
             split = PanelSpring(x:next == .compact ? 1 : 0)
@@ -530,10 +574,10 @@ struct PanelMotion {
         case .compact:
             if old == .expanded {
                 path = .rows
-            } else if path == .drop && lift.x > 0.52 {
-                path = .rows
-                split = PanelSpring(x:1-panelEase((lift.x-0.52)/0.48))
-            } else { path = .split }
+            } else {
+                if path != .split { split = PanelSpring() }
+                path = .split
+            }
         case .expanded:
             if old == .compact {
                 path = .rows
@@ -562,7 +606,7 @@ struct PanelMotion {
         switch path {
         case .split, .rows:
             let goal: CGFloat = form == .compact ? 1 : 0
-            split.step(goal,dt,speed:0.30)
+            split.step(goal,dt,speed:path == .split ? 0.30*0.85 : 0.30)
             running = split.x != goal || split.velocity != 0
         case .shrink:
             lift.step(0.52,dt)
@@ -660,7 +704,8 @@ struct PanelMotion {
         case .split:
             // Edge split is also the reverse path back to the full bar.
             if tabsReady { return PanelLayout() }
-            g.nativeBlend = panelEase((0.20-p)/0.17)
+            g.edgePhase = p
+            g.nativeBlend = 0
             let e = panelEase(p/0.48), b = panelEase((p-0.49)/0.51)
             g.compactness = b
             let radius = 30/(1+0.25*e)
@@ -671,7 +716,7 @@ struct PanelMotion {
             let line = g.right-(g.right-100)*panelEase((p-0.29)/0.48)
             g.width = 2*(line+radius)
             g.height = 2*radius
-            g.shift = panelEase(p/0.42)
+            g.shift = panelEase(p/0.48)
             g.edgeScale = (g.right+g.radius)/190
             g.edgeTravel = (g.right/g.edgeScale-145.6)*panelEase((p-0.29)/0.26)
             g.labels = 1-panelEase(p/0.43)

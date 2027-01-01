@@ -114,6 +114,7 @@ struct PlayerOverlayLayer<ShortDrag: Gesture, Move: Gesture, Extras: SwiftUI.Vie
     @State private var zoom: CGFloat = 1
     @State private var boosting = false
     let tap: () -> Void
+    @Environment(\.shellChrome) private var chrome
     @ViewBuilder var extras: () -> Extras
     @ViewBuilder var controls: () -> Controls
 
@@ -166,7 +167,7 @@ struct PlayerOverlayLayer<ShortDrag: Gesture, Move: Gesture, Extras: SwiftUI.Vie
         .gesture(TapGesture().onEnded { tap() },including:mini ? .gesture : .subviews)
         .overlay(alignment:.top) {
             // The video fills the screen. Its gestures end above the visible controls.
-            if short {
+            if short && chrome.mode != .expandedDescription {
                 Color.clear.frame(width:width,height:max(0,height-reservedBottom))
                     .contentShape(Rectangle())
                     .gesture(shortDrag.exclusively(before: TapGesture().onEnded { tap() }))
@@ -185,12 +186,12 @@ struct PlayerOverlayLayer<ShortDrag: Gesture, Move: Gesture, Extras: SwiftUI.Vie
                 if boosting { Text("2×").font(.headline).foregroundColor(.white).padding().controlGlass(Capsule()).allowsHitTesting(false) }
             }
         }
-        .overlay(alignment:.bottomTrailing,content:extras)
+        .overlay(alignment:.bottomTrailing) { extras().modifier(ContextVisibility()) }
         .overlay {
             if locked && page.watch && !mini {
                 Glyph(name:"lock.open",title:"Разблокировать") { locked = false }
                     .foregroundColor(.white).padding(12).controlGlass(Capsule())
-            } else { controls() }
+            } else { controls().chromeVisible(!short || chrome.mode != .expandedDescription) }
         }
         .onChange(of:page.sessionKey) { _ in zoom = 1; boosting = false; locked = false }
     }

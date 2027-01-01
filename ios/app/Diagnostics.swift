@@ -2,78 +2,126 @@ import SwiftUI
 import UIKit
 import LiquidSnakeCore
 
-// Never make this window key. The underlying screen owns input and navigation.
-private final class NoticeWindow: UIWindow {
-    override var canBecomeKey: Bool { false }
-
-    override func point(inside point:CGPoint,with event:UIEvent?) -> Bool {
-        guard let host = rootViewController as? NoticeController else { return false }
-        return host.banner.view.frame.contains(point)
+// Each request stays on its source screen. UIKit owns the dialog and its
+// dismissal. A blocked request waits for the current presentation to finish.
+struct SystemAlertPresenter: UIViewRepresentable {
+    struct Action {
+        let title:String
+        let style:UIAlertAction.Style
+        let run:() -> Void
+        init(_ title:String,_ style:UIAlertAction.Style = .default,_ run:@escaping () -> Void) {
+            self.title = title
+            self.style = style
+            self.run = run
+        }
     }
-}
+    let title:String
+    let message:String
+    let actions:[Action]
+    var sheet = false
 
-private final class NoticeController: UIViewController {
-    let banner = UIHostingController(rootView:AnyView(EmptyView()))
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        view.backgroundColor = .clear
-        addChild(banner)
-        banner.view.backgroundColor = .clear
-        view.addSubview(banner.view)
-        banner.didMove(toParent:self)
-    }
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        let area = view.safeAreaLayoutGuide.layoutFrame.insetBy(dx:12,dy:6)
-        guard area.width > 0, area.height > 0 else { return }
-        let width = min(area.width,520)
-        let size = banner.sizeThatFits(in:CGSize(width:width,height:area.height))
-        banner.view.frame = CGRect(x:area.midX-width/2,y:area.minY,width:width,height:min(area.height,ceil(size.height)))
-    }
-}
+    final class Anchor: UIView, UIAdaptivePresentationControllerDelegate {
+        var request:SystemAlertPresenter?
+        weak var current:UIAlertController?
+        private var scheduled = false
+        private var handled = false
 
-struct NoticeAnchor: UIViewRepresentable {
-    let content: AnyView
-    final class Anchor: UIView {
-        private var notice: NoticeWindow?
-        var content = AnyView(EmptyView())
         override func didMoveToWindow() {
             super.didMoveToWindow()
-            hide()
-            guard let scene = window?.windowScene else { return }
-            let overlay = NoticeWindow(windowScene:scene)
-            overlay.windowLevel = UIWindow.Level(rawValue:UIWindow.Level.normal.rawValue + 1)
-            overlay.backgroundColor = .clear
-            overlay.rootViewController = NoticeController()
-            notice = overlay
-            update()
-            overlay.isHidden = false
+            if window != nil { schedule() }
         }
-        func update() {
-            guard let host = notice?.rootViewController as? NoticeController else { return }
-            host.banner.rootView = content
-            host.view.setNeedsLayout()
+        func schedule(after delay:Double = 0) {
+            guard !scheduled, !handled, current == nil, window != nil else { return }
+            scheduled = true
+            DispatchQueue.main.asyncAfter(deadline:.now()+delay) { [weak self] in
+                self?.scheduled = false
+                self?.show()
+            }
         }
-        func hide() {
-            notice?.isHidden = true
-            notice?.rootViewController = nil
-            notice = nil
+        private func show() {
+            guard let request, let window, current == nil, !handled else { return }
+            var responder:UIResponder? = self
+            while let node = responder, !(node is UIViewController) { responder = node.next }
+            guard var host = responder as? UIViewController else { return }
+            while let parent = host.parent { host = parent }
+            guard window.isKeyWindow, host.view.window === window, host.presentedViewController == nil,
+                  !host.isBeingDismissed, !host.isBeingPresented else {
+                schedule(after:0.3)
+                return
+            }
+            let alert = UIAlertController(title:request.title,message:request.message,
+                                          preferredStyle:request.sheet ? .actionSheet : .alert)
+            for (index,item) in request.actions.enumerated() {
+                let action = UIAlertAction(title:item.title,style:item.style) { [weak self] _ in
+                    self?.choose(index)
+                }
+                alert.addAction(action)
+            }
+            if let popover = alert.popoverPresentationController {
+                popover.sourceView = self
+                popover.sourceRect = bounds
+                popover.permittedArrowDirections = []
+            }
+            current = alert
+            alert.presentationController?.delegate = self
+            host.present(alert,animated:true)
+        }
+        private func choose(_ index:Int) {
+            guard !handled, let request, request.actions.indices.contains(index) else { return }
+            handled = true
+            let run = request.actions[index].run
+            if let transition = current?.transitionCoordinator,
+               transition.animate(alongsideTransition:nil,completion:{ _ in run() }) { return }
+            run()
+        }
+        func presentationControllerDidDismiss(_ presentationController:UIPresentationController) {
+            if let index = request?.actions.firstIndex(where:{ $0.style == .cancel }) { choose(index) }
         }
     }
+
     func makeUIView(context:Context) -> Anchor { Anchor() }
-    func updateUIView(_ anchor:Anchor,context:Context) {
-        anchor.content = content
-        anchor.update()
+    func updateUIView(_ view:Anchor,context:Context) {
+        view.request = self
+        view.schedule()
     }
-    static func dismantleUIView(_ anchor:Anchor,coordinator:()) { anchor.hide() }
+    static func dismantleUIView(_ view:Anchor,coordinator:()) {
+        view.request = nil
+        if let alert = view.current, !alert.isBeingDismissed { alert.dismiss(animated:false) }
+    }
+}
+
+extension SystemAlertPresenter {
+    var anchored: some SwiftUI.View {
+        self.id([title,message]+actions.map(\.title))
+            .allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+private struct SystemMessage: ViewModifier {
+    let message:String
+    @State private var dismissed = false
+    func body(content:Content) -> some SwiftUI.View {
+        content.background {
+            if !message.isEmpty && !dismissed {
+                SystemAlertPresenter(title:"Liquid Snake",message:message,
+                    actions:[.init("ОК") { dismissed = true }]).anchored
+            }
+        }.onChange(of:message) { _ in dismissed = false }
+    }
 }
 
 extension SwiftUI.View {
-    @ViewBuilder func opaqueSheet() -> some SwiftUI.View {
+    func systemMessage(_ message:String) -> some SwiftUI.View {
+        modifier(SystemMessage(message:message))
+    }
+}
+
+extension SwiftUI.View {
+    @ViewBuilder func opaqueSheet(_ color:UIColor = .systemBackground) -> some SwiftUI.View {
         if #available(iOS 16.4, *) {
-            presentationBackground(Color(uiColor:.systemBackground))
+            presentationBackground(Color(uiColor:color))
         } else {
-            background(Color(uiColor:.systemBackground).ignoresSafeArea())
+            background(Color(uiColor:color).ignoresSafeArea())
         }
     }
 }
@@ -198,20 +246,22 @@ struct LogSheet: SwiftUI.View {
                     if enabled != detail.checked { perform(detail,"") }
                 }))
             }
-            if let clear = command("SUPERVISOR.CLEAR"), confirmClear {
-                Text("Удалить журналы всех сеансов?")
-                HStack {
-                    Button("Удалить",role:.destructive) {
-                        confirmClear = false
-                        selected = nil
-                        query = ""
-                        perform(clear,"")
-                    }.disabled(preparing)
-                    Button("Отмена",role:.cancel) { confirmClear = false }
-                }.buttonStyle(.bordered)
-            } else if command("SUPERVISOR.CLEAR") != nil {
+            if let clear = command("SUPERVISOR.CLEAR") {
                 Button("Очистить журнал",role:.destructive) { confirmClear = true }
                     .disabled(preparing)
+                    .background {
+                        if confirmClear && !preparing {
+                            SystemAlertPresenter(title:"Удалить журналы всех сеансов?",message:"",actions:[
+                                .init("Удалить",.destructive) {
+                                    confirmClear = false
+                                    selected = nil
+                                    query = ""
+                                    perform(clear,"")
+                                },
+                                .init("Отмена",.cancel) { confirmClear = false }
+                            ]).anchored
+                        }
+                    }
             }
         }
     }
@@ -244,15 +294,13 @@ struct LogSheet: SwiftUI.View {
                         }.buttonStyle(.borderedProminent).disabled(preparing || logs.state?.exporting == true)
                     }
                     if preparing { ProgressView("Подготовка архива") }
-                    if let message = problem ?? logs.state?.problem {
-                        Text(message).foregroundColor(.red)
-                    }
                     if request.failure != nil {
                         DisclosureGroup("Подробнее") { timeline }
                     } else { timeline }
                 }.padding()
             }
         }
+        .systemMessage(problem ?? logs.state?.problem ?? "")
         .interactiveDismissDisabled(preparing)
         .onChange(of:logs.state?.problem) { message in if message != nil { preparing = false } }
         .onChange(of:logs.state?.archive?.name) { name in

@@ -179,6 +179,29 @@ final class ShortsPanelUITests: XCTestCase {
     }
 
     @MainActor
+    func testDescriptionHidesSideButtonsAndActions() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-active-short","-shorts.placement","1"]
+        app.launch()
+        let tab = app.buttons["tab.SHORTS"]
+        XCTAssertTrue(tab.waitForExistence(timeout:25))
+        tab.tap()
+        let author = app.buttons["shorts.author"]
+        let controls = ["shorts.sections","shorts.search","shorts.like","shorts.comments"]
+        XCTAssertTrue(author.waitForExistence(timeout:10))
+        for id in controls { XCTAssertTrue(app.buttons[id].waitForExistence(timeout:5),id) }
+        author.tap()
+        let title = app.staticTexts["shorts.description.title"]
+        XCTAssertTrue(title.waitForExistence(timeout:5))
+        XCTAssertTrue(app.frame.contains(title.frame))
+        for id in controls { XCTAssertTrue(app.buttons[id].waitForNonExistence(timeout:5),id) }
+        author.tap()
+        XCTAssertTrue(title.waitForNonExistence(timeout:5))
+        for id in controls { XCTAssertTrue(app.buttons[id].waitForExistence(timeout:5),id) }
+    }
+
+    @MainActor
     func testCompactSearchAfterDisclosureInAllPlacements() {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -372,9 +395,10 @@ final class ShortsPanelUITests: XCTestCase {
         XCTAssertEqual(field.value as? String,"draft")
         field.tap()
         field.typeText("test\n")
-        let warning = app.buttons["warning.details"]
+        let warning = app.alerts.buttons["Подробнее"]
         XCTAssertTrue(warning.waitForExistence(timeout:15))
-        XCTAssertTrue(search.isHittable)
+        XCTAssertEqual(app.alerts.count,1)
+        XCTAssertFalse(search.isHittable)
         XCTAssertFalse(app.buttons["Выгрузить логи"].exists)
         warning.tap()
         let close = app.buttons["Закрыть"].firstMatch

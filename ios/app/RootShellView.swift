@@ -22,3 +22,53 @@ struct RootShellView<Layers: SwiftUI.View>: SwiftUI.View {
         }
     }
 }
+
+private struct ChromeKey: EnvironmentKey {
+    static let defaultValue = ShellChromeState()
+}
+
+extension EnvironmentValues {
+    var shellChrome: ShellChromeState {
+        get { self[ChromeKey.self] }
+        set { self[ChromeKey.self] = newValue }
+    }
+}
+
+// Observe scroll thresholds here, outside the feed and playback clock.
+struct ShellChrome: ViewModifier {
+    @ObservedObject var visibility: NavigationVisibility
+    let scope: String
+    let shorts, scrubbing, description, fullscreen, collapsible: Bool
+    func body(content:Content) -> some SwiftUI.View {
+        let collapse = collapsible && visibility.scope == scope ? visibility.progress : 0
+        let state = ShellChromeState(shorts:shorts,scrubbing:scrubbing,description:description,
+                                     fullscreen:fullscreen,collapse:collapse)
+        content.environment(\.shellChrome,state)
+            .background(ChromeProbe(state:state).allowsHitTesting(false).accessibilityHidden(true))
+            .onAppear { visibility.bind(to:scope) }
+            .onChange(of:scope) { visibility.bind(to:$0) }
+    }
+}
+
+private struct ChromeProbe: UIViewRepresentable {
+    let state: ShellChromeState
+    func makeUIView(context:Context) -> UIView { UIView() }
+    func updateUIView(_ view:UIView,context:Context) {
+        view.accessibilityIdentifier = state.telemetryID
+    }
+}
+
+extension SwiftUI.View {
+    func chromeVisible(_ visible:Bool) -> some SwiftUI.View {
+        modifier(ChromeVisibility(visible:visible))
+    }
+}
+
+private struct ChromeVisibility: ViewModifier {
+    let visible:Bool
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    func body(content:Content) -> some SwiftUI.View {
+        content.opacity(visible ? 1 : 0).allowsHitTesting(visible).accessibilityHidden(!visible)
+            .animation(reduced ? nil : NavigationMotion.spring,value:visible)
+    }
+}

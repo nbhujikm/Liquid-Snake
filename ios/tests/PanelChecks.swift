@@ -44,9 +44,10 @@ struct PanelChecks {
     static func checkDock() {
         var scroll = DockScroll()
         for y:CGFloat in [-12,0,14,23] { precondition(scroll.update(y) == nil) }
-        precondition(scroll.update(24) == true)
+        precondition(scroll.progress == 23.0/24)
+        precondition(scroll.update(24) == true && scroll.progress == 1)
         for y:CGFloat in [60,52,58,49] { precondition(scroll.update(y) == nil) }
-        precondition(scroll.update(48) == false)
+        precondition(scroll.update(48) == false && scroll.progress == 0)
         precondition(scroll.update(72) == true)
         precondition(scroll.update(0) == false)
         let decay = DockMotion.damping / (2 * DockMotion.mass)
@@ -178,6 +179,20 @@ struct PanelChecks {
             precondition(entry.allSatisfy { $0.hand == 0 })
             precondition(entry.allSatisfy { $0.y == 138 })
             precondition(entry.contains { $0.width > 380 })
+            let edges = entry.filter { $0.edgePhase != nil }
+            precondition(!edges.isEmpty && edges.allSatisfy { !$0.droplet && $0.reach == 0 })
+            let start = EdgeContour(edges[0]), end = EdgeContour(panel.layout)
+            precondition(start.halfHeight(at:133) > 0 && end.halfHeight(at:133) == 0)
+            precondition(end.halfHeight(at:166) == 24 && end.halfHeight(at:-166) == 24)
+            for g in edges {
+                let phase = g.edgePhase!
+                precondition(g.content == panelEase((phase-0.71)/0.29))
+                precondition(g.labels == 1-panelEase(phase/0.43))
+                let field = EdgeContour(g)
+                for x in stride(from:CGFloat(0),through:200,by:4) {
+                    precondition(field.halfHeight(at:x) == field.halfHeight(at:-x))
+                }
+            }
             compact()
             let back = advance(to:.channel)
             precondition(back.allSatisfy { $0.hand == 0 && $0.y == 138 })

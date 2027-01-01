@@ -3,6 +3,40 @@ import CoreGraphics
 
 @main
 struct UILayoutChecks {
+    private static func checkChrome() {
+        let states = [ShellChromeState(collapse:1),ShellChromeState(shorts:true),
+                      ShellChromeState(shorts:true,scrubbing:true),
+                      ShellChromeState(shorts:true,description:true),
+                      ShellChromeState(fullscreen:true)]
+        precondition(states.map(\.mode) == ShellChromeState.Mode.allCases)
+        precondition(states.map(\.showsActions) == [true,true,false,false,false])
+        precondition(states.map(\.showsFeed) == [true,false,false,false,false])
+        precondition(states.map(\.compact) == [true,false,false,false,false])
+        for state in states {
+            let window = CGRect(x:0,y:0,width:320,height:680)
+            let metrics = PanelMetrics(width:window.width,floating:true)
+            var frames = [CGRect]()
+            if state.showsFeed {
+                frames = (0..<4).map { CGRect(x:CGFloat(16+$0*48),y:200,width:44,height:44) }
+            }
+            if state.mode == .expandedDescription {
+                frames.append(CGRect(x:0,y:300,width:320,height:380))
+            }
+            if state.showsActions {
+                var motion = PanelMotion()
+                motion.move(to:.compact,reduce:true)
+                let side = metrics.shoulder(motion.layout)
+                for left in [true,false] {
+                    frames.append(side.hitFrame(left:left,midX:160,midY:620))
+                }
+                frames.append(CGRect(x:260,y:480,width:44,height:44))
+            }
+            let boxes = frames.map { UILayoutSnapshotter.Box($0,interactive:true) }
+            let flags = UILayoutSnapshotter.analyze(boxes,in:window)
+            precondition(flags.allSatisfy { !$0.outOfBounds && $0.overlappingControls.isEmpty })
+        }
+    }
+
     private static func checkNavigationGeometry() {
         typealias Box = UILayoutSnapshotter.Box
         for width:CGFloat in [320,375,393,422,440,768] {
@@ -62,6 +96,7 @@ struct UILayoutChecks {
 
     @MainActor static func main() {
         checkNavigationGeometry()
+        checkChrome()
         typealias Box = UILayoutSnapshotter.Box
         let window = CGRect(x:0,y:0,width:320,height:640)
         let button = CGRect(x:12,y:8,width:44,height:44)

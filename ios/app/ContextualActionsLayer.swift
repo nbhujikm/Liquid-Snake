@@ -124,7 +124,7 @@ private struct ChannelActions:SwiftUI.View {
             if compact {
                 SubscriptionButton(page:page,model:model) {
                     Image(systemName:page.subscribed ? "checkmark" : "plus").font(.headline).frame(width:44,height:44)
-                }.buttonStyle(RCButton(.circle))
+                }.buttonStyle(RCButton(.shared))
             }
             if (!compact || width >= 370), let item = page.sections.first(where:{ ["posts","community"].contains($0.key) }),
                let command = page.action("SELECT_SECTION",item.key) {
@@ -149,7 +149,7 @@ private struct ChannelActions:SwiftUI.View {
                     }
                 }
             } label: {
-                Image(systemName:"ellipsis").frame(width:44,height:44).controlGlass(Circle())
+                Image(systemName:"ellipsis").frame(width:44,height:44)
             }.accessibilityLabel("Ещё")
         }
         .sheet(isPresented:$sharing) { if let url { ShareSheet(url:url).opaqueSheet() } }
@@ -214,7 +214,7 @@ struct ContextualActionsLayer: ViewModifier {
                     .safeAreaBar(edge:.top,spacing:0) { bar }
             } else {
                 content.safeAreaInset(edge:.top,spacing:0) {
-                    bar.background(.regularMaterial)
+                    bar.background(Color(uiColor:.systemBackground))
                 }
             }
         } else {
@@ -222,15 +222,13 @@ struct ContextualActionsLayer: ViewModifier {
         }
     }
 
-    @ViewBuilder private var channelBackdrop:some SwiftUI.View {
-        if #available(iOS 26.0,*) {
-            Color.clear.glassEffect(.regular,in:Rectangle())
-        } else {
-            Rectangle().fill(.regularMaterial)
-        }
-    }
+    private var channelBackdrop:some SwiftUI.View { Color(uiColor:.systemBackground) }
 
+    @Environment(\.shellChrome) private var chrome
     private var bar:some SwiftUI.View {
+        header.chromeVisible(chrome.showsFeed)
+    }
+    private var header:some SwiftUI.View {
         VStack(spacing:0) {
             ZStack {
                 if home {
@@ -260,7 +258,7 @@ struct ContextualActionsLayer: ViewModifier {
             if channel && !page.sections.isEmpty {
                 Color.clear.frame(height:layout.gap).allowsHitTesting(false).accessibilityHidden(true)
                 BrowseChips(page:page,model:model)
-                    .background { Rectangle().fill(.ultraThinMaterial).opacity(Double(1-progress)) }
+                    .background { Color(uiColor:.systemBackground).opacity(Double(1-progress)) }
             }
         }
         .animation(reduced ? nil : NavigationMotion.spring,value:selection)
@@ -287,4 +285,9 @@ struct ContextualActionsLayer: ViewModifier {
             }
         }
     }
+}
+
+struct ContextVisibility: ViewModifier {
+    @Environment(\.shellChrome) private var chrome
+    func body(content:Content) -> some SwiftUI.View { content.chromeVisible(chrome.showsActions) }
 }
