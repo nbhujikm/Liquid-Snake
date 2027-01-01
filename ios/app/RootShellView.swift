@@ -2,8 +2,8 @@ import SwiftUI
 import UIKit
 import LiquidSnakeCore
 
-// Resolve the window insets once for all four layers. Changes to the dock
-// never change the content proposal or the coordinate space of the mini player.
+// The full-screen dimensions belong to the content inside each tab.
+// TabView itself receives the window proposal, including its original safe area.
 struct RootShellView<Layers: SwiftUI.View>: SwiftUI.View {
     let watch: Bool
     @ViewBuilder var layers: (CGSize,CGFloat,CGFloat,Bool,CGFloat) -> Layers
@@ -18,7 +18,6 @@ struct RootShellView<Layers: SwiftUI.View>: SwiftUI.View {
             let bottom = 4 + min(insets.bottom,size.height * 20 / 910)
             layers(size,insets.top,bottom,wide,edge)
                 .coordinateSpace(name:"display")
-                .offset(x:wide ? -insets.leading : 0,y:-insets.top)
         }
     }
 }

@@ -551,9 +551,11 @@ final class ShortsPanelUITests: XCTestCase {
         for pass in 0..<2 {
             let tab = button("tab.SHORTS")
             let originalX = tab.frame.midX
+            let originalBottom = tab.frame.maxY
             if pass == 0 { capture("normal") }
             tab.tap()
             let author = button("shorts.author")
+            XCTAssertEqual(app.buttons.matching(identifier:"shorts.author").count,1)
             XCTAssertEqual(app.tabBars.count,1)
             XCTAssertTrue(tab.isSelected)
             XCTAssertFalse(app.buttons["shorts.sections"].exists)
@@ -575,7 +577,9 @@ final class ShortsPanelUITests: XCTestCase {
             let selected = NSPredicate(format:"selected == true")
             let home = XCTNSPredicateExpectation(predicate:selected,object:button("tab.HOME"))
             XCTAssertEqual(XCTWaiter.wait(for:[home],timeout:10),.completed)
-            XCTAssertFalse(author.exists)
+            XCTAssertTrue(author.waitForNonExistence(timeout:5))
+            XCTAssertEqual(app.tabBars.count,1)
+            XCTAssertEqual(tab.frame.maxY,originalBottom,accuracy:1)
             XCTAssertFalse(app.buttons["shorts.sections"].exists)
         }
     }

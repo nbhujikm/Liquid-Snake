@@ -769,7 +769,9 @@ private struct ShortsPanel: SwiftUI.View {
                         if let title = card?.title, !title.isEmpty { Text(title).font(.caption.bold()) }
                         Text(name).font(.caption2)
                     }.lineLimit(1).frame(width:titleWidth,height:44)
-                        .transaction { $0.animation = nil }.dockGroup()
+                        .accessoryTextTransition()
+                        .animation(reduceMotion ? nil : NavigationMotion.selection,value:card?.title)
+                        .animation(reduceMotion ? nil : NavigationMotion.selection,value:name)
                         .frame(minWidth:0,maxWidth:.infinity).clipped().contentShape(Rectangle())
                 }.accessibilityIdentifier("shorts.author").accessibilityHint("Описание ролика")
                 if send {
@@ -794,7 +796,6 @@ private struct ShortsPanel: SwiftUI.View {
         .frame(width:w,height:h)
         .overlay(alignment:.bottom) { CapsuleProgress(clock:model.clock,duration:confirmed ? page.duration : 0,preview:preview) }
         .accessibilityElement(children:.contain)
-        .id(page.viewedKey)
     }
 
     var body: some SwiftUI.View {
@@ -1944,7 +1945,9 @@ private struct MainUI: SwiftUI.View {
                         relatedOpen = false
                         guard let page = model.page, page.scopeKey == key else { return }
                         model.playlistVideo = nil
-                        if !page.showsShortPanel { expanded = false }
+                        if !page.showsShortPanel && !(page.root == "SHORTS" && page.context.hasPrefix("CHANNEL:")) {
+                            expanded = false
+                        }
                         absorbing = false
                         panel = nil
                         fullscreen = false
@@ -2211,6 +2214,7 @@ private struct MainUI: SwiftUI.View {
         })
         _ = UIRenderTracker.active?.record(.navigation)
         let showAccessory = page.showsShortPanel && !page.modal && !typing
+        let minimize = showAccessory && !expanded
         let accessory = ShortsPanel(page:page,model:model,width:size.width,
                                     availableHeight:size.height,safeBottom:bottom,
                                     share:{ panel = .share },
@@ -2218,15 +2222,19 @@ private struct MainUI: SwiftUI.View {
                                     expanded:$panelDriver.expanded,absorbing:$absorbing,namespace:detailsZoom)
         let tabs = TabView(selection:selection) {
             ForEach(keys,id:\.self) { key in
-                ZStack {
+                ZStack(alignment:.topLeading) {
                     if key == selected {
                         layout(page,size,top,bottom,wide,edge)
-                            .ignoresSafeArea(.container)
-                            .safeAreaInset(edge:.bottom,spacing:0) {
-                                if #unavailable(iOS 26.1) {
-                                    if showAccessory { accessory.frame(height:48).background(.bar) }
-                                }
-                            }
+                            .transition(.identity)
+                    }
+                }
+                .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+                .ignoresSafeArea(.container,edges:wide ? .all : .vertical)
+                .animation(nil,value:showAccessory)
+                .animation(nil,value:minimize)
+                .safeAreaInset(edge:.bottom,spacing:0) {
+                    if #unavailable(iOS 26.1) {
+                        if key == selected && showAccessory { accessory.frame(height:48).background(.bar) }
                     }
                 }
                 .tabItem {
@@ -2235,12 +2243,14 @@ private struct MainUI: SwiftUI.View {
                 }
                 .tag(key)
                 .systemTabVisibility(hidden:hidden)
+                .animation(reduceMotion ? nil : NavigationMotion.spring,value:hidden)
             }
         }
-        .frame(width:size.width,height:size.height)
         return tabs
-            .shortsAccessory(visible:showAccessory,
-                             minimize:page.showsShortPanel && !expanded) { accessory }
+            .shortsAccessory(visible:showAccessory,minimize:minimize) { accessory }
+            .ignoresSafeArea(.container,edges:wide ? .all : .vertical)
+            .animation(reduceMotion ? nil : NavigationMotion.spring,value:showAccessory)
+            .animation(motion,value:minimize)
             .environment(\.colorScheme,page.shorts || (page.watch && (wide || fullscreen)) ? .dark : colorScheme)
     }
 

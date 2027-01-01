@@ -20,8 +20,9 @@ enum NavigationMotion {
 }
 
 extension SwiftUI.View {
-    @ViewBuilder func dockGroup() -> some SwiftUI.View {
-        if #available(iOS 17.0,*) { self.geometryGroup() }
+    @ViewBuilder func accessoryTextTransition() -> some SwiftUI.View {
+        if #available(iOS 17.0,*) { self.contentTransition(.opacity).geometryGroup() }
+        else if #available(iOS 16.0,*) { self.contentTransition(.opacity) }
         else { self }
     }
 
