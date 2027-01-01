@@ -147,6 +147,7 @@ internal class YouTubeSource(
     suspend fun page(context: RequestContext, cursor: Cursor?, owner: NetworkSession): Page {
         val initial = context.initialToken?.takeIf { context.kind == ContextKind.HOME_TAB }
             ?.let { Cursor(context, it, Endpoint.BROWSE) }
+        require(context.kind != ContextKind.LIBRARY)
         val (endpoint, request) = plan(context, cursor ?: initial)
         val response = upstream(endpoint, request, owner)
         if (endpoint != Endpoint.RESOLVE) {
@@ -171,6 +172,7 @@ internal class YouTubeSource(
             return cursor.endpoint to buildJsonObject { put("continuation", cursor.value) }
         }
         val endpoint = when (context.kind) {
+            ContextKind.LIBRARY -> error("Local history has no network endpoint")
             ContextKind.SEARCH -> Endpoint.SEARCH
             ContextKind.HOME, ContextKind.HOME_TAB, ContextKind.SUBSCRIPTIONS,
             ContextKind.CHANNEL, ContextKind.CHANNEL_TAB -> Endpoint.BROWSE
@@ -182,6 +184,7 @@ internal class YouTubeSource(
         }
         return endpoint to buildJsonObject {
             when (context.kind) {
+                ContextKind.LIBRARY -> error("Local history has no network payload")
                 ContextKind.SEARCH -> {
                     put("query", requireNotNull(context.query))
                     put("params", "EgA%3D")
