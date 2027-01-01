@@ -282,7 +282,7 @@ extension ApplePage {
     var roots: [String] {
         guard !modal else { return [] }
         let available = Set(items.filter { $0.group == "NAV_BAR" }.map(\.target) + [root])
-        let order = ["HOME","SHORTS","SETTINGS","SEARCH"]
+        let order = ["HOME","SHORTS","LIBRARY","SETTINGS","SEARCH"]
         return order.filter { available.contains($0) } + available.subtracting(order).subtracting(["SUBSCRIPTIONS"]).sorted()
     }
     var channelClips: Bool {
@@ -297,7 +297,7 @@ extension ApplePage {
 }
 
 let labels = [
-    "HOME":"Главная", "SHORTS":"Shorts", "SUBSCRIPTIONS":"Подписки", "SEARCH":"Поиск",
+    "HOME":"Главная", "SHORTS":"Shorts", "LIBRARY":"Библиотека", "SUBSCRIPTIONS":"Подписки", "SEARCH":"Поиск",
     "SETTINGS":"Настройки", "BACK":"Назад", "PAUSE":"Пауза", "RESUME":"Продолжить",
     "NEXT":"Следующий ролик", "PREVIOUS":"Предыдущий ролик", "STOP":"Закрыть плеер",
     "EXPAND":"Развернуть", "RESTORE":"Вернуться к видео", "RETRY_PLAYBACK":"Повторить запуск",
@@ -307,7 +307,7 @@ let labels = [
     "START_SHORTS":"Смотреть Shorts", "PIP_ENABLED":"Мини-плеер", "MEDIA.ORIGINAL_AUDIO":"Оригинальная аудиодорожка", "MEDIA.AUTO_SHORT":"Автопереход Shorts", "AUTOPLAY":"Автовоспроизведение"
 ]
 let symbols = [
-    "HOME":"house", "SHORTS":"play.rectangle.on.rectangle", "SUBSCRIPTIONS":"rectangle.stack",
+    "HOME":"house", "SHORTS":"play.rectangle.on.rectangle", "LIBRARY":"books.vertical", "SUBSCRIPTIONS":"rectangle.stack",
     "SETTINGS":"gearshape", "SEARCH":"magnifyingglass", "PAUSE":"pause.fill",
     "RESUME":"play.fill", "NEXT":"forward.end.fill", "PREVIOUS":"backward.end.fill",
     "STOP":"xmark", "EXPAND":"arrow.up.left.and.arrow.down.right", "RESTORE":"arrow.uturn.backward",
@@ -395,6 +395,7 @@ struct Artwork: SwiftUI.View {
     @Environment(\.interfaceDemo) private var demo
     var demoKey = ""
     let source: String
+    var localOnly = false
     var avatar = false
     var fallback = ""
     private var url: URL? {
@@ -415,7 +416,7 @@ struct Artwork: SwiftUI.View {
                     hit.image.resizable().scaledToFill()
                         .frame(width:proxy.size.width,height:proxy.size.height).clipped()
                 } else {
-                AsyncImage(url:demo ? nil : url) { phase in
+                AsyncImage(url:demo || localOnly ? nil : url) { phase in
                     if let image = phase.image {
                         image.resizable().scaledToFill()
                             .frame(width:proxy.size.width,height:proxy.size.height).clipped()
@@ -1173,7 +1174,7 @@ private struct FeedCard: SwiftUI.View {
                             .background(.black.opacity(0.72),in:Capsule())
                             .padding(7)
                     }
-                }.frame(width:w,height:h).clipped().contentShape(Rectangle())
+                }.frame(width:w,height:h).clipped().playbackProgress(row.progress).contentShape(Rectangle())
             }.buttonStyle(.plain).disabled(play == nil)
                 .accessibilityLabel(Text(row.title.isEmpty ? "Воспроизвести" : row.title))
         }.frame(width:w,height:h)
@@ -1588,6 +1589,7 @@ private struct PublicationList: SwiftUI.View {
                         Text(CardText.detail(row.published)).font(.caption).foregroundColor(.secondary)
                     }.frame(maxWidth:.infinity,alignment:.leading)
                     Artwork(demoKey:row.key,source:row.imageURL).frame(width:preview,height:preview*9/16)
+                        .playbackProgress(row.progress)
                         .snakeCorners()
                 }.multilineTextAlignment(.leading).contentShape(Rectangle())
             }.buttonStyle(.plain).disabled(play == nil)
@@ -2734,7 +2736,7 @@ private struct MainUI: SwiftUI.View {
     private func browsing(_ page: ApplePage, _ size: CGSize, _ top: CGFloat, _ bottom: CGFloat) -> some SwiftUI.View {
         let inset = !page.roots.isEmpty && !typing
         let back = page.action("BACK") != nil
-        let chrome = page.context.hasPrefix("CHANNEL:") || ["HOME","SUBSCRIPTIONS","NOTIFICATIONS"].contains(page.context)
+        let chrome = page.context.hasPrefix("CHANNEL:") || ["HOME","SUBSCRIPTIONS","NOTIFICATIONS","LIBRARY"].contains(page.context)
         return ZStack {
             content(page,size.width,top:top,bottom:bottom)
             edgeBlur(top:chrome ? 0 : top+82,bottom:bottom+(inset ? 84 : 8))
@@ -3227,7 +3229,7 @@ private struct MainUI: SwiftUI.View {
     }
 
     private func feed(_ page: ApplePage, _ width: CGFloat, top: CGFloat, bottom: CGFloat) -> some SwiftUI.View {
-        FeedContentLayer(page:page,model:model,width:width,bottom:bottom,searchFilter:searchFilter,
+        FeedContentLayer(page:page,model:model,width:width,top:top,bottom:bottom,searchFilter:searchFilter,
                          locked:edgeScope != nil,sign:sign,memory:feedMemory,navigation:navigationVisibility,
             header:{
                 if page.watch { watchDetails(page) }

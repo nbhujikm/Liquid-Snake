@@ -46,6 +46,14 @@ private final class Picture: UIView {
 // Lifecycle and MEDIA callbacks are serialized on the host's main dispatcher.
 final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVPictureInPictureControllerDelegate {
     weak var host: AppleHost?
+    var lookupPosition: ((String) -> Task<Double?,Never>)?
+    var saveCheckpoint: ((PlaybackHistoryEntry) -> Void)?
+    private var lookup: Task<Double?,Never>?
+    private var resumeTask: Task<Void,Never>?
+    private var lastCheckpoint: Double?
+    private var historyConfirmed = false
+    private var historyCard: AppleCard?
+    private var historyStart = false
     private var shortPresentation = false
     private var originalAudio = false
     private var originalLanguage = ""
@@ -68,6 +76,7 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
         let seconds: Double
         let exact: Bool
         let restoring: Bool
+        var fromHistory = false
     }
     private var seekTarget: SeekTarget?
 
@@ -191,7 +200,7 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
     func setBackground(_ value:Bool) {
         guard background != value else { return }
         background = value
-        if value { cancelImages() }
+        if value { checkpoint(); cancelImages() }
         updateVideo()
         updateClock()
     }
@@ -468,11 +477,27 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
         parent = nil
     }
 
+    private func checkpoint(_ position:Double? = nil) {
+        guard let saveCheckpoint, token != nil, historyConfirmed, firstFrame, !live, !waitingForSeek,
+              seekTarget == nil, !content.isEmpty, duration.isFinite, duration > 0,
+              let time = position ?? player?.currentTime().seconds, time.isFinite, time >= 0,
+              lastState != 0 || position != nil else { return }
+        if let lastCheckpoint, abs(time-lastCheckpoint) < 0.05 { return }
+        lastCheckpoint = time
+        let latest = host?.historyCard(video:content)
+        let card = latest?.title.isEmpty == false ? latest : historyCard ?? latest
+        let thumbnail = card.flatMap { URL(string:$0.imageURL) }.flatMap { $0.scheme == "https" ? $0 : nil }
+        saveCheckpoint(PlaybackHistoryEntry(videoId:content,title:card?.title ?? "",
+            channelName:card?.author ?? "",thumbnailURL:thumbnail,positionSeconds:time,
+            durationSeconds:duration,updatedAt:Date(),isShort:shortPresentation))
+    }
+
     func present(token: Int32, video: String, listId: String, index: Int32, seconds: Double, paused: Bool) {
         clear()
         self.token = token
         content = video
         initialTime = max(0,seconds)
+        if initialTime == 0 && !paused { lookup = lookupPosition?(video) }
         self.paused = paused
         attempt = "YouTube #\(token)"
         // WebPlayer owns the validated YouTube position and length for this ticket.
@@ -481,6 +506,25 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
     }
     func sessionReady(token:Int32, generation:Int64, shortClip:Bool, streams:AppleStreams) {
         guard token == self.token, streams.contentId == content else { return }
+        if let pending = lookup, !streams.live {
+            resumeTask = Task { @MainActor [weak self] in
+                let saved = await pending.value
+                guard !Task.isCancelled, let self, self.token == token, self.content == streams.contentId else { return }
+                self.lookup = nil
+                self.resumeTask = nil
+                if let saved, self.initialTime == 0, streams.duration <= 0 || saved < streams.duration {
+                    self.historyStart = true
+                    self.initialTime = saved
+                }
+                self.installStreams(token,generation,shortClip,streams)
+            }
+            return
+        }
+        lookup?.cancel()
+        lookup = nil
+        installStreams(token,generation,shortClip,streams)
+    }
+    private func installStreams(_ token:Int32,_ generation:Int64,_ shortClip:Bool,_ streams:AppleStreams) {
         attempt = "\(shortClip ? "Short" : "Watch") #\(generation)"
         shortPresentation = shortClip
         originalLanguage = streams.originalLanguage
@@ -788,7 +832,7 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
         }
         guard item.status == .readyToPlay, !waitingForSeek else { return }
         if let target = seekTarget {
-            seek(target.seconds,ticket,exact:target.exact,restoring:target.restoring)
+            seek(target.seconds,ticket,exact:target.exact,restoring:target.restoring,fromHistory:target.fromHistory)
             return
         }
         guard lastState != 0 else { return }
@@ -808,7 +852,9 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
         if initialTime > 0 {
             let requested = initialTime
             initialTime = 0
-            seek(requested,ticket)
+            let resume = historyStart
+            historyStart = false
+            seek(requested,ticket,fromHistory:resume)
             return
         }
         let t = av.currentTime().seconds
@@ -845,10 +891,16 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
     }
     private func emit(_ ticket: Int32, _ state: Int32, _ t: Double) {
         guard token == ticket else { return }
+        if state == 0 || (state == 2 && lastState != 2) { checkpoint(t) }
         lastState = state
         host?.receive(token:ticket,video:content,code:state,time:t,duration:duration,index:playlistIndex,length:0)
+        if state == 1, !historyConfirmed, !live, token == ticket,
+           host?.historyStarted(token:ticket,video:content) == true {
+            historyConfirmed = true
+            historyCard = host?.historyCard(video:content)
+        }
     }
-    private func seek(_ seconds: Double, _ ticket: Int32, exact:Bool = false, restoring:Bool = false) {
+    private func seek(_ seconds: Double, _ ticket: Int32, exact:Bool = false, restoring:Bool = false, fromHistory:Bool = false) {
         guard let av = player, let item = av.currentItem, seconds.isFinite, seconds >= 0 else { return }
         let start = ProcessInfo.processInfo.systemUptime
         seekID &+= 1
@@ -859,12 +911,12 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
             item.cancelPendingSeeks()
             waitingForSeek = false
         }
-        seekTarget = SeekTarget(seconds:seconds,exact:exact,restoring:restoring)
+        seekTarget = SeekTarget(seconds:seconds,exact:exact,restoring:restoring,fromHistory:fromHistory)
         if localMode != nil && item.status == .unknown { return }
         let ranges = item.seekableTimeRanges.map { $0.timeRangeValue }
         let goal = duration > 0 && seconds >= duration-0.001 ? max(0,duration-1/600.0) : seconds
         let time = CMTime(seconds:goal,preferredTimescale:exact ? 60000 : 600)
-        guard restoring || ranges.contains(where:{ CMTimeRangeContainsTime($0,time:time) }) else {
+        guard restoring || fromHistory || ranges.contains(where:{ CMTimeRangeContainsTime($0,time:time) }) else {
             seekTarget = nil
             host?.seekResult(token:ticket,seconds:seconds,actual:0,accepted:false)
             note(ticket,PlaybackMetric(stage:"POSITION",result:"REJECTED",request:id))
@@ -884,7 +936,9 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
             self.seekTimeout = nil
             self.note(ticket,PlaybackMetric(stage:"POSITION",result:"FAILED",request:id))
             if restoring { self.fail(ticket,"Не удалось восстановить позицию"); return }
-            self.host?.seekResult(token:ticket,seconds:seconds,actual:0,accepted:false)
+            if fromHistory {
+                if !self.paused && !self.interrupted { self.play() }
+            } else { self.host?.seekResult(token:ticket,seconds:seconds,actual:0,accepted:false) }
             self.refresh(ticket)
         }
         seekTimeout = timeout
@@ -907,14 +961,17 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
                 self.note(ticket,PlaybackMetric(stage:"POSITION",result:ok ? "OK" : "CANCELLED",request:id,
                     position:ok ? Int64(actual*1000) : -1,processed:elapsed))
                 if ok {
+                    if !restoring && !fromHistory { self.checkpoint(actual) }
                     self.lastState = nil
                     if !self.paused && !self.interrupted && av.rate == 0 { self.play() }
+                } else if fromHistory {
+                    if !self.paused && !self.interrupted { self.play() }
                 } else if restoring {
                     self.fail(ticket,"Не удалось восстановить позицию")
                     return
                 }
                 self.refresh(ticket)
-                if !restoring { self.host?.seekResult(token:ticket,seconds:seconds,actual:ok ? actual : 0,accepted:ok) }
+                if !restoring && !fromHistory { self.host?.seekResult(token:ticket,seconds:seconds,actual:ok ? actual : 0,accepted:ok) }
             }
         }
     }
@@ -927,12 +984,15 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
             interrupted = false
             if !waitingForSeek && seekTarget == nil { play() }
         case "seek":
+            historyStart = false
             if player?.currentItem == nil { initialTime = max(0,seconds) }
             else { seek(seconds,token) }
         default: break
         }
     }
     deinit {
+        lookup?.cancel()
+        resumeTask?.cancel()
         delivery?.cancel()
         inspection?.cancel()
         seekTimeout?.cancel()
@@ -956,6 +1016,15 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
         }
     }
     func clear() {
+        checkpoint()
+        lookup?.cancel()
+        lookup = nil
+        resumeTask?.cancel()
+        resumeTask = nil
+        historyStart = false
+        lastCheckpoint = nil
+        historyConfirmed = false
+        historyCard = nil
         token = nil
         host?.cancelSession()
         delivery?.cancel()

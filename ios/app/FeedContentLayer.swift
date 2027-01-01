@@ -50,7 +50,7 @@ struct FeedBlock: Identifiable {
     }
 }
 
-private struct FeedScrollObserver: ViewModifier {
+struct FeedScrollObserver: ViewModifier {
     let navigation: NavigationVisibility
     let scope: String
     let enabled: Bool
@@ -88,7 +88,7 @@ final class FeedScrollMemory {
 struct FeedContentLayer<Header: SwiftUI.View, Grid: SwiftUI.View, Row: SwiftUI.View, Footer: SwiftUI.View>: SwiftUI.View {
     let page: ApplePage
     let model: Presentation
-    let width, bottom: CGFloat
+    let width, top, bottom: CGFloat
     let searchFilter: String
     let locked: Bool
     let sign: CGFloat
@@ -102,6 +102,11 @@ struct FeedContentLayer<Header: SwiftUI.View, Grid: SwiftUI.View, Row: SwiftUI.V
     @State private var homeDirection = 0
     var body: some SwiftUI.View {
         let _ = UIRenderTracker.active?.record(.feed)
+        if page.context == "LIBRARY" {
+            LibraryView(page:page,model:model,navigation:navigation,top:top,bottom:bottom)
+        } else { browsing }
+    }
+    private var browsing:some SwiftUI.View {
         let rows = page.rows.filter { page.context != "SEARCH" || searchFilter == "ALL" || $0.kind == searchFilter }
         let blocks: [FeedBlock] = page.channelClips ? [] : FeedBlock.make(rows,grouped:page.context == "HOME" || page.context == "SUBSCRIPTIONS")
         let key = page.scopeKey

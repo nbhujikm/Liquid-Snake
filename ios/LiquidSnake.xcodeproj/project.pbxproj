@@ -16,6 +16,8 @@
 		300000000000000000000018 /* app/HeadlessPageEvaluator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000018 /* app/HeadlessPageEvaluator.swift */; };
 		300000000000000000000020 /* app/UILayoutTelemetry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000020 /* app/UILayoutTelemetry.swift */; };
 		300000000000000000000025 /* app/PlayerOverlayLayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000025 /* app/PlayerOverlayLayer.swift */; };
+		300000000000000000000026 /* app/PlaybackHistoryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000026 /* app/PlaybackHistoryStore.swift */; };
+		300000000000000000000027 /* app/LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000027 /* app/LibraryView.swift */; };
 		300000000000000000000024 /* app/ContextualActionsLayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000024 /* app/ContextualActionsLayer.swift */; };
 		300000000000000000000023 /* app/NavigationBarLayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000023 /* app/NavigationBarLayer.swift */; };
 		300000000000000000000022 /* app/FeedContentLayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000022 /* app/FeedContentLayer.swift */; };
@@ -46,6 +48,8 @@
 		200000000000000000000018 /* app/HeadlessPageEvaluator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/HeadlessPageEvaluator.swift; sourceTree = "<group>"; };
 		200000000000000000000020 /* app/UILayoutTelemetry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/UILayoutTelemetry.swift; sourceTree = "<group>"; };
 		200000000000000000000025 /* app/PlayerOverlayLayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/PlayerOverlayLayer.swift; sourceTree = "<group>"; };
+		200000000000000000000026 /* app/PlaybackHistoryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/PlaybackHistoryStore.swift; sourceTree = "<group>"; };
+		200000000000000000000027 /* app/LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/LibraryView.swift; sourceTree = "<group>"; };
 		200000000000000000000024 /* app/ContextualActionsLayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/ContextualActionsLayer.swift; sourceTree = "<group>"; };
 		200000000000000000000023 /* app/NavigationBarLayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/NavigationBarLayer.swift; sourceTree = "<group>"; };
 		200000000000000000000022 /* app/FeedContentLayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/FeedContentLayer.swift; sourceTree = "<group>"; };
@@ -96,6 +100,8 @@
 				200000000000000000000018 /* app/HeadlessPageEvaluator.swift */,
 				200000000000000000000020 /* app/UILayoutTelemetry.swift */,
 				200000000000000000000025 /* app/PlayerOverlayLayer.swift */,
+				200000000000000000000026 /* app/PlaybackHistoryStore.swift */,
+				200000000000000000000027 /* app/LibraryView.swift */,
 				200000000000000000000024 /* app/ContextualActionsLayer.swift */,
 				200000000000000000000023 /* app/NavigationBarLayer.swift */,
 				200000000000000000000022 /* app/FeedContentLayer.swift */,
@@ -191,6 +197,8 @@
 				300000000000000000000018 /* app/HeadlessPageEvaluator.swift in Sources */,
 				300000000000000000000020 /* app/UILayoutTelemetry.swift in Sources */,
 				300000000000000000000025 /* app/PlayerOverlayLayer.swift in Sources */,
+				300000000000000000000026 /* app/PlaybackHistoryStore.swift in Sources */,
+				300000000000000000000027 /* app/LibraryView.swift in Sources */,
 				300000000000000000000024 /* app/ContextualActionsLayer.swift in Sources */,
 				300000000000000000000023 /* app/NavigationBarLayer.swift in Sources */,
 				300000000000000000000022 /* app/FeedContentLayer.swift in Sources */,

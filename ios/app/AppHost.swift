@@ -49,7 +49,11 @@ private final class LogFiles: DiagnosticDisk {
 }
 
 @main
-final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, ApplePlayerServices, AppleLogServices, AppleAccountServices, AppleLibraryServices, AppleWebFeedServices, AppleSourceSettings, AppleWriteServices, WKHTTPCookieStoreObserver {
+final class Delegate: UIResponder, UIApplicationDelegate, AppleHistoryServices, AppleServices, ApplePlayerServices, AppleLogServices, AppleAccountServices, AppleLibraryServices, AppleWebFeedServices, AppleSourceSettings, AppleWriteServices, WKHTTPCookieStoreObserver {
+    private let history = PlaybackHistoryCoordinator()
+    func eraseHistory(ticket:Int32,videoId:String?) {
+        history.erase(videoId,ticket:ticket)
+    }
     private let google = GoogleAccount()
     private lazy var sources = FeedSource()
     var sharedWebSession: Bool { true }
@@ -149,6 +153,13 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, ApplePl
         }
 #endif
         movie.host = host
+        history.host = host
+        history.report = { [weak self] in self?.screen.report(message:$0) }
+#if !SABR_UI_TEST || !targetEnvironment(simulator)
+        history.start()
+        movie.lookupPosition = history.lookup
+        movie.saveCheckpoint = history.record
+#endif
         movie.previewChanged = { [weak self] id,seconds,images in
             self?.screen.seekFrames(id,seconds,images)
         }
@@ -187,6 +198,7 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, ApplePl
         background = true
         #if !SABR_UI_TEST || !targetEnvironment(simulator)
         movie.setBackground(true)
+        history.finishBackgroundWrite()
         #endif
         emulator?.foreground(false)
         screen.setBackground(true)

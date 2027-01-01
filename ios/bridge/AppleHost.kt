@@ -32,6 +32,37 @@ interface AppleSourceSettings {
     fun editSource(ticket:Int, shorts:Boolean, operation:String, draft:String)
 }
 
+// Device-only history is independent of the Google account library.
+interface AppleHistoryServices {
+    fun eraseHistory(ticket:Int,videoId:String?)
+}
+
+private class DeviceHistory(private val service:AppleHistoryServices): LocalHistory {
+    override val entries = MutableStateFlow<List<HistoryRow>>(emptyList())
+    private class Delete(val id:String?, val result:CompletableDeferred<Boolean> = CompletableDeferred())
+    private val pending = mutableMapOf<Int,Delete>()
+    private var next = 0
+    override suspend fun remove(videoId:String?):Boolean {
+        val ticket = ++next
+        val deletion = Delete(videoId)
+        pending[ticket] = deletion
+        try {
+            service.eraseHistory(ticket,videoId)
+            return withTimeoutOrNull(10000) { deletion.result.await() } ?: false
+        } finally { pending.remove(ticket) }
+    }
+    fun erased(ticket:Int,success:Boolean) {
+        val deletion = pending.remove(ticket) ?: return
+        if (success) entries.value = if (deletion.id == null) emptyList()
+            else entries.value.filterNot { it.videoId == deletion.id }.snapshotList()
+        deletion.result.complete(success)
+    }
+    fun close() {
+        pending.values.toList().forEach { it.result.cancel() }
+        pending.clear()
+    }
+}
+
 interface AppleLibraryServices {
     fun libraryRequest(ticket: Int, operation: String, ids: String, token: String)
     fun cancelLibrary(ticket: Int)
@@ -79,7 +110,7 @@ class AppleItem internal constructor(internal val command: Command, settings: Se
     val checked = (settings[command] as? Input.Toggle)?.enabled == true
 }
 
-class AppleCard internal constructor(row: ContentRow, account: AccountView? = null) {
+class AppleCard internal constructor(row: ContentRow, account: AccountView? = null, val progress:Double = 0.0) {
     val live = row.live
     val durationText = row.durationText
     val rating = account?.ratings?.get(row.id).orEmpty()
@@ -135,7 +166,9 @@ class ApplePage internal constructor(nav: ControlSnapshot, feed: FeedView, media
     val suggestSearch = feed.collection?.suggestSearch == true
     val notices = feed.notices
     val playlistPage = media.playlistPage
-    val rows = feed.collection?.rows.orEmpty().map { AppleCard(it,account) }
+    val rows = feed.collection?.rows.orEmpty().map {
+        AppleCard(it,account,feed.progress[it.id] ?: 0.0)
+    }
     val sections = feed.collection?.menus.orEmpty().flatMap { menu ->
         menu.sections.map { AppleSection(it, menu.selected) }
     }
@@ -197,7 +230,7 @@ class ApplePage internal constructor(nav: ControlSnapshot, feed: FeedView, media
     internal val upNext = when {
         shorts && viewedKey.isNotEmpty() && viewedKey == pendingKey.ifEmpty { activeKey } ->
             feed.shortsIndex?.let { rows.getOrNull(it + 1) }?.takeIf { it.kind == "SHORT" && it.key != viewedKey }
-        !shorts && activeKey.isEmpty() && pendingKey.isEmpty() -> feed.shortPreview?.let { AppleCard(it) }
+        context != "LIBRARY" && !shorts && activeKey.isEmpty() && pendingKey.isEmpty() -> feed.shortPreview?.let { AppleCard(it) }
         else -> null
     }
     val buffering = media.active?.state == PlaybackState.BUFFERING || media.pendingId != null
@@ -225,6 +258,29 @@ class AppleScreen internal constructor(
 class AppleHost(private val services: AppleServices, private val surface: WebSurface,
                 mount: Mount, private val display: AppleDisplay) {
     val screen = AppleScreen(PlayerSurface(mount::attach, mount::detach), ::activate)
+    private val history = (services as? AppleHistoryServices)?.let(::DeviceHistory)
+    fun loadHistory(rows:List<HistoryRow>) { history?.entries?.value = rows.take(1000).snapshotList() }
+    fun recordedHistory(row:HistoryRow) {
+        val state = history?.entries ?: return
+        state.value = (listOf(row) + state.value.filterNot { it.videoId == row.videoId }.take(999)).snapshotList()
+    }
+    fun erasedHistory(ticket:Int,success:Boolean) { history?.erased(ticket,success) }
+    fun historyStarted(token:Int,video:String):Boolean =
+        player.generation(token) != null && player.snapshot()?.let {
+            it.contentId == video && it.state == PlaybackState.PLAYING
+        } == true
+    fun historyCard(video:String):AppleCard? {
+        val ui = app?.ui ?: return null
+        val feed = ui.collections.value
+        val card = feed.current?.takeIf { it.id == video }
+            ?: feed.collection?.rows?.firstOrNull { it.id == video }
+        val page = ui.playback.value.playlistPage
+        val entry = page?.entries?.firstOrNull { it.index == page.position.index && it.video == video }
+        if (entry != null && card?.title.isNullOrBlank())
+            return AppleCard(ContentRow(video,ContentKind.VIDEO,entry.title,thumbnail=entry.thumbnail))
+        return card?.let { AppleCard(it) }
+    }
+
     private val playlistSource by lazy {
         val owner = NetworkSession(1)
         YouTubeSource(network,Dispatchers.Default) { owner }
@@ -609,7 +665,7 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
                     rememberLastVideo = true, preloadShorts = true,
                     diagnosticDisk = (services as? AppleLogServices)?.diagnosticDisk,
                     traceEnvironment = (services as? AppleLogServices)?.traceEnvironment,
-                    accountAdapter = accountAdapter(),videoIdProvider = idProvider())
+                    accountAdapter = accountAdapter(),videoIdProvider = idProvider(),localHistory = history)
                 app = instance
                 val ui = instance.ui
                 if (display is AppleLogDisplay) launch { ui.traces?.collect(display::diagnostics) }
@@ -669,6 +725,7 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
     internal suspend fun awaitClosed() = scope.coroutineContext.job.join()
 
     fun close() {
+        history?.close()
         playlistNext.reset()
         webSignedIn = false
         visiblePage = null

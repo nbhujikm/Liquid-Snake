@@ -285,6 +285,68 @@ class AppleBrowseTest {
         }
     }
 
+    private class HistoryDevice:Device(),AppleHistoryServices {
+        val deletes = mutableListOf<String?>()
+        var requests = 0
+        override fun fetch(ticket:Int,url:String,headers:Map<String,String>,body:String?) {
+            requests++
+            super.fetch(ticket,url,headers,body)
+        }
+        override fun eraseHistory(ticket:Int,videoId:String?) {
+            deletes += videoId
+            host.erasedHistory(ticket,true)
+        }
+    }
+
+    @Test fun libraryUsesLocalRowsAndRealCommands() = runBlocking<Unit> {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val d = HistoryDevice()
+        val video = "AAAAAAAAAAA"
+        val clip = "SSSSSSSSSSS"
+        try {
+            withTimeout(10000) {
+                d.host.loadHistory(listOf(HistoryRow(clip,"Short","Creator",null,true,1.0),
+                    HistoryRow(video,"Film","Author",null,false,0.4)))
+                d.host.start()
+                val home = d.until { it.lookup("SELECT_ROOT","LIBRARY") != null && !it.loading }
+                d.click(home,"SELECT_ROOT","SEARCH")
+                d.click(d.until { it.context == "SEARCH" && it.lookup("QUERY",null) != null },"QUERY",text="test")
+                val results = d.until { it.context == "SEARCH" && it.rows.any { row -> row.key == video } }
+                assertEquals(0.4,results.rows.single { it.key == video }.progress)
+                val reads = d.reads.toList()
+                val requests = d.requests
+                d.click(results,"SELECT_ROOT","LIBRARY")
+                val list = d.until { it.context == "LIBRARY" && it.lookup("PLAY",video) != null }
+                assertEquals(listOf(clip,video),list.rows.map { it.key })
+                assertEquals(0.4,list.rows.last().progress)
+                assertEquals("SHORT",list.rows.first().kind)
+                assertNull(list.lookup("REFRESH",null))
+                assertNull(list.lookup("LOAD_MORE",null))
+                assertEquals(reads,d.reads)
+                d.click(list,"FEED.REMOVE_HISTORY",clip)
+                val remaining = d.until { it.context == "LIBRARY" && it.rows.size == 1 && it.lookup("PLAY",clip) == null }
+                assertEquals(video,remaining.rows.single().key)
+                d.click(remaining,"FEED.CLEAR_HISTORY")
+                d.until { it.context == "LIBRARY" && it.rows.isEmpty() && it.lookup("FEED.CLEAR_HISTORY",null) == null }
+                assertEquals(listOf(clip,null),d.deletes)
+                d.host.recordedHistory(HistoryRow(video,"Film","Author",null,false,0.7))
+                val updated = d.until { it.rows.singleOrNull()?.progress == 0.7 && it.lookup("PLAY",video) != null }
+                assertEquals(requests,d.requests)
+                assertEquals(reads,d.reads)
+                assertTrue(d.writes.isEmpty())
+                d.click(updated,"PLAY",video)
+                val (ticket,id) = d.presented.receive()
+                assertEquals(video,id)
+                assertFalse(d.host.historyStarted(ticket,id))
+                d.host.receive(ticket,id,1,40.0,60.0,0,0)
+                d.until { it.context == "WATCH" && it.activeKey == video && it.playing }
+                assertTrue(d.host.historyStarted(ticket,id))
+                assertFalse(d.host.historyStarted(ticket-1,id))
+                assertFalse(d.host.historyStarted(ticket,clip))
+            }
+        } finally { d.shutdown() }
+    }
+
     private open class WebDevice : Device(), AppleWebFeedServices {
         var webLogin = true
         var refreshes = 0
