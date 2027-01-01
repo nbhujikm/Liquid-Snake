@@ -67,39 +67,19 @@ struct UILayoutChecks {
                                metrics.sideFrame(left:false,center:center)])
                     }
                 }
-                let target = CGRect(x:0,y:54,width:width,height:width*9/16)
-                let mini = CGRect(x:width-236,y:bar.minY-138,width:224,height:126)
-                for origin in [CGRect(x:12,y:220,width:width-24,height:(width-24)*9/16),
-                               CGRect(x:0,y:-48,width:width,height:180),mini] {
-                    let flight = WatchFlight(source:origin,target:target,mini:mini,bar:bar,screen:window.size)
-                    precondition(flight.sample(time:0,shrink:0).panel == bar)
-                    precondition(flight.sample(time:1,shrink:0).video == target)
-                    precondition(flight.sample(time:1,shrink:1).video == mini)
-                    let folded = flight.sample(time:1,shrink:1)
-                    precondition(folded.panel == bar && folded.phase == 0)
-                    var last = folded
-                    for step in 1...100 {
-                        let t = CGFloat(step)/100
-                        let opening = flight.sample(time:t,shrink:0)
-                        let closing = flight.sample(time:1,shrink:1-t)
-                        precondition(opening.phase > last.phase)
-                        precondition(abs(opening.phase-closing.phase) < 0.001)
-                        for frame in [opening,closing] {
-                            precondition(frame.video.width > 0 && frame.video.height > 0)
-                            precondition(frame.panel.width > 0 && frame.panel.height > 0)
-                            precondition(frame.panel.minY >= frame.video.maxY-0.001)
-                            precondition(frame.panel.maxY <= window.maxY+0.001)
-                        }
-                        last = opening
-                    }
-                    precondition(last.phase == 1 && last.panel.minY == target.maxY)
-                    for phase:CGFloat in [0.25,0.5,0.75,1] {
-                        for frame in [flight.sample(time:phase,shrink:0),
-                                      flight.sample(time:1,shrink:1-phase)] {
-                            precondition(frame.phase == phase)
-                            precondition(abs(frame.panel.minY-frame.playerBottomY) < 0.001)
-                            check([frame.video,frame.panel])
-                        }
+                for aspect:CGFloat in [16.0/9,1,9.0/16] {
+                    for pocket in [CGPoint.zero,CGPoint(x:1,y:1),CGPoint(x:0.5,y:0.5)] {
+                        let layout = PlaybackLayout(size:window.size,top:54,bottom:20,dock:metrics.dockHeight,
+                                                    aspect:aspect,pocket:pocket,comments:false)
+                        check([layout.mini,bar])
+                        precondition(abs(layout.mini.width/layout.mini.height-aspect) < 0.001)
+                        precondition(layout.mini.minY >= 66 && layout.mini.maxY <= bar.minY-11.99)
+                        precondition(layout.watch.minY == 54 && layout.watch.width == width)
+                        precondition(layout.watch.height == width*9/16)
+                        let discussion = PlaybackLayout(size:window.size,top:54,bottom:20,dock:metrics.dockHeight,
+                                                        aspect:aspect,pocket:pocket,comments:true)
+                        precondition(discussion.mini == layout.mini)
+                        precondition(discussion.watch.height <= (window.height-54)*0.47)
                     }
                 }
             }

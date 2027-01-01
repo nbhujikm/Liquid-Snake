@@ -293,39 +293,24 @@ struct PanelMetrics {
     }
 }
 
-// The two sheets meet at the actual moving player edge. At the dock the
-// source thumbnail and bar are separate, so the first part closes that gap.
-struct WatchFlight {
-    let source, target, mini, bar: CGRect
-    let screen: CGSize
+// Final positions only. SwiftUI owns the transition between the two layouts.
+struct PlaybackLayout {
+    let mini, watch: CGRect
+    let travel: CGSize
 
-    struct Sample {
-        let video, panel: CGRect
-        let phase: CGFloat
-        var playerBottomY:CGFloat { video.maxY }
-    }
-
-    func sample(time:CGFloat, shrink:CGFloat) -> Sample {
-        let t = min(1,max(0,time)), drag = min(1,max(0,shrink))
-        let phase = t*(1-drag)
-        func interpolate(_ a:CGRect,_ b:CGRect,_ p:CGFloat) -> CGRect {
-            if p <= 0 { return a }
-            if p >= 1 { return b }
-            return CGRect(x:a.minX+(b.minX-a.minX)*p,y:a.minY+(b.minY-a.minY)*p,
-                          width:a.width+(b.width-a.width)*p,height:a.height+(b.height-a.height)*p)
-        }
-        let bounds = CGRect(origin:.zero,size:screen)
-        let visible = source.intersection(CGRect(x:0,y:0,width:screen.width,height:bar.minY))
-        let start = visible.isEmpty ? target : visible
-        let video = interpolate(interpolate(start,target,t),mini,drag)
-        if phase <= 0 { return Sample(video:video,panel:bar,phase:0) }
-        let edge = min(1,phase*4)
-        let y = edge == 1 ? video.maxY : bar.minY+(video.maxY-bar.minY)*edge
-        let x = bar.minX*(1-edge)
-        let right = bounds.maxX-(bounds.maxX-bar.maxX)*(1-edge)
-        let bottom = bounds.maxY-(bounds.maxY-bar.maxY)*(1-phase)
-        let panel = CGRect(x:x,y:y,width:right-x,height:max(0,bottom-y))
-        return Sample(video:video,panel:panel,phase:phase)
+    init(size:CGSize, top:CGFloat, bottom:CGFloat, dock:CGFloat, aspect:CGFloat,
+         pocket:CGPoint, comments:Bool) {
+        let available = max(0,size.height-top)
+        let height = min(comments ? available*0.47 : available,size.width*9/16)
+        watch = CGRect(x:0,y:top,width:size.width,height:height)
+        let maxWidth = min(244,max(1,size.width-24))
+        let maxHeight = min(284,max(1,available-bottom-dock-24))
+        let width = min(maxWidth,maxHeight*aspect)
+        let h = width/aspect
+        travel = CGSize(width:max(0,size.width-width-24),
+                        height:max(0,available-bottom-dock-h-24))
+        mini = CGRect(x:12+pocket.x*travel.width,y:top+12+pocket.y*travel.height,
+                      width:width,height:h)
     }
 }
 
@@ -338,16 +323,8 @@ struct WatchFlight {
 }
 
 struct VideoOrigin {
+    let space: Namespace.ID
     let key: String
     let image: String
-    let rect: CGRect
-}
-
-struct NavigationBounds: PreferenceKey {
-    static var defaultValue: CGRect { .zero }
-    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
-        let next = nextValue()
-        if !next.isEmpty { value = next }
-    }
 }
 #endif

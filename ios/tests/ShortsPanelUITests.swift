@@ -284,7 +284,7 @@ final class ShortsPanelUITests: XCTestCase {
         XCTAssertTrue(tab.waitForExistence(timeout:25))
         tab.tap()
         let author = app.buttons["shorts.author"]
-        let controls = ["shorts.sections","shorts.search","shorts.like","shorts.comments"]
+        let controls = ["tab.SHORTS","tab.SEARCH","shorts.like","shorts.comments"]
         XCTAssertTrue(author.waitForExistence(timeout:10))
         for id in controls { XCTAssertTrue(app.buttons[id].waitForExistence(timeout:5),id) }
         author.tap()
@@ -298,7 +298,7 @@ final class ShortsPanelUITests: XCTestCase {
     }
 
     @MainActor
-    func testCompactSearchAfterDisclosureInAllPlacements() {
+    func testNativeSearchWithAccessoryInAllPlacements() {
         continueAfterFailure = false
         let app = XCUIApplication()
         for placement in ["1","2","3"] {
@@ -307,32 +307,20 @@ final class ShortsPanelUITests: XCTestCase {
             let tab = app.buttons["tab.SHORTS"]
             XCTAssertTrue(tab.waitForExistence(timeout:25))
             tab.tap()
-            let left = app.buttons["shorts.sections"]
-            XCTAssertTrue(left.waitForExistence(timeout:10))
-            XCTAssertTrue(app.buttons["shorts.tapToPause"].waitForExistence(timeout:10))
             let author = app.buttons["shorts.author"]
-            XCTAssertTrue(author.waitForExistence(timeout:8))
-            let row = author.frame.midY
-            XCTAssertTrue(left.isHittable)
-            XCTAssertFalse(tab.exists,"The full strip is still accessible behind the compact buttons")
-            XCTAssertFalse(app.buttons["tab.HOME"].exists)
-            left.tap()
-            XCTAssertTrue(tab.waitForExistence(timeout:8),"No disclosure in placement " + placement)
-            XCTAssertTrue(tab.isHittable)
+            XCTAssertTrue(author.waitForExistence(timeout:10))
+            XCTAssertTrue(app.buttons["shorts.tapToPause"].waitForExistence(timeout:10))
+            XCTAssertEqual(app.tabBars.count,1)
             XCTAssertTrue(tab.isSelected)
-            XCTAssertLessThan(author.frame.midY,row-36,"The accessory should move up with the visible tabs")
-            XCTAssertFalse(app.buttons["player.RESUME"].exists,"Tapping the strip paused the video")
-            XCTAssertFalse(left.exists)
-            tab.tap()
-            let search = app.buttons["shorts.search"]
-            XCTAssertTrue(search.waitForExistence(timeout:8))
+            XCTAssertTrue(app.buttons["tab.HOME"].isHittable)
+            XCTAssertFalse(app.buttons["shorts.sections"].exists)
+            let search = app.buttons["tab.SEARCH"]
             XCTAssertTrue(search.isHittable)
-            XCTAssertFalse(tab.exists)
-            XCTAssertGreaterThan(search.frame.midX,app.frame.width*0.80)
-            XCTAssertEqual(author.frame.midY,row,accuracy:18)
+            XCTAssertFalse(author.frame.intersects(search.frame))
             search.tap()
             XCTAssertTrue(app.textFields["search.input"].waitForExistence(timeout:10))
-            XCTAssertFalse(left.exists)
+            XCTAssertTrue(author.waitForNonExistence(timeout:5))
+            XCTAssertEqual(app.tabBars.count,1)
             app.terminate()
         }
     }
@@ -565,32 +553,24 @@ final class ShortsPanelUITests: XCTestCase {
             let originalX = tab.frame.midX
             if pass == 0 { capture("normal") }
             tab.tap()
-            let sections = button("shorts.sections")
-            XCTAssertLessThan(sections.frame.midX, originalX - 35)
-            XCTAssertTrue(button("shorts.search").isHittable)
-            let author = app.buttons["shorts.author"]
-            XCTAssertTrue(author.waitForExistence(timeout:5))
-            XCTAssertEqual(author.frame.midY,sections.frame.midY,accuracy:18)
-            if pass == 0 { capture("compact") }
+            let author = button("shorts.author")
+            XCTAssertEqual(app.tabBars.count,1)
+            XCTAssertTrue(tab.isSelected)
+            XCTAssertFalse(app.buttons["shorts.sections"].exists)
+            XCTAssertFalse(app.buttons["shorts.search"].exists)
+            XCTAssertFalse(author.frame.intersects(tab.frame))
+            XCTAssertTrue(button("tab.SEARCH").isHittable)
             if pass == 0 {
-                // Capture the native glass response in the simulator recording before release.
-                sections.press(forDuration:0.65)
-            } else { sections.tap() }
-            let expanded = button("tab.SHORTS")
-            XCTAssertEqual(expanded.frame.midX,originalX,accuracy:6)
-            XCTAssertLessThan(author.frame.midY,expanded.frame.midY - 36)
-            if pass == 0 { capture("expanded") }
-            if pass == 0 {
-                expanded.tap()
+                capture("accessory")
+                tab.tap()
+                XCTAssertFalse(app.buttons["player.RESUME"].exists)
             } else {
-                // No wait for a playing item, thumbnail or first video frame.
                 let from = app.coordinate(withNormalizedOffset:CGVector(dx:0.30,dy:0.66))
                 let to = app.coordinate(withNormalizedOffset:CGVector(dx:0.30,dy:0.30))
                 from.press(forDuration:0.05,thenDragTo:to)
             }
-            let folded = button("shorts.sections")
-            XCTAssertEqual(author.frame.midY,folded.frame.midY,accuracy:18)
-            folded.tap()
+            XCTAssertTrue(tab.isHittable)
+            XCTAssertEqual(tab.frame.midX,originalX,accuracy:6)
             button("tab.HOME").tap()
             let selected = NSPredicate(format:"selected == true")
             let home = XCTNSPredicateExpectation(predicate:selected,object:button("tab.HOME"))

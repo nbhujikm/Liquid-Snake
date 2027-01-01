@@ -2,17 +2,6 @@ import SwiftUI
 import UIKit
 import LiquidSnakeCore
 
-// Transform one mounted surface. Only the endpoint or finger position changes.
-struct WatchVideoFlight: ViewModifier {
-    let target, video: CGRect
-    func body(content:Content) -> some SwiftUI.View {
-        content
-            .contentShape(Rectangle())
-            .scaleEffect(x:video.width/max(1,target.width),y:video.height/max(1,target.height),anchor:.topLeading)
-            .offset(x:video.minX-target.minX,y:video.minY-target.minY)
-    }
-}
-
 private struct MovieSlot: UIViewRepresentable {
     let movie: UIView
     func makeUIView(context: Context) -> UIView { movie }
@@ -160,7 +149,7 @@ struct PlayerOverlayLayer<ShortDrag: Gesture, Move: Gesture, Extras: SwiftUI.Vie
                     .transition(.opacity).allowsHitTesting(false)
             }
         }
-        .animation(reduced ? nil : NavigationMotion.spring,value:model.frameVideo == page.viewedKey)
+        .animation(short || reduced ? nil : NavigationMotion.spring,value:model.frameVideo == page.viewedKey)
         .gesture(move,including:mini ? .gesture : .subviews)
         .gesture(TapGesture().onEnded { tap() },including:mini ? .gesture : .subviews)
         .overlay(alignment:.top) {

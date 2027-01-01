@@ -23,7 +23,16 @@ for name, source in (("Screen", screen), ("Diagnostics", log)):
         assert forbidden not in source, (name, forbidden)
 assert screen.count("ShortsPanel(") == screen.count("PanelDriver()") == 1
 assert "transitionSurface" not in screen and "ShortsGlass(enabled:" not in screen
-assert "frame.centerY+(extra-lift)/2" in screen
+bars = (app / "NavigationBarLayer.swift").read_text(encoding="utf-8")
+player = (app / "PlayerOverlayLayer.swift").read_text(encoding="utf-8")
+shell = (app / "RootShellView.swift").read_text(encoding="utf-8")
+controls = (app / "Controls.swift").read_text(encoding="utf-8")
+assert screen.count("PlayerOverlayLayer(") == player.count("MovieSlot(movie:movie)") == 1
+assert '.matchedGeometryEffect(id:"video"' in screen
+assert bars.count(".tabViewBottomAccessory(") == 1 and "tabBarMinimizeBehavior(" in bars
+for forbidden in ("WatchFlight", "WatchVideoFlight", "WatchStage", "WatchPanel(", "RootTabStrip",
+                  "DockDisclosure", "DockFarewell", "NavigationStrip(", "snapshotView("):
+    assert forbidden not in screen + player + shell + bars + controls, forbidden
 assert "LoadingGlass(side:mini" in screen and "page.commentPreview" in screen
 start = movie[movie.index("private func start(_ ticket:"):]
 assert start.index("languagePolicy(av)") < start.index("av.replaceCurrentItem(with:item)")
@@ -45,7 +54,8 @@ assert not re.search(r"host\.reply\(.*status:\s*(400|503)", host)
 for name in ("AppHost", "GuestPolicy", "NativeMovie", "PilotPlayback", "PlaybackWire", "LocalHLS", "Sabr", "Screen", "Diagnostics"):
     location = pathlib.Path("ios/tests/legacy") if name in ("LocalHLS", "Sabr") else app
     assert "Bearer " not in (location / (name + ".swift")).read_text(encoding="utf-8"), name
-assert "func makeUIView(context:Context) -> UITabBar" in screen
+assert screen.count("TabView(selection:") == 1 and "toolbarVisibility(" in bars
+assert "UITabBar(" not in screen + bars
 assert "bar.frame = bounds" not in screen
 assert "routePickerViewWillBeginPresentingRoutes" in screen and "routePickerViewDidEndPresentingRoutes" in screen
 assert "let canHide = !playerOptions && !choosingOutput" in screen
