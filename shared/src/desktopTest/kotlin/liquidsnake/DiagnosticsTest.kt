@@ -27,6 +27,50 @@ internal fun TraceArchive.unpack(): Map<String,String> = ZipInputStream(bytes.in
 }
 
 class DiagnosticsTest {
+    @Test fun cancelledDiskOperationDoesNotStopLaterWrites() = runBlocking<Unit> {
+        val saved = CompletableDeferred<String>()
+        val disk = object : MemoryDisk() {
+            var first = true
+            override fun appendSegment(key: String, lines: String): Boolean {
+                if (first) {
+                    first = false
+                    throw CancellationException("I/O cancelled")
+                }
+                saved.complete(lines)
+                return super.appendSegment(key, lines)
+            }
+        }
+        val journal = DiagnosticJournal(this, disk)
+        try {
+            journal.emit(Address.MEDIA, Stage.LOAD, ResultKind.STARTED)
+            journal.emit(Address.MEDIA, Stage.CONFIRM, ResultKind.OK)
+            assertContains(withTimeout(5000) { saved.await() }, "CONFIRM")
+            assertTrue(journal.state.value.current.incomplete)
+            assertIs<Accepted>(journal.clear())
+        } finally { journal.close() }
+    }
+
+    @Test fun backgroundPlaylistFailureIsDeliveredOnceAndSaved() = runBlocking {
+        val disk = MemoryDisk()
+        val journal = DiagnosticJournal(this,disk)
+        val ctx = journal.root()
+        journal.visible = false
+        journal.emit(Address.MEDIA, Stage.LOAD, ResultKind.FAILED, ctx, Action.NEXT, generation=4,
+            data=Measurement(domain=FailureDomain.PLAYLIST_POSITION,code=1), notify=true)
+        assertNull(journal.state.value.alert)
+        journal.visible = true
+        val first = assertNotNull(journal.state.value.alert)
+        journal.emit(Address.CONTROL, Stage.ACTIVATE, ResultKind.REJECTED, ctx, Action.NEXT, notify=true)
+        assertSame(first,journal.state.value.alert)
+        assertEquals(listOf(first),journal.state.value.alerts)
+        journal.close()
+        assertContains(disk.files.values.joinToString(""),first.errorId!!)
+        assertIs<Accepted>(journal.export(first.errorId))
+        val archive = journal.state.value.archive!!.unpack()
+        for (name in listOf("trace.jsonl","report.md","error.json"))
+            assertContains(archive.getValue(name),first.errorId)
+    }
+
     @Test fun firstRefusalIsStableAcrossCancellationExportAndRestart() = runBlocking {
         val disk = MemoryDisk()
         val journal = DiagnosticJournal(this,disk)

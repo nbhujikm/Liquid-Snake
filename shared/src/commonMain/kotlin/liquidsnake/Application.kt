@@ -18,6 +18,10 @@ class Application private constructor(
     private val supervisor: Supervisor,
     val ui: Ui,
 ) {
+    // Host infrastructure reports on the same serial dispatcher as the application.
+    internal fun observerFailed() = supervisor.report(Address.UI)
+    internal fun resumeDiagnostics() = supervisor.trace?.ensureWriter()
+
     suspend fun close() = withContext(dispatcher) {
         try { supervisor.dispose() } finally { scope.cancel() }
     }

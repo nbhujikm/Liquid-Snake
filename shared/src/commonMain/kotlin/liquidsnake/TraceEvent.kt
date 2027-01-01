@@ -13,6 +13,10 @@ interface DiagnosticDisk {
     fun removeSegment(key: String): Boolean
 }
 
+interface DiagnosticDiskStatus {
+    val lastErrorCode: Int
+}
+
 enum class Stage {
     START, CONNECT, INIT, DISCONNECT, RELEASE, ACTIVATE, EXECUTE, PORT, RECORD, FAULT, RECOVER,
     WATCH_PAGE, GET, POST, POLICY, TRANSPORT, UTF8, PARSE, LOAD, CONFIRM, MP4_CHECK, SABR_POST,
@@ -25,7 +29,7 @@ enum class Playability { OK, LOGIN_REQUIRED, UNPLAYABLE, ERROR, LIVE_STREAM_OFFL
 enum class BodyRead { UNREAD, PARTIAL, COMPLETE }
 enum class FailureDomain {
     URL, AVFOUNDATION, POSIX, POLICY, UTF8, KOTLIN, OTHER,
-    PLAYER_JSON, VISITOR_MISSING, LOGIN_REQUIRED, UNPLAYABLE, PLAYABILITY, VIDEO_MISMATCH,
+    TIMEOUT, DISK, PLAYER_JSON, VISITOR_MISSING, LOGIN_REQUIRED, UNPLAYABLE, PLAYABILITY, VIDEO_MISMATCH,
     STREAMS_MISSING, STREAMS_PROTECTED, NO_COMPATIBLE_FORMAT, PLAYLIST_POSITION, PLAYER_HTTP
 }
 
@@ -43,7 +47,7 @@ internal val detailedTrace = Address.SUPERVISOR.action("DETAIL")
 internal val diagnosticGroup = Address.SUPERVISOR.group("DIAGNOSTICS")
 
 private val owners = setOf("CONTROL","MEDIA","NET","SEARCH","FEED","SETTINGS","SUPERVISOR","UI","PERSISTENT_STORAGE")
-private val actions = setOf("PLAY","PLAY_PLAYLIST","NEXT","PREVIOUS","START_SHORTS","RETRY_PLAYBACK",
+private val actions = setOf("PLAY","PLAY_PLAYLIST",playlistItemAction.name,"NEXT","PREVIOUS","START_SHORTS","RETRY_PLAYBACK",
     "QUERY","LOAD_MORE","RETRY","REFRESH","SELECT_ROOT","BACK","SEEK","STOP","PAUSE","RESUME","RESTORE",
     "EXPAND","SELECT_SECTION","OPEN_CHANNEL","OPEN_COMMENTS","PLAY_COMMENTS","CLOSE_COMMENTS","MORE_COMMENTS","RETRY_COMMENTS",
     "AUTOPLAY","PIP_ENABLED",signIn.name,signOut.name,exportTrace.name,clearTrace.name,detailedTrace.name)
@@ -136,4 +140,6 @@ class TraceArchive internal constructor(val name: String, internal val bytes: By
 class TraceState internal constructor(
     val current: TraceSession, val previous: List<TraceSession>, val alert: TraceEvent?,
     val exporting: Boolean, val archive: TraceArchive?, val problem: String?,
+    /** Recent notifications in delivery order. A StateFlow collector may skip intermediate states. */
+    val alerts: List<TraceEvent>,
 )

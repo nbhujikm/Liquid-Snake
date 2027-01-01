@@ -179,7 +179,7 @@ class Supervisor(
     }
 
     fun report(owner: Address) {
-        trace?.emit(owner,Stage.FAULT,ResultKind.FAILED)
+        trace?.emit(owner,Stage.FAULT,ResultKind.FAILED,notify=true)
         val fault = Diagnostic(owner, "Сбой блока $owner")
         faults[owner] = fault
         journal.value = (journal.value + fault).takeLast(100).snapshotList()
