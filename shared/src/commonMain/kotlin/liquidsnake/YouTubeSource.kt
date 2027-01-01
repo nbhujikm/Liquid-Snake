@@ -83,7 +83,8 @@ internal fun playlistWindow(response:JsonObject, listId:String, expected:Playlis
         val title = row.at("title","simpleText").string()
             ?: row.at("title","runs").array().joinToString("") { it.at("text").string().orEmpty() }
         val image = row.at("thumbnail","thumbnails").array().lastOrNull().at("url").string().orEmpty()
-        val params = watch.at("params").string() ?: if (slot == offset) expected?.params else null
+        val params = watch.at("params").string() ?: if (slot == offset)
+            current.at("params").string() ?: expected?.params else null
         entries[at] = PlaylistEntry(at,id,title,image,params)
     }
     if (entries[index]?.video != video || endpoint.at("playlistId").string()?.let { it != listId } == true ||

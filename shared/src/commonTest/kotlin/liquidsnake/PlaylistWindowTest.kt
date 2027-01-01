@@ -6,8 +6,8 @@ import kotlin.test.*
 
 class PlaylistWindowTest {
     private val id = "AAAAAAAAAAA"
-    private fun panel(fields:String, selected:String, endpoint:String = "") = Json.parseToJsonElement("""
-        {"currentVideoEndpoint":{"watchEndpoint":{"playlistId":"PL","videoId":"$id"}},
+    private fun panel(fields:String, selected:String, endpoint:String = "", current:String = "") = Json.parseToJsonElement("""
+        {"currentVideoEndpoint":{"watchEndpoint":{"playlistId":"PL","videoId":"$id"$current}},
          "contents":{"twoColumnWatchNextResults":{"playlist":{"playlist":{
          "playlistId":"PL","totalVideos":5,$fields
          "contents":[{"playlistPanelVideoWrapperRenderer":{"primaryRenderer":{"playlistPanelVideoRenderer":{
@@ -24,6 +24,13 @@ class PlaylistWindowTest {
         assertEquals("next",page.entries.last().params)
         assertFailsWith<PlaylistFailure> { playlistWindow(response,"PL",PlaylistLaunch("PL",id,4)) }
         assertFailsWith<PlaylistFailure> { playlistWindow(response,"LL") }
+    }
+
+    @Test fun currentEndpointParamsAreBoundOnlyToTheConfirmedOccurrence() {
+        val response = panel(""""currentIndex":3,""",""""selected":true,""",current=""","params":"fresh"""")
+        val page = playlistWindow(response,"PL",PlaylistLaunch("PL",id,3,"seed"))
+        assertEquals("fresh",page.position.item(id).params)
+        assertEquals("next",page.entries.last().params)
     }
 
     @Test fun endpointCanConfirmPositionButConflictsAreRejected() {
