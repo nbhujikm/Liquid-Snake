@@ -2,7 +2,9 @@
 set -eu
 cd "$(git rev-parse --show-toplevel)"
 test "$(git rev-parse origin/core)" = e95de29873c3ce09188df27d02afaa46464e9962
-candidate=6e6541b172cb0cfeeebba57692fecdf54c7d4dc7
+# Shared playlist occurrence handling and the optional local history source.
+candidate=a69d722fc01de9e1a171e0c178991d172e9ff4af
+git merge-base --is-ancestor 6e6541b172cb0cfeeebba57692fecdf54c7d4dc7 "$candidate"
 git merge-base --is-ancestor 39d7d4b2147f29421dac114758ae8ead80ed69c6 "$candidate"
 git merge-base --is-ancestor origin/core "$candidate"
 git merge-base --is-ancestor "$candidate" HEAD
