@@ -310,9 +310,9 @@ final class ShortsPanelUITests: XCTestCase {
             let author = app.buttons["shorts.author"]
             XCTAssertTrue(author.waitForExistence(timeout:10))
             XCTAssertTrue(app.buttons["shorts.tapToPause"].waitForExistence(timeout:10))
-            XCTAssertEqual(app.tabBars.count,1)
+            XCTAssertEqual(app.buttons.matching(identifier:"tab.SHORTS").count,1)
             XCTAssertTrue(tab.isSelected)
-            XCTAssertTrue(app.buttons["tab.HOME"].isHittable)
+            XCTAssertFalse(app.buttons["tab.HOME"].exists)
             XCTAssertFalse(app.buttons["shorts.sections"].exists)
             let search = app.buttons["tab.SEARCH"]
             XCTAssertTrue(search.isHittable)
@@ -320,7 +320,7 @@ final class ShortsPanelUITests: XCTestCase {
             search.tap()
             XCTAssertTrue(app.textFields["search.input"].waitForExistence(timeout:10))
             XCTAssertTrue(author.waitForNonExistence(timeout:5))
-            XCTAssertEqual(app.tabBars.count,1)
+            XCTAssertEqual(app.buttons.matching(identifier:"tab.SHORTS").count,1)
             app.terminate()
         }
     }
@@ -564,14 +564,23 @@ final class ShortsPanelUITests: XCTestCase {
                 XCTAssertGreaterThanOrEqual(title.frame.minY,app.statusBars.firstMatch.frame.maxY)
             }
             XCTAssertEqual(app.buttons.matching(identifier:"shorts.author").count,1)
-            XCTAssertEqual(app.tabBars.count,1)
+            XCTAssertEqual(app.buttons.matching(identifier:"tab.SHORTS").count,1)
             XCTAssertTrue(tab.isSelected)
             XCTAssertFalse(app.buttons["shorts.sections"].exists)
             XCTAssertFalse(app.buttons["shorts.search"].exists)
             XCTAssertFalse(author.frame.intersects(tab.frame))
-            XCTAssertTrue(button("tab.SEARCH").isHittable)
+            let search = button("tab.SEARCH")
+            XCTAssertLessThan(tab.frame.midX,originalX-20)
+            XCTAssertEqual(author.frame.midY,tab.frame.midY,accuracy:4)
+            XCTAssertFalse(author.frame.intersects(search.frame))
+            XCTAssertFalse(app.buttons["tab.HOME"].exists)
+            if pass == 0 { capture("compact") }
+            tab.tap()
+            _ = button("tab.HOME")
+            XCTAssertEqual(tab.frame.midX,originalX,accuracy:6)
+            XCTAssertLessThan(author.frame.maxY,tab.frame.minY)
             if pass == 0 {
-                capture("accessory")
+                capture("expanded")
                 tab.tap()
                 XCTAssertFalse(app.buttons["player.RESUME"].exists)
             } else {
@@ -579,14 +588,16 @@ final class ShortsPanelUITests: XCTestCase {
                 let to = app.coordinate(withNormalizedOffset:CGVector(dx:0.30,dy:0.30))
                 from.press(forDuration:0.05,thenDragTo:to)
             }
+            XCTAssertTrue(app.buttons["tab.HOME"].waitForNonExistence(timeout:5))
             XCTAssertTrue(tab.isHittable)
-            XCTAssertEqual(tab.frame.midX,originalX,accuracy:6)
+            XCTAssertEqual(author.frame.midY,tab.frame.midY,accuracy:4)
+            tab.tap()
             button("tab.HOME").tap()
             let selected = NSPredicate(format:"selected == true")
             let home = XCTNSPredicateExpectation(predicate:selected,object:button("tab.HOME"))
             XCTAssertEqual(XCTWaiter.wait(for:[home],timeout:10),.completed)
             XCTAssertTrue(author.waitForNonExistence(timeout:5))
-            XCTAssertEqual(app.tabBars.count,1)
+            XCTAssertEqual(app.buttons.matching(identifier:"tab.SHORTS").count,1)
             XCTAssertEqual(tab.frame.maxY,originalBottom,accuracy:1)
             XCTAssertFalse(app.buttons["shorts.sections"].exists)
         }

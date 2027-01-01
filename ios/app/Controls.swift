@@ -248,21 +248,14 @@ struct CapsuleTravel {
 }
 
 struct PanelMetrics {
-    let tabWidth: CGFloat
     let glassWidth: CGFloat
-    let tabHeight: CGFloat
     let glassHeight: CGFloat
-    let tabOffset: CGFloat
     let baseline: CGFloat
 
     init(width: CGFloat, floating: Bool) {
-        tabWidth = min(440,width)
-        // Measured on the standalone iOS 26 tab strip, including its
-        // transparent bottom margin. Earlier versions use an edge-to-edge bar.
+        let tabWidth = min(440,width)
         glassWidth = max(1,tabWidth - (floating ? 42 : 0))
-        tabHeight = floating ? 68 : 49
         glassHeight = floating ? 62 : 49
-        tabOffset = floating ? 11 : 0
         baseline = floating ? 37 : glassHeight/2
     }
 
@@ -289,6 +282,12 @@ struct PanelMetrics {
         CGRect(x:center.x+(left ? -glassWidth/2 : glassWidth/2-compactHeight),
                y:center.y-compactHeight/2,width:compactHeight,height:compactHeight)
     }
+    // Keep stationary glass shapes separated even after pixel rounding.
+    var glassSpacing:CGFloat {
+        let clearance = (glassWidth-accessory(expanded:false).width)/2-compactHeight
+        return max(0,min(gap,clearance)-1)
+    }
+
     var highEdge: CGFloat { baseline + rise + rowHeight/2 + gap }
     func railEdge(_ placement: ShortsPlacement, pitch:CGFloat) -> CGFloat {
         placement == .overlap ? max(baseline+compactHeight/2+gap,highEdge-gap-pitch) : highEdge

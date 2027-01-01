@@ -29,7 +29,11 @@ shell = (app / "RootShellView.swift").read_text(encoding="utf-8")
 controls = (app / "Controls.swift").read_text(encoding="utf-8")
 assert screen.count("PlayerOverlayLayer(") == player.count("MovieSlot(movie:movie)") == 1
 assert '.matchedGeometryEffect(id:"video"' in screen
-assert bars.count(".tabViewBottomAccessory(") == 1 and "tabBarMinimizeBehavior(" in bars
+assert screen.count("NavigationButtons(") == screen.count("GlassEffectContainer(") == 1
+assert screen.count('.matchedGeometryEffect(id:"bottom",in:navigationSpace,anchor:.bottom)') == 2
+assert '.glassEffectID(' in bars and '.glassEffectUnion(' in bars
+assert '.glassEffectTransition(.matchedGeometry)' in bars
+assert 'ForEach(keys,id:' in bars and bars.count("Button { select(key) }") == 1
 for forbidden in ("WatchFlight", "WatchVideoFlight", "WatchStage", "WatchPanel(", "RootTabStrip",
                   "DockDisclosure", "DockFarewell", "NavigationStrip(", "snapshotView("):
     assert forbidden not in screen + player + shell + bars + controls, forbidden
@@ -54,7 +58,7 @@ assert not re.search(r"host\.reply\(.*status:\s*(400|503)", host)
 for name in ("AppHost", "GuestPolicy", "NativeMovie", "PilotPlayback", "PlaybackWire", "LocalHLS", "Sabr", "Screen", "Diagnostics"):
     location = pathlib.Path("ios/tests/legacy") if name in ("LocalHLS", "Sabr") else app
     assert "Bearer " not in (location / (name + ".swift")).read_text(encoding="utf-8"), name
-assert screen.count("TabView(selection:") == 1 and "toolbarVisibility(" in bars
+assert "TabView(selection:" not in screen + bars
 assert "UITabBar(" not in screen + bars
 assert "bar.frame = bounds" not in screen
 assert "routePickerViewWillBeginPresentingRoutes" in screen and "routePickerViewDidEndPresentingRoutes" in screen

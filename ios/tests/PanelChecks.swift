@@ -75,9 +75,12 @@ struct PanelChecks {
                                 width:frame.width,height:frame.height)
             precondition(frame.width <= metrics.glassWidth && frame.height >= 44)
             if expanded {
+                precondition(metrics.gap > metrics.glassSpacing)
                 precondition(frame.centerY == -metrics.rise)
                 precondition(bounds.maxY < center.y-metrics.glassHeight/2)
             } else {
+                precondition(bounds.minX-left.maxX > metrics.glassSpacing)
+                precondition(right.minX-bounds.maxX > metrics.glassSpacing)
                 precondition(bounds.minX-left.maxX >= metrics.mergeDistance-0.001)
                 precondition(right.minX-bounds.maxX >= metrics.mergeDistance-0.001)
             }
