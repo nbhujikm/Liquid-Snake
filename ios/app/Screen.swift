@@ -1229,7 +1229,7 @@ private struct SavePlaylist: SwiftUI.View {
                 HStack {
                     Button("Отмена") { model.playlistVideo = nil }
                     Spacer()
-                    Button("Продолжить") {
+                    Button("Продолжить") { [model] in
                         guard let command = model.playlistCommand else { return }
                         let value = playlist
                         let scope = page.scopeKey, epoch = page.accountEpoch
