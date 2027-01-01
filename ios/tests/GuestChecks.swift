@@ -48,6 +48,17 @@ struct GuestChecks {
         }
         let home = URL(string:"https://www.youtube.com/")!
         let browse = URL(string:"https://www.youtube.com/youtubei/v1/browse")!
+        let next = browse.deletingLastPathComponent().appendingPathComponent("next")
+        for body in [#"{"playlistId":"WL","index":1,"videoId":"AAAAAAAAAAA"}"#,
+                     #"{"videoId":"AAAAAAAAAAA"}"#, #"{"playlistId":"WL","continuation":"abc"}"#] {
+            let request = GuestPolicy.mediaPost(next,headers:[:],body:body)
+            let allowed = body.contains("index")
+            precondition(GuestPolicy.playlistRequest(request) == allowed)
+            let signed = try? AccountRequests.player(request,bearer:"fixture")
+            precondition((signed?.value(forHTTPHeaderField:"Authorization") == "Bearer fixture") == allowed)
+            precondition(request.value(forHTTPHeaderField:"Authorization") == nil)
+        }
+        precondition(WebFeedPolicy.allows(next,method:"POST") && !WebFeedPolicy.allows(next,method:"GET"))
         precondition(WebFeedPolicy.allows(home,method:"GET"))
         precondition(WebFeedPolicy.allows(browse,method:"POST"))
         precondition(!WebFeedPolicy.allows(browse,method:"GET"))

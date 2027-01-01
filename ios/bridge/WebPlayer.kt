@@ -35,7 +35,9 @@ internal class WebPlayer(private val surface: WebSurface,
     private var resolving:Deferred<PlaylistWindow>? = null
     private suspend fun resolve(item:PlaylistLaunch):PlaylistWindow = coroutineScope {
         val source = playlists?.invoke() ?: throw PlayerFailure("Плейлисты недоступны")
-        val task = async(start=CoroutineStart.LAZY) { source.playlist(item) }
+        val task = async(request?.trace ?: kotlin.coroutines.EmptyCoroutineContext,start=CoroutineStart.LAZY) {
+            source.playlist(item)
+        }
         resolving = task
         try {
             val result = withTimeoutOrNull(15000) { task.await() }
@@ -166,7 +168,8 @@ internal class WebPlayer(private val surface: WebSurface,
                 ?: throw PlayerFailure("YouTube не подтвердил запуск")
         } catch (e: Exception) {
             if (ticket == serial && request.playlist != null && window == null && e !is CancellationException)
-                request.trace?.emit(Address.MEDIA,Stage.LOAD,ResultKind.FAILED,Measurement(domain=FailureDomain.PLAYLIST_POSITION))
+                request.trace?.emit(Address.MEDIA,Stage.LOAD,ResultKind.FAILED,Measurement(domain=FailureDomain.PLAYLIST_POSITION,
+                    code=(e as? PlaylistFailure)?.reason))
             if (ticket == serial) stop()
             if (e is ProviderFailure) throw PlayerFailure(e.message ?: "Плейлист недоступен")
             throw e
@@ -271,7 +274,7 @@ internal class WebPlayer(private val surface: WebSurface,
         val page = playlistPage ?: throw PlayerFailure("Нет плейлиста")
         val entry = page.entries.singleOrNull { it.index == index && index != page.position.index }
             ?: throw PlayerFailure("YouTube не предоставил позицию")
-        val item = PlaylistLaunch(page.position.id,entry.video,index)
+        val item = PlaylistLaunch(page.position.id,entry.video,index,entry.params)
         val step = resolve(item)
         if (request !== owner || playlistPage !== page || !foreground && !canStartInBackground)
             throw PlayerFailure("Плейлист закрыт")

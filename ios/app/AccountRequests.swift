@@ -6,7 +6,7 @@ enum AccountRequests {
     static var service: URLComponents { URLComponents(string:"https://youtube.googleapis.com/youtube/v3/")! }
 
     static func player(_ original:URLRequest, bearer:String) throws -> URLRequest {
-        guard let url = original.url, GuestPolicy.playerRequest(url),
+        guard let url = original.url, GuestPolicy.playerRequest(url) || GuestPolicy.playlistRequest(original),
               original.httpMethod == "POST", original.httpBody != nil, !bearer.isEmpty else {
             throw URLError(.badURL)
         }

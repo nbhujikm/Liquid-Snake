@@ -320,13 +320,28 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
     private var counter = 0
     private class Response(val reply: HttpsReply?, val metrics: Measurement, val cleared: Boolean)
     private val requests = mutableMapOf<Int, CompletableDeferred<Response>>()
+    private val playlistNext = PlaylistNext()
+    private var webSignedIn = false
     private val network = transport(null)
     private fun activeAccountEpoch() = app?.ui?.account?.value?.takeIf {
         it.connected && it.result != AccountResult.EXPIRED
     }?.epoch
     private fun transport(web: AppleWebFeedServices?) = object : NetworkTransport, PlayerAuthorization {
-        override suspend fun request(url: String, headers: Map<String, String>, body: String?): HttpsReply =
-            checkNotNull(exchange(url,headers,body,null))
+        override suspend fun request(url: String, headers: Map<String, String>, body: String?): HttpsReply {
+            if (web != null || body == null || "playlistId" !in body ||
+                url.substringBefore('?') != "$YOUTUBE/youtubei/v1/${Endpoint.NEXT.path}")
+                return checkNotNull(exchange(url,headers,body,null))
+            return withContext(Dispatchers.Main.immediate) {
+                val profile = (services as? AppleWebFeedServices)?.takeIf { webSignedIn }
+                val account = (services as? ApplePlayerServices)?.takeIf { activeAccountEpoch() != null }
+                playlistNext.request(url,body,profile != null || account != null) { payload,signed ->
+                    if (!signed) checkNotNull(exchange(url,headers,payload,null))
+                    else if (profile != null) checkNotNull(exchange(url,headers,payload,null,profile))
+                    else exchange(url,headers,payload,requireNotNull(account))
+                        ?: throw ProviderFailure("Сеанс плейлиста завершён")
+                }
+            }
+        }
 
         override suspend fun requestPlayer(url:String, headers:Map<String,String>, body:String):AccountPlayerReply? {
             if (web != null || !url.startsWith(PilotStreams.PLAYER + "&")) return null
@@ -337,7 +352,7 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
         }
 
         private suspend fun exchange(url:String, headers:Map<String,String>, body:String?,
-                                     account:ApplePlayerServices?):HttpsReply? =
+                                     account:ApplePlayerServices?, profile:AppleWebFeedServices? = web):HttpsReply? =
             withContext(Dispatchers.Main.immediate) {
                 val id = ++counter
                 val wait = CompletableDeferred<Response>()
@@ -355,8 +370,8 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
                             trace?.emit(Address.NET,step,ResultKind.SKIPPED,Measurement(request=id))
                             return@withContext null
                         }
-                    } else if (web == null) services.fetch(id, url, headers, body)
-                    else web.fetchWebFeed(id, url, headers, body)
+                    } else if (profile == null) services.fetch(id, url, headers, body)
+                    else profile.fetchWebFeed(id, url, headers, body)
                     val response = wait.await()
                     if (account == null && response.metrics.status == 403) {
                         trace?.emit(Address.NET,Stage.CLEAR,if (response.cleared) ResultKind.OK else ResultKind.SKIPPED,
@@ -392,9 +407,15 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
     private data class IdReply(val value: VideoIdPage, val failure:String, val profile:WebProfile? = null)
     private val pendingIds = mutableMapOf<Int,CompletableDeferred<IdReply>>()
     fun webProfileReply(ticket:Int,signedIn:Boolean,hasHistory:Boolean,failure:String) {
-        pendingIds[ticket]?.complete(IdReply(VideoIdPage(emptyList()),failure,WebProfile(signedIn,hasHistory)))
+        val wait = pendingIds[ticket]?.takeIf { it.isActive } ?: return
+        val active = signedIn && failure.isEmpty()
+        if (active != webSignedIn) playlistNext.reset()
+        webSignedIn = active
+        wait.complete(IdReply(VideoIdPage(emptyList()),failure,WebProfile(signedIn,hasHistory)))
     }
     fun sourceLoggedOut(ticket:Int, noGuestCookies:Boolean = false) {
+        webSignedIn = false
+        playlistNext.reset()
         pendingIds[ticket]?.complete(IdReply(VideoIdPage(emptyList(),loggedIn=false,noGuestCookies=noGuestCookies),""))
     }
     fun videoIdsReply(ticket:Int,videoIds:List<String>,nextPageToken:String,failure:String) {
@@ -601,6 +622,7 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
                         // Keep a primed seed through navigation. Move on to its neighbour only
                         // once present() has taken ownership, even if PLAYING has not arrived.
                         if (previewEpoch != page.accountEpoch) {
+                            playlistNext.reset()
                             warm(null)
                             previewEpoch = page.accountEpoch
                             nextClip = null
@@ -647,6 +669,8 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
     internal suspend fun awaitClosed() = scope.coroutineContext.job.join()
 
     fun close() {
+        playlistNext.reset()
+        webSignedIn = false
         visiblePage = null
         warm(null)
         cancelSession()

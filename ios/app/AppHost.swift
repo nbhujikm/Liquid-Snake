@@ -240,9 +240,10 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, ApplePl
         fetch(ticket:ticket,url:url,headers:headers,body:body,web:false)
     }
     func fetchPlayerIfSignedIn(ticket:Int32,url:String,headers:[String:String],body:String) -> Bool {
-        guard let endpoint = URL(string:url), GuestPolicy.playerRequest(endpoint),
-              let epoch = google.playerEpoch else { return false }
+        guard let endpoint = URL(string:url) else { return false }
         let request = GuestPolicy.mediaPost(endpoint,headers:headers,body:body)
+        guard GuestPolicy.playerRequest(endpoint) || GuestPolicy.playlistRequest(request),
+              let epoch = google.playerEpoch else { return false }
         tasks[ticket] = Task { @MainActor [weak self, google] in
             do {
                 let (data,http) = try await google.player(request,epoch:epoch)
@@ -284,6 +285,10 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleServices, ApplePl
                 request.httpMethod = "POST"
                 request.httpBody = Data(payload.utf8)
             }
+        }
+        if web && GuestPolicy.nextEndpoint(endpoint) && !GuestPolicy.playlistRequest(request) {
+            host.blocked(ticket:ticket)
+            return
         }
         let profile = web ? sources.session() : guest
         let jar = media ? nil : profile.httpCookieStore

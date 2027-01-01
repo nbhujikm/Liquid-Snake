@@ -58,7 +58,8 @@ import UIKit
 
     func player(_ original:URLRequest, epoch:Int) async throws -> (Data,HTTPURLResponse) {
         try Task.checkCancellation()
-        guard playerEpoch == epoch, let url = original.url, GuestPolicy.playerRequest(url) else {
+        guard playerEpoch == epoch, let url = original.url,
+              GuestPolicy.playerRequest(url) || GuestPolicy.playlistRequest(original) else {
             throw CancellationError()
         }
         let credential = try await readCredential()

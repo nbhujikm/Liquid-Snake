@@ -18,11 +18,11 @@ enum WebFeedPolicy {
     static func allows(_ url:URL,method:String?) -> Bool {
         guard GuestPolicy.accepts(url) else { return false }
         if method == "GET" { return url.path == "/" && url.query == nil }
-        return method == "POST" && [
+        return method == "POST" && (GuestPolicy.nextEndpoint(url) || [
             "/youtubei/v1/browse", "/youtubei/v1/navigation/resolve_url",
             "/youtubei/v1/notification/get_notification_menu",
             "/youtubei/v1/reel/reel_item_watch", "/youtubei/v1/reel/reel_watch_sequence"
-        ].contains(url.path)
+        ].contains(url.path))
     }
 }
 
@@ -44,6 +44,17 @@ enum GuestPolicy {
     }
     static func publicMediaRequest(_ url:URL) -> Bool { mediaEndpoint(url) != nil }
     static func playerRequest(_ url:URL) -> Bool { mediaEndpoint(url) == .player }
+    static func nextEndpoint(_ url:URL) -> Bool {
+        accepts(url) && url.fragment == nil && url.path == "/youtubei/v1/next"
+    }
+    static func playlistRequest(_ request:URLRequest) -> Bool {
+        guard let url = request.url, nextEndpoint(url), request.httpMethod == "POST",
+              let body = request.httpBody,
+              let json = try? JSONSerialization.jsonObject(with:body) as? [String:Any],
+              let id = json["playlistId"] as? String, !id.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
+              json["continuation"] == nil else { return false }
+        return true
+    }
     static func mediaPost(_ endpoint:URL, headers:[String:String], body:String) -> URLRequest {
         var request = URLRequest(url:endpoint,timeoutInterval:10)
         request.httpShouldHandleCookies = false

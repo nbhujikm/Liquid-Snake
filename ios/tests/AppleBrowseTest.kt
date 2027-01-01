@@ -4,6 +4,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import kotlinx.serialization.json.*
 import kotlin.test.*
 import liquidsnake.*
 
@@ -352,6 +353,9 @@ class AppleBrowseTest {
     }
 
     private class PlaylistDevice : WebDevice(),PlaybackSurface {
+        val signedRequests = mutableListOf<JsonObject>()
+        val guestRequests = mutableListOf<JsonObject>()
+        var emptyGuest = false
         val videos = listOf("AAAAAAAAAAA","BBBBBBBBBBB","AAAAAAAAAAA")
         var onlyListId = false
         var invalidPosition = false
@@ -362,21 +366,33 @@ class AppleBrowseTest {
         override fun startPip() = false
         override fun tune(option:String,value:String) = false
         override fun fetchWebFeed(ticket:Int,url:String,headers:Map<String,String>,body:String?) {
+            if ("/v1/next?" in url) {
+                signedRequests += Json.parseToJsonElement(requireNotNull(body)).jsonObject
+                return panel(ticket,body)
+            }
             if ("/v1/browse?" !in url) return super.fetchWebFeed(ticket,url,headers,body)
             val play = if (onlyListId) "" else
-                ""","playNavigationEndpoint":{"watchEndpoint":{"playlistId":"PLtest","videoId":"AAAAAAAAAAA","index":0}}"""
+                ""","playNavigationEndpoint":{"watchEndpoint":{"playlistId":"PLtest","videoId":"AAAAAAAAAAA","index":0,"params":"seed"}}"""
             host.reply(ticket,200,"""{"contents":{"richGridRenderer":{"contents":[{"playlistRenderer":{
                 "playlistId":"PLtest","title":{"simpleText":"Example"},"navigationEndpoint":{"browseEndpoint":{}}$play
             }}]}}}""")
         }
         override fun fetch(ticket:Int,url:String,headers:Map<String,String>,body:String?) {
             if ("/v1/next?" !in url || "PLtest" !in body.orEmpty()) return super.fetch(ticket,url,headers,body)
+            guestRequests += Json.parseToJsonElement(requireNotNull(body)).jsonObject
+            if (emptyGuest) {
+                host.reply(ticket,200,"""{"contents":{"twoColumnWatchNextResults":{"playlist":{"playlist":{"contents":[]}}}}}""")
+                return
+            }
+            panel(ticket,body)
+        }
+        private fun panel(ticket:Int,body:String) {
             val seed = onlyListId && "videoId" !in body.orEmpty()
             val index = if (seed) 1 else videos.indices.single { """"index":$it""" in body.orEmpty() }
             check(seed || videos[index] in body.orEmpty())
             val entries = videos.mapIndexed { n,id ->
                 """{"playlistPanelVideoRenderer":{"videoId":"$id","selected":${n==index},"title":{"simpleText":"Item $n"},
-                    "navigationEndpoint":{"watchEndpoint":{"playlistId":"PLtest","index":$n,"videoId":"$id"}}}}"""
+                    "navigationEndpoint":{"watchEndpoint":{"playlistId":"PLtest","index":$n,"videoId":"$id","params":"entry-$n"}}}}"""
             }.joinToString()
             host.reply(ticket,200,"""{"contents":{"twoColumnWatchNextResults":{
                 "playlist":{"playlist":{"title":"Example","playlistId":"PLtest","totalVideos":3,"currentIndex":${if(invalidPosition) 8 else index},"contents":[$entries]}},
@@ -407,6 +423,65 @@ class AppleBrowseTest {
         } finally { d.shutdown() }
     }
 
+    @Test fun playlistAuthenticationIsScopedAndBounded() = runBlocking {
+        val next = PlaylistNext()
+        suspend fun routes(body:String,active:Boolean=true,reply:HttpsReply=HttpsReply(200,"{}")):List<Boolean> {
+            val calls = mutableListOf<Boolean>()
+            next.request("$YOUTUBE/youtubei/v1/${Endpoint.NEXT.path}",body,active) { sent,signed ->
+                assertEquals(body,sent)
+                calls += signed
+                reply
+            }
+            return calls
+        }
+        for (id in listOf("WL","LL")) {
+            val seed = """{"playlistId":"$id"}"""
+            assertEquals(listOf(true),routes(seed))
+            assertEquals(listOf(false),routes(seed,false))
+        }
+        val privateList = """{"playlistId":"PLtest","index":1,"videoId":"BBBBBBBBBBB","params":"opaque"}"""
+        assertEquals(listOf(false,true),routes(privateList))
+        assertEquals(listOf(false),routes(privateList,false))
+        assertEquals(listOf(false),routes("""{"videoId":"AAAAAAAAAAA"}"""))
+        assertEquals(listOf(false),routes("""{"playlistId":"WL","continuation":"abc"}"""))
+        for (error in listOf(HttpsReply(403,""),HttpsReply(200,"{"),HttpsReply(200,"""{"error":{}}""")))
+            assertEquals(listOf(false),routes(privateList,reply=error))
+        var calls = 0
+        assertFailsWith<ProviderFailure> {
+            next.request("$YOUTUBE/youtubei/v1/${Endpoint.NEXT.path}",privateList,true) { _,_ ->
+                calls++
+                next.reset()
+                HttpsReply(200,"{}")
+            }
+        }
+        assertEquals(1,calls)
+    }
+
+    @Test fun emptyGuestPlaylistRetriesWithSignedProfileAndPreservesOccurrence() = runBlocking {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val d = PlaylistDevice().apply { emptyGuest = true }
+        try {
+            withTimeout(10000) {
+                d.host.start()
+                d.click(d.until { it.lookup("PLAY_PLAYLIST","PLtest") != null },"PLAY_PLAYLIST","PLtest")
+                for (index in listOf(0,2)) {
+                    val (ticket,video) = d.presented.receive()
+                    assertEquals(d.videos[index],video)
+                    val sent = d.signedRequests.single { it["index"] == JsonPrimitive(index) && "racyCheckOk" !in it }
+                    assertTrue(sent in d.guestRequests)
+                    assertEquals("PLtest",sent["playlistId"].string())
+                    assertEquals(video,sent["videoId"].string())
+                    assertEquals(if (index == 0) "seed" else "entry-2",sent["params"].string())
+                    d.host.receive(ticket,video,1,0.5,60.0,index,0)
+                    val page = d.until { it.playlistPage?.position?.index == index && it.playing }
+                    assertEquals(3,page.playlistPage!!.position.length)
+                    assertEquals(d.videos,page.playlistPage!!.entries.map { it.video })
+                    if (index == 0) d.click(page,"MEDIA.PLAYLIST_ITEM","2")
+                }
+            }
+        } finally { d.shutdown() }
+    }
+
     @Test fun nativePlaylistPreservesWatchRecommendationsAndSelectsDuplicateByIndex() = runBlocking {
         Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
         val d = PlaylistDevice()
@@ -425,6 +500,7 @@ class AppleBrowseTest {
                 val home = d.until { it.lookup("PLAY_PLAYLIST","PLtest") != null }
                 d.click(home,"PLAY_PLAYLIST","PLtest")
                 val (old,first) = confirm(0)
+                assertTrue(d.signedRequests.isEmpty())
                 assertNull(first.lookup("PREVIOUS",null))
                 d.click(first,"MEDIA.PLAYLIST_ITEM","2")
                 val (_,last) = confirm(2)
