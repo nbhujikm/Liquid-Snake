@@ -196,7 +196,7 @@ final class ShortsPanelUITests: XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout:5))
         XCTAssertTrue(app.frame.contains(title.frame))
         for id in controls { XCTAssertTrue(app.buttons[id].waitForNonExistence(timeout:5),id) }
-        author.tap()
+        app.buttons["reader.close"].tap()
         XCTAssertTrue(title.waitForNonExistence(timeout:5))
         for id in controls { XCTAssertTrue(app.buttons[id].waitForExistence(timeout:5),id) }
     }
@@ -320,7 +320,7 @@ final class ShortsPanelUITests: XCTestCase {
     }
 
     @MainActor
-    func testDockCompactsAndRestoresOnSectionChange() {
+    func testDockKeepsItsSizeOnScrollAndSectionChange() {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-home-pages"]
@@ -347,9 +347,10 @@ final class ShortsPanelUITests: XCTestCase {
         }
         let expanded = checkDock()
         app.swipeUp()
-        let compact = checkDock()
-        XCTAssertLessThan(compact.width,expanded.width)
-        XCTAssertEqual(compact.maxY,expanded.maxY,accuracy:1)
+        let scrolled = checkDock()
+        XCTAssertEqual(scrolled.width,expanded.width,accuracy:1)
+        XCTAssertEqual(scrolled.height,expanded.height,accuracy:1)
+        XCTAssertEqual(scrolled.maxY,expanded.maxY,accuracy:1)
         let settings = app.buttons["tab.SETTINGS"]
         settings.tap()
         let selected = XCTNSPredicateExpectation(predicate:NSPredicate(format:"selected == true"),object:settings)

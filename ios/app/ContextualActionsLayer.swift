@@ -26,7 +26,7 @@ private struct SnakeMark:SwiftUI.View {
             arrow.addLine(to:CGPoint(x:635,y:359))
             arrow.closeSubpath()
             ctx.fill(arrow,with:.color(.white))
-        }.frame(width:36,height:36).background(LinearGradient(colors:[Color(red:0.06,green:0.20,blue:0.27),Color(red:0.025,green:0.035,blue:0.09)],startPoint:.topLeading,endPoint:.bottomTrailing)).snakeCorners()
+        }.frame(width:36,height:36).background(Color.black).snakeCorners()
             .accessibilityHidden(true)
     }
 }
@@ -38,26 +38,12 @@ struct SectionStripBounds: PreferenceKey {
     }
 }
 
-// Scope this to the strip's own scroll view, including on iOS 15.
-struct StripScrollConfiguration: UIViewRepresentable {
-    final class Marker: UIView {
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            guard window != nil else { return }
-            var ancestor = superview
-            while let view = ancestor {
-                if let scroll = view as? UIScrollView {
-                    scroll.refreshControl = nil
-                    scroll.alwaysBounceVertical = false
-                    scroll.bounces = false
-                    return
-                }
-                ancestor = view.superview
-            }
-        }
+extension SwiftUI.View {
+    @ViewBuilder func sectionStrip() -> some SwiftUI.View {
+        if #available(iOS 16.4,*) {
+            self.scrollBounceBehavior(.basedOnSize,axes:.horizontal)
+        } else { self }
     }
-    func makeUIView(context:Context) -> Marker { Marker() }
-    func updateUIView(_ view:Marker,context:Context) {}
 }
 
 private struct BrowseChips:SwiftUI.View {
@@ -71,7 +57,8 @@ private struct BrowseChips:SwiftUI.View {
             Text(text).font(.subheadline.weight(.semibold)).lineLimit(1)
                 .foregroundColor(selected ? Color(uiColor:.systemBackground) : Color.primary)
                 .padding(.horizontal,14).frame(height:34)
-                .background(selected ? Color.primary : Color.primary.opacity(0.09),in:Capsule())
+                .background(selected ? Color.primary : Color.clear,in:Capsule())
+                .controlGlass(Capsule())
                 .frame(minHeight:44).contentShape(Capsule())
         }.buttonStyle(RCButton(.shared)).disabled(item == nil)
             .accessibilityAddTraits(selected ? .isSelected : [])
@@ -94,8 +81,7 @@ private struct BrowseChips:SwiftUI.View {
                         }
                     }
                 }.padding(.horizontal,16)
-                .background(StripScrollConfiguration().allowsHitTesting(false))
-            }
+            }.sectionStrip()
             .onChange(of:page.sections.first { $0.selected }?.key) { key in
                 if let key { withAnimation(reduced ? nil : NavigationMotion.spring) { proxy.scrollTo(key,anchor:.center) } }
             }
@@ -124,7 +110,7 @@ private struct ChannelActions:SwiftUI.View {
             if compact {
                 SubscriptionButton(page:page,model:model) {
                     Image(systemName:page.subscribed ? "checkmark" : "plus").font(.headline).frame(width:44,height:44)
-                }.buttonStyle(RCButton(.shared))
+                }.buttonStyle(RCButton(.circle))
             }
             if (!compact || width >= 370), let item = page.sections.first(where:{ ["posts","community"].contains($0.key) }),
                let command = page.action("SELECT_SECTION",item.key) {
@@ -149,7 +135,7 @@ private struct ChannelActions:SwiftUI.View {
                     }
                 }
             } label: {
-                Image(systemName:"ellipsis").frame(width:44,height:44)
+                Image(systemName:"ellipsis").frame(width:44,height:44).controlGlass(Circle())
             }.accessibilityLabel("Ещё")
         }
         .sheet(isPresented:$sharing) { if let url { ShareSheet(url:url).opaqueSheet() } }
@@ -214,7 +200,7 @@ struct ContextualActionsLayer: ViewModifier {
                     .safeAreaBar(edge:.top,spacing:0) { bar }
             } else {
                 content.safeAreaInset(edge:.top,spacing:0) {
-                    bar.background(Color(uiColor:.systemBackground))
+                    bar.background(.regularMaterial)
                 }
             }
         } else {
@@ -222,7 +208,11 @@ struct ContextualActionsLayer: ViewModifier {
         }
     }
 
-    private var channelBackdrop:some SwiftUI.View { Color(uiColor:.systemBackground) }
+    @ViewBuilder private var channelBackdrop:some SwiftUI.View {
+        if #available(iOS 26.0,*) {
+            Color.clear.glassEffect(.regular,in:Rectangle())
+        } else { Rectangle().fill(.regularMaterial) }
+    }
 
     @Environment(\.shellChrome) private var chrome
     private var bar:some SwiftUI.View {
@@ -258,7 +248,7 @@ struct ContextualActionsLayer: ViewModifier {
             if channel && !page.sections.isEmpty {
                 Color.clear.frame(height:layout.gap).allowsHitTesting(false).accessibilityHidden(true)
                 BrowseChips(page:page,model:model)
-                    .background { Color(uiColor:.systemBackground).opacity(Double(1-progress)) }
+                    .background { channelBackdrop.opacity(Double(1-progress)).allowsHitTesting(false) }
             }
         }
         .animation(reduced ? nil : NavigationMotion.spring,value:selection)

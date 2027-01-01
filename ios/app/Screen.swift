@@ -319,7 +319,7 @@ private struct LoadingGlass: SwiftUI.View {
     var body: some SwiftUI.View {
         ProgressView().progressViewStyle(.circular).tint(.primary)
             .frame(width:side,height:side)
-            .controlGlass(Circle()).allowsHitTesting(false)
+            .allowsHitTesting(false)
             .accessibilityLabel("Загрузка")
     }
 }
@@ -408,8 +408,7 @@ struct Artwork: SwiftUI.View {
     var body: some SwiftUI.View {
         GeometryReader { proxy in
             ZStack {
-                LinearGradient(colors:[Color.blue.opacity(0.18),Color.indigo.opacity(0.12)],
-                               startPoint:.topLeading,endPoint:.bottomTrailing)
+                Color(uiColor:.secondarySystemBackground)
                 if demo && !avatar {
                     Image(uiImage:DemoLibrary.art(demoKey)).resizable().scaledToFill()
                 } else if !demo, let url, let hit = CardImage.cache.object(forKey:url as NSURL) {
@@ -532,18 +531,18 @@ private struct Timeline: SwiftUI.View {
             GeometryReader { proxy in
                 let width = max(proxy.size.width,1)
                 ZStack(alignment:.leading) {
-                    Capsule().fill(Color.secondary.opacity(0.28))
                     if !compact && buffered > 0 {
-                        Capsule().fill(Color.white.opacity(0.35)).frame(width:width * CGFloat(min(1,max(0,buffered-lower) / span)))
+                        ProgressView(value:min(1,max(0,buffered-lower)/span)).tint(.secondary)
                     }
-                    let filled = width * CGFloat(min(1,max(0,(value-lower) / span)))
-                    Capsule().fill(compact ? Color.primary : Color.red).frame(width:filled)
+                    let part = min(1,max(0,(value-lower)/span))
+                    ProgressView(value:part).tint(compact ? Color.primary : Color.red)
                     if !compact {
                         let size:CGFloat = drag == nil ? 11 : 17
-                        Circle().fill(Color.red).frame(width:size,height:size)
-                            .offset(x:max(0,min(width-size,filled-size/2)))
+                        Image(systemName:"circle.fill").font(.system(size:size)).foregroundStyle(.red)
+                            .offset(x:max(0,min(width-size,width*CGFloat(part)-size/2)))
                     }
                 }
+                .progressViewStyle(.linear)
                 .opacity(film ? 0 : 1)
                 .frame(height:drag != nil ? 7 : compact ? 3 : 4)
                 .frame(maxHeight:.infinity)
@@ -620,16 +619,13 @@ private struct SeekAccessibility: ViewModifier {
 struct RootTabStrip: UIViewRepresentable {
     let roots: [String]
     let selected: String
-    let compact: Bool
     @Environment(\.accessibilityReduceMotion) private var reduced
-    let visible: Bool
     let interactive: Bool
     let select: (String) -> Void
 
     final class Coordinator: NSObject, UITabBarDelegate {
         var keys: [String] = []
         var items: [UITabBarItem] = []
-        var compact: Bool?
         var choose: ((String) -> Void)?
 
         func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
@@ -654,38 +650,23 @@ struct RootTabStrip: UIViewRepresentable {
         coordinator.choose = interactive ? select : nil
         if roots != coordinator.keys {
             coordinator.keys = roots
-            coordinator.compact = nil
             coordinator.items = roots.enumerated().map { index, key in
                 let item = UITabBarItem(title:labels[key] ?? key,
                     image:UIImage(systemName:symbols[key] ?? "square.grid.2x2"),tag:index)
+                item.accessibilityLabel = labels[key] ?? key
                 item.accessibilityIdentifier = "tab." + key
                 return item
             }
         }
-        if coordinator.compact != compact {
-            for (key,item) in zip(roots,coordinator.items) {
-                let title = labels[key] ?? key
-                item.accessibilityLabel = title
-                item.title = compact ? nil : title
-            }
-            coordinator.compact = compact
-        }
         // Keep one stable item tree. Removing the selected item while UIKit's
         // lens is moving leaves its snapshot visible for a later display pass.
-        if view.isHidden == visible { view.isHidden = !visible }
         if view.items?.first !== coordinator.items.first || view.items?.count != coordinator.items.count {
             UIView.performWithoutAnimation { view.setItems(coordinator.items,animated:false) }
         }
         if let index = roots.firstIndex(of:selected), view.selectedItem?.tag != index {
-            if !reduced && visible && view.window != nil && view.selectedItem != nil {
-                let timing = UISpringTimingParameters(mass:CGFloat(DockMotion.mass),
-                    stiffness:CGFloat(DockMotion.stiffness),damping:CGFloat(DockMotion.damping),initialVelocity:.zero)
-                let animator = UIViewPropertyAnimator(duration:0,timingParameters:timing)
-                animator.addAnimations { view.selectedItem = coordinator.items[index]; view.layoutIfNeeded() }
-                animator.startAnimation()
-            } else {
-                UIView.performWithoutAnimation { view.selectedItem = coordinator.items[index] }
-            }
+            if #available(iOS 18.0,*), !reduced, view.window != nil {
+                context.animate { view.selectedItem = coordinator.items[index] }
+            } else { view.selectedItem = coordinator.items[index] }
         }
     }
 
@@ -695,66 +676,10 @@ struct RootTabStrip: UIViewRepresentable {
     }
 }
 
-private struct PanelTarget: Equatable {
-    let form: PanelMotion.Form
-    let expanded: Bool
-    let progress: CGFloat
-    let reduced: Bool
-}
-
 private extension PanelMetrics {
     init(availableWidth: CGFloat) {
         if #available(iOS 26.0,*) { self.init(width:availableWidth,floating:true) }
         else { self.init(width:availableWidth,floating:false) }
-    }
-}
-
-private struct PanelGlassShape: Shape {
-    let contact: CGFloat
-    let corner: CGFloat
-
-    func path(in rect: CGRect) -> Path {
-        guard contact > 0 else { return RoundedRectangle(cornerRadius:corner,style:.continuous).path(in:rect) }
-        let k: CGFloat = 0.55228475
-        let rx = rect.width/2
-        let ry = rect.height/2
-        let side = rect.midY + contact*ry
-        let slope = k*ry*(1-contact)
-        let flare = 0.55*rx*contact
-        var path = Path()
-        path.move(to:CGPoint(x:rect.midX,y:rect.minY))
-        path.addCurve(to:CGPoint(x:rect.maxX,y:side),
-                      control1:CGPoint(x:rect.midX+k*rx,y:rect.minY),
-                      control2:CGPoint(x:rect.maxX-flare,y:side-slope))
-        path.addCurve(to:CGPoint(x:rect.midX,y:rect.maxY),
-                      control1:CGPoint(x:rect.maxX,y:side+slope),
-                      control2:CGPoint(x:rect.midX+k*rx,y:rect.maxY))
-        path.addCurve(to:CGPoint(x:rect.minX,y:side),
-                      control1:CGPoint(x:rect.midX-k*rx,y:rect.maxY),
-                      control2:CGPoint(x:rect.minX,y:side+slope))
-        path.addCurve(to:CGPoint(x:rect.midX,y:rect.minY),
-                      control1:CGPoint(x:rect.minX+flare,y:side-slope),
-                      control2:CGPoint(x:rect.midX-k*rx,y:rect.minY))
-        path.closeSubpath()
-        return path
-    }
-}
-
-// Keep a single native lens attached to each control throughout a split.
-// Only the controls' contents fade. The lens itself follows the spring.
-struct ShortsGlass: ViewModifier {
-    let opaque:Bool
-    var corner:CGFloat = 1000
-    var contact:CGFloat = 0
-    var shared = false
-    var description = false
-    @ViewBuilder func body(content:Content) -> some SwiftUI.View {
-        let shape = PanelGlassShape(contact:contact,corner:corner)
-        if description {
-            content.background(Color(uiColor:.secondarySystemBackground)).clipShape(ContainerRelativeShape())
-        } else if shared { content }
-        else if opaque { content.background(Color(uiColor:.secondarySystemBackground),in:shape).clipShape(shape) }
-        else { content.clipShape(shape).controlGlass(shape) }
     }
 }
 
@@ -764,14 +689,21 @@ private struct CapsuleProgress: SwiftUI.View {
     let preview: Double?
     var body: some SwiftUI.View {
         let _ = UIRenderTracker.active?.record(.capsuleProgress)
-        GeometryReader { frame in
-            let part = duration > 0 ? min(1,max(0,(preview ?? clock.pending ?? clock.seconds)/duration)) : 0
-            if part > 0 {
-                Capsule()
-                    .fill(Color.red.opacity(0.38))
-                    .frame(width:frame.size.width*CGFloat(part))
-            }
-        }.clipShape(Capsule()).allowsHitTesting(false).accessibilityHidden(true)
+        let part = duration > 0 ? min(1,max(0,(preview ?? clock.pending ?? clock.seconds)/duration)) : 0
+        if part > 0 {
+            ProgressView(value:part).progressViewStyle(.linear).tint(.red)
+                .padding(.horizontal,18).allowsHitTesting(false).accessibilityHidden(true)
+        }
+    }
+}
+
+private struct DescriptionSource: ViewModifier {
+    let namespace:Namespace.ID
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @ViewBuilder func body(content:Content) -> some SwiftUI.View {
+        if #available(iOS 18.0,*), !reduced {
+            content.matchedTransitionSource(id:"shortDetails",in:namespace)
+        } else { content }
     }
 }
 
@@ -781,18 +713,16 @@ private struct ShortsPanel: SwiftUI.View {
     let width: CGFloat
     let roots: [String]
     @Environment(\.shellChrome) private var chrome
-    let compactBar: CGFloat
-    let backProgress: CGFloat
     let availableHeight: CGFloat
     let safeBottom: CGFloat
     let comments: () -> Void
     let share: () -> Void
+    let showDescription: () -> Void
     let typing: Bool
     @State private var lift: CGFloat = 0
     @State private var origin: CGFloat = 0
     @State private var vertical: Bool?
     @State private var contact:CGRect?
-    @State private var samples:[(Date,CGFloat)] = []
     @State private var preview: Double?
     @State private var owner = UUID()
     @GestureState private var draggingPanel = false
@@ -805,87 +735,60 @@ private struct ShortsPanel: SwiftUI.View {
     let namespace: Namespace.ID
     @EnvironmentObject private var scrub: ScrubLock
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var opaque
-    @Environment(\.colorSchemeContrast) private var contrast
-    @ObservedObject var driver: PanelDriver
+    @Namespace private var glass
+    @State private var waving = false
+    let driver: PanelDriver
     private var metrics: PanelMetrics { PanelMetrics(availableWidth:width) }
-    private var scale: CGFloat { metrics.scale }
-    // Only the accepted CONTROL route and the local disclosure change
-    // the target. Player readiness and feed data affect the contents only.
-    private var form: PanelMotion.Form {
-        if page.showsShortPanel { return expanded ? .expanded : .compact }
-        return page.root == "SHORTS" || model.channelBackdrop(for:page) != nil ? .channel : .normal
-    }
-    private var target: PanelTarget {
-        PanelTarget(form:form,expanded:expanded,progress:backProgress,
-                    reduced:reduceMotion)
-    }
-    private func update(_ next: PanelTarget) {
-        // The one-argument SwiftUI onChange closure captures the previous
-        // view. Use the supplied new value for every part of the target.
-        if next.progress > 0 && next.form == .channel && !next.reduced {
-            driver.previewBack(next.progress,expanded:next.expanded)
-        } else {
-            driver.move(next.form,reduce:next.reduced)
-        }
-    }
-    private var systemTabs: Bool {
-        driver.motion.tabsReady || driver.motion.layout.nativeStrip
-    }
+    private var compact:Bool { page.showsShortPanel && !expanded }
 
     private func select(_ key: String) {
         guard !scrub.busy, !absorbing, let current = model.page, current.scopeKey == page.scopeKey else { return }
         if current.showsShortPanel && key == "SHORTS" { expanded.toggle() }
-        else { model.perform(current.action("SELECT_ROOT",key)) }
+        else if let command = current.action("SELECT_ROOT",key) {
+            if key == "SEARCH" { driver.searchFeedback() }
+            model.perform(command)
+        }
     }
 
-    private func strip(_ g:PanelLayout) -> NavigationStrip {
-        NavigationStrip(roots:roots,selected:page.showsShortPanel ? "SHORTS" : page.root == "SUBSCRIPTIONS" ? "HOME" : page.root,
-                        width:width,metrics:metrics,layout:g,systemTabs:systemTabs,
-                        collapse:!driver.motion.running && form == .normal ? compactBar : 0,
-                        locked:scrub.busy || typing || absorbing,opaque:opaque || contrast == .increased,select:select)
-    }
-
-    private func settle(_ value:CGFloat) {
-        let target = min(travel.limit,max(0,value))
-        withAnimation(reduceMotion ? nil : NavigationMotion.spring) {
+    private func settle(_ value:CGFloat, velocity:CGFloat = 0) {
+        let read = value >= travel.limit
+        let target = read ? 0 : min(travel.step,max(0,value))
+        let animation = velocity == 0 ? NavigationMotion.spring : NavigationMotion.release(velocity,remaining:target-lift)
+        withAnimation(reduceMotion ? nil : animation) {
             lift = target
             absorbing = target > 0
         }
+        if read { showDescription() }
     }
     private func finishDrag() {
         preview = nil
         vertical = nil
         contact = nil
-        samples = []
         scrub.end(owner)
     }
-    private func nextStep() {
-        settle(lift >= travel.limit-1 ? 0 : (travel.intermediate && lift < travel.step ? travel.step : travel.limit))
+    private func openDescription() {
+        guard !scrub.busy, let current = model.page, current.scopeKey == page.scopeKey,
+              current.viewedKey == page.viewedKey, !page.viewedKey.isEmpty else { return }
+        settle(travel.limit)
     }
-    private func handleTap(_ x:CGFloat, width:CGFloat) {
-        guard let current = model.page, current.viewedKey == page.viewedKey, current.scopeKey == page.scopeKey,
-              !page.viewedKey.isEmpty else { return }
-        if x < 48 {
-            guard let channel = current.action("OPEN_CHANNEL",page.current?.channelKey ?? "") else {
-                model.problem = "Канал пока недоступен."; return
-            }
-            model.perform(channel)
-        } else if x > width-48 {
-            if travel.intermediate {
-                if !current.shareURL.isEmpty { share() }
-            } else { model.subscription(page) }
-        } else { nextStep() }
+
+    private func openAuthor() {
+        guard let current = model.page, current.scopeKey == page.scopeKey,
+              current.viewedKey == page.viewedKey, !page.viewedKey.isEmpty else { return }
+        guard let channel = current.action("OPEN_CHANNEL",page.current?.channelKey ?? "") else {
+            model.problem = "Канал пока недоступен."
+            return
+        }
+        model.perform(channel)
     }
     private func capsuleDrag(_ frame:CGRect,handleOnly:Bool = false) -> some Gesture {
-        DragGesture(minimumDistance:0,coordinateSpace:.global)
+        DragGesture(minimumDistance:7,coordinateSpace:.global)
             .updating($draggingPanel) { _,state,_ in state = true }
             .onChanged { drag in
                 guard !page.viewedKey.isEmpty else { return }
                 if contact == nil {
                     origin = lift
                     contact = frame
-                    samples = [(drag.time,0)]
                 }
                 guard let bounds = contact else { return }
                 let dx = drag.translation.width, dy = -drag.translation.height
@@ -894,12 +797,12 @@ private struct ShortsPanel: SwiftUI.View {
                     vertical = abs(dy) >= abs(dx)
                 }
                 if vertical == true {
-                    if travel.intermediate && drag.startLocation.y-bounds.minY > 22 { return }
-                    samples.removeAll { drag.time.timeIntervalSince($0.0) > 0.08 }
-                    samples.append((drag.time,dy))
-                    lift = min(travel.limit,max(0,origin+dy))
-                    absorbing = lift > 0
-                } else if !handleOnly, travel.description(lift) == 0, page.duration > 0, page.activeKey == page.viewedKey,
+                    // Only the optional actions row is part of the capsule.
+                    // UIKit owns the description and its interactive dismissal.
+                    let rise = max(0,origin+dy)
+                    lift = min(travel.limit,rise)
+                    absorbing = rise > 0
+                } else if !handleOnly, page.duration > 0, page.activeKey == page.viewedKey,
                           page.action("SEEK") != nil, scrub.begin(owner) {
                     preview = page.duration * capsuleFraction(drag.location.x,bounds)
                 }
@@ -909,16 +812,11 @@ private struct ShortsPanel: SwiftUI.View {
                 guard let bounds = contact, let current = model.page, current.scopeKey == page.scopeKey,
                       current.sessionKey == page.sessionKey, current.viewedKey == page.viewedKey else { return }
                 if vertical == true {
-                    let first = samples.first { drag.time.timeIntervalSince($0.0) <= 0.08 }
-                    let dt = first.map { drag.time.timeIntervalSince($0.0) } ?? 0
-                    let v = dt > 0.01 ? (-drag.translation.height-(first?.1 ?? 0))/CGFloat(dt) : 0
-                    if !travel.intermediate || drag.startLocation.y-bounds.minY <= 22 {
-                        settle(travel.target(lift,velocity:v))
-                    }
+                    let v = -drag.velocity.height
+                    let projected = travel.target(max(0,origin-drag.predictedEndTranslation.height))
+                    settle(projected,velocity:v)
                 } else if vertical == false, preview != nil, let seek = current.action("SEEK") {
                     model.perform(seek,seconds:current.duration*capsuleFraction(drag.location.x,bounds))
-                } else if !handleOnly && vertical == nil && hypot(drag.translation.width,drag.translation.height) < 7 {
-                    handleTap(drag.startLocation.x-bounds.minX,width:bounds.width)
                 }
             }
     }
@@ -928,71 +826,61 @@ private struct ShortsPanel: SwiftUI.View {
         let name = [card?.author,card?.channelKey].compactMap { $0 }.first { !$0.isEmpty } ?? (page.loading || page.detailsLoading ? "Загрузка…" : "Автор недоступен")
         let confirmed = page.playingShort && page.activeKey == page.viewedKey && page.pendingKey.isEmpty
         let send = travel.intermediate
-        return HStack(spacing:0) {
-            Button { handleTap(0,width:w) } label: {
-                Artwork(source:card?.avatarURL ?? "",avatar:true,fallback:name)
-                    .frame(width:34,height:34).clipShape(Circle()).frame(width:48,height:h)
-            }.accessibilityLabel("Канал "+name).accessibilityIdentifier("shorts.avatar")
-            Button { nextStep() } label: {
-                VStack(spacing:1) {
-                    if let title = card?.title, !title.isEmpty { Text(title).font(.caption.bold()) }
-                    Text(name).font(.caption2)
-                }.lineLimit(1).frame(maxWidth:.infinity,minHeight:44)
-            }.accessibilityIdentifier("shorts.author").accessibilityHint("Описание ролика")
-            if send {
-                Button { share() } label: {
-                    Image(systemName:"square.and.arrow.up").frame(width:48,height:h)
-                }.accessibilityIdentifier("shorts.share").accessibilityLabel("Поделиться")
-            } else {
-                SubscriptionButton(page:page,model:model) {
-                    Image(systemName:page.subscribed ? "checkmark" : "plus").font(.headline).frame(width:48,height:h)
-                }.accessibilityIdentifier("shorts.subscribe")
+        let titleWidth = max(44,metrics.accessory(expanded:expanded).width-96)
+        return GeometryReader { geo in
+            HStack(spacing:0) {
+                Button { openAuthor() } label: {
+                    Artwork(source:card?.avatarURL ?? "",avatar:true,fallback:name)
+                        .frame(width:34,height:34).clipShape(Circle()).frame(width:48,height:h)
+                }.accessibilityLabel("Канал "+name).accessibilityIdentifier("shorts.avatar")
+                Button { openDescription() } label: {
+                    VStack(spacing:1) {
+                        if let title = card?.title, !title.isEmpty { Text(title).font(.caption.bold()) }
+                        Text(name).font(.caption2)
+                    }.lineLimit(1).frame(width:titleWidth,height:44)
+                        .transaction { $0.animation = nil }.dockGroup()
+                        .frame(minWidth:0,maxWidth:.infinity).clipped().contentShape(Rectangle())
+                }.accessibilityIdentifier("shorts.author").accessibilityHint("Описание ролика")
+                if send {
+                    Button {
+                        guard let current = model.page, current.scopeKey == page.scopeKey,
+                              current.viewedKey == page.viewedKey, !current.shareURL.isEmpty else { return }
+                        share()
+                    } label: {
+                        Image(systemName:"square.and.arrow.up").frame(width:48,height:h)
+                    }.accessibilityIdentifier("shorts.share").accessibilityLabel("Поделиться")
+                } else {
+                    SubscriptionButton(page:page,model:model) {
+                        Image(systemName:page.subscribed ? "checkmark" : "plus").dockSymbol().font(.headline).frame(width:48,height:h)
+                    }.accessibilityIdentifier("shorts.subscribe")
+                }
             }
+            .buttonStyle(.plain)
+            .frame(width:w,height:h)
+            .contentShape(Rectangle())
+            .highPriorityGesture(capsuleDrag(geo.frame(in:.global)))
         }
-        .buttonStyle(.plain)
         .frame(width:w,height:h)
-        .background(CapsuleProgress(clock:model.clock,duration:confirmed ? page.duration : 0,preview:preview)
-            .opacity(Double(max(0,1-travel.description(lift)/0.16))))
-        .overlay {
-            GeometryReader { geo in
-                Color.clear.contentShape(Rectangle()).gesture(capsuleDrag(geo.frame(in:.global))).padding(.trailing,48).accessibilityHidden(true)
-            }
-        }
+        .overlay(alignment:.bottom) { CapsuleProgress(clock:model.clock,duration:confirmed ? page.duration : 0,preview:preview) }
         .accessibilityElement(children:.contain)
         .id(page.viewedKey)
     }
 
-    private func player(_ g:PanelLayout) -> some SwiftUI.View {
-        let p = travel.description(lift)
-        let frame = metrics.playerFrame(g,overSystemBar:systemTabs)
-        let revealed = travel.step > 0 ? min(1,lift/travel.step) : 0
-        let start = frame.width + max(0,224-frame.width)*revealed
-        let w = start + (width-start)*p
-        let extra = p*(safeBottom+metrics.baseline-frame.centerY-frame.height/2)
-        let h = frame.height+lift+extra
-        let corner = frame.height/2
-        let ready = g.content > 0.95 && page.showsShortPanel && !typing &&
-            metrics.accessoryClear(g,systemTabs:systemTabs)
+    private var player: some SwiftUI.View {
+        let frame = metrics.accessory(expanded:expanded)
+        let drawer = min(max(0,lift),travel.step)
+        let revealed = travel.step > 0 ? drawer/travel.step : 0
+        let w = drawer > 0 ? max(frame.width,224) : frame.width
+        let h = frame.height+drawer
+        let extra = drawer-lift
         return VStack(spacing:0) {
             if travel.intermediate && lift > 0 {
                 ClipActions(page:page,model:model,comments:comments,share:share,inline:true,pitch:44)
-                    .padding(.top,8).frame(height:travel.step*revealed).clipped()
-                    .opacity(Double(revealed*(1-p))).allowsHitTesting(revealed == 1 && p == 0 && contact == nil)
-                    .accessibilityHidden(revealed != 1 || p > 0)
+                    .padding(.top,8).frame(height:drawer).clipped()
+                    .modifier(ChromeReveal(visible:revealed > 0.5)).allowsHitTesting(revealed == 1 && contact == nil)
+                    .accessibilityHidden(revealed != 1)
             }
-            if page.showsShortPanel && g.content > 0 {
-                accessory(w,frame.height).transition(.identity)
-                    .scaleEffect(g.edgePhase == nil ? 1 : 0.76+0.24*g.content)
-                    .blur(radius:g.edgePhase == nil ? 0 : 6.5*(1-g.content))
-            }
-            if p > 0 {
-                Text("Описание").font(.headline).accessibilityIdentifier("shorts.description.title")
-                    .frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,16).padding(.vertical,8)
-                ScrollView {
-                    DescriptionText(page.shortDescription.isEmpty ? (page.detailsLoading ? "Загрузка…" : "У этого Shorts нет описания") : page.shortDescription)
-                        .frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,16).padding(.bottom,safeBottom+16)
-                }
-            }
+            accessory(w,frame.height).dockGroup()
         }
         .frame(width:w,height:h,alignment:.top)
         .overlay(alignment:.top) {
@@ -1007,19 +895,15 @@ private struct ShortsPanel: SwiftUI.View {
                 }.frame(width:min(100,w),height:12).accessibilityHidden(true)
             }
         }
-        .clipped()
-        .opacity(page.showsShortPanel ? Double(g.content) : 0)
-        .modifier(ShortsGlass(opaque:opaque || contrast == .increased,corner:corner,contact:frame.contact,
-                              shared:g.joiningEdges,description:p > 0 || chrome.mode == .expandedDescription))
-        .allowsHitTesting(ready).accessibilityHidden(!ready)
+        .dockGroup()
+        .dockGlass("accessory",namespace:glass)
+        .modifier(DescriptionSource(namespace:namespace))
         .accessibilityAction(.escape) { settle(0) }
-        .accessibilityAction(named:Text(lift > 0 ? "Закрыть описание" : "Раскрыть описание")) {
-            settle(lift > 0 ? 0 : travel.limit)
-        }
+        .accessibilityAction(named:Text("Раскрыть описание")) { openDescription() }
         .offset(y:frame.centerY+(extra-lift)/2)
         .onChange(of:draggingPanel) { active in
             if !active && contact != nil {
-                if vertical == true { settle(travel.target(origin,velocity:0)) }
+                if vertical == true { settle(travel.target(origin)) }
                 finishDrag()
             }
         }
@@ -1030,12 +914,12 @@ private struct ShortsPanel: SwiftUI.View {
         .onDisappear { finishDrag(); lift = 0; absorbing = false }
     }
 
-    @ViewBuilder private func rail(_ g:PanelLayout) -> some SwiftUI.View {
+    @ViewBuilder private var rail:some SwiftUI.View {
         if model.placement != .drawer && page.showsShortPanel && !page.viewedKey.isEmpty {
             let room = availableHeight-safeBottom-metrics.highEdge-120
             let pitch = min(56,max(44,room/5))
             let edge = metrics.railEdge(model.placement,pitch:pitch)
-            let covered = metrics.overlap(model.placement,pitch:pitch,layout:g)
+            let covered = expanded && model.placement == .overlap
             let action = ClipActions(page:page,model:model,comments:comments,share:share,covered:covered,pitch:pitch)
             Group {
                 if room < 220 { ScrollView { action }.frame(width:48,height:max(60,room)) }
@@ -1048,84 +932,59 @@ private struct ShortsPanel: SwiftUI.View {
         }
     }
 
-    private func capsules(_ g:PanelLayout) -> some SwiftUI.View {
+    private var capsules:some SwiftUI.View {
         ZStack {
-            if g.sharedContour && !systemTabs && chrome.showsActions {
-                let shape = EdgeGlassShape(contour:EdgeContour(g),scale:g.edgePhase == nil ? scale : min(scale,width/398))
-                Group {
-                    if opaque || contrast == .increased { shape.fill(Color(uiColor:.secondarySystemBackground)) }
-                    else { Color.clear.controlGlass(shape) }
-                }.frame(width:width,height:metrics.glassHeight)
+            NavigationStrip(roots:roots,selected:page.showsShortPanel ? "SHORTS" : page.root == "SUBSCRIPTIONS" ? "HOME" : page.root,
+                            metrics:metrics,compact:compact,locked:scrub.busy || typing || absorbing || !chrome.showsActions,
+                            namespace:glass,select:select)
+                .chromeVisible(chrome.showsActions)
+            if page.showsShortPanel {
+                player.transition(reduceMotion ? .identity : .scale(scale:0.94).combined(with:.opacity))
+            }
+            if #available(iOS 18.0,*) {
+                // Give the disappearing accessory a native, non-blocking farewell.
+                Image(systemName:"hand.raised.fill")
+                    .font(.title2).foregroundStyle(.yellow)
+                    .symbolEffect(.wiggle,options:.nonRepeating,isActive:waving && !reduceMotion)
+                    .frame(width:metrics.rowHeight,height:metrics.rowHeight)
+                    .controlGlass(Circle())
+                    .offset(y:-metrics.rise)
+                    .opacity(waving ? 1 : 0)
                     .allowsHitTesting(false).accessibilityHidden(true)
-            }
-            if g.width > 0 && (!systemTabs || g.y < 138) && metrics.playerFrame(g,overSystemBar:systemTabs).opacity > 0 {
-                player(g).transition(.identity)
-            }
-            if !systemTabs {
-                ZStack(alignment:.topLeading) {
-                    ForEach(roots.indices,id:\.self) { i in strip(g).tab(i,glass:true) }
-                }.frame(width:width,height:metrics.glassHeight).transition(.identity)
-                    .chromeVisible(chrome.showsActions)
-            }
-        }.frame(width:width,height:metrics.glassHeight+2*metrics.rise)
-    }
-
-    @ViewBuilder private func joinedGlass(_ g:PanelLayout) -> some SwiftUI.View {
-#if compiler(>=6.2)
-        if #available(iOS 26.0,*) {
-            GlassEffectContainer(spacing:metrics.mergeDistance) { capsules(g) }
-        } else { capsules(g) }
-#else
-        capsules(g)
-#endif
-    }
-
-    var body: some SwiftUI.View {
-        let g = driver.motion.layout
-        let hand = metrics.handOpacity(g)
-        ZStack {
-            strip(g).animation(nil,value:systemTabs).chromeVisible(chrome.showsActions)
-                .allowsHitTesting(!typing && !absorbing).accessibilityHidden(typing || absorbing)
-            joinedGlass(g)
-            if !systemTabs {
-                ZStack(alignment:.topLeading) {
-                    ForEach(roots.indices,id:\.self) { i in strip(g).tab(i,glass:false) }
-                }.frame(width:width,height:metrics.glassHeight)
-                    .chromeVisible(chrome.showsActions)
-                    .allowsHitTesting(false).accessibilityHidden(true).transition(.identity)
-            }
-            if hand > 0 {
-                Text("✋").font(.system(size:24.5*scale))
-                    .rotationEffect(.radians(Double(g.angle)),anchor:UnitPoint(x:0.5,y:0.8))
-                    .scaleEffect(0.64+0.36*hand).opacity(Double(hand))
-                    .offset(y:metrics.playerY(g)).allowsHitTesting(false).accessibilityHidden(true)
+                    .onChange(of:page.showsShortPanel && expanded) { wasExpanded, isExpanded in
+                        guard wasExpanded && !page.showsShortPanel else {
+                            if isExpanded { waving = false }
+                            return
+                        }
+                        withAnimation(NavigationMotion.selection,completionCriteria:.logicallyComplete) {
+                            waving = true
+                        } completion: {
+                            withAnimation(NavigationMotion.spring) { waving = false }
+                        }
+                    }
             }
         }
         .frame(width:width,height:2*metrics.baseline)
-        // Include the upper row inside the panel's layout bounds. The clear
-        // space surrounding the capsules has no gesture or content shape.
-        .padding(.top,metrics.rise+metrics.rowHeight/2)
-        .frame(width:width,height:max(1,availableHeight-safeBottom),alignment:.bottom)
-        .background(alignment:.bottomTrailing) { rail(g) }
-        .opacity(typing && !driver.motion.running ? 0 : 1)
-        .allowsHitTesting(!typing || driver.motion.running)
-        .accessibilityHidden(typing)
-        .animation(reduceMotion ? .easeOut(duration:0.14) : nil,value:form)
-        .onAppear {
-            driver.resume(UIApplication.shared.applicationState != .background)
-            update(target)
-        }
-        .onDisappear { driver.resume(false) }
-        .onReceive(NotificationCenter.default.publisher(for:UIApplication.didEnterBackgroundNotification)) { _ in
-            driver.resume(false)
-        }
-        .onReceive(NotificationCenter.default.publisher(for:UIApplication.didBecomeActiveNotification)) { _ in
-            driver.resume(true)
-        }
-        .onChange(of:target) { next in update(next) }
+        .animation(reduceMotion ? nil : NavigationMotion.spring,value:expanded)
+        .animation(reduceMotion ? nil : NavigationMotion.selection,value:page.showsShortPanel)
+    }
+
+    @ViewBuilder private var joinedGlass:some SwiftUI.View {
+        if #available(iOS 26.0,*) {
+            GlassEffectContainer(spacing:metrics.mergeDistance) { capsules }
+        } else { capsules }
+    }
+
+    var body:some SwiftUI.View {
+        joinedGlass
+            .padding(.top,metrics.rise+metrics.rowHeight/2)
+            .frame(width:width,height:max(1,availableHeight-safeBottom),alignment:.bottom)
+            .background(alignment:.bottomTrailing) { rail }
+            .opacity(typing ? 0 : 1)
+            .allowsHitTesting(!typing && chrome.mode != .expandedDescription)
+            .accessibilityHidden(typing || chrome.mode == .expandedDescription)
     }
 }
-
 
 private struct FeedCard: SwiftUI.View {
     let row: AppleCard
@@ -1161,9 +1020,9 @@ private struct FeedCard: SwiftUI.View {
                 ZStack(alignment:.bottomTrailing) {
                     Artwork(demoKey:row.key,source:row.imageURL)
                     if narrow {
-                        LinearGradient(colors:[.clear,.black.opacity(0.82)],startPoint:.center,endPoint:.bottom)
-                        Text(row.title).font(.subheadline.bold()).foregroundColor(.white).lineLimit(2)
+                        Text(row.title).font(.subheadline.bold()).foregroundColor(.primary).lineLimit(2)
                             .multilineTextAlignment(.leading).frame(maxWidth:.infinity,alignment:.leading).padding(9)
+                            .background(Color(uiColor:.secondarySystemBackground))
                     } else if row.live {
                         Text("В ЭФИРЕ").font(.caption.bold()).foregroundColor(.white).padding(6)
                             .background(Color.red,in:Capsule()).padding(7)
@@ -1237,7 +1096,7 @@ private struct FeedCard: SwiftUI.View {
             }
         } else if narrow {
             preview(width,width*1.54)
-                .overlay(alignment:.topTrailing) { overflow.foregroundColor(.white).shadow(radius:2) }
+                .overlay(alignment:.topTrailing) { overflow.foregroundColor(.white) }
                 .snakeCorners()
         } else if page.context.hasPrefix("CHANNEL:") && row.kind == "VIDEO" {
             let w = width*0.40
@@ -1283,7 +1142,7 @@ private struct FeedCard: SwiftUI.View {
                         if play != nil || channel != nil { overflow }
                     }.padding(.leading,8).padding(.vertical,8)
                 }
-            }.background(home ? Color.primary.opacity(0.065) : .clear)
+            }.background(home ? Color(uiColor:.secondarySystemBackground) : .clear)
                 .padding(.bottom,home ? 14 : 8)
         }
     }
@@ -1352,6 +1211,7 @@ private struct OutputPicker: UIViewRepresentable {
 private struct SavePlaylist: SwiftUI.View {
     let page:ApplePage
     let model:Presentation
+    @SwiftUI.Binding var afterDismiss: (() -> Void)?
     @State private var playlist = ""
     var body: some SwiftUI.View {
             VStack(alignment:.leading,spacing:16) {
@@ -1365,12 +1225,12 @@ private struct SavePlaylist: SwiftUI.View {
                     Button("Продолжить") {
                         guard let command = model.playlistCommand else { return }
                         let value = playlist
-                        model.playlistVideo = nil
-                        Task { @MainActor in
-                            try? await Task.sleep(nanoseconds:400_000_000)
-                            guard let current = model.page, current.scopeKey == page.scopeKey, current.accountEpoch == page.accountEpoch else { return }
+                        let scope = page.scopeKey, epoch = page.accountEpoch
+                        afterDismiss = { [weak model] in
+                            guard let model, let current = model.page, current.scopeKey == scope, current.accountEpoch == epoch else { return }
                             model.perform(command,text:value)
                         }
+                        model.playlistVideo = nil
                     }.disabled(!playlist.hasPrefix("PL"))
                 }
             }.padding(24)
@@ -1383,13 +1243,13 @@ private struct ClipActions: SwiftUI.View {
     let comments:() -> Void
     let share:() -> Void
     var inline = false
-    var covered:CGFloat = 0
+    var covered = false
     var pitch:CGFloat = 52
     var compactWatch = false
     var wideWatch = false
     private func icon(_ symbol:String, _ count:String = "") -> some SwiftUI.View {
         VStack(spacing:1) {
-            Image(systemName:symbol).font(.system(size:18,weight:.semibold))
+            Image(systemName:symbol).dockSymbol().font(.system(size:18,weight:.semibold))
             if !count.isEmpty {
                 Text(Int64(count).map { $0.formatted(.number.notation(.compactName)) } ?? count)
                     .font(.caption2.bold()).lineLimit(1).minimumScaleFactor(0.65)
@@ -1434,7 +1294,7 @@ private struct ClipActions: SwiftUI.View {
             }
         } label: { icon("ellipsis") }
         .accessibilityLabel("Ещё").accessibilityIdentifier("shorts.more")
-        .opacity(Double(1-covered)).allowsHitTesting(covered == 0).accessibilityHidden(covered > 0)
+        .chromeVisible(!covered)
     }
     var body: some SwiftUI.View {
         if inline { HStack(spacing:0) { actions }.frame(maxWidth:.infinity) }
@@ -1504,14 +1364,13 @@ private struct PublicationList: SwiftUI.View {
                             Text(title).font(.subheadline.bold()).lineLimit(1)
                                 .padding(.horizontal,12).frame(height:34)
                                 .foregroundColor(filter == title ? Color(uiColor:.systemBackground) : .primary)
-                                .background(filter == title ? Color.primary : Color.secondary.opacity(0.18),
-                                            in:Capsule())
+                                .background(filter == title ? Color.primary : Color.clear,in:Capsule())
+                                .controlGlass(Capsule())
                                 .frame(minHeight:44)
                         }.buttonStyle(.plain).accessibilityAddTraits(filter == title ? .isSelected : [])
                     }
                 }.padding(.horizontal,16)
-                .background(StripScrollConfiguration().allowsHitTesting(false))
-            }.frame(height:48).contentShape(Rectangle())
+            }.sectionStrip().frame(height:48).contentShape(Rectangle())
             .background(Color(uiColor:.systemBackground))
             .background(GeometryReader { geo in
                 Color.clear.preference(key:SectionStripBounds.self,value:[page.scopeKey:geo.frame(in:.global)])
@@ -1883,7 +1742,6 @@ private struct ShelfMarker: PreferenceKey {
 }
 
 private enum DetailPanel: String, Identifiable {
-    case details = "Описание"
     case comments = "Комментарии"
     case shortDetails = "Описание Shorts"
     case share = "Поделиться"
@@ -1935,7 +1793,7 @@ private struct BroadcastChat:SwiftUI.View {
                 if let send = page.action("NET.CHAT_MESSAGE") {
                     HStack {
                         TextField("Сообщение",text:$draft).focused($editing)
-                            .padding(.horizontal,12).frame(minHeight:44).background(Color(uiColor:.secondarySystemBackground),in:Capsule())
+                            .padding(.horizontal,12).frame(minHeight:44).controlGlass(Capsule())
                         Glyph(name:"arrow.up",title:"Проверить сообщение") {
                             confirmed = draft.trimmingCharacters(in:.whitespacesAndNewlines)
                             editing = false
@@ -1973,7 +1831,7 @@ private struct PlaylistPanel: SwiftUI.View {
         VStack(spacing:0) {
             Divider()
             Button {
-                withAnimation(reduced ? nil : .easeInOut(duration:0.22)) { expanded.toggle() }
+                withAnimation(reduced ? nil : NavigationMotion.spring) { expanded.toggle() }
             } label: {
                 HStack(spacing:12) {
                     Image(systemName:"list.bullet.rectangle")
@@ -1981,7 +1839,7 @@ private struct PlaylistPanel: SwiftUI.View {
                     Spacer(minLength:4)
                     Text("\(list.position.index + 1) / \(list.position.length)").font(.subheadline.monospacedDigit())
                         .foregroundColor(.secondary)
-                    Image(systemName:expanded ? "chevron.down" : "chevron.up")
+                    Image(systemName:expanded ? "chevron.down" : "chevron.up").dockSymbol()
                 }.padding(.horizontal,16).frame(minHeight:54).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityIdentifier("watch.playlist")
                 .accessibilityValue(expanded ? "Развёрнут" : "Свёрнут")
@@ -2025,43 +1883,11 @@ private struct PlaylistPanel: SwiftUI.View {
 }
 
 private struct WatchDiscussion: SwiftUI.View {
-    @ObservedObject var model: Presentation
-    let close: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var leaving = false
-    @GestureState private var pull:CGFloat = 0
-
-    private func dismiss() {
-        guard !leaving else { return }
-        if reduced { close(); return }
-        withAnimation(.easeIn(duration:0.24)) { leaving = true }
-    }
-    var body:some SwiftUI.View {
-        GeometryReader { geo in
-            VStack(spacing:0) {
-                Capsule().fill(.secondary).frame(width:36,height:4)
-                    .frame(maxWidth:.infinity).frame(height:26)
-                    .contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance:4,coordinateSpace:.global)
-                        .updating($pull) { value,drag,_ in drag = max(0,value.translation.height) }
-                        .onEnded { value in
-                            if value.translation.height > 64 || value.predictedEndTranslation.height > 140 { dismiss() }
-                        })
-                    .accessibilityHidden(true)
-                ReaderSheet(panel:.comments,model:model,embeddedClose:dismiss)
-            }
-            .frame(width:geo.size.width,height:geo.size.height)
-            .background(Color(uiColor:.systemBackground)).clipShape(ContainerRelativeShape())
-            .offset(y:leaving ? geo.size.height : min(pull,geo.size.height))
-            .allowsHitTesting(!leaving)
+    let model: Presentation
+    var body: some SwiftUI.View {
+        ReaderSheet(panel:.comments,model:model)
+            .opaqueSheet()
             .accessibilityIdentifier("watch.discussion")
-            .task(id:leaving) {
-                guard leaving else { return }
-                do { try await Task.sleep(nanoseconds:240_000_000) } catch { return }
-                guard !Task.isCancelled else { return }
-                close()
-            }
-        }.clipped()
     }
 }
 
@@ -2072,12 +1898,9 @@ private struct ReaderSheet: SwiftUI.View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft = ""
     @State private var posted = false
-    var embeddedClose: (() -> Void)? = nil
 
     @ViewBuilder var body: some SwiftUI.View {
-        if embeddedClose != nil {
-            reader.accessibilityAction(.escape) { embeddedClose?() }
-        } else if panel == .share && model.emulating {
+        if panel == .share && model.emulating {
             VStack(spacing:18) {
                 Text("Отправка ссылок в демо-режиме отключена.")
                 Button("Закрыть") { dismiss() }
@@ -2097,10 +1920,11 @@ private struct ReaderSheet: SwiftUI.View {
         VStack(spacing:0) {
             HStack {
                 Text(panel.rawValue).font(.title3.bold())
+                    .accessibilityIdentifier(panel == .shortDetails ? "shorts.description.title" : "reader.title")
                 if panel == .comments { Text(model.page?.commentCount ?? "").foregroundColor(.secondary) }
                 Spacer()
                 Glyph(name:"xmark",title:"Закрыть") {
-                    if let embeddedClose { embeddedClose() } else { dismiss() }
+                    dismiss()
                 }.accessibilityIdentifier("reader.close")
             }.padding(.leading,18).padding(.trailing,8).padding(.top,12)
             Divider()
@@ -2108,17 +1932,6 @@ private struct ReaderSheet: SwiftUI.View {
                 LazyVStack(alignment:.leading,spacing:18) {
                     if let page = model.page {
                         switch panel {
-                        case .details:
-                            if let card = page.current {
-                                Text(card.title).font(.headline)
-                                Text([card.author,CardText.detail(card.subtitle)].filter { !$0.isEmpty }.joined(separator:" · "))
-                                    .font(.subheadline).foregroundColor(.secondary)
-                                if card.bodyText.isEmpty && page.loading { LoadingGlass() }
-                                else {
-                                    DescriptionText(card.bodyText.isEmpty ? "Описание отсутствует" : card.bodyText)
-                                        .textSelection(.enabled).lineSpacing(3)
-                                }
-                            }
                         case .shortDetails:
                             if let card = page.current {
                                 HStack(spacing:12) {
@@ -2196,10 +2009,13 @@ private struct MainUI: SwiftUI.View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var direction
     @StateObject private var scrub = ScrubLock()
-    let panelDriver: PanelDriver
+    @ObservedObject var panelDriver: PanelDriver
     @State private var navigationBounds: CGRect = .zero
     @State private var searchFilter = "ALL"
-    @State private var expanded = false
+    private var expanded:Bool {
+        get { panelDriver.expanded }
+        nonmutating set { panelDriver.expanded = newValue }
+    }
     @State private var fullscreen = false
     @State private var absorbing = false
     @Namespace private var headerSpace
@@ -2214,13 +2030,13 @@ private struct MainUI: SwiftUI.View {
     @State private var draft = ""
     @FocusState private var typing: Bool
     @State private var feedMemory = FeedScrollMemory()
-    @State private var navigationVisibility = NavigationVisibility()
     @State private var shelfBookmarks: [String:String] = [:]
     @State private var translation: CGFloat = 0
     @GestureState private var edgeDragging = false
     @State private var edgeScope: String?
     @State private var sectionStrips: [String:CGRect] = [:]
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @State private var afterPlaylistDismissal: (() -> Void)?
     @State private var relatedOpen = false
     @State private var playerOptions = false
     @State private var choosingOutput = false
@@ -2236,15 +2052,15 @@ private struct MainUI: SwiftUI.View {
     @State private var slide: CGFloat = 0
     @State private var swipeBegan: Date?
     @State private var departing: CGFloat = 0
+    @State private var swipeSettled = false
     @State private var leavingKey = ""
     @State private var landing = false
     @State private var landingImage: String?
     private var gestureBlocked: Bool { scrub.busy || InteractionWindow.holdingControl }
     private var pageTurn: Animation? {
-        reduceMotion ? nil : .timingCurve(0.2,0.75,0.25,1,duration:0.32)
+        reduceMotion ? nil : NavigationMotion.spring
     }
-    private var motion: Animation? { reduceMotion ? nil : RCMotion.control(0.28) }
-    private var pipMotion: Animation? { reduceMotion ? nil : .easeOut(duration:0.22) }
+    private var motion: Animation? { reduceMotion ? nil : NavigationMotion.selection }
     private var sign: CGFloat { direction == .rightToLeft ? -1 : 1 }
 
     var body: some SwiftUI.View {
@@ -2258,7 +2074,7 @@ private struct MainUI: SwiftUI.View {
                         if context != "SEARCH" { typing = false }
                     }
                     .onChange(of:page.watch) { watch in
-                        if !watch && watchComments { watchComments = false; closeReader() }
+                        if !watch && watchComments { watchComments = false }
                         if watch {
                             pocket = CGPoint(x:1,y:1)
                             tapped = model.tappedVideo
@@ -2272,6 +2088,7 @@ private struct MainUI: SwiftUI.View {
                     .onChange(of:model.channelTarget) { key in
                         guard key != nil else { return }
                         if panel != nil { panel = nil }
+                        else if watchComments { watchComments = false }
                         else { openChannel() }
                     }
                     .onChange(of:page.accountEpoch) { _ in
@@ -2306,7 +2123,7 @@ private struct MainUI: SwiftUI.View {
                         model.channelTarget = nil
                         absorbing = false
                         if id != leavingKey || swipeBegan != nil { resetSwipe() }
-                        if panel == .details || panel == .share || panel == .shortDetails || (panel == .comments && id != readingVideo) {
+                        if panel == .share || panel == .shortDetails || (panel == .comments && id != readingVideo) {
                             panel = nil
                         }
                     }
@@ -2330,8 +2147,7 @@ private struct MainUI: SwiftUI.View {
                     .onChange(of:page.message) { error in
                         if !error.isEmpty && landing { resetSwipe() }
                     }
-                    .task(id:departing) { await finishSwipe() }
-                    .task(id:finishing) { await finishMinimize() }
+                    .task(id:swipeSettled) { if swipeSettled { await finishSwipe() } }
 
             } else {
                 VStack(spacing:15) {
@@ -2362,18 +2178,22 @@ private struct MainUI: SwiftUI.View {
         })) {
             BroadcastChat(model:model).opaqueSheet()
         }
-        .sheet(isPresented:SwiftUI.Binding(get:{ model.playlistVideo != nil },set:{ if !$0 { model.playlistVideo = nil } })) {
-            if let page = model.page, model.playlistVideo != nil { SavePlaylist(page:page,model:model).opaqueSheet() }
+        .sheet(isPresented:SwiftUI.Binding(get:{ model.playlistVideo != nil },set:{ if !$0 { model.playlistVideo = nil } }),onDismiss:{
+            let resume = afterPlaylistDismissal
+            afterPlaylistDismissal = nil
+            resume?()
+        }) {
+            if let page = model.page, model.playlistVideo != nil { SavePlaylist(page:page,model:model,afterDismiss:$afterPlaylistDismissal).opaqueSheet() }
         }
         .background {
-            if panel == nil && logSheet == nil && model.playlistVideo == nil && model.page?.chatOpen != true {
+            if panel == nil && !watchComments && !relatedOpen && logSheet == nil && model.playlistVideo == nil && model.page?.chatOpen != true {
                 warnings
             }
         }
         .onChange(of:warningMessage) { _ in dismissedMessage = nil }
         .onReceive(model.logs.$next) { next in
             logNotice = next
-            if let next, next.failure == nil, panel == nil && logSheet == nil { logSheet = next }
+            if let next, next.failure == nil, panel == nil && !watchComments && !relatedOpen && logSheet == nil { logSheet = next }
         }
         .onChange(of:playerOptions) { if !$0 { controlsHidden = false } }
         .sheet(item:$logSheet,onDismiss:{
@@ -2384,16 +2204,31 @@ private struct MainUI: SwiftUI.View {
                 model.perform(item,text:text)
             }.opaqueSheet()
         }
+        .sheet(isPresented:$relatedOpen,onDismiss:resumeLogSheet) {
+            if let page = model.page, page.watch {
+                if #available(iOS 16.4,*) {
+                    relatedVideos(page).presentationBackground(.regularMaterial)
+                        .presentationDragIndicator(.visible)
+                } else { relatedVideos(page).background(.regularMaterial) }
+            }
+        }
+        .sheet(isPresented:$watchComments,onDismiss:{ closeReader(); resumeLogSheet() }) {
+            WatchDiscussion(model:model)
+        }
         .sheet(item:$panel,onDismiss:{
             closeReader()
-            if logSheet == nil, let next = model.logs.next, next.failure == nil { logSheet = next }
+            resumeLogSheet()
         }) { item in
             let reader = ReaderSheet(panel:item,model:model).id(item)
-                .opaqueSheet(item == .details || item == .shortDetails ? .secondarySystemBackground : .systemBackground)
-            if #available(iOS 18.0,*), item == .shortDetails && model.page?.showsShortPanel == true && !reduceMotion {
+                .opaqueSheet(item == .shortDetails ? .secondarySystemBackground : .systemBackground)
+            if #available(iOS 18.0,*), item == .shortDetails && !reduceMotion {
                 reader.navigationTransition(.zoom(sourceID:"shortDetails",in:detailsZoom))
             } else { reader }
         }
+    }
+
+    private func resumeLogSheet() {
+        if logSheet == nil, let next = model.logs.next, next.failure == nil { logSheet = next }
     }
 
     private var warningMessage:String {
@@ -2518,18 +2353,16 @@ private struct MainUI: SwiftUI.View {
         let underneath = page.watch ? model.beneathWatch : (short ? nil : page)
         let progress: CGFloat = page.watch && page.canMinimize && !full && !reduceMotion
             ? min(1,translation/max(180,size.height*0.42)) : 0
-        let fraction: CGFloat = mini ? 1 : progress
         let regularWidth = size.width
         let available = max(0,size.height-top)
         let regularHeight = min(watchComments ? available*0.47 : available,regularWidth*9/16)
-        let width = regularWidth + fraction*(miniWidth-regularWidth)
-        let height: CGFloat = clip || full ? size.height : !mini && !page.watch ? 0
-            : regularHeight + fraction*(miniWidth/ratio-regularHeight)
+        let width = mini ? miniWidth : regularWidth
+        let height: CGFloat = clip || full ? size.height : mini ? miniWidth/ratio : page.watch ? regularHeight : 0
         let underDock = underneath?.roots.isEmpty == false && !typing
         let travel = CGSize(width:max(0,size.width-miniWidth-24),
                             height:max(0,size.height-miniWidth/ratio-top-bottom-(underDock ? panelMetrics.dockHeight : 0)-24))
         let origin = CGPoint(x:12+pocket.x*travel.width,y:top+12+pocket.y*travel.height)
-        let playerTop: CGFloat = clip || full ? 0 : top+fraction*(origin.y-top)
+        let playerTop: CGFloat = clip || full ? 0 : mini ? origin.y : top
         let target = CGRect(x:0,y:top,width:regularWidth,height:regularHeight)
         let source = page.watch && !reduceMotion ? (tapped ?? model.tappedVideo) : nil
         let fallbackBar = CGRect(x:(size.width-panelMetrics.glassWidth)/2,
@@ -2538,10 +2371,10 @@ private struct MainUI: SwiftUI.View {
         let bar = !navigationBounds.isEmpty && navigationBounds.maxY <= size.height + 1 &&
             abs(navigationBounds.midX-size.width/2) < 2 ? navigationBounds : fallbackBar
         let miniRect = CGRect(origin:origin,size:CGSize(width:miniWidth,height:miniWidth/ratio))
-        let flight = WatchFlight(source:source?.rect ?? target,target:target,bar:bar,screen:size)
+        let flight = WatchFlight(source:source?.rect ?? target,target:target,mini:miniRect,bar:bar,screen:size)
         let clock:CGFloat = page.watch && !full && !reduceMotion ? flightTime : 1
-        let radius = page.watch && !full ? WatchFlight.corner*(1-fraction) + 12*fraction : 12*fraction
-        let panelPhase: CGFloat = page.watch && !full ? clock*(1-progress) : 0
+        let sample = flight.sample(time:clock,shrink:progress)
+        let watching = page.watch && !full
         let backdrop = model.channelBackdrop(for:page)
         return ZStack(alignment:.topLeading) {
             if let card = backdrop {
@@ -2552,8 +2385,7 @@ private struct MainUI: SwiftUI.View {
             ZStack {
                 if let base = underneath {
                     hierarchy(base,size,top,bottom)
-                        // Keep the feed visible behind the expanding glass until it covers the screen.
-                        .modifier(FlightVisibility(start:0.90,end:1,phase:panelPhase))
+                        .opacity(watching && sample.phase == 1 ? 0 : 1)
                         .allowsHitTesting(!page.watch && !full && !scrub.busy && edgeScope == nil)
                         .accessibilityHidden(page.watch || full)
                         .transition(reduceMotion ? .identity : .move(edge:.trailing))
@@ -2574,24 +2406,16 @@ private struct MainUI: SwiftUI.View {
                                 }
                             }
                             .allowsHitTesting(!watchComments && edgeScope == nil).accessibilityHidden(watchComments)
-                        if watchComments {
-                            WatchDiscussion(model:model) {
-                                watchComments = false
-                                closeReader()
-                            }
-                            .zIndex(1)
-                            .transition(.asymmetric(insertion:.move(edge:.bottom),removal:.identity))
-                        }
                     }.clipped()
                 }
                 .allowsHitTesting(!scrub.busy && edgeScope == nil)
-                .modifier(WatchPanel(flight:flight,time:clock,shrink:progress))
+                .modifier(WatchPanel(flight:flight,sample:sample))
                 .zIndex(1)
                 .task(id:page.scopeKey) {
                     guard !reduceMotion && flightTime == 0 else { return }
                     await Task.yield()
                     if !Task.isCancelled {
-                        withAnimation(.spring(response:0.37,dampingFraction:0.88,blendDuration:0.08)) { flightTime = 1 }
+                        withAnimation(NavigationMotion.spring) { flightTime = 1 }
                     }
                 }
             }
@@ -2601,7 +2425,7 @@ private struct MainUI: SwiftUI.View {
                      reservedBottom:page.showsShortPanel ? dock+bottom : 0,
                      offset:clip && !reduceMotion && !landing ? slide : 0,landing:landing,landingImage:landingImage,
                      next:clip ? neighbour(page,forward:true) : nil,previous:clip ? neighbour(page,forward:false) : nil,
-                     poster:source?.image,shortDrag:shortDrag(page,height:height),move:moveMini(travel),model:model,locked:$locked,
+                     poster:source?.key == page.viewedKey ? source?.image : nil,shortDrag:shortDrag(page,height:height),move:moveMini(travel),model:model,locked:$locked,
                 tap:{
                     guard !gestureBlocked else { return }
                     if mini { expandMini(page,from:miniRect) }
@@ -2622,20 +2446,11 @@ private struct MainUI: SwiftUI.View {
                             .padding(.horizontal,edge)
                             .padding(.top,clip ? top+46 : full ? top : 0)
                             .padding(.bottom,clip ? dock+bottom : full ? bottom : 0)
-                            .background {
-                                if page.watch && !mini {
-                                    LinearGradient(colors:[.black.opacity(0.46),.clear,.black.opacity(0.40)],
-                                               startPoint:.top,endPoint:.bottom).allowsHitTesting(false)
-                                }
-                            }
                     }
                 })
-                .clipShape(RoundedRectangle(cornerRadius:radius,style:.continuous))
-                .contentShape(RoundedRectangle(cornerRadius:radius,style:.continuous))
-                .shadow(color:.black.opacity(0.16*Double(fraction)),radius:8,y:4)
-                .modifier(DetachVideo(flight:flight,time:clock))
-                .modifier(PlayerPosition(origin:CGPoint(x:origin.x*fraction,y:playerTop),
-                    limits:mini ? CGRect(origin:CGPoint(x:12,y:top+12),size:travel) : nil))
+                .snakeCorners()
+                .modifier(WatchVideoFlight(target:target,video:watching ? sample.video : target))
+                .offset(x:mini ? origin.x : 0,y:playerTop)
                 // Closing has no destination frame. Never interpolate back to the watch origin.
                 .opacity(mini || clip || page.watch ? 1 : 0)
                 .allowsHitTesting(mini || clip || page.watch)
@@ -2648,7 +2463,6 @@ private struct MainUI: SwiftUI.View {
                         .gesture(shortDrag(page,height:size.height))
                         .accessibilityHidden(true)
                 }
-                edgeBlur(top:top+82,bottom:bottom+dock+20)
                 VStack(spacing:0) {
                     shortHeader(page).modifier(ContextVisibility())
                     status(page)
@@ -2663,15 +2477,13 @@ private struct MainUI: SwiftUI.View {
                 }
                 .padding(.top,top).padding(.bottom,bottom)
                 .frame(width:size.width,height:size.height)
-                .shadow(color:.black.opacity(0.65),radius:2,y:1)
             }
             if let base = short ? page : underneath, !full && !base.roots.isEmpty {
-                NavigationBarLayer(size:size,bottom:bottom,phase:panelPhase) { compact in
-                    ShortsPanel(page:base,model:model,width:size.width,roots:base.roots,compactBar:compact,
-                            backProgress:edgeScope == page.scopeKey && page.context.hasPrefix("CHANNEL:") ? translation/max(1,size.width) : 0,
+                NavigationBarLayer(size:size,bottom:bottom,hidden:watching) {
+                    ShortsPanel(page:base,model:model,width:size.width,roots:base.roots,
                             availableHeight:size.height,safeBottom:bottom,
                             comments:{ openComments(page) },share:{ panel = .share },
-                            typing:typing,expanded:$expanded,absorbing:$absorbing,namespace:detailsZoom,driver:panelDriver)
+                            showDescription:{ panel = .shortDetails },typing:typing,expanded:$panelDriver.expanded,absorbing:$absorbing,namespace:detailsZoom,driver:panelDriver)
                 }
                     .allowsHitTesting(!page.watch && edgeScope == nil).accessibilityHidden(page.watch)
                     .zIndex(short ? 3 : 0.5)
@@ -2681,17 +2493,16 @@ private struct MainUI: SwiftUI.View {
         .frame(width:size.width,height:size.height,alignment:.topLeading)
         .background((short || full) ? Color.black : Color(uiColor:.systemBackground))
         .environment(\.colorScheme,(short || full) ? .dark : colorScheme)
-        .modifier(ShellChrome(visibility:navigationVisibility,scope:underneath?.scopeKey ?? page.scopeKey,
-                              shorts:short,scrubbing:scrub.busy,
-                              description:panel == .shortDetails || panel == .details || (short ? absorbing : page.watch && descriptionExpanded && !full),
-                              fullscreen:full,collapsible:!short && !typing && !page.watch))
+        .modifier(ShellChrome(shorts:short,scrubbing:scrub.busy,
+                              description:panel == .shortDetails || (short ? absorbing : page.watch && descriptionExpanded && !full),
+                              fullscreen:full))
         .onPreferenceChange(NavigationBounds.self) { rect in
             if !page.watch && !short && !typing && !rect.isEmpty && rect != navigationBounds {
                 navigationBounds = rect
             }
         }
         .animation(motion,value:typing)
-        .animation(reduceMotion ? nil : RCMotion.control(0.23),value:page.context == "SHORT_VIEW")
+        .animation(reduceMotion ? nil : NavigationMotion.spring,value:page.context == "SHORT_VIEW")
         .onChange(of:canHide) { if !$0 { controlsHidden = false } }
         .onChange(of:full) { if !$0 { relatedOpen = false } }
         .onChange(of:page.paused) { if $0 { locked = false; controlsHidden = false } }
@@ -2734,12 +2545,10 @@ private struct MainUI: SwiftUI.View {
     }
 
     private func browsing(_ page: ApplePage, _ size: CGSize, _ top: CGFloat, _ bottom: CGFloat) -> some SwiftUI.View {
-        let inset = !page.roots.isEmpty && !typing
         let back = page.action("BACK") != nil
         let chrome = page.context.hasPrefix("CHANNEL:") || ["HOME","SUBSCRIPTIONS","NOTIFICATIONS","LIBRARY"].contains(page.context)
         return ZStack {
             content(page,size.width,top:top,bottom:bottom)
-            edgeBlur(top:chrome ? 0 : top+82,bottom:bottom+(inset ? 84 : 8))
             VStack(spacing:0) {
                 if chrome {
                     Color.clear.frame(height:page.context == "HOME" || page.context == "SUBSCRIPTIONS" ? 102 : 56)
@@ -2756,21 +2565,6 @@ private struct MainUI: SwiftUI.View {
         }.frame(width:size.width,height:size.height)
     }
 
-    private func edgeBlur(top:CGFloat, bottom:CGFloat) -> some SwiftUI.View {
-        let stops = (0...16).map { index -> Gradient.Stop in
-            let t = CGFloat(index)/16
-            let strength = 1-RCMotion.ease(t)
-            return Gradient.Stop(color:.black.opacity(Double(strength)),location:t)
-        }
-        return VStack(spacing:0) {
-            Rectangle().fill(.ultraThinMaterial).frame(height:top*1.26)
-                .mask(LinearGradient(stops:stops,startPoint:.top,endPoint:.bottom))
-            Spacer(minLength:0)
-            Rectangle().fill(.ultraThinMaterial).frame(height:bottom*1.35)
-                .mask(LinearGradient(stops:stops,startPoint:.bottom,endPoint:.top))
-        }.allowsHitTesting(false).accessibilityHidden(true)
-    }
-
     private func expandMini(_ page:ApplePage,from rect:CGRect) {
         guard !scrub.busy, let latest = model.page, latest.scopeKey == page.scopeKey,
               let action = latest.action("EXPAND") else { return }
@@ -2779,25 +2573,35 @@ private struct MainUI: SwiftUI.View {
         model.perform(action)
     }
 
-    private func minimize(_ page:ApplePage) {
+    private func minimize(_ page:ApplePage,velocity:CGFloat = 0,limit:CGFloat = 0) {
         guard finishing == nil else { return }
         guard page.canMinimize && !reduceMotion && !fullscreen else {
             fullscreen = false
             model.perform(page.action("BACK"))
             return
         }
-        finishing = page.scopeKey
-        withAnimation(pipMotion) { translation = 1600 }
+        let owner = page.scopeKey
+        finishing = owner
+        let end = max(translation,limit > 0 ? limit : 1600)
+        if #available(iOS 17.0,*) {
+            let animation = NavigationMotion.release(velocity,remaining:end-translation)
+            withAnimation(animation,completionCriteria:.logicallyComplete) {
+                translation = end
+            } completion: {
+                finishMinimize(owner)
+            }
+        } else {
+            finishMinimize(owner)
+        }
     }
 
-    private func finishMinimize() async {
-        guard let owner = finishing else { return }
-        do { try await Task.sleep(nanoseconds:220_000_000) } catch { return }
+    private func finishMinimize(_ owner:String) {
+        guard finishing == owner else { return }
         guard let current = model.page, current.watch && current.scopeKey == owner,
               let back = current.action("BACK") else {
             finishing = nil
             model.channelTarget = nil
-            withAnimation(pipMotion) { translation = 0 }
+            withAnimation(motion) { translation = 0 }
             return
         }
         if model.channelTarget != nil { model.finishChannel() }
@@ -2814,7 +2618,7 @@ private struct MainUI: SwiftUI.View {
             .onChanged { gesture in
                 guard !gestureBlocked else { return }
                 let start = grab ?? pocket
-                // Commit every frame. Ending or cancelling the drag only drops the anchor.
+                // Move with the finger. Cancellation only drops the anchor.
                 var transaction = Transaction(animation:nil)
                 transaction.disablesAnimations = true
                 withTransaction(transaction) {
@@ -2823,10 +2627,13 @@ private struct MainUI: SwiftUI.View {
                         y:travel.height > 0 ? min(1,max(0,start.y + gesture.translation.height/travel.height)) : start.y)
                 }
             }
-            .onEnded { _ in
+            .onEnded { gesture in
                 guard !gestureBlocked else { return }
                 let corner = CGPoint(x:pocket.x < 0.5 ? 0 : 1,y:pocket.y < 0.5 ? 0 : 1)
-                withAnimation(reduceMotion ? nil : NavigationMotion.spring) { pocket = corner }
+                let dx = (corner.x-pocket.x)*travel.width, dy = (corner.y-pocket.y)*travel.height
+                let speed = abs(dx) > abs(dy) ? gesture.velocity.width : gesture.velocity.height
+                let distance = abs(dx) > abs(dy) ? dx : dy
+                withAnimation(reduceMotion ? nil : NavigationMotion.release(speed,remaining:distance)) { pocket = corner }
             }
     }
 
@@ -2844,17 +2651,15 @@ private struct MainUI: SwiftUI.View {
     private func resetSwipe() {
         swipeBegan = nil
         departing = 0
+        swipeSettled = false
         slide = 0
         leavingKey = ""
         landing = false
-        withAnimation(reduceMotion ? nil : .easeOut(duration:0.14)) { landingImage = nil }
+        withAnimation(reduceMotion ? nil : NavigationMotion.selection) { landingImage = nil }
     }
 
     private func finishSwipe() async {
         guard departing != 0 else { return }
-        if !reduceMotion {
-            do { try await Task.sleep(nanoseconds:320_000_000) } catch { return }
-        }
         guard !Task.isCancelled, let current = model.page, current.shorts,
               current.viewedKey == leavingKey,
               let command = current.action(departing < 0 ? "NEXT" : "PREVIOUS") else {
@@ -2881,7 +2686,7 @@ private struct MainUI: SwiftUI.View {
                 let cross = page.modal ? g.translation.width : g.translation.height
                 let limit = top + (page.watch && page.canMinimize ? max(120,size.width * 9 / 16 - 52) : 46)
                 guard (page.modal ? g.startLocation.y < limit : source < 20),
-                      delta > abs(cross), edgeScope == nil || edgeScope == page.scopeKey else { return }
+                      (edgeScope == page.scopeKey || delta > abs(cross)), edgeScope == nil || edgeScope == page.scopeKey else { return }
                 if edgeScope == nil { InteractionWindow.current?.freezeForBackGesture() }
                 edgeScope = page.scopeKey
                 translation = reduceMotion ? 0 : max(0,delta)
@@ -2893,11 +2698,12 @@ private struct MainUI: SwiftUI.View {
                     predicted > (page.watch && page.canMinimize ? 100 : (page.modal ? size.height : size.width) * 0.34)
                 if commit && page.watch && page.canMinimize {
                     edgeScope = nil
-                    minimize(page)
+                    minimize(page,velocity:g.velocity.height,limit:max(180,size.height*0.42))
                 } else if commit && !page.modal {
                     model.perform(page.action("BACK"))
                 } else {
-                    withAnimation(motion) { translation = 0; edgeScope = nil }
+                    let rebound = page.watch && !reduceMotion ? NavigationMotion.release(g.velocity.height,remaining:-translation) : motion
+                    withAnimation(rebound) { translation = 0; edgeScope = nil }
                     if commit { model.perform(page.action("BACK")) }
                 }
             }
@@ -2928,7 +2734,19 @@ private struct MainUI: SwiftUI.View {
                 swipeBegan = nil
                 leavingKey = page.viewedKey
                 departing = dy < 0 ? -1 : 1
-                withAnimation(pageTurn) { slide = departing * height }
+                if #available(iOS 17.0,*), !reduceMotion {
+                    let destination = departing * height
+                    let release = NavigationMotion.release(g.velocity.height,remaining:destination-slide)
+                    withAnimation(release,completionCriteria:.logicallyComplete) {
+                        slide = destination
+                    } completion: {
+                        guard departing != 0 && leavingKey == page.viewedKey else { return }
+                        swipeSettled = true
+                    }
+                } else {
+                    withAnimation(pageTurn) { slide = departing * height }
+                    swipeSettled = true
+                }
             }
     }
 
@@ -2960,7 +2778,10 @@ private struct MainUI: SwiftUI.View {
             }.padding(.horizontal,15).frame(height:44).controlGlass(Capsule())
                 .matchedGeometryEffect(id:"topicStrip",in:headerSpace,properties:.position)
             Spacer()
-            if page.modal { Glyph(name:"info.circle",title:"Описание Shorts") { panel = .shortDetails } }
+            if page.modal {
+                Glyph(name:"info.circle",title:"Описание Shorts") { panel = .shortDetails }
+                    .modifier(DescriptionSource(namespace:detailsZoom))
+            }
             settingsButton.matchedGeometryEffect(id:"primaryControl",in:headerSpace,properties:.position)
         }.padding(.horizontal,16).frame(height:46)
     }
@@ -3039,14 +2860,14 @@ private struct MainUI: SwiftUI.View {
         }
     }
 
-    private func relatedOverlay(_ page:ApplePage) -> some SwiftUI.View {
+    private func relatedVideos(_ page:ApplePage) -> some SwiftUI.View {
         GeometryReader { size in
             let width = max(140,min(size.size.width*0.41,(size.size.height-146)*16/9))
             VStack(alignment:.leading,spacing:10) {
                 HStack {
                     Text("Ещё видео").font(.headline)
                     Spacer()
-                    Glyph(name:"xmark",title:"Закрыть") { withAnimation(motion) { relatedOpen = false } }
+                    Glyph(name:"xmark",title:"Закрыть") { relatedOpen = false }
                 }
                 ScrollView(.horizontal,showsIndicators:false) {
                     LazyHStack(alignment:.top,spacing:16) {
@@ -3055,15 +2876,13 @@ private struct MainUI: SwiftUI.View {
                                 .frame(width:width,alignment:.topLeading)
                         }
                         if let more = page.action("LOAD_MORE") {
-                            Button("Показать ещё") { model.perform(more) }.padding(12)
+                            Button("Показать ещё") { model.perform(more) }.padding(12).controlGlass(Capsule())
                         }
                     }
                 }
             }.padding(.horizontal,12).padding(.vertical,6)
             .frame(width:size.size.width,height:size.size.height,alignment:.topLeading)
-            .background(.regularMaterial,in:ContainerRelativeShape()).contentShape(Rectangle())
-            .environment(\.plainFeed,true)
-        }.padding(10).transition(.move(edge:.bottom))
+        }.padding(.top).environment(\.colorScheme,.dark)
     }
 
     private func movieControls(_ page: ApplePage, short: Bool, mini: Bool, wide: Bool, miniRect:CGRect) -> some SwiftUI.View {
@@ -3110,7 +2929,7 @@ private struct MainUI: SwiftUI.View {
                                 }.accessibilityLabel("Действия с видео")
                                 Spacer(minLength:0)
                                 if !page.rows.isEmpty {
-                                    Button { withAnimation(motion) { relatedOpen = true } } label: {
+                                    Button { relatedOpen = true } label: {
                                         HStack(spacing:8) {
                                             Text("Другие видео").font(.subheadline.bold()).lineLimit(1)
                                             if let next = page.rows.first, wide {
@@ -3163,10 +2982,6 @@ private struct MainUI: SwiftUI.View {
                 Button("Следующее через "+String(page.countdown)+" с · Отмена") { model.perform(cancel) }
                     .padding().controlGlass(Capsule())
             }
-            if relatedOpen && full {
-                Color.black.opacity(0.30).contentShape(Rectangle()).onTapGesture { withAnimation(motion) { relatedOpen = false } }
-                relatedOverlay(page).zIndex(2)
-            }
         }
         .foregroundColor(.white)
         .environment(\.colorScheme,.dark)
@@ -3178,7 +2993,6 @@ private struct MainUI: SwiftUI.View {
         if page.context == "NOTIFICATIONS" {
             PublicationList(page:page,model:model,width:width,bottom:bottom,locked:edgeScope != nil)
             .modifier(ContextualActionsLayer(page:page,model:model,width:width,top:top,headerSpace:headerSpace))
-            .environment(\.plainFeed,true)
             .id(page.accountEpoch)
         } else if page.context == "SETTINGS" {
             Preferences(page:page,model:model,top:top,bottom:bottom)
@@ -3202,7 +3016,7 @@ private struct MainUI: SwiftUI.View {
                     .frame(minWidth:0,maxWidth:.infinity)
                     .clipped()
             }.frame(minHeight:46).padding(.horizontal,15)
-                .background(Color.secondary.opacity(0.12),in:Capsule())
+                .controlGlass(Capsule())
                 .frame(minWidth:0,maxWidth:.infinity)
             Group {
                 if typing {
@@ -3219,7 +3033,7 @@ private struct MainUI: SwiftUI.View {
                     } label: {
                         Image(systemName:searchFilter == "ALL" ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
                             .frame(width:44,height:44).contentShape(Circle())
-                    }.accessibilityLabel("Фильтры поиска")
+                    }.controlGlass(Circle()).accessibilityLabel("Фильтры поиска")
                         .accessibilityIdentifier("search.filter")
                 }
             }.frame(width:44,height:44).fixedSize().transaction { $0.animation = nil }
@@ -3230,7 +3044,7 @@ private struct MainUI: SwiftUI.View {
 
     private func feed(_ page: ApplePage, _ width: CGFloat, top: CGFloat, bottom: CGFloat) -> some SwiftUI.View {
         FeedContentLayer(page:page,model:model,width:width,top:top,bottom:bottom,searchFilter:searchFilter,
-                         locked:edgeScope != nil,sign:sign,memory:feedMemory,navigation:navigationVisibility,
+                         locked:edgeScope != nil,sign:sign,memory:feedMemory,
             header:{
                 if page.watch { watchDetails(page) }
                 else if page.context.hasPrefix("CHANNEL:") {
@@ -3241,7 +3055,7 @@ private struct MainUI: SwiftUI.View {
                     Color.clear.frame(height:top+(page.context == "SEARCH" ? 66 : 104)).accessibilityHidden(true)
                 }
                 if page.loading && page.rows.isEmpty {
-                    FeedPlaceholder(width:width).transition(.opacity)
+                    ProgressView("Загрузка ленты").frame(maxWidth:.infinity).padding().transition(.opacity)
                 }
                 if page.fromLastVideo {
                     Text("По последнему видео").font(.headline).padding(.horizontal,18).padding(.vertical,12)
@@ -3256,7 +3070,6 @@ private struct MainUI: SwiftUI.View {
             row:{ block,key in blockContent(block,page,width,key) },
             footer:{ footer(page) })
             .modifier(ContextualActionsLayer(page:page,model:model,width:width,top:top,headerSpace:headerSpace))
-            .environment(\.plainFeed,true)
     }
 
     private func channelHeader(_ page:ApplePage,_ width:CGFloat,_ top:CGFloat) -> some SwiftUI.View {
@@ -3362,14 +3175,14 @@ private struct MainUI: SwiftUI.View {
                     DescriptionText(card.bodyText.isEmpty ? (page.detailsLoading ? "Загрузка…" : "Описание отсутствует") : card.bodyText)
                         .textSelection(.enabled).lineSpacing(3)
                         .frame(maxWidth:.infinity,alignment:.leading)
-                        .padding(12).background(Color(uiColor:.secondarySystemBackground),in:ContainerRelativeShape())
+                        .padding(.vertical,4)
                         .accessibilityIdentifier("watch.description.body")
                 }
                 HStack(spacing:5) {
                     Button { model.perform(channel) } label: {
                         Artwork(source:card.avatarURL,avatar:true,fallback:card.author)
                             .frame(width:32,height:32).clipShape(Circle()).frame(width:44,height:44)
-                    }.buttonStyle(.plain).disabled(channel == nil)
+                    }.buttonStyle(RCButton(.circle)).disabled(channel == nil)
                         .accessibilityLabel("Канал "+card.author).accessibilityIdentifier("watch.author")
                     if !card.channelKey.isEmpty && (!page.signedIn || page.action("NET.SUBSCRIBE") != nil || page.action("NET.UNSUBSCRIBE") != nil) {
                         SubscriptionButton(page:page,model:model) {
@@ -3389,7 +3202,7 @@ private struct MainUI: SwiftUI.View {
                     Spacer(minLength:0)
                     ClipActions(page:page,model:model,comments:{ openComments(page) },share:{ panel = .share },
                                 inline:true,pitch:44,compactWatch:true)
-                        .fixedSize()
+                        .fixedSize().controlGlass(Capsule())
                 }
             }
             if page.live && page.action("FEED.OPEN_CHAT") != nil {
@@ -3415,10 +3228,10 @@ private struct MainUI: SwiftUI.View {
                     }.padding(.vertical,11).padding(.horizontal,12)
                         .frame(maxWidth:.infinity,minHeight:48,alignment:.leading)
                         .contentShape(Rectangle())
-                }.buttonStyle(RCButton(.shared)).accessibilityIdentifier("watch.comments")
+                }.buttonStyle(RCButton()).accessibilityIdentifier("watch.comments")
                     .opacity(watchComments ? 0 : 1)
             }
-        }.padding(.horizontal,11).padding(.vertical,12).environment(\.plainFeed,true)
+        }.padding(.horizontal,11).padding(.vertical,12)
     }
 
     private func shortActions(_ page:ApplePage) -> some SwiftUI.View {

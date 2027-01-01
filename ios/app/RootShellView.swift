@@ -34,19 +34,13 @@ extension EnvironmentValues {
     }
 }
 
-// Observe scroll thresholds here, outside the feed and playback clock.
+// Chrome follows the visible route and local presentation, never the scroll offset.
 struct ShellChrome: ViewModifier {
-    @ObservedObject var visibility: NavigationVisibility
-    let scope: String
-    let shorts, scrubbing, description, fullscreen, collapsible: Bool
+    let shorts, scrubbing, description, fullscreen: Bool
     func body(content:Content) -> some SwiftUI.View {
-        let collapse = collapsible && visibility.scope == scope ? visibility.progress : 0
-        let state = ShellChromeState(shorts:shorts,scrubbing:scrubbing,description:description,
-                                     fullscreen:fullscreen,collapse:collapse)
+        let state = ShellChromeState(shorts:shorts,scrubbing:scrubbing,description:description,fullscreen:fullscreen)
         content.environment(\.shellChrome,state)
             .background(ChromeProbe(state:state).allowsHitTesting(false).accessibilityHidden(true))
-            .onAppear { visibility.bind(to:scope) }
-            .onChange(of:scope) { visibility.bind(to:$0) }
     }
 }
 
@@ -66,9 +60,48 @@ extension SwiftUI.View {
 
 private struct ChromeVisibility: ViewModifier {
     let visible:Bool
-    @Environment(\.accessibilityReduceMotion) private var reduced
     func body(content:Content) -> some SwiftUI.View {
-        content.opacity(visible ? 1 : 0).allowsHitTesting(visible).accessibilityHidden(!visible)
-            .animation(reduced ? nil : NavigationMotion.spring,value:visible)
+        content.modifier(ChromeReveal(visible:visible))
+            .allowsHitTesting(visible).accessibilityHidden(!visible)
+    }
+}
+
+// Share the player and panel endpoints. SwiftUI interpolates changes between
+// gestures without a display link, an animator delegate or a second backdrop.
+struct WatchPanel: ViewModifier {
+    let flight:WatchFlight
+    let sample:WatchFlight.Sample
+    @Namespace private var glass
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+
+    func body(content:Content) -> some SwiftUI.View {
+        let rect = sample.panel
+        let end = max(0,flight.screen.height-flight.target.maxY)
+        let ready = sample.phase == 1
+        return content
+            .frame(width:flight.screen.width,height:end,alignment:.top)
+            .offset(y:(1-sample.phase)*end)
+            .frame(width:rect.width,height:rect.height,alignment:.top)
+            .clipped()
+            .background {
+                if #available(iOS 26.0,*), !opaque {
+                    GlassEffectContainer(spacing:0) {
+                        if sample.phase == 0 {
+                            Color.clear.glassEffect(.regular,in:Capsule())
+                                .glassEffectID("watch",in:glass)
+                                .glassEffectTransition(.matchedGeometry)
+                        } else {
+                            Rectangle().fill(ready ? Color(uiColor:.systemBackground) : Color.clear)
+                                .glassEffect(ready ? .identity : .regular,in:Rectangle())
+                                .glassEffectID("watch",in:glass)
+                                .glassEffectTransition(.matchedGeometry)
+                        }
+                    }
+                } else {
+                    Color(uiColor:.systemBackground)
+                }
+            }
+            .offset(x:rect.minX,y:rect.minY)
+            .allowsHitTesting(ready).accessibilityHidden(!ready)
     }
 }

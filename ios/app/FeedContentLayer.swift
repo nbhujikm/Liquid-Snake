@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import UIKit
 import LiquidSnakeCore
 
@@ -15,13 +16,14 @@ struct FeedInteraction: ViewModifier {
         // Activation returns before the FEED snapshot arrives. Keep only the
         // native indicator alive, without issuing a second command.
         var started = false
-        let deadline = ProcessInfo.processInfo.systemUptime + 1
-        while !Task.isCancelled, let visible = model.page,
-              visible.scopeKey == initial.scopeKey, visible.accountEpoch == initial.accountEpoch {
+        let deadline = Just(true).delay(for:.seconds(1),scheduler:RunLoop.main)
+            .map { (model.page,$0) }
+        let updates = model.$page.map { ($0,false) }.merge(with:deadline)
+        for await (snapshot,expired) in updates.values {
+            guard !Task.isCancelled, let visible = snapshot,
+                  visible.scopeKey == initial.scopeKey, visible.accountEpoch == initial.accountEpoch else { return }
             if visible.loading { started = true }
-            else if started || visible.action("REFRESH")?.sameCommand(other:command) != true ||
-                        ProcessInfo.processInfo.systemUptime >= deadline { return }
-            do { try await Task.sleep(nanoseconds:50_000_000) } catch { return }
+            else if started || expired || visible.action("REFRESH")?.sameCommand(other:command) != true { return }
         }
     }
 
@@ -50,27 +52,6 @@ struct FeedBlock: Identifiable {
     }
 }
 
-struct FeedScrollObserver: ViewModifier {
-    let navigation: NavigationVisibility
-    let scope: String
-    let enabled: Bool
-
-    @ViewBuilder func body(content:Content) -> some SwiftUI.View {
-        if #available(iOS 18.0,*) {
-            content.onScrollGeometryChange(for:CGFloat.self) { g in
-                let limit = max(0,g.contentSize.height + g.contentInsets.top + g.contentInsets.bottom - g.containerSize.height)
-                return min(limit,max(0,g.contentOffset.y + g.contentInsets.top))
-            } action: { _, y in
-                if enabled { navigation.observe(y,in:scope) }
-            }
-        } else {
-            content.onPreferenceChange(FeedTop.self) { y in
-                if enabled { navigation.observe(max(0,-y),in:scope) }
-            }
-        }
-    }
-}
-
 struct ScrollMarker: PreferenceKey {
     static var defaultValue: [String:CGFloat] = [:]
     static func reduce(value: inout [String:CGFloat], nextValue: () -> [String:CGFloat]) {
@@ -93,7 +74,6 @@ struct FeedContentLayer<Header: SwiftUI.View, Grid: SwiftUI.View, Row: SwiftUI.V
     let locked: Bool
     let sign: CGFloat
     let memory: FeedScrollMemory
-    let navigation: NavigationVisibility
     @ViewBuilder var header: () -> Header
     @ViewBuilder var grid: (String) -> Grid
     @ViewBuilder var row: (FeedBlock,String) -> Row
@@ -103,7 +83,7 @@ struct FeedContentLayer<Header: SwiftUI.View, Grid: SwiftUI.View, Row: SwiftUI.V
     var body: some SwiftUI.View {
         let _ = UIRenderTracker.active?.record(.feed)
         if page.context == "LIBRARY" {
-            LibraryView(page:page,model:model,navigation:navigation,top:top,bottom:bottom)
+            LibraryView(page:page,model:model,top:top,bottom:bottom)
         } else { browsing }
     }
     private var browsing:some SwiftUI.View {
@@ -123,7 +103,7 @@ struct FeedContentLayer<Header: SwiftUI.View, Grid: SwiftUI.View, Row: SwiftUI.V
                     if let start = page.action("START_SHORTS") {
                         Button { model.perform(start) } label: {
                             Label("Смотреть Shorts",systemImage:"play.fill").frame(maxWidth:.infinity,minHeight:44)
-                        }.buttonStyle(RCButton(.shared)).padding()
+                        }.buttonStyle(RCButton()).padding()
                     }
                     ForEach(blocks) { block in
                         row(block,scrollKey)
@@ -142,14 +122,13 @@ struct FeedContentLayer<Header: SwiftUI.View, Grid: SwiftUI.View, Row: SwiftUI.V
                         }
                     }
                 }
-                .animation(reduceMotion ? nil : .easeOut(duration:0.16),value:page.loading && page.rows.isEmpty)
+                .animation(reduceMotion ? nil : NavigationMotion.spring,value:page.loading && page.rows.isEmpty)
             }
             // Keep the refresh action and feed drags inside the vertical viewport.
             // The horizontal section strip must not inherit pull-to-refresh.
             .frame(width:width)
             .coordinateSpace(name:scrollKey)
-            .modifier(FeedScrollObserver(navigation:navigation,scope:key,
-                enabled:!page.watch && !page.shorts && !page.roots.isEmpty && !locked))
+            .feedScrollEdges()
             .modifier(FeedInteraction(locked:locked,allowsRefresh:!page.watch && page.context != "SEARCH",scope:page.scopeKey,model:model))
             .simultaneousGesture(DragGesture(minimumDistance:12).onChanged { drag in
                 guard page.context == "HOME", abs(drag.translation.height) > abs(drag.translation.width) else { return }
@@ -194,16 +173,13 @@ struct FeedContentLayer<Header: SwiftUI.View, Grid: SwiftUI.View, Row: SwiftUI.V
             })
             .id(scrollKey)
             .transition(page.context.hasPrefix("CHANNEL:") && !reduceMotion ? .asymmetric(insertion:.move(edge:model.channelForward ? .trailing : .leading),removal:.move(edge:model.channelForward ? .leading : .trailing)) : .identity)
-        }.animation(page.context.hasPrefix("CHANNEL:") && !reduceMotion ? RCMotion.control(0.28) : nil,value:section).frame(maxWidth:.infinity,maxHeight:.infinity)
+        }.animation(page.context.hasPrefix("CHANNEL:") && !reduceMotion ? NavigationMotion.selection : nil,value:section).frame(maxWidth:.infinity,maxHeight:.infinity)
     }
 }
 
-private struct PlainFeedKey: EnvironmentKey {
-    static let defaultValue = false
-}
-extension EnvironmentValues {
-    var plainFeed: Bool {
-        get { self[PlainFeedKey.self] }
-        set { self[PlainFeedKey.self] = newValue }
+private extension SwiftUI.View {
+    @ViewBuilder func feedScrollEdges() -> some SwiftUI.View {
+        if #available(iOS 26.0,*) { self.scrollEdgeEffectStyle(.soft,for:.bottom) }
+        else { self }
     }
 }

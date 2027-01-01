@@ -4,14 +4,13 @@ import CoreGraphics
 @main
 struct UILayoutChecks {
     private static func checkChrome() {
-        let states = [ShellChromeState(collapse:1),ShellChromeState(shorts:true),
+        let states = [ShellChromeState(),ShellChromeState(shorts:true),
                       ShellChromeState(shorts:true,scrubbing:true),
                       ShellChromeState(shorts:true,description:true),
                       ShellChromeState(fullscreen:true)]
         precondition(states.map(\.mode) == ShellChromeState.Mode.allCases)
         precondition(states.map(\.showsActions) == [true,true,false,false,false])
         precondition(states.map(\.showsFeed) == [true,false,false,false,false])
-        precondition(states.map(\.compact) == [true,false,false,false,false])
         for state in states {
             let window = CGRect(x:0,y:0,width:320,height:680)
             let metrics = PanelMetrics(width:window.width,floating:true)
@@ -23,11 +22,8 @@ struct UILayoutChecks {
                 frames.append(CGRect(x:0,y:300,width:320,height:380))
             }
             if state.showsActions {
-                var motion = PanelMotion()
-                motion.move(to:.compact,reduce:true)
-                let side = metrics.shoulder(motion.layout)
                 for left in [true,false] {
-                    frames.append(side.hitFrame(left:left,midX:160,midY:620))
+                    frames.append(metrics.sideFrame(left:left,center:CGPoint(x:160,y:620)))
                 }
                 frames.append(CGRect(x:260,y:480,width:44,height:44))
             }
@@ -50,44 +46,42 @@ struct UILayoutChecks {
                     let flags = UILayoutSnapshotter.analyze(boxes,in:window)
                     precondition(flags.allSatisfy { !$0.zeroSize && !$0.outOfBounds && $0.overlappingControls.isEmpty })
                 }
-                for count in [4,5] {
-                    for compact in [false,true] {
-                        let strip = metrics.stripWidth(compact:compact,count:count)
-                        let pitch = (strip-metrics.tabWidth+metrics.glassWidth)/CGFloat(count)
-                        check((0..<count).map { index in
-                            let x = window.midX + (CGFloat(index)-CGFloat(count-1)/2)*pitch
-                            return CGRect(x:x-22,y:y-22,width:44,height:44)
-                        })
+                let bar = CGRect(x:window.midX-metrics.glassWidth/2,y:y-metrics.glassHeight/2,
+                                 width:metrics.glassWidth,height:metrics.glassHeight)
+                let center = CGPoint(x:window.midX,y:y)
+                for expanded in [false,true] {
+                    let a = metrics.accessory(expanded:expanded)
+                    let capsule = CGRect(x:window.midX-a.width/2,y:y+a.centerY-a.height/2,
+                                         width:a.width,height:a.height)
+                    if expanded {
+                        for count in [4,5] {
+                            let pitch = bar.width/CGFloat(count)
+                            let tabs = (0..<count).map { index in
+                                CGRect(x:bar.minX+(CGFloat(index)+0.5)*pitch-22,y:y-22,width:44,height:44)
+                            }
+                            check(tabs)
+                            check(tabs + [capsule])
+                        }
+                    } else {
+                        check([metrics.sideFrame(left:true,center:center),capsule,
+                               metrics.sideFrame(left:false,center:center)])
                     }
                 }
-                for fps in [60,120] {
-                    var motion = PanelMotion()
-                    for form:PanelMotion.Form in [.compact,.expanded,.compact,.channel,.normal] {
-                        motion.move(to:form,reduce:false)
-                        var ticks = 0
-                        repeat {
-                            ticks += 1
-                            precondition(ticks < fps*3)
-                            motion.tick(1/CGFloat(fps))
-                            let g = motion.layout
-                            let native = motion.tabsReady || g.nativeStrip
-                            let side = metrics.shoulder(g)
-                            var frames = [CGRect]()
-                            if native {
-                                frames.append(CGRect(x:window.midX-metrics.glassWidth/2,y:y-metrics.glassHeight/2,
-                                                     width:metrics.glassWidth,height:metrics.glassHeight))
-                            } else {
-                                for left in [true,false] {
-                                    frames.append(side.hitFrame(left:left,midX:window.midX,midY:y))
-                                }
-                            }
-                            if g.content > 0.95 && metrics.accessoryClear(g,systemTabs:native) {
-                                let p = metrics.playerFrame(g,overSystemBar:native)
-                                frames.append(CGRect(x:window.midX-p.width/2,y:y+p.centerY-p.height/2,
-                                                     width:p.width,height:p.height))
-                            }
-                            check(frames)
-                        } while motion.running
+                let target = CGRect(x:0,y:54,width:width,height:width*9/16)
+                let mini = CGRect(x:width-236,y:bar.minY-138,width:224,height:126)
+                for origin in [CGRect(x:12,y:220,width:width-24,height:(width-24)*9/16),
+                               CGRect(x:0,y:-48,width:width,height:180),mini] {
+                    let flight = WatchFlight(source:origin,target:target,mini:mini,bar:bar,screen:window.size)
+                    precondition(flight.sample(time:0,shrink:0).panel == bar)
+                    precondition(flight.sample(time:1,shrink:0).video == target)
+                    precondition(flight.sample(time:1,shrink:1).video == mini)
+                    for phase:CGFloat in [0.25,0.5,0.75,1] {
+                        for frame in [flight.sample(time:phase,shrink:0),
+                                      flight.sample(time:1,shrink:1-phase)] {
+                            precondition(frame.phase == phase)
+                            precondition(abs(frame.panel.minY-frame.playerBottomY) < 0.001)
+                            check([frame.video,frame.panel])
+                        }
                     }
                 }
             }

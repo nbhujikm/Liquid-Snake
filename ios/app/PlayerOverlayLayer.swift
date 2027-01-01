@@ -2,18 +2,14 @@ import SwiftUI
 import UIKit
 import LiquidSnakeCore
 
-// Clamp the interpolated position too. A spring can travel past its destination
-// even when both the drag origin and the chosen corner are inside the viewport.
-struct PlayerPosition: AnimatableModifier {
-    var origin: CGPoint
-    let limits: CGRect?
-    var animatableData: AnimatablePair<CGFloat,CGFloat> {
-        get { AnimatablePair(origin.x,origin.y) }
-        set { origin = CGPoint(x:newValue.first,y:newValue.second) }
-    }
+// Transform one mounted surface. Only the endpoint or finger position changes.
+struct WatchVideoFlight: ViewModifier {
+    let target, video: CGRect
     func body(content:Content) -> some SwiftUI.View {
-        let point = limits.map { DockMotion.constrained(origin,to:$0) } ?? origin
-        content.offset(x:point.x,y:point.y)
+        content
+            .contentShape(Rectangle())
+            .scaleEffect(x:video.width/max(1,target.width),y:video.height/max(1,target.height),anchor:.topLeading)
+            .offset(x:video.minX-target.minX,y:video.minY-target.minY)
     }
 }
 
@@ -107,6 +103,7 @@ struct PlayerOverlayLayer<ShortDrag: Gesture, Move: Gesture, Extras: SwiftUI.Vie
     let landingImage: String?
     let next, previous: AppleCard?
     let poster: String?
+    @Environment(\.accessibilityReduceMotion) private var reduced
     let shortDrag: ShortDrag
     let move: Move
     let model: Presentation
@@ -158,11 +155,12 @@ struct PlayerOverlayLayer<ShortDrag: Gesture, Move: Gesture, Extras: SwiftUI.Vie
         .background(Color.black).clipped().contentShape(Rectangle())
         .overlay {
             if page.watch && !full && !mini && model.frameVideo != page.viewedKey && !page.viewedKey.isEmpty {
-                Artwork(source:page.current?.imageURL ?? poster ?? "")
+                Artwork(demoKey:page.viewedKey,source:poster.flatMap { $0.isEmpty ? nil : $0 } ?? page.current?.imageURL ?? "")
                     .frame(width:width,height:height)
                     .transition(.opacity).allowsHitTesting(false)
             }
         }
+        .animation(reduced ? nil : NavigationMotion.spring,value:model.frameVideo == page.viewedKey)
         .gesture(move,including:mini ? .gesture : .subviews)
         .gesture(TapGesture().onEnded { tap() },including:mini ? .gesture : .subviews)
         .overlay(alignment:.top) {

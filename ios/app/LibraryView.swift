@@ -5,13 +5,8 @@ extension SwiftUI.View {
     func playbackProgress(_ value:Double) -> some SwiftUI.View {
         overlay(alignment:.bottom) {
             if value.isFinite && value > 0 {
-                GeometryReader { proxy in
-                    ZStack(alignment:.leading) {
-                        Rectangle().fill(.black.opacity(0.35))
-                        Rectangle().fill(Color.accentColor)
-                            .frame(width:proxy.size.width * CGFloat(min(1,value)))
-                    }
-                }.frame(height:3).allowsHitTesting(false).accessibilityHidden(true)
+                ProgressView(value:min(1,value)).progressViewStyle(.linear)
+                    .tint(.accentColor).allowsHitTesting(false).accessibilityHidden(true)
             }
         }
     }
@@ -20,7 +15,6 @@ extension SwiftUI.View {
 struct LibraryView: SwiftUI.View {
     let page: ApplePage
     let model: Presentation
-    let navigation: NavigationVisibility
     let top, bottom: CGFloat
     @State private var filter = ""
     @State private var confirming: AppleItem?
@@ -46,7 +40,7 @@ struct LibraryView: SwiftUI.View {
                         confirming = clear
                     } label: {
                         Image(systemName:"trash").frame(width:44,height:44)
-                    }.accessibilityLabel("Очистить историю").accessibilityIdentifier("history.clear")
+                    }.buttonStyle(RCButton(.circle)).accessibilityLabel("Очистить историю").accessibilityIdentifier("history.clear")
                 }
             }.padding(.horizontal,16)
             if !page.rows.isEmpty {
@@ -60,7 +54,7 @@ struct LibraryView: SwiftUI.View {
                         }.accessibilityLabel("Очистить поиск")
                     }
                 }.padding(.leading,14).frame(minHeight:44)
-                    .background(Color(uiColor:.secondarySystemBackground),in:Capsule())
+                    .controlGlass(Capsule())
                     .padding(.horizontal,16).padding(.vertical,8)
             }
             if cards.isEmpty {
@@ -85,7 +79,6 @@ struct LibraryView: SwiftUI.View {
                     }
                     Color.clear.frame(height:bottom+80).listRowSeparator(.hidden).accessibilityHidden(true)
                 }.listStyle(.plain)
-                    .modifier(FeedScrollObserver(navigation:navigation,scope:page.scopeKey,enabled:!editing))
             }
         }.padding(.top,top)
             .background(Color(uiColor:.systemBackground))
