@@ -2,6 +2,10 @@ import SwiftUI
 import UIKit
 
 enum NavigationMotion {
+    static var glass: Animation {
+        if #available(iOS 17.0,*) { return .spring(duration:0.4,bounce:0.25) }
+        return .spring()
+    }
     static var openWatch: Animation {
         if #available(iOS 17.0,*) { return .smooth(duration:0.34) }
         return .easeInOut(duration:0.34)

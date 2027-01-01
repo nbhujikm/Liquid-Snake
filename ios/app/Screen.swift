@@ -1908,6 +1908,7 @@ private struct MainUI: SwiftUI.View {
         reduceMotion ? nil : NavigationMotion.spring
     }
     private var motion: Animation? { reduceMotion ? nil : NavigationMotion.selection }
+    private var glassMotion: Animation? { reduceMotion ? nil : NavigationMotion.glass }
     private var sign: CGFloat { direction == .rightToLeft ? -1 : 1 }
 
     var body: some SwiftUI.View {
@@ -2212,7 +2213,7 @@ private struct MainUI: SwiftUI.View {
                 guard !typing, !scrub.busy, !absorbing, edgeScope == nil, panel != .shortDetails,
                       let current = model.page, current.scopeKey == page.scopeKey else { return }
                 if current.showsShortPanel && key == "SHORTS" {
-                    withAnimation(reduceMotion ? nil : NavigationMotion.spring) { expanded.toggle() }
+                    withAnimation(glassMotion) { expanded.toggle() }
                 } else if let command = current.action("SELECT_ROOT",key) {
                     if key == "SEARCH" { panelDriver.searchFeedback() }
                     model.perform(command)
@@ -2237,9 +2238,9 @@ private struct MainUI: SwiftUI.View {
                 GlassEffectContainer(spacing:metrics.glassSpacing) { controls }
             } else { controls }
         }
-        .animation(motion,value:selected)
-        .animation(reduceMotion ? nil : NavigationMotion.spring,value:compact)
-        .animation(reduceMotion ? nil : NavigationMotion.spring,value:shorts)
+        .animation(glassMotion,value:selected)
+        .animation(glassMotion,value:compact)
+        .animation(glassMotion,value:shorts)
     }
 
     @ViewBuilder private func shortRail(_ page:ApplePage,_ size:CGSize,_ bottom:CGFloat,_ metrics:PanelMetrics) -> some SwiftUI.View {
@@ -2628,7 +2629,9 @@ private struct MainUI: SwiftUI.View {
                 let dy = g.translation.height
                 guard !gestureBlocked, !absorbing, panel == nil, logSheet == nil, edgeScope == nil,
                       swipeBegan != nil || abs(dy) > abs(g.translation.width) else { return }
-                if page.showsShortPanel && expanded { expanded = false }
+                if page.showsShortPanel && expanded {
+                    withAnimation(glassMotion) { expanded = false }
+                }
                 guard departing == 0, !page.viewedKey.isEmpty else { return }
                 if swipeBegan == nil { swipeBegan = g.time }
                 let available = page.action(dy < 0 ? "NEXT" : "PREVIOUS") != nil
