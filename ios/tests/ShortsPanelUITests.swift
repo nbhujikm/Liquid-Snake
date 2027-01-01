@@ -341,6 +341,9 @@ final class ShortsPanelUITests: XCTestCase {
         XCTAssertTrue(card.waitForExistence(timeout:20))
         XCTAssertTrue(bell.waitForExistence(timeout:8))
         XCTAssertGreaterThan(bell.frame.midX,app.frame.width*0.8)
+        if app.statusBars.firstMatch.exists {
+            XCTAssertGreaterThanOrEqual(bell.frame.minY,app.statusBars.firstMatch.frame.maxY)
+        }
         XCTAssertFalse(back.exists)
         let originalY = card.frame.midY
         bell.tap()
@@ -555,6 +558,11 @@ final class ShortsPanelUITests: XCTestCase {
             if pass == 0 { capture("normal") }
             tab.tap()
             let author = button("shorts.author")
+            let title = app.staticTexts["Shorts"].firstMatch
+            XCTAssertTrue(title.waitForExistence(timeout:5))
+            if app.statusBars.firstMatch.exists {
+                XCTAssertGreaterThanOrEqual(title.frame.minY,app.statusBars.firstMatch.frame.maxY)
+            }
             XCTAssertEqual(app.buttons.matching(identifier:"shorts.author").count,1)
             XCTAssertEqual(app.tabBars.count,1)
             XCTAssertTrue(tab.isSelected)

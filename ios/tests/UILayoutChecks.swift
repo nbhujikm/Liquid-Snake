@@ -76,6 +76,22 @@ struct UILayoutChecks {
                         precondition(layout.mini.minY >= 66 && layout.mini.maxY <= bar.minY-11.99)
                         precondition(layout.watch.minY == 54 && layout.watch.width == width)
                         precondition(layout.watch.height == width*9/16)
+                        precondition(layout.draggedWatch(0) == layout.watch)
+                        precondition(layout.draggedWatch(1) == layout.mini)
+                        if pocket.y == 1 {
+                            for anchor:CGFloat in [0,0.25,0.5,1] {
+                                let grab = layout.watch.minY + anchor*layout.watch.height
+                                let distance = layout.mini.minY + anchor*layout.mini.height - grab
+                                for part:CGFloat in [0,0.1,0.7,0.4,0,0.8,1,1.2] {
+                                    let dy = part*distance
+                                    let phase = layout.collapse(translation:dy,grabY:grab)
+                                    let live = layout.draggedWatch(phase)
+                                    let touch = live.minY + anchor*live.height
+                                    precondition(abs(touch-grab-min(dy,distance)) < 0.001)
+                                    precondition(window.contains(live))
+                                }
+                            }
+                        }
                         let discussion = PlaybackLayout(size:window.size,top:54,bottom:20,dock:metrics.dockHeight,
                                                         aspect:aspect,pocket:pocket,comments:true)
                         precondition(discussion.mini == layout.mini)

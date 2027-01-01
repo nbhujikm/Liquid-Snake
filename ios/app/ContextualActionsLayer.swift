@@ -168,7 +168,6 @@ struct ContextualActionsLayer: ViewModifier {
     let page:ApplePage
     let model:Presentation
     let width,top:CGFloat
-    let headerSpace:Namespace.ID
     @State private var scroll:CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduced
     private var channel:Bool { page.context.hasPrefix("CHANNEL:") }
@@ -228,7 +227,6 @@ struct ContextualActionsLayer: ViewModifier {
                         Spacer()
                         if let bell = page.action("OPEN_NOTIFICATIONS") {
                             Glyph(name:"bell",title:"Уведомления") { model.perform(bell) }
-                                .matchedGeometryEffect(id:"primaryControl",in:headerSpace,properties:.position)
                                 .accessibilityIdentifier("home.notifications")
                         }
                     }
@@ -244,7 +242,7 @@ struct ContextualActionsLayer: ViewModifier {
                     if !channel { Text("Уведомления").font(.headline).accessibilityIdentifier("notifications.title") }
                 }
             }.frame(height:54).padding(.horizontal,16).contentShape(Rectangle())
-            if home { BrowseChips(page:page,model:model).matchedGeometryEffect(id:"topicStrip",in:headerSpace,properties:.position) }
+            if home { BrowseChips(page:page,model:model) }
             if channel && !page.sections.isEmpty {
                 Color.clear.frame(height:layout.gap).allowsHitTesting(false).accessibilityHidden(true)
                 BrowseChips(page:page,model:model)

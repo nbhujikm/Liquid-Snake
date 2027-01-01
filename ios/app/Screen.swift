@@ -1863,7 +1863,6 @@ private struct MainUI: SwiftUI.View {
     }
     @State private var fullscreen = false
     @State private var absorbing = false
-    @Namespace private var headerSpace
     @Namespace private var detailsZoom
     @State private var panel: DetailPanel?
     @State private var logSheet: LogRequest?
@@ -1878,6 +1877,8 @@ private struct MainUI: SwiftUI.View {
     @State private var feedMemory = FeedScrollMemory()
     @State private var shelfBookmarks: [String:String] = [:]
     @State private var translation: CGFloat = 0
+    @State private var watchGrabY: CGFloat = 0
+    @State private var watchRelease: Animation?
     @GestureState private var edgeDragging = false
     @State private var edgeScope: String?
     @State private var sectionStrips: [String:CGRect] = [:]
@@ -1913,7 +1914,6 @@ private struct MainUI: SwiftUI.View {
             if let page = model.page {
                 tabs(page,extent,top,bottom,wide,edge)
                     .onPreferenceChange(SectionStripBounds.self) { sectionStrips = $0 }
-                    .offset(y:page.modal && !(page.watch && page.canMinimize) ? translation : 0)
                     .simultaneousGesture(backDrag(page,extent,top), including: page.action("BACK") == nil ? .subviews : .all)
                     .onChange(of:page.context) { context in
                         if context != "SEARCH" { typing = false }
@@ -1921,6 +1921,7 @@ private struct MainUI: SwiftUI.View {
                     .onChange(of:page.watch) { watch in
                         if !watch && watchComments { watchComments = false }
                         if watch {
+                            watchRelease = nil
                             pocket = CGPoint(x:1,y:1)
                             withAnimation(reduceMotion ? nil : NavigationMotion.spring) { tapped = model.tappedVideo }
                             model.tappedVideo = nil
@@ -2222,13 +2223,13 @@ private struct MainUI: SwiftUI.View {
                                     expanded:$panelDriver.expanded,absorbing:$absorbing,namespace:detailsZoom)
         let tabs = TabView(selection:selection) {
             ForEach(keys,id:\.self) { key in
-                ZStack(alignment:.topLeading) {
+                GeometryReader { viewport in
                     if key == selected {
-                        layout(page,size,top,bottom,wide,edge)
+                        layout(page,viewport.size,top,bottom,wide,edge)
+                            .offset(y:page.modal && !(page.watch && page.canMinimize) ? translation : 0)
                             .transition(.identity)
                     }
                 }
-                .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
                 .ignoresSafeArea(.container,edges:wide ? .all : .vertical)
                 .animation(nil,value:showAccessory)
                 .animation(nil,value:minimize)
@@ -2248,7 +2249,6 @@ private struct MainUI: SwiftUI.View {
         }
         return tabs
             .shortsAccessory(visible:showAccessory,minimize:minimize) { accessory }
-            .ignoresSafeArea(.container,edges:wide ? .all : .vertical)
             .animation(reduceMotion ? nil : NavigationMotion.spring,value:showAccessory)
             .animation(motion,value:minimize)
             .environment(\.colorScheme,page.shorts || (page.watch && (wide || fullscreen)) ? .dark : colorScheme)
@@ -2296,12 +2296,14 @@ private struct MainUI: SwiftUI.View {
         let placement = PlaybackLayout(size:size,top:top,bottom:bottom,
                                        dock:underDock ? panelMetrics.dockHeight : 0,
                                        aspect:ratio,pocket:pocket,comments:watchComments)
+        let watching = page.watch && !full
+        let collapse = watching && page.canMinimize && !reduceMotion
+            ? placement.collapse(translation:translation,grabY:watchGrabY) : 0
         let video = clip || full ? CGRect(origin:.zero,size:size) :
-                    mini ? placement.mini : page.watch ? placement.watch : .zero
+                    mini ? placement.mini : watching ? placement.draggedWatch(collapse) : .zero
         let width = video.width, height = video.height
         let source = page.watch && !reduceMotion ? (tapped ?? model.tappedVideo) : nil
-        let card = tapped == nil && source?.key == page.viewedKey ? source?.space : nil
-        let watching = page.watch && !full
+        let card = tapped == nil && (page.viewedKey.isEmpty || source?.key == page.viewedKey) ? source?.space : nil
         let backdrop = model.channelBackdrop(for:page)
         return ZStack(alignment:.topLeading) {
             if let card = backdrop {
@@ -2312,7 +2314,7 @@ private struct MainUI: SwiftUI.View {
             ZStack {
                 if let base = underneath {
                     hierarchy(base,size,top,bottom)
-                        .opacity(page.watch ? 0 : 1)
+                        .opacity(page.watch ? collapse : 1)
                         .allowsHitTesting(!page.watch && !full && !scrub.busy && edgeScope == nil)
                         .accessibilityHidden(page.watch || full)
                         .transition(.identity)
@@ -2329,7 +2331,7 @@ private struct MainUI: SwiftUI.View {
                             .safeAreaInset(edge:.bottom,spacing:0) {
                                 if let list = page.playlistPage, !watchComments {
                                     PlaylistPanel(page:page,list:list,model:model,
-                                                  height:max(90,(size.height-height-top-bottom-58)*0.72),bottom:bottom)
+                                                  height:max(90,(size.height-placement.watch.height-top-bottom-58)*0.72),bottom:bottom)
                                         .id(list.position.id)
                                 }
                             }
@@ -2337,9 +2339,10 @@ private struct MainUI: SwiftUI.View {
                     }.clipped()
                 }
                 .allowsHitTesting(!scrub.busy && edgeScope == nil)
-                .frame(width:size.width,height:max(0,size.height-video.maxY),alignment:.top)
+                .frame(width:size.width,height:max(0,size.height-placement.watch.maxY),alignment:.top)
                 .background(Color(uiColor:.systemBackground))
-                .padding(.top,video.maxY)
+                .padding(.top,placement.watch.maxY)
+                .opacity(1-collapse)
                 .transition(.opacity)
                 .zIndex(1)
             }
@@ -2372,10 +2375,15 @@ private struct MainUI: SwiftUI.View {
                             .padding(.bottom,clip ? dock+bottom : full ? bottom : 0)
                     }
                 })
-                .clipShape(RoundedRectangle(cornerRadius:mini ? 16 : 0,style:.continuous))
+                .clipShape(RoundedRectangle(cornerRadius:mini ? 16 : 16*CGFloat(collapse),style:.continuous))
                 .matchedGeometryEffect(id:"video",in:card ?? playbackSpace,isSource:card == nil)
                 .padding(direction == .rightToLeft ? .trailing : .leading,video.minX)
                 .padding(.top,video.minY)
+                // Install the real card match without animating from the idle zero-size slot.
+                // The following transaction releases that match into the WATCH layout.
+                .transaction { transaction in
+                    if card != nil { transaction.animation = nil }
+                }
                 .animation(nil,value:short)
                 .allowsHitTesting(mini || clip || page.watch)
                 .accessibilityHidden(!mini && !clip && !page.watch)
@@ -2410,7 +2418,8 @@ private struct MainUI: SwiftUI.View {
         .modifier(ShellChrome(shorts:short,scrubbing:scrub.busy,
                               description:panel == .shortDetails || (short ? absorbing : page.watch && descriptionExpanded && !full),
                               fullscreen:full))
-        .animation(!reduceMotion && (mini || watching) ? NavigationMotion.spring : nil,value:page.watch)
+        .animation(reduceMotion || short ? nil : (mini ? watchRelease ?? NavigationMotion.spring :
+                   watching ? NavigationMotion.spring : nil),value:page.watch)
         .onChange(of:canHide) { if !$0 { controlsHidden = false } }
         .onChange(of:full) { if !$0 { relatedOpen = false } }
         .onChange(of:page.paused) { if $0 { locked = false; controlsHidden = false } }
@@ -2584,7 +2593,13 @@ private struct MainUI: SwiftUI.View {
                 let limit = top + (page.watch && page.canMinimize ? max(120,size.width * 9 / 16 - 52) : 46)
                 guard (page.modal ? g.startLocation.y < limit : source < 20),
                       (edgeScope == page.scopeKey || delta > abs(cross)), edgeScope == nil || edgeScope == page.scopeKey else { return }
-                if edgeScope == nil { InteractionWindow.current?.freezeForBackGesture() }
+                if edgeScope == nil {
+                    InteractionWindow.current?.freezeForBackGesture()
+                    if page.watch && page.canMinimize {
+                        watchGrabY = g.startLocation.y
+                        watchRelease = nil
+                    }
+                }
                 edgeScope = page.scopeKey
                 translation = reduceMotion ? 0 : max(0,delta)
             }.onEnded { g in
@@ -2594,6 +2609,7 @@ private struct MainUI: SwiftUI.View {
                 let commit = edgeScope == page.scopeKey && distance > 36 &&
                     predicted > (page.watch && page.canMinimize ? 100 : (page.modal ? size.height : size.width) * 0.34)
                 if commit && page.watch && page.canMinimize {
+                    watchRelease = NavigationMotion.release(g.velocity.height,remaining:max(1,size.height-g.location.y))
                     edgeScope = nil
                     minimize(page)
                 } else if commit && !page.modal {
@@ -2673,13 +2689,12 @@ private struct MainUI: SwiftUI.View {
                 Text("Shorts").font(.title3.bold())
                 if page.signedIn && page.showsShortPanel { Text("Для вас").font(.caption2).lineLimit(1) }
             }.padding(.horizontal,15).frame(height:44).controlGlass(Capsule())
-                .matchedGeometryEffect(id:"topicStrip",in:headerSpace,properties:.position)
             Spacer()
             if page.modal {
                 Glyph(name:"info.circle",title:"Описание Shorts") { panel = .shortDetails }
                     .modifier(DescriptionSource(namespace:detailsZoom))
             }
-            settingsButton.matchedGeometryEffect(id:"primaryControl",in:headerSpace,properties:.position)
+            settingsButton
         }.padding(.horizontal,16).frame(height:46)
     }
     private func timeline(_ page: ApplePage) -> some SwiftUI.View {
@@ -2889,7 +2904,7 @@ private struct MainUI: SwiftUI.View {
     @ViewBuilder private func content(_ page: ApplePage, _ width: CGFloat, top: CGFloat, bottom: CGFloat) -> some SwiftUI.View {
         if page.context == "NOTIFICATIONS" {
             PublicationList(page:page,model:model,width:width,bottom:bottom,locked:edgeScope != nil)
-            .modifier(ContextualActionsLayer(page:page,model:model,width:width,top:top,headerSpace:headerSpace))
+            .modifier(ContextualActionsLayer(page:page,model:model,width:width,top:top))
             .id(page.accountEpoch)
         } else if page.context == "SETTINGS" {
             Preferences(page:page,model:model,top:top,bottom:bottom)
@@ -2966,7 +2981,7 @@ private struct MainUI: SwiftUI.View {
             }, grid:{ key in channelGrid(page,width,key) },
             row:{ block,key in blockContent(block,page,width,key) },
             footer:{ footer(page) })
-            .modifier(ContextualActionsLayer(page:page,model:model,width:width,top:top,headerSpace:headerSpace))
+            .modifier(ContextualActionsLayer(page:page,model:model,width:width,top:top))
     }
 
     private func channelHeader(_ page:ApplePage,_ width:CGFloat,_ top:CGFloat) -> some SwiftUI.View {

@@ -3,8 +3,10 @@ import Foundation
 import CoreGraphics
 #endif
 
-#if canImport(UIKit)
+#if canImport(SwiftUI)
 import SwiftUI
+#endif
+#if canImport(UIKit)
 import UIKit
 
 final class ControlHold: ObservableObject {
@@ -293,10 +295,27 @@ struct PanelMetrics {
     }
 }
 
-// Final positions only. SwiftUI owns the transition between the two layouts.
+// A drag tracks the point the user grabbed. SwiftUI handles release and cancellation.
 struct PlaybackLayout {
     let mini, watch: CGRect
     let travel: CGSize
+
+    func collapse(translation:CGFloat,grabY:CGFloat) -> Double {
+        let anchor = min(1,max(0,(grabY-watch.minY)/max(1,watch.height)))
+        let distance = mini.minY-watch.minY + anchor*(mini.height-watch.height)
+        return Double(min(1,max(0,translation/max(1,distance))))
+    }
+
+    #if canImport(SwiftUI)
+    func draggedWatch(_ fraction:Double) -> CGRect {
+        if fraction <= 0 { return watch }
+        if fraction >= 1 { return mini }
+        return CGRect(x:watch.minX.interpolated(towards:mini.minX,amount:fraction),
+                      y:watch.minY.interpolated(towards:mini.minY,amount:fraction),
+                      width:watch.width.interpolated(towards:mini.width,amount:fraction),
+                      height:watch.height.interpolated(towards:mini.height,amount:fraction))
+    }
+    #endif
 
     init(size:CGSize, top:CGFloat, bottom:CGFloat, dock:CGFloat, aspect:CGFloat,
          pocket:CGPoint, comments:Bool) {
