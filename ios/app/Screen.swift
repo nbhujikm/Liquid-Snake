@@ -661,6 +661,7 @@ private struct ShortsPanel: SwiftUI.View {
     let width: CGFloat
     let availableHeight: CGFloat
     let safeBottom: CGFloat
+    let share: () -> Void
     let showDescription: () -> Void
     @State private var lift: CGFloat = 0
     @State private var origin: CGFloat = 0
@@ -2212,6 +2213,7 @@ private struct MainUI: SwiftUI.View {
         let showAccessory = page.showsShortPanel && !page.modal && !typing
         let accessory = ShortsPanel(page:page,model:model,width:size.width,
                                     availableHeight:size.height,safeBottom:bottom,
+                                    share:{ panel = .share },
                                     showDescription:{ panel = .shortDetails },
                                     expanded:$panelDriver.expanded,absorbing:$absorbing,namespace:detailsZoom)
         let tabs = TabView(selection:selection) {
