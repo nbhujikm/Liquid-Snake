@@ -95,7 +95,8 @@ func simulatorResponse(_ host:AppleHost, ticket:Int32, url:String, body:String?)
             text = #"{"contents":{"richGridRenderer":{"contents":[{"playlistRenderer":{"playlistId":"PLtest","title":{"simpleText":"Test playlist"},"playNavigationEndpoint":{"watchEndpoint":{"playlistId":"PLtest","videoId":"AAAAAAAAAAA","index":0}}}}]}}}"#
         } else {
             let index = body?.contains("BBBBBBBBBBB") == true ? 1 : 0
-            let rows = ["AAAAAAAAAAA","BBBBBBBBBBB"].enumerated().map { n,id in
+            let empty = ProcessInfo.processInfo.arguments.contains("-empty-playlist")
+            let rows = (empty ? [] : ["AAAAAAAAAAA","BBBBBBBBBBB"]).enumerated().map { n,id in
                 #"{"playlistPanelVideoRenderer":{"videoId":"\#(id)","title":{"simpleText":"Track \#(n)"},"selected":\#(n == index),"navigationEndpoint":{"watchEndpoint":{"playlistId":"PLtest","videoId":"\#(id)","index":\#(n)}}}}"#
             }.joined(separator:",")
             text = #"""

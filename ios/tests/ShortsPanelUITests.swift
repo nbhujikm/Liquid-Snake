@@ -90,6 +90,70 @@ final class ShortsPanelUITests: XCTestCase {
     }
 
     @MainActor
+    func testClearJournalCanCancelConfirmAndReopenWithoutDismissingSheet() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-home-pages"]
+        app.launch()
+        let settings = app.buttons["tab.SETTINGS"]
+        XCTAssertTrue(settings.waitForExistence(timeout:25))
+        settings.tap()
+        let diagnostics = app.buttons["settings.diagnostics"]
+        for _ in 0..<5 {
+            if diagnostics.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(diagnostics.isHittable)
+        diagnostics.tap()
+        let clear = app.buttons["diagnostics.clear"]
+        XCTAssertTrue(clear.waitForExistence(timeout:8))
+        let first = app.staticTexts.matching(NSPredicate(format:"label BEGINSWITH %@", "#")).firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout:8))
+        let original = app.staticTexts[first.label]
+        let dialog = app.alerts["Удалить журналы всех сеансов?"]
+        clear.tap()
+        XCTAssertTrue(dialog.waitForExistence(timeout:5))
+        XCTAssertEqual(app.alerts.count,1)
+        dialog.buttons["Отмена"].tap()
+        XCTAssertTrue(original.exists)
+        clear.tap()
+        XCTAssertTrue(dialog.waitForExistence(timeout:5))
+        dialog.buttons["Удалить"].tap()
+        expectation(for:NSPredicate(format:"exists == false"),evaluatedWith:original)
+        waitForExpectations(timeout:8)
+        XCTAssertTrue(first.waitForExistence(timeout:8))
+        XCTAssertTrue(clear.isHittable)
+        clear.tap()
+        XCTAssertTrue(dialog.waitForExistence(timeout:5))
+        dialog.buttons["Отмена"].tap()
+        app.buttons["Закрыть"].firstMatch.tap()
+        XCTAssertTrue(diagnostics.waitForExistence(timeout:8))
+        XCTAssertTrue(settings.isSelected)
+    }
+
+    @MainActor
+    func testEmptyPlaylistReturnsToFeedWithOneDismissibleFailure() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-home-pages","-playlist-check","-empty-playlist"]
+        app.launch()
+        let card = app.buttons["Test playlist"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout:25))
+        for _ in 0..<2 {
+            card.tap()
+            let alert = app.alerts["Ошибка воспроизведения"]
+            XCTAssertTrue(alert.waitForExistence(timeout:12))
+            XCTAssertEqual(app.alerts.count,1)
+            XCTAssertTrue(alert.buttons["Подробнее"].exists)
+            alert.buttons["Закрыть"].tap()
+            expectation(for:NSPredicate(format:"hittable == true"),evaluatedWith:card)
+            waitForExpectations(timeout:8)
+            XCTAssertFalse(app.buttons["watch.playlist"].exists)
+            XCTAssertEqual(app.alerts.count,0)
+        }
+    }
+
+    @MainActor
     func testPlaylistExpandsAndChangesTrackAlongsideRecommendations() {
         continueAfterFailure = false
         let app = XCUIApplication()

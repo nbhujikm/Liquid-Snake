@@ -49,6 +49,8 @@ struct PanelChecks {
                 let right = metrics.sideFrame(left:false,center:center)
                 let compact = metrics.accessory(expanded:false)
                 let expanded = metrics.accessory(expanded:true)
+                checkDisclosure(metrics)
+                checkEdgeSplit(metrics)
                 precondition(compact.width >= 3*44 && compact.height >= 44 && compact.centerY == 0)
                 precondition(center.x-compact.width/2 >= left.maxX)
                 precondition(center.x+compact.width/2 <= right.minX)
@@ -60,6 +62,73 @@ struct PanelChecks {
             }
         }
         print("Native tab and accessory endpoints OK")
+    }
+
+    static func checkEdgeSplit(_ metrics:PanelMetrics) {
+        let start = metrics.edgeSplit(at:0)
+        let stretched = metrics.edgeSplit(at:0.48)
+        let end = metrics.edgeSplit(at:1)
+        let compact = metrics.accessory(expanded:false)
+        precondition(abs(start.player.width-metrics.glassWidth) < 0.001)
+        precondition(start.labels == 1 && start.content == 0)
+        if metrics.tabWidth > metrics.glassWidth {
+            precondition(stretched.halfWidth > start.halfWidth)
+            precondition(stretched.player.height < start.player.height)
+        }
+        precondition(stretched.home == 0 && stretched.labels == 0 && stretched.content == 0)
+        precondition(abs(end.player.width-compact.width) < 0.001 && end.content == 1)
+        precondition(abs(end.sideDiameter-metrics.compactHeight) < 0.001)
+        precondition(abs(end.sideX-(metrics.glassWidth-metrics.compactHeight)/2) < 0.001)
+        // Sample both directions and a reversal partway through the split.
+        for step in Array(0...100) + Array((0...100).reversed()) + Array(0...65) + Array((0...65).reversed()) {
+            let frame = metrics.edgeSplit(at:CGFloat(step)/100)
+            precondition(frame.player.centerY == 0)
+            precondition(frame.halfWidth >= metrics.glassWidth/2 && 2*frame.halfWidth <= metrics.tabWidth)
+            let gap = frame.sideX-(frame.sideDiameter+frame.player.width)/2
+            if step <= 48 { precondition(gap < 0) }
+            if frame.content > 0 { precondition(gap > metrics.mergeDistance) }
+            if step >= 55 {
+                for count in [4,5] {
+                    let left = frame.iconX("SHORTS",index:1,count:count)
+                    let right = frame.iconX("SEARCH",index:count-1,count:count)
+                    precondition(abs(left+frame.sideX) < 0.001 && abs(right-frame.sideX) < 0.001)
+                }
+            }
+        }
+    }
+
+    static func checkDisclosure(_ metrics:PanelMetrics) {
+        let start = metrics.disclosure(at:0)
+        let end = metrics.disclosure(at:1)
+        precondition(start.tabs == 0 && end.tabs == 1)
+        precondition(start.player.width == metrics.accessory(expanded:false).width)
+        precondition(abs(start.leadingWidth-metrics.compactHeight) < 0.001)
+        precondition(abs(end.player.width-metrics.glassWidth) < 0.001)
+        precondition(end.player.centerY == -metrics.rise && end.leadingWidth == metrics.glassWidth)
+        let early = metrics.disclosure(at:0.15)
+        precondition(early.player.centerY < 0 && early.player.width == start.player.width)
+        precondition(early.leadingWidth > early.searchWidth && early.tabs == 0)
+        let middle = metrics.disclosure(at:0.7)
+        precondition(middle.tabs > 0 && middle.tabs < 1)
+        precondition(middle.leadingWidth + middle.searchWidth >= metrics.glassWidth)
+        precondition(middle.player.width < end.player.width)
+        let separated = metrics.disclosure(at:0.84)
+        precondition(-separated.player.centerY > (separated.player.height+separated.height)/2)
+
+        for reduced in [true,false] {
+            precondition(metrics.farewell(remaining:0,reduced:reduced) == nil)
+            precondition(metrics.farewell(remaining:1,reduced:reduced) == nil)
+            let circle = metrics.farewell(remaining:0.45,reduced:reduced)!
+            precondition(circle.handOpacity == 1)
+            precondition(abs(circle.width-circle.height) < 0.001)
+            for step in 1..<100 {
+                let drop = metrics.farewell(remaining:CGFloat(step)/100,reduced:reduced)!
+                precondition(!reduced || drop.angle == 0)
+                if drop.handOpacity > 0 {
+                    precondition(-drop.centerY > metrics.glassHeight/2 + 15*metrics.scale)
+                }
+            }
+        }
     }
 
     static func checkHomeBar() {

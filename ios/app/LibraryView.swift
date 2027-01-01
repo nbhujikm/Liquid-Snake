@@ -17,7 +17,6 @@ struct LibraryView: SwiftUI.View {
     let model: Presentation
     let top, bottom: CGFloat
     @State private var filter = ""
-    @State private var confirming: AppleItem?
     @FocusState private var editing: Bool
 
     private var matches:[AppleCard] {
@@ -37,7 +36,8 @@ struct LibraryView: SwiftUI.View {
                 if let clear = page.action("FEED.CLEAR_HISTORY") {
                     Button(role:.destructive) {
                         editing = false
-                        confirming = clear
+                        model.confirmation = .init(command:clear,title:"Очистить историю просмотров?",
+                            button:"Очистить",message:"Все записи и сохранённые позиции на этом устройстве будут удалены.")
                     } label: {
                         Image(systemName:"trash").frame(width:44,height:44)
                     }.buttonStyle(RCButton(.circle)).accessibilityLabel("Очистить историю").accessibilityIdentifier("history.clear")
@@ -82,16 +82,8 @@ struct LibraryView: SwiftUI.View {
             }
         }.padding(.top,top)
             .background(Color(uiColor:.systemBackground))
-            .background {
-                if let clear = confirming {
-                    SystemAlertPresenter(title:"Очистить историю просмотров?",
-                        message:"Все записи и сохранённые позиции на этом устройстве будут удалены.",
-                        actions:[.init("Очистить",.destructive) { confirming = nil; model.perform(clear) },
-                                 .init("Отмена",.cancel) { confirming = nil }]).anchored
-                }
-            }
             .onChange(of:page.rows.isEmpty) { empty in
-                if empty { filter = ""; confirming = nil }
+                if empty { filter = "" }
             }
     }
 

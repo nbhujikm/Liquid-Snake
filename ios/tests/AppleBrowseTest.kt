@@ -420,7 +420,8 @@ class AppleBrowseTest {
         var emptyGuest = false
         val videos = listOf("AAAAAAAAAAA","BBBBBBBBBBB","AAAAAAAAAAA")
         var onlyListId = false
-        var invalidPosition = false
+        var panelIndex: (Int) -> Int? = { it }
+        var emptyPanel = false
         override fun sessionReady(token:Int,generation:Long,shortClip:Boolean,streams:AppleStreams) {}
         override fun configureMode(mode:String) {}
         override fun supportsPip() = false
@@ -452,12 +453,13 @@ class AppleBrowseTest {
             val seed = onlyListId && "videoId" !in body.orEmpty()
             val index = if (seed) 1 else videos.indices.single { """"index":$it""" in body.orEmpty() }
             check(seed || videos[index] in body.orEmpty())
-            val entries = videos.mapIndexed { n,id ->
+            val position = panelIndex(index)?.let { """"currentIndex":$it,""" }.orEmpty()
+            val entries = if (emptyPanel) "" else videos.mapIndexed { n,id ->
                 """{"playlistPanelVideoRenderer":{"videoId":"$id","selected":${n==index},"title":{"simpleText":"Item $n"},
                     "navigationEndpoint":{"watchEndpoint":{"playlistId":"PLtest","index":$n,"videoId":"$id","params":"entry-$n"}}}}"""
             }.joinToString()
             host.reply(ticket,200,"""{"contents":{"twoColumnWatchNextResults":{
-                "playlist":{"playlist":{"title":"Example","playlistId":"PLtest","totalVideos":3,"currentIndex":${if(invalidPosition) 8 else index},"contents":[$entries]}},
+                "playlist":{"playlist":{"title":"Example","playlistId":"PLtest","totalVideos":3,${position}"contents":[$entries]}},
                 "secondaryResults":{"secondaryResults":{"results":[{"compactVideoRenderer":{"videoId":"CCCCCCCCCCC"}}]}}
             }}}""")
         }
@@ -474,7 +476,7 @@ class AppleBrowseTest {
                 assertEquals(d.videos[1],video)
                 d.host.receive(ticket,video,1,0.5,60.0,1,0)
                 val first = d.until { it.playlistPage != null && it.lookup("NEXT",null) != null }
-                d.invalidPosition = true
+                d.panelIndex = { 8 }
                 d.click(first,"NEXT")
                 val kept = d.until { it.context == "WATCH" && it.message.isNotEmpty() }
                 assertEquals(1,kept.playlistPage?.position?.index)
@@ -483,6 +485,57 @@ class AppleBrowseTest {
                 assertEquals("Плеер не подтвердил переход",d.reports.removeAt(0))
             }
         } finally { d.shutdown() }
+    }
+
+    @Test fun playlistCardAcceptsZeroFromSelectedEndpointWhenPanelOmitsIndex() = runBlocking {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val d = PlaylistDevice().apply { panelIndex = { null } }
+        try {
+            withTimeout(10000) {
+                d.host.start()
+                d.click(d.until { it.lookup("PLAY_PLAYLIST","PLtest") != null },"PLAY_PLAYLIST","PLtest")
+                val (ticket,video) = d.presented.receive()
+                assertEquals(d.videos.first(),video)
+                d.host.receive(ticket,video,1,0.1,60.0,0,0)
+                val page = d.until { it.context == "WATCH" && it.playing && it.activeKey == video }
+                assertEquals(0,assertNotNull(page.playlistPage).position.index)
+                assertNotNull(page.lookup("MEDIA.PLAYLIST_ITEM","1"))
+                assertNull(page.lookup("PREVIOUS",null))
+            }
+        } finally { d.shutdown() }
+    }
+
+    @Test fun playlistCardRejectsInvalidPositionsAndEmptyPanelsBeforeStartingPlayer() = runBlocking {
+        suspend fun reject(reason:Int, configure:PlaylistDevice.() -> Unit) {
+            Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+            val d = PlaylistDevice().apply(configure)
+            try {
+                withTimeout(10000) {
+                    d.host.start()
+                    val home = d.until { it.lookup("PLAY_PLAYLIST","PLtest") != null }
+                    d.click(home,"PLAY_PLAYLIST","PLtest")
+                    val state = d.traceUntil { it.alert != null && it.current.events.any { event ->
+                        event.action == "PLAY_PLAYLIST" && event.stage == Stage.ACTIVATE && event.result == ResultKind.REJECTED
+                    } }
+                    val failure = assertNotNull(state.alert)
+                    assertEquals(FailureDomain.PLAYLIST_POSITION,failure.data.domain)
+                    assertEquals(reason,failure.data.code)
+                    assertNotNull(failure.generation)
+                    assertTrue(state.current.events.any { it.trace == failure.trace && it.action == "PLAY_PLAYLIST" &&
+                        it.stage == Stage.ACTIVATE && it.result == ResultKind.REJECTED })
+                    val back = d.until { it.context == "HOME" && it.message.isNotEmpty() && it.pendingKey.isEmpty() }
+                    assertNull(back.playlistPage)
+                    assertTrue(back.sessionKey.isEmpty())
+                    assertNull(back.lookup("MEDIA.PLAYLIST_ITEM",null))
+                    assertEquals(0,d.loads)
+                    while (d.reports.isEmpty()) yield()
+                    assertEquals("YouTube не подтвердил позицию в плейлисте",d.reports.removeAt(0))
+                }
+            } finally { d.shutdown() }
+        }
+        reject(4) { panelIndex = { -1 } }
+        reject(4) { panelIndex = { videos.size } }
+        reject(1) { emptyPanel = true }
     }
 
     @Test fun playlistAuthenticationIsScopedAndBounded() = runBlocking {
@@ -1482,6 +1535,53 @@ class AppleBrowseTest {
                 d.reports.clear()
             }
         } finally { d.shutdown() }
+    }
+
+    @Test fun clearJournalKeepsEventsRecordedWhileEarlierSegmentsAreBeingDeleted() = runBlocking {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val deleting = CompletableDeferred<Unit>()
+        val resume = java.util.concurrent.CountDownLatch(1)
+        val journalDisk = object : MemoryDisk() {
+            override fun removeSegment(key:String):Boolean {
+                deleting.complete(Unit)
+                check(resume.await(10,java.util.concurrent.TimeUnit.SECONDS))
+                return super.removeSegment(key)
+            }
+        }
+        val d = object : Device() { override val diagnosticDisk = journalDisk }
+        val newEvent = try {
+            withTimeout(10000) {
+                d.host.start()
+                val home = d.until { it.context == "HOME" && it.upNext != null }
+                d.click(home,"SELECT_ROOT","SETTINGS")
+                val settings = d.until { it.lookup("SUPERVISOR.CLEAR",null) != null }
+                val before = d.traceUntil { it.current.events.any { row -> row.action == "SELECT_ROOT" } }
+                d.click(settings,"SUPERVISOR.CLEAR")
+                deleting.await()
+                d.click(settings,"SELECT_ROOT","HOME")
+                val after = d.traceUntil { it.current.events.none { row -> row.stage == Stage.START } &&
+                    it.current.events.any { row -> row.action == "SELECT_ROOT" && row.stage == Stage.ACTIVATE &&
+                        row.result == ResultKind.OK } }
+                val event = after.current.events.single { it.action == "SELECT_ROOT" && it.stage == Stage.ACTIVATE &&
+                    it.result == ResultKind.OK }
+                assertTrue(before.current.events.any { it.stage == Stage.START })
+                assertTrue(event.number > before.current.events.last().number)
+                resume.countDown()
+                val complete = d.traceUntil { it.current.events.any { row -> row.action == "SUPERVISOR.CLEAR" &&
+                    row.stage == Stage.ACTIVATE && row.result == ResultKind.OK } }
+                assertTrue(complete.current.events.any { it.number == event.number })
+                assertNull(complete.problem)
+                assertEquals(0,d.loads)
+                event.number
+            }
+        } finally {
+            resume.countDown()
+            d.shutdown()
+        }
+        val persisted = journalDisk.files.values.flatMap { it.lineSequence().filter(String::isNotBlank).toList() }
+            .map { Json.parseToJsonElement(it).jsonObject }
+        assertTrue(persisted.none { it["stage"].string() == "START" })
+        assertEquals(1,persisted.count { it["sequence"].string() == newEvent.toString() })
     }
 
     @Test fun diagnosticsUsePublishedCommandsAndKeepPlaybackIdle() = runBlocking {

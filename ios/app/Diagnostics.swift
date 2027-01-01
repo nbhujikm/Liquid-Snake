@@ -2,121 +2,69 @@ import SwiftUI
 import UIKit
 import LiquidSnakeCore
 
-// Each request stays on its source screen. UIKit owns the dialog and its
-// dismissal. A blocked request waits for the current presentation to finish.
-struct SystemAlertPresenter: UIViewRepresentable {
+// One native alert per screen. Its identity belongs to the request, never to a
+// lazily mounted row or to the contents of a changing diagnostic snapshot.
+struct ScreenAlert {
     struct Action {
         let title:String
-        let style:UIAlertAction.Style
-        let run:() -> Void
-        init(_ title:String,_ style:UIAlertAction.Style = .default,_ run:@escaping () -> Void) {
+        let role:ButtonRole?
+        let run:@MainActor () -> Void
+        init(_ title:String,_ role:ButtonRole? = nil,_ run:@escaping @MainActor () -> Void) {
             self.title = title
-            self.style = style
+            self.role = role
             self.run = run
         }
     }
     let title:String
     let message:String
     let actions:[Action]
-    var sheet = false
+    var requestID:UUID?
 
-    final class Anchor: UIView, UIAdaptivePresentationControllerDelegate {
-        var request:SystemAlertPresenter?
-        weak var current:UIAlertController?
-        private var scheduled = false
-        private var handled = false
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            if window != nil { schedule() }
-        }
-        func schedule(after delay:Double = 0) {
-            guard !scheduled, !handled, current == nil, window != nil else { return }
-            scheduled = true
-            DispatchQueue.main.asyncAfter(deadline:.now()+delay) { [weak self] in
-                self?.scheduled = false
-                self?.show()
-            }
-        }
-        private func show() {
-            guard let request, let window, current == nil, !handled else { return }
-            var responder:UIResponder? = self
-            while let node = responder, !(node is UIViewController) { responder = node.next }
-            guard var host = responder as? UIViewController else { return }
-            while let parent = host.parent { host = parent }
-            guard window.isKeyWindow, host.view.window === window, host.presentedViewController == nil,
-                  !host.isBeingDismissed, !host.isBeingPresented else {
-                schedule(after:0.3)
-                return
-            }
-            let alert = UIAlertController(title:request.title,message:request.message,
-                                          preferredStyle:request.sheet ? .actionSheet : .alert)
-            for (index,item) in request.actions.enumerated() {
-                let action = UIAlertAction(title:item.title,style:item.style) { [weak self] _ in
-                    self?.choose(index)
-                }
-                alert.addAction(action)
-            }
-            if let popover = alert.popoverPresentationController {
-                popover.sourceView = self
-                popover.sourceRect = bounds
-                popover.permittedArrowDirections = []
-            }
-            current = alert
-            alert.presentationController?.delegate = self
-            host.present(alert,animated:true)
-        }
-        private func choose(_ index:Int) {
-            guard !handled, let request, request.actions.indices.contains(index) else { return }
-            handled = true
-            let run = request.actions[index].run
-            if let transition = current?.transitionCoordinator,
-               transition.animate(alongsideTransition:nil,completion:{ _ in run() }) { return }
-            run()
-        }
-        func presentationControllerDidDismiss(_ presentationController:UIPresentationController) {
-            if let index = request?.actions.firstIndex(where:{ $0.style == .cancel }) { choose(index) }
-        }
-    }
-
-    func makeUIView(context:Context) -> Anchor { Anchor() }
-    func updateUIView(_ view:Anchor,context:Context) {
-        view.request = self
-        view.schedule()
-    }
-    static func dismantleUIView(_ view:Anchor,coordinator:()) {
-        view.request = nil
-        if let alert = view.current, !alert.isBeingDismissed { alert.dismiss(animated:false) }
-    }
+    fileprivate var key:String { requestID?.uuidString ?? title + "\n" + message }
 }
 
-extension SystemAlertPresenter {
-    var anchored: some SwiftUI.View {
-        self.id([title,message]+actions.map(\.title))
-            .allowsHitTesting(false).accessibilityHidden(true)
-    }
-}
-
-private struct SystemMessage: ViewModifier {
+private struct ScreenAlerts: ViewModifier {
+    let request:ScreenAlert?
     let message:String
-    @State private var dismissed = false
+    @Environment(\.scenePhase) private var phase
+    @State private var dismissedMessage:String?
+    @State private var presentedKey:String?
+
+    private var alert:ScreenAlert? {
+        if let request { return request }
+        guard !message.isEmpty, message != dismissedMessage else { return nil }
+        return ScreenAlert(title:"Liquid Snake",message:message,actions:[
+            .init("ОК") { dismissedMessage = message }
+        ])
+    }
+
     func body(content:Content) -> some SwiftUI.View {
-        content.background {
-            if !message.isEmpty && !dismissed {
-                SystemAlertPresenter(title:"Liquid Snake",message:message,
-                    actions:[.init("ОК") { dismissed = true }]).anchored
+        let pending = alert
+        let key = pending?.key
+        let visible = SwiftUI.Binding(get:{ key != nil && presentedKey == key },set:{ value in
+            if !value && presentedKey == key { presentedKey = nil }
+        })
+        return content
+            .alert(pending?.title ?? "",isPresented:visible,presenting:pending) { dialog in
+                ForEach(dialog.actions,id:\.title) { action in
+                    Button(action.title,role:action.role) { action.run() }
+                }
+            } message: { dialog in
+                if !dialog.message.isEmpty { Text(dialog.message) }
             }
-        }.onChange(of:message) { _ in dismissed = false }
+            .onChange(of:message) { _ in dismissedMessage = nil }
+            .task(id:phase == .active ? key : nil) { @MainActor in
+                // Present only from a mounted screen in the active scene.
+                if !Task.isCancelled && phase == .active { presentedKey = key }
+            }
     }
 }
 
 extension SwiftUI.View {
-    func systemMessage(_ message:String) -> some SwiftUI.View {
-        modifier(SystemMessage(message:message))
+    func screenAlert(_ request:ScreenAlert? = nil,message:String = "") -> some SwiftUI.View {
+        modifier(ScreenAlerts(request:request,message:message))
     }
-}
 
-extension SwiftUI.View {
     @ViewBuilder func opaqueSheet(_ color:UIColor = .systemBackground) -> some SwiftUI.View {
         if #available(iOS 16.4, *) {
             presentationBackground(Color(uiColor:color))
@@ -133,6 +81,7 @@ struct LogRequest: Identifiable {
 }
 
 // The view retains only presentation requests. SUPERVISOR owns the journal.
+@MainActor
 final class LogModel: ObservableObject {
     @Published private(set) var state: TraceState?
     @Published private(set) var next: LogRequest?
@@ -189,7 +138,7 @@ struct LogSheet: SwiftUI.View {
     @State private var query = ""
     @State private var selected: String?
     @State private var copied = false
-    @State private var confirmClear = false
+    @State private var pendingClear: AppleItem?
     @State private var preparing = false
     @State private var file: SharedLog?
     @State private var problem: String?
@@ -206,6 +155,21 @@ struct LogSheet: SwiftUI.View {
         return session.events.filter { traces.contains($0.trace) }
     }
     private func command(_ action:String) -> AppleItem? { page?.items.first { $0.action == action } }
+    private var clearConfirmation:ScreenAlert? {
+        guard !preparing, let original = pendingClear,
+              let clear = command("SUPERVISOR.CLEAR"), clear.sameCommand(other:original) else { return nil }
+        return ScreenAlert(title:"Удалить журналы всех сеансов?",message:"",actions:[
+            .init("Удалить",.destructive) {
+                guard pendingClear?.sameCommand(other:clear) == true, !preparing else { return }
+                pendingClear = nil
+                selected = nil
+                query = ""
+                perform(clear,"")
+            },
+            .init("Отмена",.cancel) { pendingClear = nil }
+        ])
+    }
+
     private var retry: AppleItem? {
         guard let original = request.retry, let current = command("RETRY_PLAYBACK"),
               current.sameCommand(other:original), logs.state?.alert?.errorId == request.failure?.errorId else { return nil }
@@ -247,21 +211,9 @@ struct LogSheet: SwiftUI.View {
                 }))
             }
             if let clear = command("SUPERVISOR.CLEAR") {
-                Button("Очистить журнал",role:.destructive) { confirmClear = true }
+                Button("Очистить журнал",role:.destructive) { pendingClear = clear }
                     .disabled(preparing)
-                    .background {
-                        if confirmClear && !preparing {
-                            SystemAlertPresenter(title:"Удалить журналы всех сеансов?",message:"",actions:[
-                                .init("Удалить",.destructive) {
-                                    confirmClear = false
-                                    selected = nil
-                                    query = ""
-                                    perform(clear,"")
-                                },
-                                .init("Отмена",.cancel) { confirmClear = false }
-                            ]).anchored
-                        }
-                    }
+                    .accessibilityIdentifier("diagnostics.clear")
             }
         }
     }
@@ -300,7 +252,7 @@ struct LogSheet: SwiftUI.View {
                 }.padding()
             }
         }
-        .systemMessage(problem ?? logs.state?.problem ?? "")
+        .screenAlert(clearConfirmation,message:file == nil ? problem ?? logs.state?.problem ?? "" : "")
         .interactiveDismissDisabled(preparing)
         .onChange(of:logs.state?.problem) { message in if message != nil { preparing = false } }
         .onChange(of:logs.state?.archive?.name) { name in

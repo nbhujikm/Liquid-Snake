@@ -75,6 +75,28 @@ struct UILayoutChecks {
                     precondition(flight.sample(time:0,shrink:0).panel == bar)
                     precondition(flight.sample(time:1,shrink:0).video == target)
                     precondition(flight.sample(time:1,shrink:1).video == mini)
+                    let folded = flight.sample(time:1,shrink:1)
+                    precondition(abs(flight.videoRadius(folded)*mini.width/target.width-WatchFlight.miniRadius) < 0.001)
+                    precondition(flight.cornerRadius(at:0) == bar.height/2)
+                    precondition(flight.cornerRadius(at:1) == WatchFlight.watchRadius)
+                    let reveal = flight.sample(time:0.11,shrink:0)
+                    precondition(reveal.dockOpacity > 0 && reveal.dockOpacity < 1)
+                    precondition(reveal.contentOpacity == 0)
+                    var last = folded
+                    for step in 1...100 {
+                        let t = CGFloat(step)/100
+                        let opening = flight.sample(time:t,shrink:0)
+                        let closing = flight.sample(time:1,shrink:1-t)
+                        precondition(opening.dockOpacity <= last.dockOpacity)
+                        precondition(opening.contentOpacity >= last.contentOpacity)
+                        precondition(opening.fillOpacity >= last.fillOpacity)
+                        precondition(opening.backdropOpacity <= last.backdropOpacity)
+                        precondition(abs(opening.contentOpacity-closing.contentOpacity) < 0.001)
+                        precondition(flight.cornerRadius(at:t) > 0)
+                        last = opening
+                    }
+                    precondition(last.contentOpacity == 1 && last.dockOpacity == 0)
+                    precondition(last.fillOpacity == 1 && last.backdropOpacity == 0)
                     for phase:CGFloat in [0.25,0.5,0.75,1] {
                         for frame in [flight.sample(time:phase,shrink:0),
                                       flight.sample(time:1,shrink:1-phase)] {
