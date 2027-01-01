@@ -49,7 +49,7 @@ private fun reelRow(reel: JsonElement?, details: JsonElement? = reel.at(
 private fun playlistLaunch(endpoint: JsonElement?, playlistId: String): PlaylistLaunch? {
     val id = endpoint.field("videoId")?.takeIf(videoId::matches) ?: return null
     if (endpoint.field("playlistId") != playlistId) return null
-    return PlaylistLaunch(playlistId, id, endpoint.field("index")?.toIntOrNull() ?: 0)
+    return PlaylistLaunch(playlistId, id, endpoint.field("index")?.toIntOrNull() ?: 0, endpoint.field("params"))
 }
 
 private fun row(node: JsonObject): ContentRow? {
