@@ -944,35 +944,37 @@ private struct ShortsPanel: SwiftUI.View {
 
     private var capsules:some SwiftUI.View {
         let open = page.showsShortPanel && expanded
-        return ZStack {
+        return DockFarewell(metrics:metrics,reduced:reduceMotion,leaving:!page.showsShortPanel,
+                            remaining:open ? 1 : 0) { drop in
             DockDisclosure(metrics:metrics,presence:page.showsShortPanel ? 1 : 0,position:open ? 1 : 0) { layout,edge in
-                NavigationStrip(roots:roots,selected:page.showsShortPanel ? "SHORTS" : page.root == "SUBSCRIPTIONS" ? "HOME" : page.root,
-                                metrics:metrics,layout:layout ?? metrics.disclosure(at:1),edge:edge,
-                                locked:scrub.busy || typing || absorbing || !chrome.showsActions,
-                                namespace:glass,select:select)
-                    .chromeVisible(chrome.showsActions)
-                    .zIndex(edge == nil ? 0 : 1)
                 if page.showsShortPanel, let layout {
                     player(edge?.player ?? layout.player,reveal:edge?.content ?? 1)
                         .transition(.identity)
                 } else if let layout {
-                    // On return only the empty glass travels back. No stale Short controls.
                     let frame = edge?.player ?? layout.player
                     Color.clear.frame(width:frame.width,height:frame.height)
                         .dockGlass("accessory",namespace:glass)
                         .allowsHitTesting(false).accessibilityHidden(true).transition(.identity)
+                } else if let drop, drop.opacity > 0 {
+                    Text("✋").font(.system(size:24.5*metrics.scale))
+                        .rotationEffect(.radians(Double(drop.angle)),anchor:UnitPoint(x:0.5,y:0.8))
+                        .scaleEffect(reduceMotion ? 1 : 0.64+0.36*drop.handOpacity)
+                        .opacity(Double(drop.handOpacity))
+                        .frame(width:drop.width,height:drop.height)
+                        .dockGlass("accessory",namespace:glass)
+                        .offset(y:drop.centerY).opacity(Double(drop.opacity))
+                        .allowsHitTesting(false).accessibilityHidden(true).transition(.identity)
                 }
+                NavigationStrip(roots:roots,selected:page.showsShortPanel ? "SHORTS" : page.root == "SUBSCRIPTIONS" ? "HOME" : page.root,
+                                metrics:metrics,layout:layout ?? metrics.disclosure(at:1),edge:edge,
+                                namespace:glass,native:layout == nil && drop == nil,
+                                locked:scrub.busy || typing || absorbing || !chrome.showsActions,select:select)
+                    .chromeVisible(chrome.showsActions)
             }
             .animation(!reduceMotion && page.showsShortPanel ? NavigationMotion.disclosure : nil,value:open)
             .animation(reduceMotion ? nil : NavigationMotion.edgeSplit,value:page.showsShortPanel && !open)
-
-            // Compact Shorts removes the entire transition, including on fast re-entry.
-            if open || !page.showsShortPanel {
-                DockFarewell(metrics:metrics,namespace:glass,reduced:reduceMotion,remaining:open ? 1 : 0)
-                    .animation(open ? nil : .linear(duration:reduceMotion ? 0.22 : PanelMetrics.Farewell.duration),value:open)
-                    .transition(.identity)
-            }
         }
+        .animation(page.showsShortPanel ? nil : .linear(duration:reduceMotion ? 0.22 : PanelMetrics.Farewell.duration),value:open)
         .frame(width:width,height:2*metrics.baseline)
     }
 
@@ -2494,6 +2496,8 @@ private struct MainUI: SwiftUI.View {
                 .allowsHitTesting(mini || clip || page.watch)
                 .accessibilityHidden(!mini && !clip && !page.watch)
                 .zIndex(short ? 0 : 2)
+                .animation(nil,value:short)
+                .animation(nil,value:clip)
 
             if short {
                 if page.showsShortPanel && expanded && !clip {

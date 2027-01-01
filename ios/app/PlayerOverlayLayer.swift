@@ -160,7 +160,7 @@ struct PlayerOverlayLayer<ShortDrag: Gesture, Move: Gesture, Extras: SwiftUI.Vie
                     .transition(.opacity).allowsHitTesting(false)
             }
         }
-        .animation(reduced ? nil : NavigationMotion.spring,value:model.frameVideo == page.viewedKey)
+        .animation(short || reduced ? nil : NavigationMotion.spring,value:model.frameVideo == page.viewedKey)
         .gesture(move,including:mini ? .gesture : .subviews)
         .gesture(TapGesture().onEnded { tap() },including:mini ? .gesture : .subviews)
         .overlay(alignment:.top) {
