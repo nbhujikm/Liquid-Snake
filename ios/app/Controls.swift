@@ -247,6 +247,30 @@ struct CapsuleTravel {
     }
 }
 
+enum DockState: Equatable {
+    case standard, shortsCompact, shortsExpanded
+
+    func visible(inShorts:Bool) -> Self {
+        guard inShorts else { return .standard }
+        return self == .shortsExpanded ? .shortsExpanded : .shortsCompact
+    }
+
+    func shows(_ key:String) -> Bool {
+        self != .shortsCompact || key == "SHORTS" || key == "SEARCH"
+    }
+}
+
+// Only the dock mode and the selected tab drive the glass spring.
+struct DockSelection: Equatable {
+    let state: DockState
+    let key: String
+
+    init(state:DockState,root:String) {
+        self.state = state
+        key = state != .standard ? "SHORTS" : root == "SUBSCRIPTIONS" ? "HOME" : root
+    }
+}
+
 struct PanelMetrics {
     let glassWidth: CGFloat
     let glassHeight: CGFloat
@@ -261,7 +285,7 @@ struct PanelMetrics {
 
     var scale: CGFloat { glassWidth/380 }
     var rowHeight: CGFloat { max(44,46*scale) }
-    var gap: CGFloat { 7 }
+    var gap: CGFloat { 9 }
     var rise: CGFloat { (glassHeight+rowHeight)/2 + gap }
     var compactHeight: CGFloat { max(44,48*scale) }
     var dockHeight: CGFloat { baseline + glassHeight/2 }
@@ -282,6 +306,20 @@ struct PanelMetrics {
         CGRect(x:center.x+(left ? -glassWidth/2 : glassWidth/2-compactHeight),
                y:center.y-compactHeight/2,width:compactHeight,height:compactHeight)
     }
+    // Compact: the Shorts slot pins the left edge; Search takes the
+    // remaining space and pins the right. Other slots fold into Shorts.
+    func slot(_ key:String,count:Int,state:DockState) -> (width:CGFloat,button:CGFloat,leading:Bool) {
+        if state == .shortsCompact {
+            switch key {
+            case "SHORTS": return (compactHeight,compactHeight,true)
+            case "SEARCH": return (max(0,glassWidth-compactHeight),compactHeight,false)
+            default: return (0,compactHeight,key == "HOME")
+            }
+        }
+        let width = glassWidth/CGFloat(max(1,count))
+        return (width,width,key == "HOME" || key == "SHORTS")
+    }
+
     // Keep stationary glass shapes separated even after pixel rounding.
     var glassSpacing:CGFloat {
         let clearance = (glassWidth-accessory(expanded:false).width)/2-compactHeight
@@ -335,7 +373,7 @@ struct PlaybackLayout {
 #if canImport(UIKit)
 // One disclosure state per shell, with no frame clock or queued transitions.
 @MainActor final class PanelDriver: ObservableObject {
-    @Published var expanded = false
+    @Published var state:DockState = .standard
     private let impact = UIImpactFeedbackGenerator(style:.soft)
     func searchFeedback() { impact.impactOccurred() }
 }

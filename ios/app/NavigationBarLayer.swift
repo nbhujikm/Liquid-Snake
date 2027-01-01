@@ -28,12 +28,6 @@ enum NavigationMotion {
 }
 
 extension SwiftUI.View {
-    @ViewBuilder func accessoryTextTransition() -> some SwiftUI.View {
-        if #available(iOS 17.0,*) { self.contentTransition(.opacity).geometryGroup() }
-        else if #available(iOS 16.0,*) { self.contentTransition(.opacity) }
-        else { self }
-    }
-
     @ViewBuilder func dockSymbol() -> some SwiftUI.View {
         if #available(iOS 17.0,*) { self.contentTransition(.symbolEffect(.replace)) }
         else { self }
@@ -51,9 +45,9 @@ struct ChromeReveal: ViewModifier {
 }
 
 extension SwiftUI.View {
-    @MainActor @ViewBuilder func navigationGlass(_ id:String, group:String, in space:Namespace.ID) -> some SwiftUI.View {
+    @MainActor @ViewBuilder func navigationGlass(_ id:String, group:String?, active:Bool = true, in space:Namespace.ID) -> some SwiftUI.View {
         if #available(iOS 26.0,*) {
-            self.glassEffect(.regular.interactive(),in:Capsule())
+            self.glassEffect(active ? .regular.interactive() : .identity,in:Capsule())
                 .glassEffectID(id,in:space)
                 .glassEffectUnion(id:group,namespace:space)
                 .glassEffectTransition(.matchedGeometry)
@@ -65,8 +59,9 @@ extension SwiftUI.View {
 
 struct NavigationButtons: SwiftUI.View {
     let keys:[String]
-    let selected:String
-    let compact:Bool
+    let selection:DockSelection
+    private var compact:Bool { selection.state == .shortsCompact }
+    private var selected:String { selection.key }
     let metrics:PanelMetrics
     let space:Namespace.ID
     let select:(String) -> Void
@@ -74,6 +69,8 @@ struct NavigationButtons: SwiftUI.View {
     var body:some SwiftUI.View {
         HStack(spacing:0) {
             ForEach(keys,id:\.self) { key in
+                let visible = selection.state.shows(key)
+                let slot = metrics.slot(key,count:keys.count,state:selection.state)
                 Button { select(key) } label: {
                     VStack(spacing:2) {
                         Image(systemName:symbols[key] ?? "square.grid.2x2")
@@ -86,21 +83,34 @@ struct NavigationButtons: SwiftUI.View {
                         }
                     }
                     .foregroundStyle(selected == key ? Color.accentColor : Color.primary)
-                    .frame(minWidth:compact ? metrics.compactHeight : 44,
-                           maxWidth:compact ? metrics.compactHeight : .infinity)
-                    .frame(height:compact ? metrics.compactHeight : metrics.glassHeight)
+                    .frame(width:slot.button,height:compact ? metrics.compactHeight : metrics.glassHeight)
+                    .background {
+                        if selected == key {
+                            Capsule()
+                                .fill(Color(uiColor:.secondarySystemFill))
+                                .matchedGeometryEffect(id:"activeTab",in:space)
+                                .padding(4)
+                                .transition(.identity)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .navigationGlass(key,group:compact ? "button."+key : "tabs",in:space)
+                .navigationGlass(key,group:compact ? nil : "tabs",active:visible,in:space)
+                .opacity(visible ? 1 : 0)
+                .allowsHitTesting(visible)
+                .accessibilityHidden(!visible)
                 .accessibilityIdentifier("tab."+key)
                 .accessibilityLabel(labels[key] ?? key)
                 .accessibilityAddTraits(selected == key ? .isSelected : [])
                 .accessibilityHint(key == "SHORTS" && selected == key ?
                     (compact ? "Раскрыть навигацию" : "Свернуть навигацию") : "")
-                if compact && key == "SHORTS" { Spacer(minLength:0) }
+                .frame(width:slot.width,alignment:slot.leading ? .leading : .trailing)
             }
         }
-        .frame(width:metrics.glassWidth)
+        .frame(width:metrics.glassWidth,alignment:.leading)
+        .environment(\.layoutDirection,.leftToRight)
     }
 }

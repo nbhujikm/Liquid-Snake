@@ -528,6 +528,60 @@ final class ShortsPanelUITests: XCTestCase {
     }
 
     @MainActor
+    func testColdDisclosureWhileLoading() {
+        checkColdDisclosure(paused:false)
+    }
+
+    @MainActor
+    func testColdDisclosureWithPausedShort() {
+        checkColdDisclosure(paused:true)
+    }
+
+    @MainActor
+    private func checkColdDisclosure(paused:Bool) {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        if paused { app.launchArguments += ["-active-short"] }
+        app.launch()
+        let shorts = app.buttons["tab.SHORTS"]
+        let search = app.buttons["tab.SEARCH"]
+        let home = app.buttons["tab.HOME"]
+        let author = app.buttons["shorts.author"]
+        XCTAssertTrue(shorts.waitForExistence(timeout:25))
+        XCTAssertTrue(home.exists && search.exists)
+        let left = home.frame.minX
+        let right = search.frame.maxX
+        shorts.tap()
+        XCTAssertTrue(author.waitForExistence(timeout:10))
+        let center = paused ? app.buttons["player.RESUME"] : app.descendants(matching:.any)["shorts.loading"]
+        if paused {
+            XCTAssertTrue(app.buttons["shorts.tapToPause"].waitForExistence(timeout:10))
+            app.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.46)).tap()
+        }
+        XCTAssertTrue(center.waitForExistence(timeout:6))
+        for expanded in [false,true,false] {
+            // Let the previous spring settle before each tap, including the first one.
+            Thread.sleep(forTimeInterval:2.5)
+            XCTAssertEqual(app.buttons.matching(identifier:"tab.SEARCH").count,1)
+            XCTAssertTrue(shorts.isSelected && shorts.isHittable && search.isHittable)
+            XCTAssertEqual(search.frame.maxX,right,accuracy:1)
+            XCTAssertEqual(home.exists,expanded)
+            XCTAssertEqual((expanded ? home : shorts).frame.minX,left,accuracy:1)
+            XCTAssertEqual(center.frame.midX,app.frame.midX,accuracy:1.5)
+            XCTAssertEqual(center.frame.midY,app.frame.midY,accuracy:1.5)
+            XCTAssertFalse(author.frame.intersects(shorts.frame))
+            XCTAssertFalse(author.frame.intersects(search.frame))
+            if expanded { XCTAssertLessThan(author.frame.maxY,home.frame.minY) }
+            else { XCTAssertEqual(author.frame.midY,shorts.frame.midY,accuracy:1) }
+            shorts.tap()
+        }
+        XCTAssertTrue(home.waitForExistence(timeout:5))
+        home.tap()
+        XCTAssertTrue(author.waitForNonExistence(timeout:5))
+        XCTAssertTrue(home.isSelected && search.isHittable)
+    }
+
+    @MainActor
     func testRepeatedShortsEntryAndDisclosure() {
         continueAfterFailure = false
         let app = XCUIApplication()

@@ -49,6 +49,7 @@ struct PanelChecks {
                 let right = metrics.sideFrame(left:false,center:center)
                 let compact = metrics.accessory(expanded:false)
                 let expanded = metrics.accessory(expanded:true)
+                checkSlots(metrics)
                 checkEndpoints(metrics, center:center)
                 precondition(compact.width >= 3*44 && compact.height >= 44 && compact.centerY == 0)
                 precondition(center.x-compact.width/2 >= left.maxX)
@@ -61,6 +62,38 @@ struct PanelChecks {
             }
         }
         print("Native tab and accessory endpoints OK")
+    }
+
+    static func checkSlots(_ metrics:PanelMetrics) {
+        let keys = ["HOME","SHORTS","LIBRARY","SETTINGS","SEARCH"]
+        precondition(DockState.standard.visible(inShorts:true) == .shortsCompact)
+        precondition(DockState.shortsExpanded.visible(inShorts:true) == .shortsExpanded)
+        precondition(DockState.shortsExpanded.visible(inShorts:false) == .standard)
+        precondition(DockSelection(state:.standard,root:"SUBSCRIPTIONS").key == "HOME")
+        for state:DockState in [.standard,.shortsCompact,.shortsExpanded,.shortsCompact,.standard] {
+            let compact = state == .shortsCompact
+            let visible = keys.filter { state.shows($0) }
+            precondition(visible == (compact ? ["SHORTS","SEARCH"] : keys))
+            for root in keys {
+                let selection = DockSelection(state:state,root:root)
+                precondition(selection.key == (state == .standard ? root : "SHORTS"))
+                precondition(visible.contains(selection.key))
+            }
+            var x:CGFloat = 0
+            for key in keys {
+                let slot = metrics.slot(key,count:keys.count,state:state)
+                let left = slot.leading ? x : x+slot.width-slot.button
+                if compact && key != "SEARCH" {
+                    // Even the hidden buttons must unfold from the left capsule.
+                    precondition(abs(left) < 0.001 && slot.button == metrics.compactHeight)
+                } else if !compact {
+                    precondition(slot.width == slot.button && slot.button >= 44)
+                }
+                if key == "SEARCH" { precondition(abs(left+slot.button-metrics.glassWidth) < 0.001) }
+                x += slot.width
+            }
+            precondition(abs(x-metrics.glassWidth) < 0.001)
+        }
     }
 
     // SwiftUI owns interpolation. Validate both endpoints after reversing the selection.

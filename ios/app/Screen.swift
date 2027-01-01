@@ -658,7 +658,7 @@ private struct DescriptionSource: ViewModifier {
 private struct ShortsPanel: SwiftUI.View {
     let page: ApplePage
     let model: Presentation
-    let width: CGFloat
+    let metrics: PanelMetrics
     let availableHeight: CGFloat
     let safeBottom: CGFloat
     let share: () -> Void
@@ -671,15 +671,14 @@ private struct ShortsPanel: SwiftUI.View {
     @State private var owner = UUID()
     @GestureState private var draggingPanel = false
     private var travel: CapsuleTravel {
-        CapsuleTravel(limit:max(90,availableHeight*0.60-safeBottom-metrics.baseline-metrics.rowHeight/2-(expanded ? metrics.rise : 0)),
+        CapsuleTravel(limit:max(90,availableHeight*0.60-safeBottom-metrics.baseline-metrics.rowHeight/2-(state == .shortsExpanded ? metrics.rise : 0)),
                       intermediate:model.placement == .drawer)
     }
-    @SwiftUI.Binding var expanded: Bool
+    let state: DockState
     @SwiftUI.Binding var absorbing: Bool
     let namespace: Namespace.ID
     @EnvironmentObject private var scrub: ScrubLock
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var metrics: PanelMetrics { PanelMetrics(availableWidth:width) }
 
     private func settle(_ value:CGFloat, velocity:CGFloat = 0) {
         let read = value >= travel.limit
@@ -769,10 +768,8 @@ private struct ShortsPanel: SwiftUI.View {
                         if let title = card?.title, !title.isEmpty { Text(title).font(.caption.bold()) }
                         Text(name).font(.caption2)
                     }.lineLimit(1).frame(width:titleWidth,height:44)
-                        .accessoryTextTransition()
-                        .animation(reduceMotion ? nil : NavigationMotion.selection,value:card?.title)
-                        .animation(reduceMotion ? nil : NavigationMotion.selection,value:name)
-                        .frame(minWidth:0,maxWidth:.infinity).clipped().contentShape(Rectangle())
+                        .clipped()
+                        .contentShape(Rectangle())
                 }.accessibilityIdentifier("shorts.author").accessibilityHint("Описание ролика")
                 if send {
                     Button {
@@ -799,24 +796,26 @@ private struct ShortsPanel: SwiftUI.View {
     }
 
     var body: some SwiftUI.View {
-        GeometryReader { proxy in
-            accessory(proxy.size.width,proxy.size.height)
-        }
-        .frame(maxWidth:.infinity,maxHeight:.infinity)
-        .modifier(DescriptionSource(namespace:namespace))
-        .accessibilityAction(.escape) { settle(0) }
-        .accessibilityAction(named:Text("Раскрыть описание")) { openDescription() }
-        .onChange(of:draggingPanel) { active in
-            if !active && contact != nil {
-                if vertical == true { settle(travel.target(origin)) }
-                finishDrag()
+        let box = metrics.accessory(expanded:state == .shortsExpanded)
+        accessory(box.width,box.height)
+            .clipShape(Capsule())
+            .modifier(DescriptionSource(namespace:namespace))
+            .accessibilityAction(.escape) { settle(0) }
+            .accessibilityAction(named:Text("Раскрыть описание")) { openDescription() }
+            .onChange(of:draggingPanel) { active in
+                if !active && contact != nil {
+                    if vertical == true { settle(travel.target(origin)) }
+                    finishDrag()
+                }
             }
-        }
-        .onReceive(NotificationCenter.default.publisher(for:UIApplication.willResignActiveNotification)) { _ in
-            if contact != nil { settle(origin); finishDrag() }
-        }
-        .onChange(of:page.viewedKey) { _ in finishDrag(); settle(0) }
-        .onDisappear { finishDrag(); lift = 0; absorbing = false }
+            .onReceive(NotificationCenter.default.publisher(for:UIApplication.willResignActiveNotification)) { _ in
+                if contact != nil { settle(origin); finishDrag() }
+            }
+            .onChange(of:page.viewedKey) { _ in
+                finishDrag()
+                if lift != 0 || absorbing { settle(0) }
+            }
+            .onDisappear { finishDrag(); lift = 0; absorbing = false }
     }
 }
 
@@ -1858,9 +1857,8 @@ private struct MainUI: SwiftUI.View {
     @Namespace private var navigationSpace
     @Namespace private var playbackSpace
     @State private var searchFilter = "ALL"
-    private var expanded:Bool {
-        get { panelDriver.expanded }
-        nonmutating set { panelDriver.expanded = newValue }
+    private var dockState:DockState {
+        panelDriver.state.visible(inShorts:model.page?.showsShortPanel == true)
     }
     @State private var fullscreen = false
     @State private var absorbing = false
@@ -1950,7 +1948,7 @@ private struct MainUI: SwiftUI.View {
                         guard let page = model.page, page.scopeKey == key else { return }
                         model.playlistVideo = nil
                         if !page.showsShortPanel && !(page.root == "SHORTS" && page.context.hasPrefix("CHANNEL:")) {
-                            expanded = false
+                            panelDriver.state = .standard
                         }
                         absorbing = false
                         panel = nil
@@ -2203,17 +2201,15 @@ private struct MainUI: SwiftUI.View {
     private func navigation(_ page:ApplePage,_ size:CGSize,_ bottom:CGFloat,
                             _ metrics:PanelMetrics) -> some SwiftUI.View {
         let _ = UIRenderTracker.active?.record(.navigation)
-        let shorts = page.showsShortPanel
-        let compact = shorts && !expanded
-        let selected = shorts ? "SHORTS" : page.root == "SUBSCRIPTIONS" ? "HOME" : page.root
-        let keys = compact ? ["SHORTS"] + page.roots.filter { $0 == "SEARCH" } : page.roots
-        let accessory = metrics.accessory(expanded:expanded)
+        let state = dockState
+        let selection = DockSelection(state:state,root:page.root)
+        let accessory = metrics.accessory(expanded:state == .shortsExpanded)
         let controls = ZStack(alignment:.bottom) {
-            NavigationButtons(keys:keys,selected:selected,compact:compact,metrics:metrics,space:navigationSpace) { key in
+            NavigationButtons(keys:page.roots,selection:selection,metrics:metrics,space:navigationSpace) { key in
                 guard !typing, !scrub.busy, !absorbing, edgeScope == nil, panel != .shortDetails,
                       let current = model.page, current.scopeKey == page.scopeKey else { return }
                 if current.showsShortPanel && key == "SHORTS" {
-                    withAnimation(glassMotion) { expanded.toggle() }
+                    panelDriver.state = panelDriver.state == .shortsExpanded ? .shortsCompact : .shortsExpanded
                 } else if let command = current.action("SELECT_ROOT",key) {
                     if key == "SEARCH" { panelDriver.searchFeedback() }
                     model.perform(command)
@@ -2221,14 +2217,16 @@ private struct MainUI: SwiftUI.View {
             }
             .disabled(absorbing || scrub.busy || edgeScope != nil)
             .accessibilityHidden(absorbing || scrub.busy || edgeScope != nil)
-            if shorts {
-                ShortsPanel(page:page,model:model,width:size.width,
+            .zIndex(1)
+            if state != .standard {
+                ShortsPanel(page:page,model:model,metrics:metrics,
                             availableHeight:size.height,safeBottom:bottom,
                             share:{ panel = .share },showDescription:{ panel = .shortDetails },
-                            expanded:$panelDriver.expanded,absorbing:$absorbing,namespace:detailsZoom)
-                    .frame(width:accessory.width,height:accessory.height)
-                    .navigationGlass("accessory",group:"accessory",in:navigationSpace)
-                    .frame(height:compact ? accessory.height : accessory.height+metrics.gap+metrics.glassHeight,
+                            state:state,absorbing:$absorbing,namespace:detailsZoom)
+                    .transition(.asymmetric(insertion:.opacity,removal:.opacity.animation(
+                        reduceMotion ? nil : .easeOut(duration:0.08))))
+                    .navigationGlass("accessory",group:nil,in:navigationSpace)
+                    .frame(height:state == .shortsCompact ? accessory.height : accessory.height+metrics.gap+metrics.glassHeight,
                            alignment:.top)
                     .allowsHitTesting(edgeScope == nil)
             }
@@ -2238,9 +2236,7 @@ private struct MainUI: SwiftUI.View {
                 GlassEffectContainer(spacing:metrics.glassSpacing) { controls }
             } else { controls }
         }
-        .animation(glassMotion,value:selected)
-        .animation(glassMotion,value:compact)
-        .animation(glassMotion,value:shorts)
+        .animation(glassMotion,value:selection)
     }
 
     @ViewBuilder private func shortRail(_ page:ApplePage,_ size:CGSize,_ bottom:CGFloat,_ metrics:PanelMetrics) -> some SwiftUI.View {
@@ -2256,7 +2252,7 @@ private struct MainUI: SwiftUI.View {
                 let room = size.height-bottom-metrics.highEdge-120
                 let pitch = min(56,max(44,room/5))
                 let action = ClipActions(page:page,model:model,comments:{ openComments(page) },share:{ panel = .share },
-                                         covered:expanded && model.placement == .overlap,pitch:pitch)
+                                         covered:dockState == .shortsExpanded && model.placement == .overlap,pitch:pitch)
                 Group {
                     if room < 220 { ScrollView { action }.frame(width:48,height:max(60,room)) }
                     else { action }
@@ -2278,7 +2274,7 @@ private struct MainUI: SwiftUI.View {
         let canHide = !playerOptions && !choosingOutput && !page.chatOpen && !relatedOpen && shown && !mini && page.action("PAUSE") != nil && !page.buffering && !voiceOver
         let visible = !canHide || !controlsHidden || page.paused || page.buffering
         let panelMetrics = PanelMetrics(availableWidth:size.width)
-        let shortsHeight = expanded ? panelMetrics.highEdge : panelMetrics.compactHeight
+        let shortsHeight = dockState == .shortsExpanded ? panelMetrics.highEdge : panelMetrics.compactHeight
         let dock:CGFloat = page.showsShortPanel ? shortsHeight : short ? 52 : panelMetrics.dockHeight
         let ratio = model.videoAspect > 0 && model.videoAspect.isFinite ? model.videoAspect : 16.0/9.0
         let underneath = page.watch ? model.beneathWatch : (short ? nil : page)
@@ -2369,10 +2365,11 @@ private struct MainUI: SwiftUI.View {
                     }
                 }, controls:{
                     if (mini || clip || page.watch) && visible && (!watching || translation == 0) && slide == 0 && departing == 0 {
-                        movieControls(page,short:clip,mini:mini,wide:wide)
+                        movieControls(page,short:clip,mini:mini,wide:wide,shortTop:top+46,shortBottom:dock+bottom)
                             .padding(.horizontal,edge)
-                            .padding(.top,clip ? top+46 : full ? top : 0)
-                            .padding(.bottom,clip ? dock+bottom : full ? bottom : 0)
+                            .frame(width:clip ? size.width : nil,height:clip ? size.height : nil)
+                            .padding(.top,full ? top : 0)
+                            .padding(.bottom,full ? bottom : 0)
                     }
                 })
                 .clipShape(RoundedRectangle(cornerRadius:mini ? 16 : 16*CGFloat(collapse),style:.continuous))
@@ -2390,7 +2387,7 @@ private struct MainUI: SwiftUI.View {
                 .zIndex(short ? 0 : 2)
 
             if short {
-                if page.showsShortPanel && expanded && !clip {
+                if dockState == .shortsExpanded && !clip {
                     Color.clear.contentShape(Rectangle())
                         .gesture(shortDrag(page,height:size.height))
                         .accessibilityHidden(true)
@@ -2399,16 +2396,19 @@ private struct MainUI: SwiftUI.View {
                     shortHeader(page).modifier(ContextVisibility())
                     status(page)
                     Spacer(minLength:0)
-                    if !clip {
-                        if page.loading || page.buffering {
-                            LoadingGlass()
-                        } else { footer(page) }
+                    if !clip && !page.loading && !page.buffering {
+                        footer(page)
                         Spacer(minLength:0)
                     }
                     Color.clear.frame(height:dock).allowsHitTesting(false).accessibilityHidden(true)
                 }
                 .padding(.top,top).padding(.bottom,bottom)
                 .frame(width:size.width,height:size.height)
+            }
+            if short && !clip && (page.loading || page.buffering) {
+                LoadingGlass().accessibilityIdentifier("shorts.loading")
+                    .frame(width:size.width,height:size.height)
+                    .allowsHitTesting(false)
             }
             if page.showsShortPanel { shortRail(page,size,bottom,panelMetrics).zIndex(3) }
         }
@@ -2426,8 +2426,8 @@ private struct MainUI: SwiftUI.View {
         .onReceive(NotificationCenter.default.publisher(for:UIApplication.didBecomeActiveNotification)) { _ in
             if page.paused { locked = false; controlsHidden = false }
         }
-        .task(id:canHide && visible && !scrub.busy && !touching && slide == 0 && !expanded ? page.activeKey : "") {
-            guard canHide, visible, !scrub.busy, !touching, slide == 0, !expanded, !page.activeKey.isEmpty else { return }
+        .task(id:canHide && visible && !scrub.busy && !touching && slide == 0 && dockState != .shortsExpanded ? page.activeKey : "") {
+            guard canHide, visible, !scrub.busy, !touching, slide == 0, dockState != .shortsExpanded, !page.activeKey.isEmpty else { return }
             do { try await Task.sleep(nanoseconds:4_000_000_000) } catch { return }
             guard !Task.isCancelled, !playerOptions, !choosingOutput, !relatedOpen else { return }
             withAnimation(motion) { controlsHidden = true }
@@ -2629,9 +2629,7 @@ private struct MainUI: SwiftUI.View {
                 let dy = g.translation.height
                 guard !gestureBlocked, !absorbing, panel == nil, logSheet == nil, edgeScope == nil,
                       swipeBegan != nil || abs(dy) > abs(g.translation.width) else { return }
-                if page.showsShortPanel && expanded {
-                    withAnimation(glassMotion) { expanded = false }
-                }
+                if dockState == .shortsExpanded { panelDriver.state = .shortsCompact }
                 guard departing == 0, !page.viewedKey.isEmpty else { return }
                 if swipeBegan == nil { swipeBegan = g.time }
                 let available = page.action(dy < 0 ? "NEXT" : "PREVIOUS") != nil
@@ -2799,7 +2797,8 @@ private struct MainUI: SwiftUI.View {
         }.padding(.top).environment(\.colorScheme,.dark)
     }
 
-    private func movieControls(_ page: ApplePage, short: Bool, mini: Bool, wide: Bool) -> some SwiftUI.View {
+    private func movieControls(_ page: ApplePage, short: Bool, mini: Bool, wide: Bool,
+                               shortTop:CGFloat, shortBottom:CGFloat) -> some SwiftUI.View {
         let center = page.action("RETRY_PLAYBACK") ?? page.action("RESUME") ?? page.action("PAUSE")
         let full = page.watch && (fullscreen || wide) && !watchComments
         return ZStack {
@@ -2877,6 +2876,8 @@ private struct MainUI: SwiftUI.View {
                         .padding(.horizontal,9).padding(.vertical,2).controlGlass(Capsule()).padding(.horizontal,7)
                 }
             }
+            .padding(.top,short ? shortTop : 0)
+            .padding(.bottom,short ? shortBottom : 0)
             HStack(spacing:mini ? 12 : 26) {
                 if !short, let previous = page.action("PREVIOUS") { mediaButton(previous,compact:true) }
                 else if !short && !mini { Image(systemName:"backward.end.fill").frame(width:44,height:44).controlGlass(Circle()).opacity(0.46).allowsHitTesting(false).accessibilityHidden(true) }
