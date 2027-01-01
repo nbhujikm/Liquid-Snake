@@ -9,6 +9,20 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.collections.immutable.toPersistentHashMap
+
+// Optional local source. History never has a continuation, account or network request.
+interface LocalHistory {
+    val entries: StateFlow<List<HistoryRow>>
+    suspend fun remove(videoId:String?): Boolean
+}
+
+data class HistoryRow(val videoId:String, val title:String, val channel:String,
+                      val thumbnail:String?, val shortClip:Boolean, val progress:Double)
+
+private val removeHistory = Address.FEED.action("REMOVE_HISTORY")
+private val clearHistory = Address.FEED.action("CLEAR_HISTORY")
 
 private const val CHANNEL_CACHE_SIZE = 12
 
@@ -38,10 +52,12 @@ data class FeedView(
     val chatOpen:Boolean = false,val chatLines:List<LiveLine> = emptyList(),val chatError:String = "",
     val blocked:Boolean = false,
     val notices:NoticeInbox = NoticeInbox(),
+    val progress:Map<String,Double> = emptyMap(),
 )
 
 internal class Feed(private val scope: CoroutineScope, private val rememberLastVideo: Boolean,
-                    private val preloadShorts: Boolean = false) : CollectionSource, Executor, CommandProvider, Recoverable, SettingsOwner {
+                    private val preloadShorts: Boolean = false,
+                    private val localHistory:LocalHistory? = null) : CollectionSource, Executor, CommandProvider, Recoverable, SettingsOwner {
     override val address = Address.FEED
     private class Collection(
         val id: Long, var request: RequestContext, val retention: Retention,
@@ -112,6 +128,20 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
     private lateinit var net: Net
     private lateinit var supervisor: Supervisor
     private val view = MutableStateFlow(FeedView())
+    private var historyUpdates:Job? = null
+    private var historyProgress:Map<String,Double> = emptyMap()
+
+    private fun updateHistory(list:Collection, records:List<HistoryRow>) {
+        val entries = records.asSequence().filter { videoId.matches(it.videoId) && it.progress.isFinite() }
+            .distinctBy { it.videoId }.take(1000).toList()
+        list.rows = entries.map {
+            ContentRow(it.videoId,if (it.shortClip) ContentKind.SHORT else ContentKind.VIDEO,
+                title=it.title,channelName=it.channel,thumbnail=it.thumbnail)
+        }.snapshotList()
+        list.state = LoadState.READY
+        historyProgress = entries.associate { it.videoId to it.progress.coerceIn(0.0,1.0) }.toPersistentHashMap()
+        publish()
+    }
     override val snapshots = view.asStateFlow()
     private val collectionPublisher = Publication(Unit)
     override val changes = collectionPublisher.updates
@@ -343,6 +373,14 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         roots["HOME"] = create(RequestContext(ContextKind.HOME), Retention.CACHE).id
         roots["SUBSCRIPTIONS"] = create(RequestContext(ContextKind.SUBSCRIPTIONS), Retention.CACHE).id
         roots["SHORTS"] = create(RequestContext(ContextKind.SHORTS), Retention.CACHE, shorts = true).id
+        localHistory?.let { source ->
+            val list = create(RequestContext(ContextKind.LIBRARY),Retention.CACHE)
+            list.state = LoadState.READY
+            roots["LIBRARY"] = list.id
+            historyUpdates = scope.launch {
+                source.entries.collect { updateHistory(list,it) }
+            }
+        }
         publish()
         val home = current() ?: return
         val restoreGuest = rememberLastVideo && !net.accountSession.authenticated
@@ -516,6 +554,8 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
     }
 
     override suspend fun dispose() {
+        historyUpdates?.cancelAndJoin()
+        historyProgress = emptyMap()
         noticeJob?.cancelAndJoin()
         clearNotices()
         inboxPoll?.cancelAndJoin()
@@ -602,6 +642,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
 
     fun items(id:Long):List<ContentRow> {
         val c = collections[id] ?: return emptyList()
+        if (c.request.kind == ContextKind.LIBRARY) return c.rows
         val base = rawItems(id)
         val list = if (!net.youtubeFeeds && c.state == LoadState.LOADING && c.retryRefresh && c.prepared != null &&
             (c.request.kind != ContextKind.HOME || selected(c) == "all"))
@@ -696,7 +737,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
             replay?.takeIf { nav.context == "HOME" && root != null && selected(root) == "all" },
             collections[c?.commentsId]?.rows?.firstOrNull(),
             chat != null,chat?.lines.orEmpty(),chat?.error.orEmpty(),root?.channel?.id in options.blocked,
-            if (nav.context == "NOTIFICATIONS" && nav.scope == noticeScope) notices else NoticeInbox())
+            if (nav.context == "NOTIFICATIONS" && nav.scope == noticeScope) notices else NoticeInbox(),historyProgress)
         val actions = offers(nav)
         control.batch {
             offerPublisher.publish { actions }
@@ -716,6 +757,11 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         val owner = base(nav.context) ?: c
         val binding = Binding(scope = nav.scope, collection = c.id, content = c.focused ?: c.current?.id)
         fun data(action: Action) = add(Offer.to(Address.FEED, Group.FEED, action, binding))
+        if (c.request.kind == ContextKind.LIBRARY) {
+            if (c.rows.isNotEmpty()) data(clearHistory)
+            for (row in c.rows) add(Offer.to(address,Group.FEED,removeHistory,binding,row.id))
+            return@buildList
+        }
         fun route(action: Action, id: String? = null, b: Binding = binding) =
             add(Offer.to(Address.CONTROL, Group.FEED, action, b, id))
         if (nav.context == "SUBSCRIPTIONS") homeForSubscriptions(owner)?.let { home ->
@@ -1102,7 +1148,7 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
             }
         }
         val c = current(next.context)
-        if (c != null) {
+        if (c != null && c.request.kind != ContextKind.LIBRARY) {
             previewDiscussion(c)
             if (c.state == LoadState.READY) resolveTitles(c)
         }
@@ -1264,6 +1310,15 @@ internal class Feed(private val scope: CoroutineScope, private val rememberLastV
         if (binding?.scope != control.navigationSnapshot().scope || binding.collection != source.id)
             return Rejected("Представление изменилось")
         return when (action) {
+            removeHistory,clearHistory -> {
+                val sourceHistory = localHistory
+                if (sourceHistory == null || c.request.kind != ContextKind.LIBRARY)
+                    return Rejected("История недоступна")
+                val id = command.offer.contentId
+                if (action == removeHistory && (id == null || c.rows.none { it.id == id }))
+                    return Rejected("Запись уже удалена")
+                if (sourceHistory.remove(id)) Accepted() else Rejected("Не удалось изменить историю")
+            }
             startChat -> {
                 val video = c.current?.takeIf { binding.content == it.id } ?: return Rejected("Эфир недоступен")
                 openChat(c,video.id)

@@ -37,6 +37,7 @@ class Application private constructor(
             traceEnvironment: TraceEnvironment? = null,
             accountAdapter: AccountAdapter? = null,
             videoIdProvider: VideoIdProvider? = null,
+            localHistory: LocalHistory? = null,
         ): Application = withContext(dispatcher) {
             val scope = CoroutineScope(dispatcher + SupervisorJob())
             try {
@@ -46,7 +47,7 @@ class Application private constructor(
                     Net(scope, transport, parsingDispatcher, accountAdapter, videoIdProvider),
                     Control(scope),
                     Media(scope, player),
-                    Feed(scope, rememberLastVideo, preloadShorts),
+                    Feed(scope, rememberLastVideo, preloadShorts, localHistory),
                     Search(scope),
                     Settings(),
                 ) + modules
