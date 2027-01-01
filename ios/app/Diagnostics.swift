@@ -78,6 +78,7 @@ struct LogRequest: Identifiable {
     let id = UUID()
     let failure: TraceEvent?
     let retry: AppleItem?
+    var playback = false
 }
 
 // The view retains only presentation requests. SUPERVISOR owns the journal.
@@ -88,13 +89,28 @@ final class LogModel: ObservableObject {
     private var queue = [LogRequest]()
     private var lastAlert: String?
 
+    private(set) var lastFailure: LogRequest?
+
     func receive(_ value:TraceState, page:ApplePage?) {
         state = value
-        guard let event = value.alert, let key = event.errorId, key != lastAlert else { return }
-        lastAlert = key
-        let play = value.current.events.contains { $0.trace == event.trace && $0.generation != nil }
-        let retry = play ? page?.items.first { $0.action == "RETRY_PLAYBACK" } : nil
-        enqueue(LogRequest(failure:event,retry:retry))
+        let events = value.alerts
+        guard let latest = events.last?.errorId else {
+            lastAlert = nil
+            lastFailure = nil
+            return
+        }
+        guard latest != lastAlert else { return }
+        let start = events.lastIndex { $0.errorId == lastAlert }.map { $0 + 1 } ?? 0
+        lastAlert = latest
+        for event in events.dropFirst(start) {
+            let play = value.current.events.contains {
+                $0.trace == event.trace && ($0.generation != nil || $0.action == "PLAY_PLAYLIST")
+            }
+            let retry = play ? page?.items.first { $0.action == "RETRY_PLAYBACK" } : nil
+            let request = LogRequest(failure:event,retry:retry,playback:play)
+            lastFailure = request
+            enqueue(request)
+        }
     }
 
     func history() {
@@ -103,7 +119,10 @@ final class LogModel: ObservableObject {
     }
     private func enqueue(_ request:LogRequest) {
         if next == nil { next = request }
-        else if queue.count < 8 { queue.append(request) }
+        else {
+            if queue.count >= 32 { queue.removeFirst() }
+            queue.append(request)
+        }
     }
     func consume() {
         next = queue.isEmpty ? nil : queue.removeFirst()
@@ -138,6 +157,8 @@ struct LogSheet: SwiftUI.View {
     @State private var query = ""
     @State private var selected: String?
     @State private var copied = false
+    @State private var details: LogRequest?
+    private var selection: LogRequest { details ?? request }
     @State private var pendingClear: AppleItem?
     @State private var preparing = false
     @State private var file: SharedLog?
@@ -149,7 +170,7 @@ struct LogSheet: SwiftUI.View {
     }
     private var rows: [TraceEvent] {
         guard let session else { return [] }
-        if let event = request.failure { return session.events.filter { $0.trace == event.trace } }
+        if let event = selection.failure { return session.events.filter { $0.trace == event.trace } }
         if query.isEmpty { return session.events }
         let traces = Set(session.events.filter { $0.errorId?.localizedCaseInsensitiveContains(query) == true }.map(\.trace))
         return session.events.filter { traces.contains($0.trace) }
@@ -171,13 +192,13 @@ struct LogSheet: SwiftUI.View {
     }
 
     private var retry: AppleItem? {
-        guard let original = request.retry, let current = command("RETRY_PLAYBACK"),
-              current.sameCommand(other:original), logs.state?.alert?.errorId == request.failure?.errorId else { return nil }
+        guard let original = selection.retry, let current = command("RETRY_PLAYBACK"),
+              current.sameCommand(other:original), logs.state?.alert?.errorId == selection.failure?.errorId else { return nil }
         return current
     }
 
     @ViewBuilder private var heading: some SwiftUI.View {
-        if let event = request.failure {
+        if let event = selection.failure {
             Text("Не удалось завершить действие").font(.title2.bold()).accessibilityAddTraits(.isHeader)
             Text(event.summary).textSelection(.enabled)
             if event.data.status?.intValue == 403 {
@@ -195,6 +216,10 @@ struct LogSheet: SwiftUI.View {
             }
         } else if let state = logs.state {
             Text("Диагностика").font(.title.bold()).accessibilityAddTraits(.isHeader)
+            if selected == nil, let last = logs.lastFailure {
+                Button("Последняя ошибка") { details = last }
+                    .accessibilityIdentifier("diagnostics.lastFailure")
+            }
             Menu {
                 Button("Текущий сеанс") { selected = nil }
                 ForEach(state.previous,id:\.id) { item in
@@ -221,6 +246,9 @@ struct LogSheet: SwiftUI.View {
     var body: some SwiftUI.View {
         VStack(alignment:.leading,spacing:0) {
             HStack {
+                if details != nil {
+                    Button("Назад") { details = nil; copied = false }.disabled(preparing)
+                }
                 Text("Liquid Snake").font(.headline)
                 Spacer()
                 Button("Закрыть") { dismiss() }.disabled(preparing)
@@ -239,20 +267,25 @@ struct LogSheet: SwiftUI.View {
                         Button {
                             problem = nil
                             preparing = true
-                            perform(export,request.failure?.errorId ?? session?.id ?? "")
+                            perform(export,selection.failure?.errorId ?? session?.id ?? "")
                         } label: {
                             Label("Выгрузить логи",systemImage:"square.and.arrow.up")
                                 .frame(maxWidth:.infinity,minHeight:34)
                         }.buttonStyle(.borderedProminent).disabled(preparing || logs.state?.exporting == true)
                     }
                     if preparing { ProgressView("Подготовка архива") }
-                    if request.failure != nil {
+                    if selection.failure != nil {
                         DisclosureGroup("Подробнее") { timeline }
                     } else { timeline }
                 }.padding()
             }
         }
-        .screenAlert(clearConfirmation,message:file == nil ? problem ?? logs.state?.problem ?? "" : "")
+        .screenAlert(clearConfirmation)
+        .overlay {
+            NonBlockingAlertOverlay(request:nil,message:file == nil ? problem ?? logs.state?.problem ?? "" : "") {
+                problem = ""
+            }
+        }
         .interactiveDismissDisabled(preparing)
         .onChange(of:logs.state?.problem) { message in if message != nil { preparing = false } }
         .onChange(of:logs.state?.archive?.name) { name in

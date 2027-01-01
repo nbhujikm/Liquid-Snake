@@ -35,10 +35,10 @@ workflows:
         - content: |-
             #!/usr/bin/env bash
             set -euo pipefail
-            node --test ios/tests/player.test.cjs
+            node --test ios/tests/native-player.test.cjs
             ./gradlew :shared:desktopTest
             python3 ios/tests/check_boundaries.py
-            for suite in ios.WebPlayerTest ios.AppleBrowseTest ios.PilotStreamsTest DiagnosticsTest; do
+            for suite in ios.NativePlayerAdapterTest ios.AppleBrowseTest ios.PilotStreamsTest DiagnosticsTest; do
               test -f "shared/build/test-results/desktopTest/TEST-liquidsnake.$suite.xml"
             done
             IOS_SDK_MAJOR=27 GITHUB_RUN_NUMBER="${BITRISE_BUILD_NUMBER:?}" bash ios/package.sh

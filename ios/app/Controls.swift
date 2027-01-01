@@ -195,11 +195,6 @@ struct ChannelHeaderLayout {
 }
 
 enum DockMotion {
-    static func smooth(_ value:CGFloat) -> CGFloat {
-        let t = min(1,max(0,value))
-        return t*t*(3-2*t)
-    }
-
     // SwiftUI's spring takes velocity in remaining distances per second.
     static func velocity(_ points:CGFloat, distance:CGFloat) -> Double {
         guard points.isFinite, distance.isFinite, abs(distance) >= 1 else { return 0 }
@@ -279,6 +274,7 @@ struct PanelMetrics {
         // At narrow widths a 44 pt target uses some of the nominal 18 unit gap.
         min(6*scale,max(0,66*scale-compactHeight-1))
     }
+    // Endpoints only. The system animates the change between the two rows.
     struct Accessory {
         let width, height, centerY: CGFloat
     }
@@ -286,101 +282,6 @@ struct PanelMetrics {
     func accessory(expanded:Bool) -> Accessory {
         Accessory(width:expanded ? glassWidth : min(248*scale,glassWidth-2*(compactHeight+mergeDistance)),
                   height:expanded ? rowHeight : compactHeight,centerY:expanded ? -rise : 0)
-    }
-
-    struct Disclosure {
-        let player:Accessory
-        let height, leadingWidth, searchWidth, iconShift, tabs:CGFloat
-    }
-
-    // Motion II, "От краёв". Distances are in points from the centre of the
-    // measured tab strip. The three pieces stay on one horizontal axis.
-    struct EdgeSplit {
-        let phase, halfWidth, sideX, sideDiameter:CGFloat
-        let player:Accessory
-        var iconsDocked:Bool { phase >= 0.55 }
-        var labels:CGFloat { 1-DockMotion.smooth(phase/0.43) }
-        var home:CGFloat { 1-DockMotion.smooth((phase-0.11)/0.24) }
-        var content:CGFloat { DockMotion.smooth((phase-0.71)/0.29) }
-
-        func iconX(_ key:String,index:Int,count:Int) -> CGFloat {
-            let scale = halfWidth/190
-            let pitch = 364/CGFloat(max(1,count))
-            let first = (pitch-364)/2
-            let x = first+CGFloat(index)*pitch
-            switch key {
-            case "SHORTS", "SEARCH":
-                let edge = key == "SHORTS" ? first : -first
-                let tab = (x+(edge-x)*DockMotion.smooth(phase/0.42))*scale
-                let side = key == "SHORTS" ? -sideX : sideX
-                return tab+(side-tab)*DockMotion.smooth((phase-0.29)/0.26)
-            case "HOME": return (x-12*(1-home))*scale
-            default: return (x-18*(1-labels))*scale
-            }
-        }
-    }
-
-    func edgeSplit(at position:CGFloat) -> EdgeSplit {
-        let p = min(1,max(0,position))
-        let stretch = DockMotion.smooth(p/0.48)
-        let settle = DockMotion.smooth((p-0.49)/0.51)
-        let separation = DockMotion.smooth((p-0.29)/0.48)
-        let margin = min(9*scale,(tabWidth-glassWidth)/2)
-        let half = glassWidth/2 + margin*stretch*(1-settle)
-        let compact = accessory(expanded:false)
-        let height = compact.height + (glassHeight-compact.height)*(1-stretch)/(1+0.25*stretch)
-        let side = height-4*scale*sin(.pi*settle)
-        let x = half-side/2
-        let end = (compact.width-compact.height)/2
-        let line = x+(end-x)*separation
-        return EdgeSplit(phase:p,halfWidth:half,sideX:x,sideDiameter:side,
-                         player:Accessory(width:2*line+height,height:height,centerY:0))
-    }
-
-    // One reversible spring. The accessory clears the buttons before it widens.
-    // The leading edge travels most of the distance while Search stays docked.
-    func disclosure(at position:CGFloat) -> Disclosure {
-        let p = min(1,max(0,position))
-        let overshoot = max(0,position-1)
-        let lift = p + 0.48*p*(1-p)
-        let widen = max(0,(p-0.2)/0.8)
-        let compact = accessory(expanded:false)
-        let player = Accessory(
-            width:compact.width + (glassWidth-compact.width)*(widen*widen + 0.6*overshoot),
-            height:compactHeight + (rowHeight-compactHeight)*lift,
-            centerY: -rise*(lift+overshoot))
-        let height = compactHeight + (glassHeight-compactHeight)*p
-        let span = glassWidth-height
-        return Disclosure(player:player,height:height,
-                          leadingWidth:glassWidth-span*(1-p)*(1-p),
-                          searchWidth:height+span*0.08*DockMotion.smooth(p/0.62),
-                          iconShift:DockMotion.smooth(p/0.86),
-                          tabs:DockMotion.smooth((p-0.52)/0.37))
-    }
-
-    struct Farewell {
-        static let duration:TimeInterval = 0.60
-        let width, height, centerY, handOpacity, angle, opacity:CGFloat
-    }
-
-    // The decoration has no resting state. Its lifetime is the outgoing glass.
-    func farewell(remaining:CGFloat,reduced:Bool) -> Farewell? {
-        guard remaining > 0, remaining < 1 else { return nil }
-        let t = 1-remaining
-        let close = DockMotion.smooth(t/0.55)
-        let sink = DockMotion.smooth((t-0.55)/0.45)
-        let u = 1-0.48*close-0.52*sink
-        let hand = DockMotion.smooth((0.69-u)/0.12)*DockMotion.smooth((u-0.29)/0.19)
-        let diameter = 44.2*scale
-        let width = glassWidth+(diameter-glassWidth)*close
-        let height = rowHeight+(diameter-rowHeight)*close
-        let y = reduced ? -rise : -(rise+5.1*scale*close)*(1-sink)
-        let clearance = DockMotion.smooth((-y-glassHeight/2-15*scale)/(10*scale))
-        let seconds = t*CGFloat(Farewell.duration)
-        let angle = reduced ? 0 : 0.47*sin(2*CGFloat.pi*4.4*seconds-0.7)
-        return Farewell(width:reduced ? diameter : width,height:height,centerY:y,
-                        handOpacity:hand*clearance,angle:angle,
-                        opacity:reduced ? hand : 1-DockMotion.smooth((sink-0.32)/0.6))
     }
     func sideFrame(left:Bool,center:CGPoint) -> CGRect {
         CGRect(x:center.x+(left ? -glassWidth/2 : glassWidth/2-compactHeight),
@@ -395,8 +296,6 @@ struct PanelMetrics {
 // The two sheets meet at the actual moving player edge. At the dock the
 // source thumbnail and bar are separate, so the first part closes that gap.
 struct WatchFlight {
-    static let miniRadius:CGFloat = 14
-    static let watchRadius:CGFloat = 20
     let source, target, mini, bar: CGRect
     let screen: CGSize
 
@@ -404,11 +303,6 @@ struct WatchFlight {
         let video, panel: CGRect
         let phase: CGFloat
         var playerBottomY:CGFloat { video.maxY }
-        // The same curves run backwards under a drag, including a cancelled one.
-        var dockOpacity:CGFloat { 1-DockMotion.smooth(phase/0.22) }
-        var fillOpacity:CGFloat { DockMotion.smooth((phase-0.08)/0.78) }
-        var contentOpacity:CGFloat { DockMotion.smooth((phase-0.23)/0.72) }
-        var backdropOpacity:CGFloat { 1-DockMotion.smooth((phase-0.72)/0.28) }
     }
 
     func sample(time:CGFloat, shrink:CGFloat) -> Sample {
@@ -425,26 +319,13 @@ struct WatchFlight {
         let start = visible.isEmpty ? target : visible
         let video = interpolate(interpolate(start,target,t),mini,drag)
         if phase <= 0 { return Sample(video:video,panel:bar,phase:0) }
-        let edge = DockMotion.smooth(phase*4)
+        let edge = min(1,phase*4)
         let y = edge == 1 ? video.maxY : bar.minY+(video.maxY-bar.minY)*edge
         let x = bar.minX*(1-edge)
         let right = bounds.maxX-(bounds.maxX-bar.maxX)*(1-edge)
         let bottom = bounds.maxY-(bounds.maxY-bar.maxY)*(1-phase)
         let panel = CGRect(x:x,y:y,width:right-x,height:max(0,bottom-y))
         return Sample(video:video,panel:panel,phase:phase)
-    }
-
-    func cornerRadius(at phase:CGFloat) -> CGFloat {
-        let start = bar.height/2
-        return start + (min(Self.watchRadius,start)-start)*DockMotion.smooth(phase)
-    }
-
-    // The mask precedes the transform. Compensate for its scale so a collapsed
-    // WATCH meets the mini player with the same on-screen radius.
-    func videoRadius(_ sample:Sample) -> CGFloat {
-        let scale = sample.video.width/max(1,target.width)
-        let radius = Self.miniRadius + (Self.watchRadius-Self.miniRadius)*sample.phase
-        return radius/max(0.01,scale)
     }
 }
 

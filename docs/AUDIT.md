@@ -19,7 +19,7 @@
 SceneDelegate → Delegate → AppleHost → Application.create → SUPERVISOR → connect → init
 MainUI / PlayerUI → AppleScreen → Ui.activate → CONTROL → исполнитель
 SEARCH / FEED → NET → YouTubeSource → NetworkTransport → AppleServices
-MEDIA → WebPlayer → NativeMovie → AppleHost → PilotStreams → NetworkTransport
+MEDIA → NativePlayerAdapter → NativeMovie → AppleHost → PilotStreams → NetworkTransport
 AppleStreams → NativeMovie → AVPlayer → PlayerFrame → MEDIA
 NET.Account → AppleAccountServices → GoogleAccount → OAuth / channels.list
 Модули и адаптеры → SUPERVISOR → Ui.traces → AppleLogDisplay → LogSheet
@@ -31,7 +31,7 @@ LogSheet → Ui.activate → CONTROL → SUPERVISOR → TraceArchive → сис�
 | Сцена и видимость | [AppHost.swift](../ios/app/AppHost.swift) Delegate.connect создаёт связку один раз. [Application.kt](../shared/src/commonMain/kotlin/liquidsnake/Application.kt) регистрирует блоки. Runtime.kt запускает UI последним | При повторном соединении меняется окно. AppleHost.close отменяет получение потоков. SUPERVISOR снимает подписки, вызывает disconnect и dispose в обратном порядке |
 | Пользователь, опубликованный AppleItem | [AppleHost.kt](../ios/bridge/AppleHost.kt) сохраняет Command. [Control.kt](../shared/src/commonMain/kotlin/liquidsnake/Control.kt) activate 258 проверяет актуальность до и после подготовки. Завершение проверяется по снимку владельца | Отзыв предложения и смена scope исключают повтор старого действия. История принадлежит CONTROL |
 | QUERY, вкладка, курсор | SEARCH подтверждает запрос, [Feed.kt](../shared/src/commonMain/kotlin/liquidsnake/Feed.kt) load 311 владеет коллекцией. NET проверяет сессию и нормализует ответ | Замена операции отменяет предыдущую. Проверяются ревизия и владелец. Временные коллекции освобождаются при снятии удержания |
-| PLAY, ID и occurrence | [Media.kt](../shared/src/commonMain/kotlin/liquidsnake/Media.kt) start 536 создаёт поколение, [WebPlayer.kt](../ios/bridge/WebPlayer.kt) load 98 ждёт подтверждения. NativeMovie.refresh проверяет токен и готовность слоя. MEDIA сверяет кадр до confirm | stop 216 отзывает токен. NativeMovie.clear снимает наблюдателей, отменяет получение потоков, подготовку дорожек и seek. restore 627 сохраняет sessionId с новым поколением |
+| PLAY, ID и occurrence | [Media.kt](../shared/src/commonMain/kotlin/liquidsnake/Media.kt) start создаёт поколение, [NativePlayerAdapter.kt](../ios/bridge/NativePlayerAdapter.kt) load ждёт подтверждения. NativeMovie.refresh проверяет токен и готовность слоя. MEDIA сверяет кадр до confirm | stop отзывает токен. NativeMovie.clear снимает наблюдателей, отменяет получение потоков, подготовку дорожек и seek. restore сохраняет sessionId с новым поколением |
 | Поверхность UIView | [Screen.swift](../ios/app/Screen.swift) MovieSlot 198, PlayerUI 1039, MainUI 1109. Геометрия и жесты локальны | Исчезновение экрана отсоединяет поверхность. При показе отсутствует вызов PLAY |
 | Настройки и хранение | SETTINGS направляет изменение владельцу. Значение детализации публикует SUPERVISOR. PersistentStorage разделяет ключи блоков | Уход из настроек отзывает команды. Сохранение детализации между запусками пока не реализовано |
 | Аккаунт | [Account.kt](../shared/src/commonMain/kotlin/liquidsnake/Account.kt) входит в NET. Вход, смена и выход доступны в SETTINGS. [GoogleAccount.swift](../ios/app/GoogleAccount.swift) проверяет state и PKCE. Подтверждение требует ответа channels.list | Своё поколение сессии, без кэша профиля. Отмена сохраняет предыдущую сессию. Выход удаляет локальный refresh token. При закрытии отзываются запросы |
@@ -50,7 +50,7 @@ LogSheet → Ui.activate → CONTROL → SUPERVISOR → TraceArchive → сис�
 
 ## Риски
 
-- Delegate создаёт один NativeMovie. Movie.swift и Player.html исключены из сборки SABR. WebPlayer служит адаптером. DualSourcePlayer в AppleHost не подключён. Тесты JavaScript относятся к прежнему пути.
+- Delegate создаёт один NativeMovie. Старый HTML-плеер удалён. NativePlayerAdapter служит адаптером. DualSourcePlayer в AppleHost не подключён. Проверка native-player контролирует изоляцию нативного плеера.
 - В исходном коде один вызов ShortsPanel. Дублирование на устройстве не воспроизведено. [Controls.swift](../ios/app/Controls.swift) PanelDriver 502–539 сверяет идентичность CADisplayLink. Экземпляр теперь хранится в Screen. Формулы PanelMotion, варианты А/Б/В, скорость и Reduce Motion не менялись.
 - Исторический HTTP 403 №7 относится к первому POST SABR после получения страницы. Из ответа нельзя вывести необходимость входа Google. В 320676c старый механизм исключён из iOS. Доступ к удалённому HLS не проверяет прежний POST.
 - Перед переносом в coreios сверить `fa7ac37`, `f405f6b` и `5718679` с изменениями поверхности, встроенных контролов и PiP. Перенос до приёмки не выполнялся.
@@ -63,7 +63,7 @@ LogSheet → Ui.activate → CONTROL → SUPERVISOR → TraceArchive → сис�
 |---|---|---|
 | Main.java, Api.java | NET, GoogleAccount, отдельный Keychain | Команды проверены на ПК. Профиль требует устройства |
 | Streams.java | Публичные адреса пилота читает [PilotProbe.java](../tools/PilotProbe.java) на ПК. [PilotStreams.kt](../ios/bridge/PilotStreams.kt) реализует получение открытых форматов на устройстве через NetworkTransport | Проверены удалённые плейлисты и выбор резервной пары для Watch и Shorts на ПК |
-| Playback.java | MEDIA, WebPlayer, NativeMovie, один AVPlayer | [PilotPlayback.swift](../ios/app/PilotPlayback.swift) готовит удалённый HLS, MP4 или единую композицию из AVC и AAC. Декодирование на iPhone ещё не проверено |
+| Playback.java | MEDIA, NativePlayerAdapter, NativeMovie, один AVPlayer | [PilotPlayback.swift](../ios/app/PilotPlayback.swift) готовит удалённый HLS, MP4 или единую композицию из AVC и AAC. Декодирование на iPhone ещё не проверено |
 | NativePanel.java, VideoTime.java | PlayerUI и команды MEDIA | TimeTest прошёл с -ea. Скорость, выбор качества, режим аудио, закладки пилота и ссылка с временем пока не перенесены |
 | Фильтр Shorts | FEED и CONTROL | Оставлены собственные вкладка, выбор и возврат. Фильтр пилота не переносился |
 

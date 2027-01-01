@@ -3,7 +3,8 @@ import WebKit
 import LiquidSnakeCore
 
 // Called serially on the diagnostic worker. Files contain only allowlisted events.
-private final class LogFiles: DiagnosticDisk {
+private final class LogFiles: DiagnosticDisk, DiagnosticDiskStatus {
+    private(set) var lastErrorCode: Int32 = 0
     private let directory = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)
         .first?.appendingPathComponent("Diagnostics",isDirectory:true)
 
@@ -32,19 +33,36 @@ private final class LogFiles: DiagnosticDisk {
             }
             let data = Data(lines.utf8)
             if !fm.fileExists(atPath:url.path) {
-                try data.write(to:url,options:[.atomic,.completeFileProtectionUntilFirstUserAuthentication])
-            } else {
-                let handle = try FileHandle(forWritingTo:url)
-                defer { try? handle.close() }
-                guard try handle.seekToEnd() + UInt64(data.count) <= 256*1024 else { return false }
-                try handle.write(contentsOf:data)
+                try Data().write(to:url,options:[.atomic,.completeFileProtectionUntilFirstUserAuthentication])
             }
+            let handle = try FileHandle(forWritingTo:url)
+            do {
+                guard try handle.seekToEnd() + UInt64(data.count) <= 256*1024 else {
+                    throw CocoaError(.fileWriteOutOfSpace)
+                }
+                try handle.write(contentsOf:data)
+                try handle.synchronize()
+                try handle.close()
+            } catch {
+                try? handle.close()
+                throw error
+            }
+            lastErrorCode = 0
             return true
-        } catch { return false }
+        } catch {
+            lastErrorCode = Int32(clamping:(error as NSError).code)
+            return false
+        }
     }
     func removeSegment(key:String) -> Bool {
         guard let url = file(key) else { return false }
-        do { try FileManager.default.removeItem(at:url); return true } catch { return false }
+        do {
+            try FileManager.default.removeItem(at:url)
+            return true
+        } catch {
+            lastErrorCode = Int32(clamping:(error as NSError).code)
+            return false
+        }
     }
 }
 
@@ -190,9 +208,8 @@ final class Delegate: UIResponder, UIApplicationDelegate, AppleHistoryServices, 
     }
     fileprivate func resignActive() {
         InteractionWindow.current?.releaseTouch()
-        host.leavingForeground()
     }
-    fileprivate func becomeActive() { host.cancelHandoff() }
+    fileprivate func becomeActive() { host.active() }
     fileprivate func enterBackground() {
         guard !background else { return }
         background = true

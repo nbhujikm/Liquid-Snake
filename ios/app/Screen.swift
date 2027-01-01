@@ -746,8 +746,10 @@ private struct ShortsPanel: SwiftUI.View {
     @EnvironmentObject private var scrub: ScrubLock
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var glass
+    @State private var waving = false
     let driver: PanelDriver
     private var metrics: PanelMetrics { PanelMetrics(availableWidth:width) }
+    private var compact:Bool { page.showsShortPanel && !expanded }
 
     private func select(_ key: String) {
         guard !scrub.busy, !absorbing, let current = model.page, current.scopeKey == page.scopeKey else { return }
@@ -834,7 +836,7 @@ private struct ShortsPanel: SwiftUI.View {
         let name = [card?.author,card?.channelKey].compactMap { $0 }.first { !$0.isEmpty } ?? (page.loading || page.detailsLoading ? "Загрузка…" : "Автор недоступен")
         let confirmed = page.playingShort && page.activeKey == page.viewedKey && page.pendingKey.isEmpty
         let send = travel.intermediate
-        let titleWidth = max(44,w-96)
+        let titleWidth = max(44,metrics.accessory(expanded:expanded).width-96)
         return GeometryReader { geo in
             HStack(spacing:0) {
                 Button { openAuthor() } label: {
@@ -874,7 +876,8 @@ private struct ShortsPanel: SwiftUI.View {
         .id(page.viewedKey)
     }
 
-    private func player(_ frame:PanelMetrics.Accessory, reveal:CGFloat) -> some SwiftUI.View {
+    private var player: some SwiftUI.View {
+        let frame = metrics.accessory(expanded:expanded)
         let drawer = min(max(0,lift),travel.step)
         let revealed = travel.step > 0 ? drawer/travel.step : 0
         let w = drawer > 0 ? max(frame.width,224) : frame.width
@@ -903,10 +906,7 @@ private struct ShortsPanel: SwiftUI.View {
             }
         }
         .dockGroup()
-        .blur(radius:6.5*(1-reveal))
-        .opacity(Double(reveal))
         .dockGlass("accessory",namespace:glass)
-        .allowsHitTesting(reveal > 0.5).accessibilityHidden(reveal <= 0.5)
         .modifier(DescriptionSource(namespace:namespace))
         .accessibilityAction(.escape) { settle(0) }
         .accessibilityAction(named:Text("Раскрыть описание")) { openDescription() }
@@ -943,39 +943,40 @@ private struct ShortsPanel: SwiftUI.View {
     }
 
     private var capsules:some SwiftUI.View {
-        let open = page.showsShortPanel && expanded
-        return DockFarewell(metrics:metrics,reduced:reduceMotion,leaving:!page.showsShortPanel,
-                            remaining:open ? 1 : 0) { drop in
-            DockDisclosure(metrics:metrics,presence:page.showsShortPanel ? 1 : 0,position:open ? 1 : 0) { layout,edge in
-                if page.showsShortPanel, let layout {
-                    player(edge?.player ?? layout.player,reveal:edge?.content ?? 1)
-                        .transition(.identity)
-                } else if let layout {
-                    let frame = edge?.player ?? layout.player
-                    Color.clear.frame(width:frame.width,height:frame.height)
-                        .dockGlass("accessory",namespace:glass)
-                        .allowsHitTesting(false).accessibilityHidden(true).transition(.identity)
-                } else if let drop, drop.opacity > 0 {
-                    Text("✋").font(.system(size:24.5*metrics.scale))
-                        .rotationEffect(.radians(Double(drop.angle)),anchor:UnitPoint(x:0.5,y:0.8))
-                        .scaleEffect(reduceMotion ? 1 : 0.64+0.36*drop.handOpacity)
-                        .opacity(Double(drop.handOpacity))
-                        .frame(width:drop.width,height:drop.height)
-                        .dockGlass("accessory",namespace:glass)
-                        .offset(y:drop.centerY).opacity(Double(drop.opacity))
-                        .allowsHitTesting(false).accessibilityHidden(true).transition(.identity)
-                }
-                NavigationStrip(roots:roots,selected:page.showsShortPanel ? "SHORTS" : page.root == "SUBSCRIPTIONS" ? "HOME" : page.root,
-                                metrics:metrics,layout:layout ?? metrics.disclosure(at:1),edge:edge,
-                                namespace:glass,native:layout == nil && drop == nil,
-                                locked:scrub.busy || typing || absorbing || !chrome.showsActions,select:select)
-                    .chromeVisible(chrome.showsActions)
+        ZStack {
+            NavigationStrip(roots:roots,selected:page.showsShortPanel ? "SHORTS" : page.root == "SUBSCRIPTIONS" ? "HOME" : page.root,
+                            metrics:metrics,compact:compact,locked:scrub.busy || typing || absorbing || !chrome.showsActions,
+                            namespace:glass,select:select)
+                .chromeVisible(chrome.showsActions)
+            if page.showsShortPanel {
+                player.transition(reduceMotion ? .identity : .scale(scale:0.94).combined(with:.opacity))
             }
-            .animation(!reduceMotion && page.showsShortPanel ? NavigationMotion.disclosure : nil,value:open)
-            .animation(reduceMotion ? nil : NavigationMotion.edgeSplit,value:page.showsShortPanel && !open)
+            if #available(iOS 18.0,*) {
+                // Give the disappearing accessory a native, non-blocking farewell.
+                Image(systemName:"hand.raised.fill")
+                    .font(.title2).foregroundStyle(.yellow)
+                    .symbolEffect(.wiggle,options:.nonRepeating,isActive:waving && !reduceMotion)
+                    .frame(width:metrics.rowHeight,height:metrics.rowHeight)
+                    .controlGlass(Circle())
+                    .offset(y:-metrics.rise)
+                    .opacity(waving ? 1 : 0)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+                    .onChange(of:page.showsShortPanel && expanded) { wasExpanded, isExpanded in
+                        guard wasExpanded && !page.showsShortPanel else {
+                            if isExpanded { waving = false }
+                            return
+                        }
+                        withAnimation(NavigationMotion.selection,completionCriteria:.logicallyComplete) {
+                            waving = true
+                        } completion: {
+                            withAnimation(NavigationMotion.spring) { waving = false }
+                        }
+                    }
+            }
         }
-        .animation(page.showsShortPanel ? nil : .linear(duration:reduceMotion ? 0.22 : PanelMetrics.Farewell.duration),value:open)
         .frame(width:width,height:2*metrics.baseline)
+        .animation(reduceMotion ? nil : NavigationMotion.spring,value:expanded)
+        .animation(reduceMotion ? nil : NavigationMotion.selection,value:page.showsShortPanel)
     }
 
     @ViewBuilder private var joinedGlass:some SwiftUI.View {
@@ -2063,6 +2064,7 @@ private struct MainUI: SwiftUI.View {
     @State private var locked = false
     @GestureState private var touching = false
     @State private var pocket = CGPoint(x:1,y:1)
+    @State private var flightTime:CGFloat = 0
     @State private var finishing:String?
     @State private var tapped:VideoOrigin?
     @GestureState private var grab: CGPoint?
@@ -2098,6 +2100,7 @@ private struct MainUI: SwiftUI.View {
                             tapped = model.tappedVideo
                             model.tappedVideo = nil
                         } else {
+                            flightTime = 0
                             tapped = nil
                             finishing = nil
                         }
@@ -2204,9 +2207,17 @@ private struct MainUI: SwiftUI.View {
             if let page = model.page, model.playlistVideo != nil { SavePlaylist(page:page,model:model,afterDismiss:$afterPlaylistDismissal).opaqueSheet() }
         }
         .onPreferenceChange(PlaylistNotice.self) { playlistNotice = $0 }
-        .screenAlert(warnings,message:screenMessage)
+        .screenAlert(warnings)
+        .overlay {
+            NonBlockingAlertOverlay(request:logNotice,message:noticeMessage) {
+                dismissedMessage = combinedMessage
+                if logNotice?.failure != nil { model.logs.consume() }
+            }
+        }
         .onChange(of:confirmationExpired) { if $0 { model.confirmation = nil } }
-        .onChange(of:warningMessage) { _ in dismissedMessage = nil }
+        .onChange(of:combinedMessage) { message in
+            if message.isEmpty { dismissedMessage = nil }
+        }
         .onReceive(model.logs.$next) { next in
             logNotice = next
             if let next, next.failure == nil, canPresentAlert { logSheet = next }
@@ -2214,7 +2225,6 @@ private struct MainUI: SwiftUI.View {
         .onChange(of:playerOptions) { if !$0 { controlsHidden = false; resumeLogSheet() } }
         .onChange(of:choosingOutput) { if !$0 { resumeLogSheet() } }
         .sheet(item:$logSheet,onDismiss:{
-            if logNotice?.failure != nil { dismissedMessage = warningMessage }
             model.logs.consume()
         }) { request in
             LogSheet(logs:model.logs,request:request,page:model.page) { item,text in
@@ -2266,6 +2276,14 @@ private struct MainUI: SwiftUI.View {
         model.problem.isEmpty ? (model.page?.message ?? "") : model.problem
     }
 
+    private var combinedMessage:String {
+        warningMessage.isEmpty ? screenMessage : warningMessage
+    }
+
+    private var noticeMessage:String {
+        combinedMessage == dismissedMessage ? "" : combinedMessage
+    }
+
     private var confirmationExpired:Bool {
         guard let confirmation = model.confirmation else { return false }
         return model.page?.items.contains { $0.sameCommand(other:confirmation.command) } != true
@@ -2283,9 +2301,7 @@ private struct MainUI: SwiftUI.View {
                 .init("Отмена",.cancel) { model.confirmation = nil }
             ])
         }
-        if let request = logNotice, let event = request.failure {
-            return failureAlert(request,event)
-        } else if model.page?.action("NET.SOURCE_LOGIN") != nil {
+        if model.page?.action("NET.SOURCE_LOGIN") != nil {
             return ScreenAlert(title:"Сессия YouTube истекла",
                 message:"Войдите для Главной и Shorts. Если отложить вход, на Главной появятся подписки.",
                 actions:[
@@ -2294,10 +2310,6 @@ private struct MainUI: SwiftUI.View {
                 ])
         } else if model.signInNeeded {
             return signInAlert
-        } else if !warningMessage.isEmpty && warningMessage != dismissedMessage {
-            return ScreenAlert(title:"Liquid Snake",message:warningMessage,actions:[
-                .init("ОК") { dismissedMessage = warningMessage }
-            ])
         }
         return nil
     }
@@ -2312,30 +2324,7 @@ private struct MainUI: SwiftUI.View {
             message:"Войдите в Google для оценок, подписок и сохранения видео.",actions:actions)
     }
 
-    private func failureAlert(_ request:LogRequest,_ event:TraceEvent) -> ScreenAlert {
-        let finish: @MainActor () -> Void = {
-            dismissedMessage = warningMessage
-            model.logs.consume()
-        }
-        var actions = [ScreenAlert.Action]()
-        if let original = request.retry, let current = model.page?.action("RETRY_PLAYBACK"),
-           current.sameCommand(other:original), model.logs.state?.alert?.errorId == event.errorId {
-            actions.append(.init("Повторить") { finish(); model.perform(current) })
-        }
-        let playback = request.retry != nil || model.logs.state?.current.events.contains(where:{
-            $0.trace == event.trace && $0.generation != nil
-        }) == true
-        if playback && !event.summary.isEmpty {
-            actions.append(.init("Скопировать диагностику") {
-                UIPasteboard.general.string = event.summary
-                finish()
-            })
-        }
-        actions.append(.init("Подробнее") { logSheet = request })
-        actions.append(.init("Закрыть",.cancel,finish))
-        return ScreenAlert(title:playback ? "Ошибка воспроизведения" : "Не удалось завершить действие",
-            message:warningMessage.isEmpty ? event.summary : warningMessage,actions:actions,requestID:request.id)
-    }
+
     private func openChat(_ page:ApplePage) {
         if page.signedIn { model.perform(page.action("FEED.OPEN_CHAT")) }
         else { model.signInNeeded = true }
@@ -2419,9 +2408,11 @@ private struct MainUI: SwiftUI.View {
             abs(navigationBounds.midX-size.width/2) < 2 ? navigationBounds : fallbackBar
         let miniRect = CGRect(origin:origin,size:CGSize(width:miniWidth,height:miniWidth/ratio))
         let flight = WatchFlight(source:source?.rect ?? target,target:target,mini:miniRect,bar:bar,screen:size)
+        let clock:CGFloat = page.watch && !full && !reduceMotion ? flightTime : 1
+        let sample = flight.sample(time:clock,shrink:progress)
         let watching = page.watch && !full
         let backdrop = model.channelBackdrop(for:page)
-        return WatchStage(flight:flight,watching:watching,time:page.watch ? 1 : 0,shrink:progress) { sample in
+        return ZStack(alignment:.topLeading) {
             if let card = backdrop {
                 Artwork(demoKey:card.key,source:card.imageURL).frame(width:size.width,height:size.height)
                     .background(Color.black).clipped().zIndex(0.1)
@@ -2430,7 +2421,7 @@ private struct MainUI: SwiftUI.View {
             ZStack {
                 if let base = underneath {
                     hierarchy(base,size,top,bottom)
-                        .opacity(watching ? Double(sample.backdropOpacity) : 1)
+                        .opacity(watching && sample.phase == 1 ? 0 : 1)
                         .allowsHitTesting(!page.watch && !full && !scrub.busy && edgeScope == nil)
                         .accessibilityHidden(page.watch || full)
                         .transition(reduceMotion ? .identity : .move(edge:.trailing))
@@ -2457,6 +2448,13 @@ private struct MainUI: SwiftUI.View {
                 .allowsHitTesting(!scrub.busy && edgeScope == nil)
                 .modifier(WatchPanel(flight:flight,sample:sample))
                 .zIndex(1)
+                .task(id:page.scopeKey) {
+                    guard !reduceMotion && flightTime == 0 else { return }
+                    await Task.yield()
+                    if !Task.isCancelled {
+                        withAnimation(NavigationMotion.spring) { flightTime = 1 }
+                    }
+                }
             }
             // Move the same movie view in every mode. Only its bounds change.
             PlayerOverlayLayer(page:page,movie:movie,preview:preview,previewKey:model.previewKey,
@@ -2487,8 +2485,7 @@ private struct MainUI: SwiftUI.View {
                             .padding(.bottom,clip ? dock+bottom : full ? bottom : 0)
                     }
                 })
-                .clipShape(RoundedRectangle(cornerRadius:mini ? WatchFlight.miniRadius :
-                    watching ? flight.videoRadius(sample) : 0,style:.continuous))
+                .snakeCorners()
                 .modifier(WatchVideoFlight(target:target,video:watching ? sample.video : target))
                 .offset(x:mini ? origin.x : 0,y:playerTop)
                 // Closing has no destination frame. Never interpolate back to the watch origin.
@@ -2496,8 +2493,6 @@ private struct MainUI: SwiftUI.View {
                 .allowsHitTesting(mini || clip || page.watch)
                 .accessibilityHidden(!mini && !clip && !page.watch)
                 .zIndex(short ? 0 : 2)
-                .animation(nil,value:short)
-                .animation(nil,value:clip)
 
             if short {
                 if page.showsShortPanel && expanded && !clip {
@@ -2521,7 +2516,7 @@ private struct MainUI: SwiftUI.View {
                 .frame(width:size.width,height:size.height)
             }
             if let base = short ? page : underneath, !full && !base.roots.isEmpty {
-                NavigationBarLayer(size:size,bottom:bottom,opacity:watching ? sample.dockOpacity : 1) {
+                NavigationBarLayer(size:size,bottom:bottom,hidden:watching) {
                     ShortsPanel(page:base,model:model,width:size.width,roots:base.roots,
                             availableHeight:size.height,safeBottom:bottom,
                             comments:{ openComments(page) },share:{ panel = .share },
@@ -2532,7 +2527,6 @@ private struct MainUI: SwiftUI.View {
                     .transition(.identity)
             }
         }
-        .animation(watching && !reduceMotion ? .timingCurve(0.38,0,0.25,1,duration:0.38) : nil,value:page.watch)
         .frame(width:size.width,height:size.height,alignment:.topLeading)
         .background((short || full) ? Color.black : Color(uiColor:.systemBackground))
         .environment(\.colorScheme,(short || full) ? .dark : colorScheme)
@@ -2870,7 +2864,7 @@ private struct MainUI: SwiftUI.View {
                 Glyph(name:"chevron.down",title:page.canMinimize ? "Свернуть в мини-плеер" : "Назад") {
                     if page.canMinimize { minimize(page) }
                     else { fullscreen = false; model.perform(back) }
-                }
+                }.accessibilityIdentifier("watch.back")
             }
             if wide, let card = page.current {
                 VStack(alignment:.leading,spacing:3) {

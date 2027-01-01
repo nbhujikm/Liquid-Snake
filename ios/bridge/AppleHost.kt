@@ -255,7 +255,7 @@ class AppleScreen internal constructor(
     fun activate(item: AppleItem, text: String, seconds: Double) = submit(item, text, seconds)
 }
 
-class AppleHost(private val services: AppleServices, private val surface: WebSurface,
+class AppleHost(private val services: AppleServices, private val surface: NativeSurface,
                 mount: Mount, private val display: AppleDisplay) {
     val screen = AppleScreen(PlayerSurface(mount::attach, mount::detach), ::activate)
     private val history = (services as? AppleHistoryServices)?.let(::DeviceHistory)
@@ -285,7 +285,12 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
         val owner = NetworkSession(1)
         YouTubeSource(network,Dispatchers.Default) { owner }
     }
-    private val player = WebPlayer(surface) { playlistSource }
+    private val errors = CoroutineExceptionHandler { _, _ ->
+        // Never cancel sibling subscriptions or create a second application.
+        scope.launch { if (!closing) app?.observerFailed() }
+    }
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + errors)
+    private val player = NativePlayerAdapter(surface,scope) { playlistSource }
     private var sessionRequest: Job? = null
     fun cancelSession() {
         sessionRequest?.cancel()
@@ -310,7 +315,9 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
             val owner = previewEpoch
             val task = scope.launch(start=CoroutineStart.LAZY) {
                 try {
-                    val stream = PilotStreams.resolve(network,id,allowAccount=false)
+                    val stream = scope.playbackStep(20000,"Превышено время подготовки видео") {
+                        PilotStreams.resolve(network,id,allowAccount=false)
+                    }
                     if (isActive && owner == previewEpoch && id in neighbours) {
                         clips[id] = stream
                         output.prepareClip(stream)
@@ -325,7 +332,6 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
     }
 
     fun requestSession(token: Int, video: String) {
-        val native = surface as? NativeSurface ?: return
         val generation = player.generation(token) ?: return
         if (!player.presenting(video)) return
         cancelSession()
@@ -336,7 +342,9 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
         }
         sessionRequest = scope.launch(player.trace(token) ?: kotlin.coroutines.EmptyCoroutineContext) {
             val streams = try {
-                (if (short) clips[video] else null) ?: PilotStreams.resolve(network,video).also {
+                (if (short) clips[video] else null) ?: scope.playbackStep(20000,"Нет ответа при выборе формата") {
+                    PilotStreams.resolve(network,video)
+                }.also {
                     if (!it.reusableAsGuest && it.accountEpoch != activeAccountEpoch())
                         throw StreamUnavailable("Player · сеанс изменился",FailureDomain.LOGIN_REQUIRED)
                 }
@@ -344,9 +352,10 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
             catch (failure: Exception) {
                 if (isActive && player.generation(token) == generation)
                     player.nativeFailure(token,when (failure) {
-                        is AppleTransportFailure, is StreamUnavailable -> failure.message ?: "Поток недоступен"
+                        is AppleTransportFailure, is StreamUnavailable, is PlaybackTimeout -> failure.message ?: "Поток недоступен"
                         else -> "Ошибка получения потоков"
                     },when (failure) {
+                        is PlaybackTimeout -> FailureDomain.TIMEOUT
                         is StreamUnavailable -> failure.domain
                         is AppleTransportFailure -> failure.details.domain ?: FailureDomain.OTHER
                         else -> FailureDomain.KOTLIN
@@ -355,24 +364,23 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
             }
             if (isActive && player.generation(token) == generation) {
                 if (short && video in neighbours && streams.reusableAsGuest) clips[video] = streams
-                native.sessionReady(token, generation, short, streams)
+                try {
+                    surface.sessionReady(token, generation, short, streams)
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) {
+                    player.nativeFailure(token,"Не удалось передать поток плееру",FailureDomain.KOTLIN)
+                }
             }
         }
     }
     fun playbackFailure(token: Int, reason: String) {
         player.nativeFailure(token, reason)
     }
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var app: Application? = null
     private var visibility: ((Boolean) -> Unit)? = null
     private var visible = true
     private var visiblePage: ApplePage? = null
-    private var nextClip: AppleCard? = null
     private var previewEpoch = 1L
-    private fun stage() {
-        val next = nextClip.takeIf { visible }
-        surface.prepare(next?.key.orEmpty(), next?.imageURL.orEmpty())
-    }
     private var counter = 0
     private class Response(val reply: HttpsReply?, val metrics: Measurement, val cleared: Boolean)
     private val requests = mutableMapOf<Int, CompletableDeferred<Response>>()
@@ -428,7 +436,10 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
                         }
                     } else if (profile == null) services.fetch(id, url, headers, body)
                     else profile.fetchWebFeed(id, url, headers, body)
-                    val response = wait.await()
+                    val response = if (trace?.generation != null || body?.contains("playlistId") == true) {
+                        withTimeoutOrNull(12000) { wait.await() } ?: throw AppleTransportFailure(
+                            Stage.TRANSPORT,Measurement(request=id,domain=FailureDomain.TIMEOUT))
+                    } else wait.await()
                     if (account == null && response.metrics.status == 403) {
                         trace?.emit(Address.NET,Stage.CLEAR,if (response.cleared) ResultKind.OK else ResultKind.SKIPPED,
                             response.metrics)
@@ -628,13 +639,18 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
             received.takeIf { it >= 0 },BodyRead.entries.find { it.name == body },chunks.takeIf { it >= 0 },
             domain?.let(::safeDomain),code,cause,position.takeIf { it >= 0 },processed.takeIf { it >= 0 }))
     }
-    fun leavingForeground() = player.leavingForeground()
-    fun cancelHandoff() = player.cancelHandoff()
+    fun active() {
+        if (closing) return
+        app?.let {
+            it.resumeDiagnostics()
+            observe(it)
+        }
+    }
     fun foreground(active: Boolean) {
         player.foreground = active
         visible = active
         warm(if (active) visiblePage else null)
-        if (!active || nextClip != null) stage()
+        if (active) this.active()
         visibility?.invoke(active)
     }
     fun seekResult(token: Int, seconds: Double, actual: Double, accepted: Boolean) {
@@ -654,11 +670,62 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
             qualities=qualities.snapshotList(), audioTracks=tracks.snapshotList(), captionTracks=subtitles.snapshotList()))
     }
 
-    fun receive(token: Int, video: String, code: Int, time: Double, duration: Double, index: Int, length: Int) {
-        player.update(token, video, code, time, duration, index, length)
+    fun receive(token: Int, video: String, code: Int, time: Double, duration: Double, index: Int) {
+        player.update(token, video, code, time, duration, index)
 
     }
+    private var closing = false
+    private var starting = false
+    private enum class Subscription { LOGS, PROGRESS, SCREEN }
+    private val observers = mutableMapOf<Subscription, Job>()
+
+    private fun observe(instance: Application) {
+        val ui = instance.ui
+        fun watch(key: Subscription, collect: suspend () -> Unit) {
+            if (observers[key]?.isCompleted == false) return
+            val job = scope.launch(start=CoroutineStart.LAZY) {
+                var backoff = 100L
+                while (isActive && app === instance && !closing) {
+                    try {
+                        collect()
+                        return@launch
+                    } catch (_: Exception) {
+                        ensureActive()
+                        if (closing) return@launch
+                        if (backoff == 100L) instance.observerFailed()
+                        delay(backoff)
+                        backoff = (backoff * 2).coerceAtMost(5000L)
+                    }
+                }
+            }
+            observers[key] = job
+            job.start()
+        }
+        if (display is AppleLogDisplay) watch(Subscription.LOGS) {
+            ui.traces?.collect(display::diagnostics)
+        }
+        watch(Subscription.PROGRESS) {
+            ui.positions.collect { display.progress(it.milliseconds / 1000.0) }
+        }
+        watch(Subscription.SCREEN) {
+            combine(ui.navigation,ui.collections,ui.playback,ui.query,combine(ui.settings,ui.account,::Pair)) {
+                nav,feed,media,query,values ->
+                    if (ui.sameAccount(feed,values.second)) ApplePage(nav,feed,media,query,values.first,values.second) else null
+            }.filterNotNull().collect { page ->
+                if (previewEpoch != page.accountEpoch) {
+                    playlistNext.reset()
+                    warm(null)
+                    previewEpoch = page.accountEpoch
+                }
+                visiblePage = page
+                warm(page)
+                display.display(page)
+            }
+        }
+    }
     fun start() {
+        if (closing || starting || app != null) return
+        starting = true
         scope.launch {
             try {
                 val instance = Application.create(Dispatchers.Main.immediate, storage, network, player, lifecycle,
@@ -666,37 +733,12 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
                     diagnosticDisk = (services as? AppleLogServices)?.diagnosticDisk,
                     traceEnvironment = (services as? AppleLogServices)?.traceEnvironment,
                     accountAdapter = accountAdapter(),videoIdProvider = idProvider(),localHistory = history)
+                if (closing) { instance.close(); return@launch }
                 app = instance
-                val ui = instance.ui
-                if (display is AppleLogDisplay) launch { ui.traces?.collect(display::diagnostics) }
-                launch { ui.positions.collect { display.progress(it.milliseconds / 1000.0) } }
-                combine(ui.navigation,ui.collections,ui.playback,ui.query,combine(ui.settings,ui.account,::Pair)) {
-                    nav,feed,media,query,values ->
-                        if (ui.sameAccount(feed,values.second)) ApplePage(nav,feed,media,query,values.first,values.second) else null
-                }.filterNotNull()
-                    .collect { page ->
-                        // Keep a primed seed through navigation. Move on to its neighbour only
-                        // once present() has taken ownership, even if PLAYING has not arrived.
-                        if (previewEpoch != page.accountEpoch) {
-                            playlistNext.reset()
-                            warm(null)
-                            previewEpoch = page.accountEpoch
-                            nextClip = null
-                            surface.prepare("","")
-                        }
-                        if (surface !is NativeSurface && (!page.shorts || player.presenting(page.viewedKey) || page.message.isNotEmpty())) {
-                            val next = page.upNext
-                            if (next?.key != nextClip?.key) {
-                                nextClip = next
-                                stage()
-                            }
-                        }
-                        visiblePage = page
-                        warm(page)
-                        display.display(page)
-                    }
+                observe(instance)
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { display.report("Не удалось запустить ядро") }
+            catch (_: Exception) { display.report("Не удалось запустить ядро") }
+            finally { starting = false }
         }
     }
     private fun activate(item: AppleItem, text: String, seconds: Double) {
@@ -725,14 +767,16 @@ class AppleHost(private val services: AppleServices, private val surface: WebSur
     internal suspend fun awaitClosed() = scope.coroutineContext.job.join()
 
     fun close() {
+        if (closing) return
+        closing = true
+        observers.values.forEach { it.cancel() }
+        observers.clear()
         history?.close()
         playlistNext.reset()
         webSignedIn = false
         visiblePage = null
         warm(null)
         cancelSession()
-        nextClip = null
-        stage()
         scope.launch {
             try { app?.close() } finally {
                 app = null

@@ -66,60 +66,42 @@ private struct ChromeVisibility: ViewModifier {
     }
 }
 
-// This view stays mounted across routes. Interpolate the inputs before sampling
-// so the first WATCH frame comes from the dock, even with cached video metadata.
-struct WatchStage<Layers: SwiftUI.View>: SwiftUI.View, Animatable {
-    let flight:WatchFlight
-    let watching:Bool
-    var time, shrink:CGFloat
-    @ViewBuilder var layers:(WatchFlight.Sample) -> Layers
-
-    var animatableData:AnimatablePair<CGFloat,CGFloat> {
-        get { AnimatablePair(time,shrink) }
-        set { time = newValue.first; shrink = newValue.second }
-    }
-    var body:some SwiftUI.View {
-        ZStack(alignment:.topLeading) {
-            layers(flight.sample(time:time,shrink:shrink))
-        }
-        // The transition belongs to this stage, not to the newly inserted rows.
-        .animation(nil,value:watching)
-    }
-}
-
+// Share the player and panel endpoints. SwiftUI interpolates changes between
+// gestures without a display link, an animator delegate or a second backdrop.
 struct WatchPanel: ViewModifier {
     let flight:WatchFlight
     let sample:WatchFlight.Sample
+    @Namespace private var glass
     @Environment(\.accessibilityReduceTransparency) private var opaque
 
     func body(content:Content) -> some SwiftUI.View {
         let rect = sample.panel
         let end = max(0,flight.screen.height-flight.target.maxY)
         let ready = sample.phase == 1
-        let shape = RoundedRectangle(cornerRadius:flight.cornerRadius(at:sample.phase),style:.continuous)
-        // Keep the list in its final viewport. Only the window revealing it moves.
         return content
             .frame(width:flight.screen.width,height:end,alignment:.top)
-            .opacity(Double(sample.contentOpacity))
-            .frame(width:flight.screen.width,height:flight.screen.height,alignment:.bottom)
-            .mask(alignment:.topLeading) {
-                shape.frame(width:rect.width,height:rect.height)
-                    .offset(x:rect.minX,y:rect.minY)
-            }
-            .background(alignment:.topLeading) {
-                ZStack {
-                    if !opaque && sample.dockOpacity < 1 && sample.fillOpacity < 1 {
-                        if #available(iOS 26.0,*) {
-                            Color.clear.glassEffect(.regular,in:shape)
-                        } else { shape.fill(.regularMaterial) }
+            .offset(y:(1-sample.phase)*end)
+            .frame(width:rect.width,height:rect.height,alignment:.top)
+            .clipped()
+            .background {
+                if #available(iOS 26.0,*), !opaque {
+                    GlassEffectContainer(spacing:0) {
+                        if sample.phase == 0 {
+                            Color.clear.glassEffect(.regular,in:Capsule())
+                                .glassEffectID("watch",in:glass)
+                                .glassEffectTransition(.matchedGeometry)
+                        } else {
+                            Rectangle().fill(ready ? Color(uiColor:.systemBackground) : Color.clear)
+                                .glassEffect(ready ? .identity : .regular,in:Rectangle())
+                                .glassEffectID("watch",in:glass)
+                                .glassEffectTransition(.matchedGeometry)
+                        }
                     }
-                    shape.fill(Color(uiColor:.systemBackground))
-                        .opacity(opaque ? 1 : Double(sample.fillOpacity))
+                } else {
+                    Color(uiColor:.systemBackground)
                 }
-                .frame(width:rect.width,height:rect.height)
-                .opacity(Double(1-sample.dockOpacity))
-                .offset(x:rect.minX,y:rect.minY)
             }
+            .offset(x:rect.minX,y:rect.minY)
             .allowsHitTesting(ready).accessibilityHidden(!ready)
     }
 }

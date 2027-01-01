@@ -458,7 +458,6 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
         reportOptions(ticket)
         return true
     }
-    func prepare(video: String, image: String) {}
 
     func attach(container: Any) {
         guard let view = container as? UIView else { return }
@@ -500,7 +499,7 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
         if initialTime == 0 && !paused { lookup = lookupPosition?(video) }
         self.paused = paused
         attempt = "YouTube #\(token)"
-        // WebPlayer owns the validated YouTube position and length for this ticket.
+        // The native adapter owns the validated YouTube position and length for this ticket.
         playlistIndex = listId.isEmpty ? 0 : index
         host?.requestSession(token:token,video:video)
     }
@@ -899,7 +898,7 @@ final class NativeMovie: NSObject, PlaybackSurface, AppleWarmSurface, Mount, AVP
         guard token == ticket else { return }
         if state == 0 || (state == 2 && lastState != 2) { checkpoint(t) }
         lastState = state
-        host?.receive(token:ticket,video:content,code:state,time:t,duration:duration,index:playlistIndex,length:0)
+        host?.receive(token:ticket,video:content,code:state,time:t,duration:duration,index:playlistIndex)
         if state == 1, !historyConfirmed, !live, token == ticket,
            host?.historyStarted(token:ticket,video:content) == true {
             historyConfirmed = true

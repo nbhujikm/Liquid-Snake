@@ -62,11 +62,11 @@ sh tools/check-core.sh
 
 ### Приложение и неподписанный IPA
 
-[SwiftUI и UIKit](ios/app/Screen.swift) используют [AppleHost](ios/bridge/AppleHost.kt) и общий модуль. Проект — [LiquidSnake.xcodeproj](ios/LiquidSnake.xcodeproj). Для локальной упаковки нужны macOS, Xcode с iOS 26 SDK, JDK 21 и Python 3. Для проверки веб-плеера нужен Node.js.
+[SwiftUI и UIKit](ios/app/Screen.swift) используют [AppleHost](ios/bridge/AppleHost.kt) и общий модуль. Проект — [LiquidSnake.xcodeproj](ios/LiquidSnake.xcodeproj). Для локальной упаковки нужны macOS, Xcode с iOS 27 SDK, JDK 21, Python 3 и Node.js для проверок нативного плеера и веб-входа.
 
 ```sh
 sh tools/check-core.sh
-node --test ios/tests/player.test.cjs
+node --test ios/tests/native-player.test.cjs
 ./gradlew :shared:desktopTest
 bash ios/package.sh
 ```

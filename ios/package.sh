@@ -22,7 +22,7 @@ xcrun swiftc -parse-as-library ios/app/Controls.swift ios/app/UILayoutTelemetry.
 "$stage/UILayoutChecks"
 xcrun swiftc -parse-as-library ios/app/PlaybackWire.swift ios/app/HLSIndex.swift ios/app/LocalHLSBridge.swift ios/app/PilotPlayback.swift ios/tests/PilotChecks.swift -o "$stage/PilotChecks"
 "$stage/PilotChecks"
-xcrun swiftc -parse-as-library ios/app/PlaybackWire.swift ios/app/Sabr.swift ios/app/LocalHLS.swift ios/tests/SabrChecks.swift -o "$stage/SabrChecks"
+xcrun swiftc -parse-as-library ios/app/PlaybackWire.swift ios/tests/legacy/Sabr.swift ios/tests/legacy/LocalHLS.swift ios/tests/SabrChecks.swift -o "$stage/SabrChecks"
 "$stage/SabrChecks"
 xcrun swiftc -parse-as-library ios/app/GuestPolicy.swift ios/app/AccountRequests.swift ios/tests/GuestChecks.swift -o "$stage/GuestChecks"
 "$stage/GuestChecks"

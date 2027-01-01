@@ -27,10 +27,10 @@ jobs:
       - name: Check SABR baseline, playback and source boundaries
         run: |
           sh tools/check-sabr.sh
-          node --test ios/tests/player.test.cjs ios/tests/web-login.test.cjs
+          node --test ios/tests/native-player.test.cjs ios/tests/web-login.test.cjs
           ./gradlew :shared:desktopTest
           python3 ios/tests/check_boundaries.py
-          for suite in ios.WebPlayerTest ios.AppleBrowseTest ios.PilotStreamsTest DiagnosticsTest GuestCardsTest; do
+          for suite in ios.NativePlayerAdapterTest ios.AppleBrowseTest ios.PilotStreamsTest DiagnosticsTest GuestCardsTest; do
             test -f "shared/build/test-results/desktopTest/TEST-liquidsnake.$suite.xml"
           done
       - name: Package and validate unsigned arm64 IPA

@@ -26,7 +26,6 @@ final class SimulatorMovie: NSObject, PlaybackSurface, Mount {
                               format:"",qualities:[],tracks:[],subtitles:[])
         return true
     }
-    func prepare(video:String,image:String) {}
     func sessionReady(token:Int32,generation:Int64,shortClip:Bool,streams:AppleStreams) {}
     func attach(container:Any) { parent = container as? UIView }
     func detach(container:Any) { parent = nil }
@@ -38,6 +37,10 @@ final class SimulatorMovie: NSObject, PlaybackSurface, Mount {
         self.paused = paused
         DispatchQueue.main.asyncAfter(deadline:.now()+0.4) { [weak self] in
             guard let self, self.token == token else { return }
+            if !listId.isEmpty, index == 1, ProcessInfo.processInfo.arguments.contains("-fail-second-track") {
+                self.host?.playbackFailure(token:token,reason:"Поток недоступен")
+                return
+            }
             self.parent?.isHidden = false
             self.host?.frameShown(token:token,video:video)
             self.emit()
@@ -59,7 +62,7 @@ final class SimulatorMovie: NSObject, PlaybackSurface, Mount {
     }
     private func emit() {
         guard let token else { return }
-        host?.receive(token:token,video:video,code:paused ? 2 : 1,time:position,duration:30,index:playlistIndex,length:0)
+        host?.receive(token:token,video:video,code:paused ? 2 : 1,time:position,duration:30,index:playlistIndex)
     }
 }
 

@@ -132,7 +132,7 @@ final class ShortsPanelUITests: XCTestCase {
     }
 
     @MainActor
-    func testEmptyPlaylistReturnsToFeedWithOneDismissibleFailure() {
+    func testEmptyPlaylistKeepsWatchAndShowsOneNonBlockingFailure() {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-home-pages","-playlist-check","-empty-playlist"]
@@ -141,16 +141,48 @@ final class ShortsPanelUITests: XCTestCase {
         XCTAssertTrue(card.waitForExistence(timeout:25))
         for _ in 0..<2 {
             card.tap()
-            let alert = app.alerts["Ошибка воспроизведения"]
-            XCTAssertTrue(alert.waitForExistence(timeout:12))
-            XCTAssertEqual(app.alerts.count,1)
-            XCTAssertTrue(alert.buttons["Подробнее"].exists)
-            alert.buttons["Закрыть"].tap()
+            let copy = app.buttons["failure.copy"]
+            XCTAssertTrue(copy.waitForExistence(timeout:12))
+            XCTAssertEqual(app.alerts.count,0)
+            XCTAssertTrue(app.staticTexts["Ошибка воспроизведения"].exists)
+            XCTAssertEqual(app.buttons.matching(identifier:"failure.close").count,1)
+            let back = app.buttons["watch.back"]
+            XCTAssertTrue(back.isHittable)
+            copy.tap()
+            XCTAssertEqual(copy.label,"Скопировано")
+            // The surrounding WATCH remains usable before the card is dismissed.
+            back.tap()
+            XCTAssertTrue(app.buttons["failure.close"].isHittable)
+            app.buttons["failure.close"].tap()
             expectation(for:NSPredicate(format:"hittable == true"),evaluatedWith:card)
             waitForExpectations(timeout:8)
             XCTAssertFalse(app.buttons["watch.playlist"].exists)
             XCTAssertEqual(app.alerts.count,0)
         }
+    }
+
+    @MainActor
+    func testFailedNextRestoresExpandedPlaylist() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-home-pages","-playlist-check","-fail-second-track"]
+        app.launch()
+        let card = app.buttons["Test playlist"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout:25))
+        card.tap()
+        let header = app.buttons["watch.playlist"]
+        XCTAssertTrue(header.waitForExistence(timeout:12))
+        header.tap()
+        let second = app.buttons["watch.playlist.item.1"]
+        XCTAssertTrue(second.waitForExistence(timeout:5))
+        second.tap()
+        XCTAssertTrue(app.buttons["failure.copy"].waitForExistence(timeout:12))
+        XCTAssertEqual(app.alerts.count,0)
+        app.buttons["failure.close"].tap()
+        expectation(for:NSPredicate(format:"enabled == true"),evaluatedWith:second)
+        waitForExpectations(timeout:8)
+        XCTAssertTrue(app.buttons["watch.playlist.item.0"].isSelected)
+        XCTAssertFalse(second.isSelected)
     }
 
     @MainActor
@@ -460,12 +492,26 @@ final class ShortsPanelUITests: XCTestCase {
         XCTAssertEqual(field.value as? String,"draft")
         field.tap()
         field.typeText("test\n")
-        let warning = app.alerts.buttons["Подробнее"]
+        let warning = app.buttons["failure.copy"]
         XCTAssertTrue(warning.waitForExistence(timeout:15))
-        XCTAssertEqual(app.alerts.count,1)
-        XCTAssertFalse(search.isHittable)
-        XCTAssertFalse(app.buttons["Выгрузить логи"].exists)
+        XCTAssertEqual(app.alerts.count,0)
+        XCTAssertTrue(search.isHittable)
         warning.tap()
+        XCTAssertEqual(warning.label,"Скопировано")
+        app.buttons["failure.close"].tap()
+        XCTAssertTrue(app.textFields["search.input"].waitForExistence(timeout:8))
+        XCTAssertTrue(search.isSelected)
+        let settings = app.buttons["tab.SETTINGS"]
+        settings.tap()
+        let diagnostics = app.buttons["settings.diagnostics"]
+        for _ in 0..<5 {
+            if diagnostics.isHittable { break }
+            app.swipeUp()
+        }
+        diagnostics.tap()
+        let last = app.buttons["diagnostics.lastFailure"]
+        XCTAssertTrue(last.waitForExistence(timeout:8))
+        last.tap()
         let close = app.buttons["Закрыть"].firstMatch
         XCTAssertTrue(close.waitForExistence(timeout:15))
         let error = app.staticTexts.matching(NSPredicate(format:"label CONTAINS %@", "ID ошибки")).firstMatch
@@ -485,11 +531,8 @@ final class ShortsPanelUITests: XCTestCase {
         capture.lifetime = .keepAlways
         add(capture)
         close.tap()
-        XCTAssertTrue(app.textFields["search.input"].waitForExistence(timeout:8))
-        XCTAssertTrue(app.buttons["search.filter"].exists)
-        XCTAssertTrue(search.waitForExistence(timeout:8))
-        XCTAssertTrue(search.isSelected)
-        XCTAssertTrue(search.isHittable)
+        XCTAssertTrue(diagnostics.waitForExistence(timeout:8))
+        XCTAssertTrue(settings.isSelected)
         XCTAssertFalse(app.buttons["Скопировано"].exists)
     }
 

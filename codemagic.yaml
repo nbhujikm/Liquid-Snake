@@ -22,9 +22,9 @@ workflows:
       - name: Test playback
         script: |
           set -eu
-          node --test ios/tests/player.test.cjs
+          node --test ios/tests/native-player.test.cjs
           ./gradlew :shared:desktopTest
-          test -f shared/build/test-results/desktopTest/TEST-liquidsnake.ios.WebPlayerTest.xml
+          test -f shared/build/test-results/desktopTest/TEST-liquidsnake.ios.NativePlayerAdapterTest.xml
       - name: Package and inspect arm64 IPA
         script: |
           set -eu
@@ -62,10 +62,10 @@ workflows:
       - name: Check command, playback, account and export contracts
         script: |
           set -eu
-          node --test ios/tests/player.test.cjs
+          node --test ios/tests/native-player.test.cjs
           ./gradlew :shared:desktopTest
           python3 ios/tests/check_boundaries.py
-          for suite in ios.WebPlayerTest ios.AppleBrowseTest ios.PilotStreamsTest DiagnosticsTest; do
+          for suite in ios.NativePlayerAdapterTest ios.AppleBrowseTest ios.PilotStreamsTest DiagnosticsTest; do
             test -f "shared/build/test-results/desktopTest/TEST-liquidsnake.$suite.xml"
           done
       - name: Package and inspect candidate IPA

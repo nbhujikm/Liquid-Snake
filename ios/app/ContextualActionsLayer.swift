@@ -26,8 +26,7 @@ private struct SnakeMark:SwiftUI.View {
             arrow.addLine(to:CGPoint(x:635,y:359))
             arrow.closeSubpath()
             ctx.fill(arrow,with:.color(.white))
-        }.frame(width:36,height:36)
-            .background(Color.black,in:RoundedRectangle(cornerRadius:9,style:.continuous))
+        }.frame(width:36,height:36).background(Color.black).snakeCorners()
             .accessibilityHidden(true)
     }
 }

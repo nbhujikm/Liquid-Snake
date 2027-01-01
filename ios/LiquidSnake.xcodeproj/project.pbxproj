@@ -31,6 +31,7 @@
 		300000000000000000000017 /* app/LocalHLSBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000017 /* app/LocalHLSBridge.swift */; };
 		300000000000000000000011 /* app/AppHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000011 /* app/AppHost.swift */; };
 		300000000000000000000012 /* app/Diagnostics.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000012 /* app/Diagnostics.swift */; };
+		30000000000000000000003F /* app/NonBlockingAlertOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20000000000000000000003F /* app/NonBlockingAlertOverlay.swift */; };
 		300000000000000000000013 /* app/GoogleAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000013 /* app/GoogleAccount.swift */; };
 		300000000000000000000014 /* app/InterfaceEmulator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000014 /* app/InterfaceEmulator.swift */; };
 		300000000000000000000045 /* app/FeedSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000045 /* app/FeedSource.swift */; };
@@ -63,6 +64,7 @@
 		200000000000000000000017 /* app/LocalHLSBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/LocalHLSBridge.swift; sourceTree = "<group>"; };
 		200000000000000000000011 /* app/AppHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/AppHost.swift; sourceTree = "<group>"; };
 		200000000000000000000012 /* app/Diagnostics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/Diagnostics.swift; sourceTree = "<group>"; };
+		20000000000000000000003F /* app/NonBlockingAlertOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/NonBlockingAlertOverlay.swift; sourceTree = "<group>"; };
 		200000000000000000000013 /* app/GoogleAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/GoogleAccount.swift; sourceTree = "<group>"; };
 		200000000000000000000014 /* app/InterfaceEmulator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/InterfaceEmulator.swift; sourceTree = "<group>"; };
 		200000000000000000000045 /* app/FeedSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = app/FeedSource.swift; sourceTree = "<group>"; };
@@ -115,6 +117,7 @@
 				200000000000000000000017 /* app/LocalHLSBridge.swift */,
 				200000000000000000000011 /* app/AppHost.swift */,
 				200000000000000000000012 /* app/Diagnostics.swift */,
+				20000000000000000000003F /* app/NonBlockingAlertOverlay.swift */,
 				200000000000000000000013 /* app/GoogleAccount.swift */,
 				200000000000000000000045 /* app/FeedSource.swift */,
 				200000000000000000000014 /* app/InterfaceEmulator.swift */,
@@ -212,6 +215,7 @@
 				300000000000000000000017 /* app/LocalHLSBridge.swift in Sources */,
 				300000000000000000000011 /* app/AppHost.swift in Sources */,
 				300000000000000000000012 /* app/Diagnostics.swift in Sources */,
+				30000000000000000000003F /* app/NonBlockingAlertOverlay.swift in Sources */,
 				300000000000000000000013 /* app/GoogleAccount.swift in Sources */,
 				300000000000000000000045 /* app/FeedSource.swift in Sources */,
 				300000000000000000000014 /* app/InterfaceEmulator.swift in Sources */,

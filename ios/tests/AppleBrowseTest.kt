@@ -10,7 +10,7 @@ import liquidsnake.*
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppleBrowseTest {
-    private open class Device(val anonymous: Boolean = false) : AppleServices, AppleDisplay, WebSurface, Mount, AppleLogServices, AppleLogDisplay, AppleAccountServices, AppleWriteServices, AppleLibraryServices, AppleVideoIdProvider, AppleSourceSettings {
+    private open class Device(val anonymous: Boolean = false) : AppleServices, AppleDisplay, NativeSurface, Mount, AppleLogServices, AppleLogDisplay, AppleAccountServices, AppleWriteServices, AppleLibraryServices, AppleVideoIdProvider, AppleSourceSettings {
         var firstPage = "1"
         var channels = 0
         var inactive = 0
@@ -160,13 +160,7 @@ class AppleBrowseTest {
         val updates = Channel<ApplePage>(Channel.UNLIMITED)
         val presented = Channel<Pair<Int,String>>(Channel.UNLIMITED)
         val positions = Channel<Double>(Channel.UNLIMITED)
-        val prepared = Channel<String>(Channel.UNLIMITED)
-        val stagedAtStart = mutableListOf<String>()
-        private var staged = ""
-        override fun prepare(video: String, image: String) {
-            staged = video
-            if (video.isNotEmpty()) prepared.trySend(video)
-        }
+        override fun sessionReady(token:Int,generation:Long,shortClip:Boolean,streams:AppleStreams) {}
         var subscriptions: Int? = null
         var pendingHome: Int? = null
         var loads = 0
@@ -181,7 +175,6 @@ class AppleBrowseTest {
         override fun attach(container: Any) {}
         override fun detach(container: Any) {}
         override fun present(token: Int, video: String, listId: String, index: Int, seconds: Double, paused: Boolean) {
-            stagedAtStart.add(staged)
             loads++
             presented.trySend(token to video)
         }
@@ -338,7 +331,7 @@ class AppleBrowseTest {
                 val (ticket,id) = d.presented.receive()
                 assertEquals(video,id)
                 assertFalse(d.host.historyStarted(ticket,id))
-                d.host.receive(ticket,id,1,40.0,60.0,0,0)
+                d.host.receive(ticket,id,1,40.0,60.0,0)
                 d.until { it.context == "WATCH" && it.activeKey == video && it.playing }
                 assertTrue(d.host.historyStarted(ticket,id))
                 assertFalse(d.host.historyStarted(ticket-1,id))
@@ -474,7 +467,7 @@ class AppleBrowseTest {
                 d.click(d.until { it.lookup("PLAY_PLAYLIST","PLtest") != null },"PLAY_PLAYLIST","PLtest")
                 val (ticket,video) = d.presented.receive()
                 assertEquals(d.videos[1],video)
-                d.host.receive(ticket,video,1,0.5,60.0,1,0)
+                d.host.receive(ticket,video,1,0.5,60.0,1)
                 val first = d.until { it.playlistPage != null && it.lookup("NEXT",null) != null }
                 d.panelIndex = { 8 }
                 d.click(first,"NEXT")
@@ -496,7 +489,7 @@ class AppleBrowseTest {
                 d.click(d.until { it.lookup("PLAY_PLAYLIST","PLtest") != null },"PLAY_PLAYLIST","PLtest")
                 val (ticket,video) = d.presented.receive()
                 assertEquals(d.videos.first(),video)
-                d.host.receive(ticket,video,1,0.1,60.0,0,0)
+                d.host.receive(ticket,video,1,0.1,60.0,0)
                 val page = d.until { it.context == "WATCH" && it.playing && it.activeKey == video }
                 assertEquals(0,assertNotNull(page.playlistPage).position.index)
                 assertNotNull(page.lookup("MEDIA.PLAYLIST_ITEM","1"))
@@ -523,10 +516,14 @@ class AppleBrowseTest {
                     assertNotNull(failure.generation)
                     assertTrue(state.current.events.any { it.trace == failure.trace && it.action == "PLAY_PLAYLIST" &&
                         it.stage == Stage.ACTIVATE && it.result == ResultKind.REJECTED })
-                    val back = d.until { it.context == "HOME" && it.message.isNotEmpty() && it.pendingKey.isEmpty() }
-                    assertNull(back.playlistPage)
-                    assertTrue(back.sessionKey.isEmpty())
-                    assertNull(back.lookup("MEDIA.PLAYLIST_ITEM",null))
+                    val failed = d.until { it.message.isNotEmpty() && it.pendingKey.isEmpty() }
+                    assertEquals("WATCH",failed.context)
+                    assertNull(failed.playlistPage)
+                    assertTrue(failed.sessionKey.isEmpty())
+                    assertNull(failed.lookup("MEDIA.PLAYLIST_ITEM",null))
+                    assertNotNull(failed.lookup("BACK",null))
+                    d.click(failed,"BACK")
+                    d.until { it.context == "HOME" && it.message.isEmpty() }
                     assertEquals(0,d.loads)
                     while (d.reports.isEmpty()) yield()
                     assertEquals("YouTube не подтвердил позицию в плейлисте",d.reports.removeAt(0))
@@ -536,6 +533,57 @@ class AppleBrowseTest {
         reject(4) { panelIndex = { -1 } }
         reject(4) { panelIndex = { videos.size } }
         reject(1) { emptyPanel = true }
+    }
+
+    @Test fun playlistTransitionFailureKeepsThePanelAndPersistsOneCorrelatedAlert() = runBlocking {
+        for (automatic in listOf(false,true)) for (beforePlayer in listOf(false,true)) {
+            Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+            val d = PlaylistDevice()
+            val failure = try {
+                withTimeout(10000) {
+                    d.host.start()
+                    d.click(d.until { it.lookup("PLAY_PLAYLIST","PLtest") != null },"PLAY_PLAYLIST","PLtest")
+                    val (token,video) = d.presented.receive()
+                    d.host.receive(token,video,1,2.0,60.0,0)
+                    val page = d.until { it.playing && it.lookup("NEXT",null) != null }
+                    val launch = d.traceUntil { it.current.events.any { e -> e.stage == Stage.CONFIRM } }
+                        .current.events.first { it.stage == Stage.CONFIRM }
+                    d.emptyPanel = beforePlayer
+                    if (automatic) d.host.receive(token,video,0,60.0,60.0,0)
+                    else d.click(page,"NEXT")
+                    if (!beforePlayer) {
+                        val (next,second) = d.presented.receive()
+                        assertEquals(d.videos[1],second)
+                        d.host.playbackFailure(next,"Поток недоступен")
+                        val (restore,restored) = d.presented.receive()
+                        assertEquals(video,restored)
+                        d.host.receive(restore,video,if (automatic) 2 else 1,2.0,60.0,0)
+                    }
+                    d.until {
+                        assertEquals("WATCH",it.context)
+                        assertEquals(0,it.playlistPage?.position?.index)
+                        assertEquals(page.sessionKey,it.sessionKey)
+                        it.message.isNotEmpty() && it.lookup("NEXT",null) != null
+                    }
+                    val state = d.traceUntil { it.alert != null && (automatic || it.current.events.any { row ->
+                        row.stage == Stage.ACTIVATE && row.action == "NEXT" && row.result == ResultKind.REJECTED
+                    }) }
+                    val error = assertNotNull(state.alert)
+                    assertEquals(Stage.LOAD,error.stage)
+                    assertNotEquals(launch.trace,error.trace)
+                    assertEquals(listOf(error),state.alerts)
+                    if (beforePlayer) assertEquals(FailureDomain.PLAYLIST_POSITION,error.data.domain)
+                    if (!automatic) {
+                        assertTrue(state.current.events.any { it.trace == error.trace && it.action == "NEXT" &&
+                            it.stage == Stage.ACTIVATE && it.result == ResultKind.REJECTED })
+                        while (d.reports.isEmpty()) yield()
+                        assertEquals("Плеер не подтвердил переход",d.reports.removeAt(0))
+                    }
+                    assertNotNull(error.errorId)
+                }
+            } finally { d.shutdown() }
+            assertContains(d.diagnosticDisk.files.values.joinToString(""),failure)
+        }
     }
 
     @Test fun playlistAuthenticationIsScopedAndBounded() = runBlocking {
@@ -587,7 +635,7 @@ class AppleBrowseTest {
                     assertEquals("PLtest",sent["playlistId"].string())
                     assertEquals(video,sent["videoId"].string())
                     assertEquals(if (index == 0) "seed" else "entry-2",sent["params"].string())
-                    d.host.receive(ticket,video,1,0.5,60.0,index,0)
+                    d.host.receive(ticket,video,1,0.5,60.0,index)
                     val page = d.until { it.playlistPage?.position?.index == index && it.playing }
                     assertEquals(3,page.playlistPage!!.position.length)
                     assertEquals(d.videos,page.playlistPage!!.entries.map { it.video })
@@ -605,7 +653,7 @@ class AppleBrowseTest {
                 suspend fun confirm(index:Int):Pair<Int,ApplePage> {
                     val (ticket,video) = d.presented.receive()
                     assertEquals(d.videos[index],video)
-                    d.host.receive(ticket,video,1,0.1,60.0,index,0)
+                    d.host.receive(ticket,video,1,0.1,60.0,index)
                     val page = d.until { it.playlistPage?.position?.index == index && it.playing &&
                         it.rows.singleOrNull()?.key == "CCCCCCCCCCC" && it.lookup("MEDIA.PLAYLIST_ITEM",null) != null }
                     assertEquals(d.videos,page.playlistPage!!.entries.map { it.video })
@@ -620,10 +668,10 @@ class AppleBrowseTest {
                 d.click(first,"MEDIA.PLAYLIST_ITEM","2")
                 val (_,last) = confirm(2)
                 assertNull(last.lookup("NEXT",null))
-                d.host.receive(old,d.videos[0],0,60.0,60.0,0,0)
+                d.host.receive(old,d.videos[0],0,60.0,60.0,0)
                 d.click(last,"PREVIOUS")
                 val (second,_) = confirm(1)
-                d.host.receive(second,d.videos[1],0,60.0,60.0,1,0)
+                d.host.receive(second,d.videos[1],0,60.0,60.0,1)
                 confirm(2)
                 assertEquals(4,d.loads)
             }
@@ -691,7 +739,7 @@ class AppleBrowseTest {
                 d.click(home,"SELECT_ROOT","SHORTS")
                 val (token,first) = d.presented.receive()
                 assertEquals("SSSSSSSSSSS",first)
-                d.host.receive(token,first,1,0.5,20.0,-1,0)
+                d.host.receive(token,first,1,0.5,20.0,-1)
                 val playing = d.until { it.context == "SHORTS" && it.playingShort && it.items.any { i -> i.action == "NEXT" } }
                 assertEquals(listOf("resolve_url","reel_item_watch","reel_watch_sequence"),d.webReels)
                 d.click(playing,"NEXT")
@@ -804,11 +852,10 @@ class AppleBrowseTest {
                 assertTrue(home.rows.isEmpty() && home.message.isEmpty() && !home.signedIn)
                 assertEquals(0,d.homes)
                 assertEquals(0,d.loads)
-                assertEquals("SSSSSSSSSSS", d.prepared.receive())
                 d.click(home,"SELECT_ROOT","SHORTS")
                 val (_,video) = d.presented.receive()
                 assertEquals("SSSSSSSSSSS", video)
-                assertEquals("TTTTTTTTTTT", d.prepared.receive())
+                d.until { it.shorts && it.upNext?.key == "TTTTTTTTTTT" && it.pendingKey == video }
                 assertEquals(1,d.reelSeeds)
                 assertTrue(d.reads.isEmpty() && d.logins == 0 && d.webReels.isEmpty())
             }
@@ -834,7 +881,7 @@ class AppleBrowseTest {
                 val watch = d.until { it.context == "WATCH" && it.pendingKey == video && it.rows.size == 2 }
                 assertEquals(0,d.homes)
                 assertNull(d.read("liquid-snake.FEED"))
-                d.host.receive(token,video,1,0.5,60.0,-1,0)
+                d.host.receive(token,video,1,0.5,60.0,-1)
                 val playing = d.until { it.context == "WATCH" && it.activeKey == video && it.playing }
                 d.click(playing,"BACK")
                 val back = d.until { it.context == "SEARCH" && it.activeKey == video }
@@ -1000,7 +1047,7 @@ class AppleBrowseTest {
                 val results = d.until { it.context == "SEARCH" && it.rows.size == 2 }
                 d.click(results,"PLAY","AAAAAAAAAAA")
                 val (token,id) = d.presented.receive()
-                d.host.receive(token,id,1,0.5,60.0,-1,0)
+                d.host.receive(token,id,1,0.5,60.0,-1)
                 val watch = d.until { it.playing && it.items.any { i -> i.action == "FEED.OPEN_CHAT" } }
                 assertFalse(watch.chatOpen)
                 assertFalse(watch.items.any { it.action == "NET.CHAT_MESSAGE" })
@@ -1406,7 +1453,7 @@ class AppleBrowseTest {
                 val results = d.until { it.context == "SEARCH" && it.rows.size == 2 }
                 d.click(results,"PLAY","AAAAAAAAAAA")
                 val (token,id) = d.presented.receive()
-                d.host.receive(token,id,1,0.5,60.0,-1,0)
+                d.host.receive(token,id,1,0.5,60.0,-1)
                 val page = d.until { it.playing && it.items.any { i -> i.action == "NET.RATE_VIDEO" } }
                 val rating = page.items.single { it.action == "NET.RATE_VIDEO" }
                 d.host.screen.activate(rating,"like",0.0)
@@ -1584,6 +1631,35 @@ class AppleBrowseTest {
         assertEquals(1,persisted.count { it["sequence"].string() == newEvent.toString() })
     }
 
+    @Test fun failedLogObserverResumesWithoutRecreatingTheHost() = runBlocking {
+        Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
+        val d = object : Device() {
+            var first = true
+            override fun diagnostics(state:TraceState) {
+                if (first) {
+                    first = false
+                    throw IllegalStateException("Observer unavailable")
+                }
+                super.diagnostics(state)
+            }
+        }
+        try {
+            withTimeout(10000) {
+                d.host.start()
+                val home = d.until { it.context == "HOME" && it.upNext != null }
+                d.host.foreground(false)
+                d.host.foreground(true)
+                d.click(home,"SELECT_ROOT","SETTINGS")
+                d.until { it.context == "SETTINGS" }
+                val state = d.traceUntil { it.current.events.any { row ->
+                    row.action == "SELECT_ROOT" && row.stage == Stage.ACTIVATE && row.result == ResultKind.OK
+                } }
+                assertEquals(Stage.FAULT,state.alert?.stage)
+                assertEquals(0,d.loads)
+            }
+        } finally { d.shutdown() }
+    }
+
     @Test fun diagnosticsUsePublishedCommandsAndKeepPlaybackIdle() = runBlocking {
         Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
         val d = Device()
@@ -1609,22 +1685,20 @@ class AppleBrowseTest {
         } finally { d.shutdown() }
     }
 
-    @Test fun shortsSeedSurvivesTabChangeAndNeighbourStagesBeforeFirstFrame() = runBlocking {
+    @Test fun shortsSeedSurvivesTabChangeAndNeighbourIsAvailableBeforeFirstFrame() = runBlocking {
         Dispatchers.setMain(coroutineContext[kotlin.coroutines.ContinuationInterceptor] as CoroutineDispatcher)
         val d = Device()
         try {
             withTimeout(10000) {
                 d.host.start()
                 val home = d.until { it.context == "HOME" && it.upNext?.key == "SSSSSSSSSSS" }
-                assertEquals("SSSSSSSSSSS", d.prepared.receive())
                 assertEquals(0, d.loads)
                 d.click(home, "SELECT_ROOT", "SHORTS")
                 val (token, video) = d.presented.receive()
                 assertEquals("SSSSSSSSSSS", video)
-                assertEquals(listOf(video), d.stagedAtStart.toList())
-                assertEquals("TTTTTTTTTTT", d.prepared.receive())
+                d.until { it.shorts && it.upNext?.key == "TTTTTTTTTTT" && it.pendingKey == video }
                 assertEquals(1, d.loads)
-                d.host.receive(token, video, 1, 0.5, 20.0, -1, 0)
+                d.host.receive(token, video, 1, 0.5, 20.0, -1)
                 d.until { it.playingShort && it.activeKey == video && it.playing }
                 assertEquals(1, d.loads)
                 Unit
@@ -1643,7 +1717,7 @@ class AppleBrowseTest {
                 val home = d.until { it.context == "HOME" && it.upNext != null }
                 d.click(home, "SELECT_ROOT", "SHORTS")
                 val (firstToken, first) = d.presented.receive()
-                d.host.receive(firstToken, first, 1, 0.5, 20.0, -1, 0)
+                d.host.receive(firstToken, first, 1, 0.5, 20.0, -1)
                 val root = d.until { it.playingShort && it.activeKey == first && it.items.any { i -> i.action == "OPEN_CHANNEL" } }
                 d.click(root, "OPEN_CHANNEL", "UC1234567890123456789012")
                 val channel = d.until { it.context.startsWith("CHANNEL:") && it.items.any { i -> i.action == "SELECT_SECTION" } }
@@ -1660,8 +1734,8 @@ class AppleBrowseTest {
                 assertFalse(pending.modal)
                 assertTrue(pending.items.any { it.action == "SELECT_ROOT" && it.target == "SEARCH" })
                 assertTrue(pending.items.any { it.action == "BACK" })
-                d.host.receive(firstToken, first, 1, 1.0, 20.0, -1, 0)
-                d.host.receive(token, id, 1, 0.5, 20.0, -1, 0)
+                d.host.receive(firstToken, first, 1, 1.0, 20.0, -1)
+                d.host.receive(token, id, 1, 0.5, 20.0, -1)
                 val playing = d.until { it.playingShort && it.activeKey == id && it.playing }
                 assertEquals(id, playing.viewedKey)
                 assertEquals(pending.scopeKey, playing.scopeKey)
@@ -1722,7 +1796,7 @@ class AppleBrowseTest {
                 d.click(results, "PLAY", results.rows.first().key)
                 val (token, video) = d.presented.receive()
                 assertEquals("AAAAAAAAAAA", video)
-                d.host.receive(token, video, 3, 0.0, 60.0, -1, 0)
+                d.host.receive(token, video, 3, 0.0, 60.0, -1)
                 assertEquals(1, d.homes)
                 if (anonymous) {
                     val pending = d.until { it.context == "WATCH" && it.pendingKey == video && it.items.any { i -> i.action == "BACK" } }
@@ -1732,7 +1806,7 @@ class AppleBrowseTest {
                     assertEquals(2, mini.rows.size)
                     assertEquals(video, mini.pendingKey)
                     d.click(mini, "EXPAND")
-                } else d.host.receive(token, video, 1, 0.5, 60.0, -1, 0)
+                } else d.host.receive(token, video, 1, 0.5, 60.0, -1)
                 val watch = d.until { it.context == "WATCH" && it.rows.firstOrNull()?.title == "Watch only" }
                 assertEquals(listOf(results.scopeKey),watch.pathKeys)
                 assertEquals(1,watch.depth)
@@ -1753,12 +1827,12 @@ class AppleBrowseTest {
                     assertEquals("", list.activeKey)
                     assertEquals(video, list.pendingKey)
                     assertEquals(1, d.homes)
-                    d.host.receive(token, video, 1, 0.5, 60.0, -1, 0)
+                    d.host.receive(token, video, 1, 0.5, 60.0, -1)
                 }
                 val playing = if (list.activeKey == video) list else d.until {
                     it.activeKey == video && it.commentsOpen && it.comments.isNotEmpty()
                 }
-                d.host.receive(token, video, 1, 2.0, 60.0, -1, 0)
+                d.host.receive(token, video, 1, 2.0, 60.0, -1)
                 while (d.positions.receive() != 2.0) { currentCoroutineContext().ensureActive() }
                 assertEquals(2, d.homes)
                 d.click(playing,"CLOSE_COMMENTS")

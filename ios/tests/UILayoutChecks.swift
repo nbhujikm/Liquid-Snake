@@ -76,27 +76,23 @@ struct UILayoutChecks {
                     precondition(flight.sample(time:1,shrink:0).video == target)
                     precondition(flight.sample(time:1,shrink:1).video == mini)
                     let folded = flight.sample(time:1,shrink:1)
-                    precondition(abs(flight.videoRadius(folded)*mini.width/target.width-WatchFlight.miniRadius) < 0.001)
-                    precondition(flight.cornerRadius(at:0) == bar.height/2)
-                    precondition(flight.cornerRadius(at:1) == WatchFlight.watchRadius)
-                    let reveal = flight.sample(time:0.11,shrink:0)
-                    precondition(reveal.dockOpacity > 0 && reveal.dockOpacity < 1)
-                    precondition(reveal.contentOpacity == 0)
+                    precondition(folded.panel == bar && folded.phase == 0)
                     var last = folded
                     for step in 1...100 {
                         let t = CGFloat(step)/100
                         let opening = flight.sample(time:t,shrink:0)
                         let closing = flight.sample(time:1,shrink:1-t)
-                        precondition(opening.dockOpacity <= last.dockOpacity)
-                        precondition(opening.contentOpacity >= last.contentOpacity)
-                        precondition(opening.fillOpacity >= last.fillOpacity)
-                        precondition(opening.backdropOpacity <= last.backdropOpacity)
-                        precondition(abs(opening.contentOpacity-closing.contentOpacity) < 0.001)
-                        precondition(flight.cornerRadius(at:t) > 0)
+                        precondition(opening.phase > last.phase)
+                        precondition(abs(opening.phase-closing.phase) < 0.001)
+                        for frame in [opening,closing] {
+                            precondition(frame.video.width > 0 && frame.video.height > 0)
+                            precondition(frame.panel.width > 0 && frame.panel.height > 0)
+                            precondition(frame.panel.minY >= frame.video.maxY-0.001)
+                            precondition(frame.panel.maxY <= window.maxY+0.001)
+                        }
                         last = opening
                     }
-                    precondition(last.contentOpacity == 1 && last.dockOpacity == 0)
-                    precondition(last.fillOpacity == 1 && last.backdropOpacity == 0)
+                    precondition(last.phase == 1 && last.panel.minY == target.maxY)
                     for phase:CGFloat in [0.25,0.5,0.75,1] {
                         for frame in [flight.sample(time:phase,shrink:0),
                                       flight.sample(time:1,shrink:1-phase)] {

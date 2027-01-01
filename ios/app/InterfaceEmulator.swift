@@ -117,7 +117,6 @@ final class InterfaceEmulator: NSObject, AppleServices, PlaybackSurface, Mount {
     func supportsPip() -> Bool { false }
     func pipActive() -> Bool { false }
     func startPip() -> Bool { false }
-    func prepare(video:String,image:String) {}
     func sessionReady(token:Int32,generation:Int64,shortClip:Bool,streams:AppleStreams) {}
     func tune(option:String,value:String) -> Bool {
         guard token != nil else { return false }
@@ -167,7 +166,7 @@ final class InterfaceEmulator: NSObject, AppleServices, PlaybackSurface, Mount {
     private var duration:Double { video.hasPrefix("short") ? 42 : 315 }
     private func emit(ended:Bool = false) {
         guard let token else { return }
-        host?.receive(token:token,video:video,code:ended ? 0 : (paused ? 2 : 1),time:time,duration:duration,index:0,length:0)
+        host?.receive(token:token,video:video,code:ended ? 0 : (paused ? 2 : 1),time:time,duration:duration,index:0)
     }
     func send(operation:String,seconds:Double) {
         guard let token else { return }

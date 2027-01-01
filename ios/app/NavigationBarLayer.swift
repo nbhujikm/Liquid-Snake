@@ -2,9 +2,6 @@ import SwiftUI
 import UIKit
 
 enum NavigationMotion {
-    // Motion II uses the main spring at 0.30 × 0.85 speed for the edge split.
-    static let edgeSplit = Animation.spring(response:0.698,dampingFraction:0.74,blendDuration:0.08)
-    static let disclosure = Animation.spring(response:0.36,dampingFraction:0.78,blendDuration:0.08)
     static var selection: Animation {
         if #available(iOS 17.0,*) { return .snappy(duration:0.28,extraBounce:0.04) }
         return .spring()
@@ -33,10 +30,9 @@ extension SwiftUI.View {
         else { self }
     }
 
-    @ViewBuilder func dockGlass(_ id:String, namespace:Namespace.ID, union:String? = nil) -> some SwiftUI.View {
+    @ViewBuilder func dockGlass(_ id:String, namespace:Namespace.ID) -> some SwiftUI.View {
         if #available(iOS 26.0,*) {
             self.glassEffect(.regular.interactive(),in:Capsule())
-                .glassEffectUnion(id:union,namespace:namespace)
                 .glassEffectID(id,in:namespace)
                 .glassEffectTransition(.matchedGeometry)
         } else { self.controlGlass(Capsule()) }
@@ -56,150 +52,70 @@ struct ChromeReveal: ViewModifier {
 struct NavigationBarLayer<Panel: SwiftUI.View>: SwiftUI.View {
     let size: CGSize
     let bottom:CGFloat
-    let opacity:CGFloat
+    let hidden:Bool
     @ViewBuilder var panel: () -> Panel
 
     var body: some SwiftUI.View {
         panel()
             .padding(.bottom,bottom)
             .frame(width:size.width,height:size.height,alignment:.bottom)
-            .opacity(Double(opacity))
+            .opacity(hidden ? 0 : 1)
+            .animation(nil,value:hidden)
     }
 }
 
-struct DockDisclosure<Layers: SwiftUI.View>: SwiftUI.View, Animatable {
-    let metrics:PanelMetrics
-    var presence, position:CGFloat
-    @ViewBuilder var layers:(PanelMetrics.Disclosure?,PanelMetrics.EdgeSplit?) -> Layers
-
-    var animatableData:AnimatablePair<CGFloat,CGFloat> {
-        get { AnimatablePair(presence,position) }
-        set { presence = newValue.first; position = newValue.second }
-    }
-    var body:some SwiftUI.View {
-        // Exchange native controls only when their positions coincide. Clamp the
-        // spring tail so it cannot briefly reinsert the transition after settling.
-        let progress = min(1,max(0,presence))+max(0,position)
-        let full = progress <= 0.02
-        let edge = !full && progress < 0.98 ? metrics.edgeSplit(at:progress) : nil
-        ZStack { layers(full ? nil : metrics.disclosure(at:max(0,progress-1)),edge) }
-    }
-}
-
-// Keep the departing glass in the same container as the lower row.
-struct DockFarewell<Layers: SwiftUI.View>: SwiftUI.View, Animatable {
-    let metrics:PanelMetrics
-    let reduced, leaving:Bool
-    var remaining:CGFloat
-    @ViewBuilder var layers:(PanelMetrics.Farewell?) -> Layers
-    var animatableData:CGFloat {
-        get { remaining }
-        set { remaining = newValue }
-    }
-    var body:some SwiftUI.View {
-        layers(leaving ? metrics.farewell(remaining:remaining,reduced:reduced) : nil)
-    }
-}
-
+// UIKit owns selection, reselection, VoiceOver and the interactive lens.
+// SwiftUI only switches between the full strip and the two Shorts controls.
 struct NavigationStrip: SwiftUI.View {
-    let roots:[String]
-    let selected:String
-    let metrics:PanelMetrics
-    let layout:PanelMetrics.Disclosure
-    let edge:PanelMetrics.EdgeSplit?
-    let namespace:Namespace.ID
-    let native, locked:Bool
-    let select:(String) -> Void
+    let roots: [String]
+    let selected: String
+    let metrics: PanelMetrics
+    let compact, locked: Bool
+    let namespace: Namespace.ID
+    let select: (String) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduced
 
-    private func item(_ index:Int, center:CGFloat) -> some SwiftUI.View {
-        let key = roots[index]
-        let left = key == "SHORTS", right = key == "SEARCH"
-        let pinned = left || right
-        let pitch = (metrics.glassWidth-16*metrics.scale)/CGFloat(roots.count)
-        let slot = (CGFloat(index)-CGFloat(roots.count-1)/2)*pitch
-        let start = (left ? -1 : 1)*(metrics.glassWidth-metrics.compactHeight)/2
-        let x = edge?.iconX(key,index:index,count:roots.count) ??
-            (pinned ? start+(slot-start)*layout.iconShift : slot)
-        let title = edge?.labels ?? layout.tabs
-        let fade = key == "HOME" ? edge?.home ?? title : title
-        let visible:CGFloat = pinned ? 1 : fade
-        let compact = layout.tabs < 0.5
-        let active = key == selected
-        let enabled = !locked && (compact ? pinned && edge?.iconsDocked != false : true)
-        let name = labels[key] ?? key
+    private func side(_ key:String) -> some SwiftUI.View {
+        let left = key == "SHORTS"
         return Button { select(key) } label: {
-            VStack(spacing:title) {
-                Image(systemName:symbols[key] ?? "square.grid.2x2")
-                    .font(.system(size:21,weight:.medium))
-                Text(name).font(.caption2).lineLimit(1).minimumScaleFactor(0.65)
-                    .frame(height:14*title).clipped().opacity(Double(title))
-            }
-            .foregroundStyle(active ? Color.accentColor : Color.primary)
-            .frame(width:metrics.compactHeight+(pitch-metrics.compactHeight)*title,
-                   height:max(44,layout.height-8))
-            .background {
-                if active { Capsule().fill(Color.primary.opacity(0.09*Double(title))) }
-            }
-            .contentShape(Capsule())
+            Image(systemName:symbols[key] ?? "square.grid.2x2")
+                .font(.system(size:21,weight:.medium)).dockSymbol()
+                .frame(width:metrics.compactHeight,height:metrics.compactHeight)
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .scaleEffect(key == "HOME" && edge != nil ? 0.64+0.36*fade : 1)
-        .blur(radius:pinned || key == "HOME" || edge == nil ? 0 : 6.5*(1-title))
-        .opacity(Double(visible))
-        .allowsHitTesting(enabled).accessibilityHidden(!enabled)
-        .accessibilityLabel(Text(compact && left ? "Shorts, раскрыть навигацию" : name))
-        .accessibilityIdentifier(compact && pinned ? (left ? "shorts.sections" : "shorts.search") : "tab."+key)
-        .accessibilityAddTraits(active ? .isSelected : [])
-        .offset(x:x-center)
+        .foregroundStyle(left ? Color.accentColor : Color.primary)
+        .dockGroup().dockGlass(key,namespace:namespace)
+        .accessibilityLabel(Text(left ? "Shorts, раскрыть навигацию" : "Поиск"))
+        .accessibilityIdentifier(left ? "shorts.sections" : "shorts.search")
+        .accessibilityAddTraits(left ? .isSelected : [])
     }
 
-    // The group owns one effect. Its labels are foreground content even while
-    // the two ends are joined. Search keeps its own identity all the way through.
-    private var buttons:some SwiftUI.View {
-        let half = edge?.halfWidth ?? metrics.glassWidth/2
-        let left = edge?.sideDiameter ?? layout.leadingWidth
-        let right = edge?.sideDiameter ?? layout.searchWidth
-        let height = edge?.sideDiameter ?? layout.height
-        let joined = edge == nil && left+right >= metrics.glassWidth
-        let union:String? = joined ? "tabs" : nil
-        return ZStack {
-            ZStack {
-                ForEach(roots.indices,id:\.self) { index in
-                    if roots[index] != "SEARCH" {
-                        item(index,center:left/2-half)
-                    }
-                }
-            }
-            .frame(width:left,height:height)
-            .dockGlass("SHORTS",namespace:namespace,union:union)
-            .offset(x:left/2-half)
-            if let index = roots.firstIndex(of:"SEARCH") {
-                item(index,center:half-right/2)
-                    .frame(width:right,height:height)
-                    .dockGlass("SEARCH",namespace:namespace,union:union)
-                    .offset(x:half-right/2)
-            }
-        }
-    }
-
-    var body:some SwiftUI.View {
+    var body: some SwiftUI.View {
         let _ = UIRenderTracker.active?.record(.navigation)
         ZStack {
-            if native {
+            if compact {
+                HStack(spacing:0) {
+                    if roots.contains("SHORTS") { side("SHORTS") }
+                    Spacer(minLength:0)
+                    if roots.contains("SEARCH") { side("SEARCH") }
+                }
+                .frame(width:metrics.glassWidth,height:metrics.glassHeight)
+                .transition(reduced ? .identity : .scale(scale:0.94).combined(with:.opacity))
+            } else {
                 RootTabStrip(roots:roots,selected:selected,interactive:!locked,select:select)
                     .frame(width:metrics.tabWidth,height:metrics.tabHeight)
                     .offset(y:metrics.tabOffset)
+                    .dockGroup()
                     .animation(reduced ? nil : NavigationMotion.selection,value:selected)
-                    .allowsHitTesting(!locked).accessibilityHidden(locked)
-                    .transition(.identity)
-            } else {
-                buttons.transition(.identity)
+                    .transition(reduced ? .identity : .scale(scale:0.94,anchor:.leading).combined(with:.opacity))
             }
         }
         .frame(width:metrics.glassWidth,height:metrics.glassHeight)
         .background(GeometryReader { proxy in
             Color.clear.preference(key:NavigationBounds.self,value:proxy.frame(in:.named("display")))
         })
+        .allowsHitTesting(!locked)
+        .accessibilityHidden(locked)
     }
 }
