@@ -37,7 +37,6 @@ struct PanelChecks {
     }
 
     static func checkDock() {
-        checkTransitions()
         precondition(DockMotion.velocity(220,distance:110) == 2)
         precondition(DockMotion.velocity(220,distance:-110) == -2)
         precondition(DockMotion.velocity(.infinity,distance:90) == 0)
@@ -50,7 +49,7 @@ struct PanelChecks {
                 let right = metrics.sideFrame(left:false,center:center)
                 let compact = metrics.accessory(expanded:false)
                 let expanded = metrics.accessory(expanded:true)
-                checkTabLayouts(metrics)
+                checkSlots(metrics)
                 checkEndpoints(metrics, center:center)
                 precondition(compact.width >= 3*44 && compact.height >= 44 && compact.centerY == 0)
                 precondition(center.x-compact.width/2 >= left.maxX)
@@ -65,47 +64,35 @@ struct PanelChecks {
         print("Native tab and accessory endpoints OK")
     }
 
-    static func checkTransitions() {
-        let compact = DockSelection(state:.shortsCompact,root:"SHORTS")
-        let expanded = DockSelection(state:.shortsExpanded,root:"SHORTS")
-        let channel = DockSelection(state:.standard,root:"SHORTS")
-        precondition(compact.state.toggled == expanded.state)
-        precondition(expanded.state.toggled == compact.state)
-        precondition(compact.step(toward:expanded) == expanded)
-        precondition(expanded.step(toward:compact) == compact)
-        precondition(compact.step(toward:channel) == channel)
-        precondition(expanded.step(toward:channel) == channel)
-        precondition(DockSelection(state:.standard,root:"SUBSCRIPTIONS").key == "HOME")
-        for root in ["HOME","SUBSCRIPTIONS","LIBRARY","SETTINGS","SEARCH"] {
-            let destination = DockSelection(state:.standard,root:root)
-            let drop = expanded.step(toward:destination)
-            precondition(drop.state == .farewell && drop.key == destination.key)
-            precondition(drop.step(toward:destination) == destination)
-            precondition(drop.step(toward:compact) == compact)
-            precondition(compact.step(toward:destination) == destination)
-        }
-    }
-
-    static func checkTabLayouts(_ metrics:PanelMetrics) {
+    static func checkSlots(_ metrics:PanelMetrics) {
         let keys = ["HOME","SHORTS","LIBRARY","SETTINGS","SEARCH"]
-        let side = metrics.compactHeight
-        let info = metrics.accessory(expanded:false)
-        let searchX = side+2*metrics.compactGap+info.width
-        precondition(metrics.glassSpacing == 16)
-        precondition(metrics.compactGap > metrics.glassSpacing)
-        precondition(abs(searchX+side-metrics.glassWidth) < 0.001)
-        let compactY = metrics.compactBottom + side/2
-        let tabIconY = metrics.glassHeight/2 + (12+2)/2
-        precondition(abs(compactY-tabIconY) < 0.001)
-        precondition(info.height == side && side >= 44)
-        for count in [4,keys.count] {
-            let width = metrics.tabWidth(count:count)
-            precondition(width >= 44 && abs(width*CGFloat(count)-metrics.glassWidth) < 0.001)
-        }
-        for root in keys {
-            precondition(DockSelection(state:.standard,root:root).key == root)
-            precondition(DockSelection(state:.shortsExpanded,root:root).key == "SHORTS")
-            precondition(DockSelection(state:.shortsCompact,root:root).key == "SHORTS")
+        precondition(DockState.standard.visible(inShorts:true) == .shortsCompact)
+        precondition(DockState.shortsExpanded.visible(inShorts:true) == .shortsExpanded)
+        precondition(DockState.shortsExpanded.visible(inShorts:false) == .standard)
+        precondition(DockSelection(state:.standard,root:"SUBSCRIPTIONS").key == "HOME")
+        for state:DockState in [.standard,.shortsCompact,.shortsExpanded,.shortsCompact,.standard] {
+            let compact = state == .shortsCompact
+            let visible = keys.filter { state.shows($0) }
+            precondition(visible == (compact ? ["SHORTS","SEARCH"] : keys))
+            for root in keys {
+                let selection = DockSelection(state:state,root:root)
+                precondition(selection.key == (state == .standard ? root : "SHORTS"))
+                precondition(visible.contains(selection.key))
+            }
+            var x:CGFloat = 0
+            for key in keys {
+                let slot = metrics.slot(key,count:keys.count,state:state)
+                let left = slot.leading ? x : x+slot.width-slot.button
+                if compact && key != "SEARCH" {
+                    // Even the hidden buttons must unfold from the left capsule.
+                    precondition(abs(left) < 0.001 && slot.button == metrics.compactHeight)
+                } else if !compact {
+                    precondition(slot.width == slot.button && slot.button >= 44)
+                }
+                if key == "SEARCH" { precondition(abs(left+slot.button-metrics.glassWidth) < 0.001) }
+                x += slot.width
+            }
+            precondition(abs(x-metrics.glassWidth) < 0.001)
         }
     }
 
@@ -127,8 +114,8 @@ struct PanelChecks {
             } else {
                 precondition(bounds.minX-left.maxX > metrics.glassSpacing)
                 precondition(right.minX-bounds.maxX > metrics.glassSpacing)
-                precondition(abs(bounds.minX-left.maxX-metrics.compactGap) < 0.001)
-                precondition(abs(right.minX-bounds.maxX-metrics.compactGap) < 0.001)
+                precondition(bounds.minX-left.maxX >= metrics.mergeDistance-0.001)
+                precondition(right.minX-bounds.maxX >= metrics.mergeDistance-0.001)
             }
         }
     }

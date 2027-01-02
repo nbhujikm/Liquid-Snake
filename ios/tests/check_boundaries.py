@@ -31,23 +31,7 @@ assert screen.count("PlayerOverlayLayer(") == player.count("MovieSlot(movie:movi
 assert '.matchedGeometryEffect(id:"video"' in screen
 assert screen.count("NavigationButtons(") == screen.count("GlassEffectContainer(") == 1
 assert screen.count('.matchedGeometryEffect(id:"bottom",in:navigationSpace,anchor:.bottom)') == 2
-dock = bars[bars.index("struct NavigationButtons"):]
-compact = dock[dock.index("HStack(spacing:metrics.compactGap)"):dock.index("VStack(spacing:0)")]
-assert ".glassEffectUnion(" not in bars and ".glassEffectUnion(" not in screen
-assert "ForEach" not in compact and compact.count("compactButton(") == 2
-assert 'compactButton("SHORTS",id:"shortsBtn")' in compact and 'compactButton("SEARCH",id:"searchBtn")' in compact
-assert 'info(.shortsCompact)' in compact and '.glassEffectID("accessory",in:space)' in dock
-row = dock[dock.index("private var tabBar:"):]
-assert row.count(".glassEffect(") == 1 and '.glassEffectID("tabBar",in:space)' in row
-assert row.count('.matchedGeometryEffect(id:"activeTabLens",in:space,isSource:false)') == 1
-assert dock.count('.matchedGeometryEffect(id:"dockOrigin",in:space,anchor:.leading)') == 2
-assert dock.count('.glassEffectID("accessory",in:space)') == 1
-assert 'Text("👋")' in dock and 'selection.state == .farewell' in dock
-driver = controls[controls.index("final class PanelDriver"):controls.index("struct VideoOrigin")]
-assert driver.count("withAnimation(NavigationMotion.glass") == 1
-assert "withAnimation(" not in dock and "value:selection" not in dock
-assert "shortWindow:clip ? window.size : nil" in screen
-assert ".frame(width:shortWindow?.width,height:shortWindow?.height,alignment:.center)" in screen
+assert '.glassEffectID(' in bars and '.glassEffectUnion(' in bars
 assert '.glassEffectTransition(.matchedGeometry)' in bars
 assert 'ForEach(keys,id:' in bars and bars.count("Button { select(key) }") == 1
 for forbidden in ("WatchFlight", "WatchVideoFlight", "WatchStage", "WatchPanel(", "RootTabStrip",
