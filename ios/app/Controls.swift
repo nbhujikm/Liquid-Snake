@@ -248,26 +248,28 @@ struct CapsuleTravel {
 }
 
 enum DockState: Equatable {
-    case standard, shortsCompact, shortsExpanded
+    case standard, shortsCompact, shortsExpanded, farewell
 
-    func visible(inShorts:Bool) -> Self {
-        guard inShorts else { return .standard }
-        return self == .shortsExpanded ? .shortsExpanded : .shortsCompact
-    }
-
-    func shows(_ key:String) -> Bool {
-        self != .shortsCompact || key == "SHORTS" || key == "SEARCH"
-    }
+    var toggled:Self { self == .shortsExpanded ? .shortsCompact : .shortsExpanded }
 }
 
-// Only the dock mode and the selected tab drive the glass spring.
+// Local presentation only. The destination always comes from the published page.
 struct DockSelection: Equatable {
     let state: DockState
     let key: String
 
     init(state:DockState,root:String) {
         self.state = state
-        key = state != .standard ? "SHORTS" : root == "SUBSCRIPTIONS" ? "HOME" : root
+        key = state == .shortsExpanded || state == .shortsCompact ? "SHORTS" :
+            (root == "SUBSCRIPTIONS" ? "HOME" : root)
+    }
+
+    func step(toward target:Self) -> Self {
+        // A channel opened from Shorts retains the SHORTS root.
+        guard state == .shortsExpanded, target.state == .standard, target.key != "SHORTS" else {
+            return target
+        }
+        return Self(state:.farewell,root:target.key)
     }
 }
 
@@ -285,45 +287,32 @@ struct PanelMetrics {
 
     var scale: CGFloat { glassWidth/380 }
     var rowHeight: CGFloat { max(44,46*scale) }
-    var gap: CGFloat { 9 }
+    var glassSpacing:CGFloat { 16 }
+    var gap: CGFloat { glassSpacing+2 }
     var rise: CGFloat { (glassHeight+rowHeight)/2 + gap }
     var compactHeight: CGFloat { max(44,48*scale) }
     var dockHeight: CGFloat { baseline + glassHeight/2 }
-    var mergeDistance: CGFloat {
-        // At narrow widths a 44 pt target uses some of the nominal 18 unit gap.
-        min(6*scale,max(0,66*scale-compactHeight-1))
-    }
+    // The icon in each full tab sits above its 12 pt label and 2 pt gap.
+    var compactBottom: CGFloat { (glassHeight-compactHeight)/2 + 7 }
+    var compactDockHeight: CGFloat { compactHeight+compactBottom }
+
     // Endpoints only. The system animates the change between the two rows.
     struct Accessory {
         let width, height, centerY: CGFloat
     }
 
     func accessory(expanded:Bool) -> Accessory {
-        Accessory(width:expanded ? glassWidth : min(248*scale,glassWidth-2*(compactHeight+mergeDistance)),
+        Accessory(width:expanded ? glassWidth : max(0,glassWidth-2*(compactHeight+gap)),
                   height:expanded ? rowHeight : compactHeight,centerY:expanded ? -rise : 0)
     }
     func sideFrame(left:Bool,center:CGPoint) -> CGRect {
         CGRect(x:center.x+(left ? -glassWidth/2 : glassWidth/2-compactHeight),
                y:center.y-compactHeight/2,width:compactHeight,height:compactHeight)
     }
-    // Compact: the Shorts slot pins the left edge; Search takes the
-    // remaining space and pins the right. Other slots fold into Shorts.
-    func slot(_ key:String,count:Int,state:DockState) -> (width:CGFloat,button:CGFloat,leading:Bool) {
-        if state == .shortsCompact {
-            switch key {
-            case "SHORTS": return (compactHeight,compactHeight,true)
-            case "SEARCH": return (max(0,glassWidth-compactHeight),compactHeight,false)
-            default: return (0,compactHeight,key == "HOME")
-            }
-        }
-        let width = glassWidth/CGFloat(max(1,count))
-        return (width,width,key == "HOME" || key == "SHORTS")
-    }
+    var compactGap:CGFloat { gap }
 
-    // Keep stationary glass shapes separated even after pixel rounding.
-    var glassSpacing:CGFloat {
-        let clearance = (glassWidth-accessory(expanded:false).width)/2-compactHeight
-        return max(0,min(gap,clearance)-1)
+    func tabWidth(count:Int) -> CGFloat {
+        glassWidth/CGFloat(max(1,count))
     }
 
     var highEdge: CGFloat { baseline + rise + rowHeight/2 + gap }
@@ -373,7 +362,26 @@ struct PlaybackLayout {
 #if canImport(UIKit)
 // One disclosure state per shell, with no frame clock or queued transitions.
 @MainActor final class PanelDriver: ObservableObject {
-    @Published var state:DockState = .standard
+    @Published private(set) var selection = DockSelection(state:.standard,root:"HOME")
+    private var revision = 0
+
+    func show(_ target:DockSelection,reduced:Bool) {
+        guard target != selection else { return }
+        revision &+= 1
+        let ticket = revision
+        guard #available(iOS 17.0,*), !reduced else {
+            selection = target
+            return
+        }
+        let step = selection.step(toward:target)
+        withAnimation(NavigationMotion.glass,completionCriteria:.logicallyComplete) {
+            selection = step
+        } completion: { [weak self] in
+            guard step.state == .farewell, let self, self.revision == ticket else { return }
+            self.show(target,reduced:reduced)
+        }
+    }
+
     private let impact = UIImpactFeedbackGenerator(style:.soft)
     func searchFeedback() { impact.impactOccurred() }
 }
